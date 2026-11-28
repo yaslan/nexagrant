@@ -49,7 +49,7 @@ describe('tick-dependent monthly jobs with an unreadable cron tick (NG-389)', ()
     expect(bodyGuard.calls).toBe(0);
     expect(alerts).toEqual([
       expect.objectContaining({
-        level: 'warn',
+        level: 'error',
         dedupeKey: `job-queue:${id}:bad-tick`,
         message: expect.stringContaining('is not retried'),
       }),

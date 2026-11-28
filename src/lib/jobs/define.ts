@@ -73,7 +73,8 @@ export function defineJob(id: JobId, body: (ctx: JobContext) => Promise<unknown>
         : 'it ran without one';
       logger.error(`[${id}] unreadable _cron.ts, ${outcome}: ${where}`);
       await recordAlert({
-        level: 'warn',
+        // A tick-required run loses its period (money/credits): `error`, so job-queue-health's error filter shows it (NG-389 K2-A).
+        level: options.tickRequired ? 'error' : 'warn',
         source: 'job-queue',
         message: `${id} got an unreadable cron tick; ${outcome}`,
         meta: { job: id, jobId: String(job.id), rawTick: String(_cron.ts).slice(0, 64) },

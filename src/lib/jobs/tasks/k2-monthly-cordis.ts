@@ -203,12 +203,17 @@ function safeHost(url: string): string {
  * `payload.month` for a run added by hand. An unreadable tick ends the run before
  * the body runs, with no retry: the payload keeps the bad tick, so a retry reads
  * the same value. The operator enqueues it again with `payload.month` (NG-389).
- * The body itself never throws: a reported failure is not retried (ADR-0008 §6.3).
+ * A malformed `payload.month` throws before the worker is called (as credits-monthly-grant
+ * does), so the queue retries it and an exhausted `error` alert is written (NG-389 K3-1).
  */
 export const k2MonthlyCordisTask = defineJob(
   'k2-monthly-cordis',
   async ({ payload, tick }): Promise<K2MonthlyCordisOutput> => {
     const month = typeof payload.month === 'string' ? payload.month : monthOf(tick);
+    // Same YYYY-MM rule as credits-monthly-grant: a malformed month never reaches the Python worker (NG-389 K3-1).
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      throw new Error(`k2-monthly-cordis: month must be YYYY-MM, got ${JSON.stringify(month)}`);
+    }
     return runK2MonthlyCordis({ month });
   },
   { tickRequired: true }

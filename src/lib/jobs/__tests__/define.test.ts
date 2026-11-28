@@ -96,7 +96,7 @@ describe('defineJob with tickRequired (NG-389)', () => {
     expect(body).not.toHaveBeenCalled();
     expect(alerts).toEqual([
       expect.objectContaining({
-        level: 'warn',
+        level: 'error',
         dedupeKey: `job-queue:${ID}:bad-tick`,
         message: expect.stringContaining('is not retried'),
       }),
