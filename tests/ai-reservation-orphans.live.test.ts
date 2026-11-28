@@ -179,6 +179,32 @@ function anthropicReply(stopReason = 'end_turn'): Response {
   );
 }
 
+/**
+ * K2-1 (NG-395 crw-gnd): a run killed earlier leaves an unrefunded `usage:M18` debit in this file's
+ * window, and the sweep would refund it into THIS run's counts. Such a debit has no `refund:M18` row
+ * and no AiUsageLog marker with the same refId (the sweep's own definition of an orphan). Only
+ * tenants named `ng387-*` that own such a debit inside [from, to) are removed; the tenant delete
+ * cascades to their ledger rows. Settled debits (delivered, refunded) and other rows are untouched.
+ * Returns how many tenants were removed. The prefix is a literal in the deleteMany `where`
+ * (tests/teardown-where-guard: a parameter there is not a guarded value).
+ */
+async function clearLeftovers(from: Date, to: Date): Promise<number> {
+  const debits = await admin.creditLedger.findMany({
+    where: { reason: 'usage:M18', refId: { not: null }, createdAt: { gte: from, lt: to }, tenant: { name: { startsWith: 'ng387-' } } },
+    select: { tenantId: true, refId: true },
+  });
+  const refIds = debits.flatMap((d) => (d.refId === null ? [] : [d.refId]));
+  if (refIds.length === 0) return 0;
+  const settled = new Set<string>([
+    ...(await admin.creditLedger.findMany({ where: { reason: 'refund:M18', refId: { in: refIds } }, select: { refId: true } })).flatMap((r) => (r.refId === null ? [] : [r.refId])),
+    ...(await admin.aiUsageLog.findMany({ where: { refId: { in: refIds } }, select: { refId: true } })).flatMap((r) => (r.refId === null ? [] : [r.refId])),
+  ]);
+  const stale = [...new Set(debits.flatMap((d) => (d.refId !== null && !settled.has(d.refId) ? [d.tenantId] : [])))];
+  if (stale.length === 0) return 0;
+  await admin.tenant.deleteMany({ where: { id: { in: stale }, name: { startsWith: 'ng387-' } } });
+  return stale.length;
+}
+
 describe.skipIf(!HAS_DB)('orphaned M18 credit reservations (NG-387, live, fabrika_app)', () => {
   afterEach(({ task }) => {
     if (task.result?.state === 'pass') passed++;
@@ -204,6 +230,10 @@ describe.skipIf(!HAS_DB)('orphaned M18 credit reservations (NG-387, live, fabrik
   let alertsAfterBlank = -1;
 
   beforeAll(async () => {
+    // K2-1: this file's window only (2000-12-29 .. 2001-01-01, the cut-off to T0).
+    const removed = await clearLeftovers(new Date('2000-12-29T00:00:00.000Z'), new Date('2001-01-01T00:00:00.000Z'));
+    process.stderr.write(`${SUITE}: removed ${removed} leftover test tenant(s) from earlier killed runs\n`);
+
     // 0. ORPHAN_SWEEP_SINCE blank: an orphan is there, the sweep and the job must refund nothing.
     owners.orphan = await makeTenant('orphan');
     const twoHoursBefore = new Date(T0.getTime() - 120 * MIN);

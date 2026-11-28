@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 import type { Prisma } from '@prisma/client';
 import type { JobHelpers } from 'graphile-worker';
 
@@ -211,10 +211,42 @@ function helpers(): JobHelpers {
 
 const orphanAlertEvents = () => alerts.events.filter((e) => e.source === ORPHAN_ALERT_SOURCE);
 
+/**
+ * K2-1 (NG-395 crw-gnd): a run killed earlier leaves an unrefunded `usage:M18` debit in this file's
+ * window, and the sweep would refund it into THIS run's counts (`released`, balance). Such a debit is
+ * one with no `refund:M18` row and no AiUsageLog marker with the same refId, i.e. exactly what the
+ * sweep would pick. Only tenants named `ng395-*` that own such a debit inside [from, to) are
+ * removed; the tenant delete cascades to their ledger rows. Settled debits and other tests' rows
+ * are not touched. Returns how many tenants were removed. The prefix is a literal in the deleteMany
+ * `where` (tests/teardown-where-guard: a parameter there is not a guarded value).
+ */
+async function clearLeftovers(from: Date, to: Date): Promise<number> {
+  const debits = await admin.creditLedger.findMany({
+    where: { reason: 'usage:M18', refId: { not: null }, createdAt: { gte: from, lt: to }, tenant: { name: { startsWith: 'ng395-' } } },
+    select: { tenantId: true, refId: true },
+  });
+  const refIds = debits.flatMap((d) => (d.refId === null ? [] : [d.refId]));
+  if (refIds.length === 0) return 0;
+  const settled = new Set<string>([
+    ...(await admin.creditLedger.findMany({ where: { reason: 'refund:M18', refId: { in: refIds } }, select: { refId: true } })).flatMap((r) => (r.refId === null ? [] : [r.refId])),
+    ...(await admin.aiUsageLog.findMany({ where: { refId: { in: refIds } }, select: { refId: true } })).flatMap((r) => (r.refId === null ? [] : [r.refId])),
+  ]);
+  const stale = [...new Set(debits.flatMap((d) => (d.refId !== null && !settled.has(d.refId) ? [d.tenantId] : [])))];
+  if (stale.length === 0) return 0;
+  await admin.tenant.deleteMany({ where: { id: { in: stale }, name: { startsWith: 'ng395-' } } });
+  return stale.length;
+}
+
 describe.skipIf(!HAS_DB)('orphan sweep race guards (NG-395, live, fabrika_app)', () => {
   afterEach(({ task }) => {
     harness.gate = null;
     if (task.result?.state === 'pass') passed++;
+  });
+
+  beforeAll(async () => {
+    // K2-1: this file's window only (its rows are dated 1998-12-31 22:00 and before T0 = 1999-01-01).
+    const removed = await clearLeftovers(new Date('1998-12-29T00:00:00.000Z'), new Date('1998-12-31T23:00:00.000Z'));
+    process.stderr.write(`${SUITE}: removed ${removed} leftover test tenant(s) from earlier killed runs\n`);
   });
 
   afterAll(async () => {
@@ -268,17 +300,21 @@ describe.skipIf(!HAS_DB)('orphan sweep race guards (NG-395, live, fabrika_app)',
     expect(harness.calls.every((c) => c.lockHeld)).toBe(true);
   });
 
-  test('K2-3: a usage:M18 debit whose refId is not `M18:…` is not refunded (the refId LIKE guard)', async () => {
+  test('K2-3 / K3-2: a usage:M18 debit whose refId does not START with `M18:` is not refunded (the refId LIKE guard)', async () => {
     const tenantId = await makeTenant('foreign-ref');
     // An M17 run's refId shape (`runRef`), filed under usage:M18: the reason alone must not decide.
     const foreign = await orphan(tenantId, `${RUN}-analysis:${T0.getTime()}`);
+    // K3-2: `M18:` appears in the MIDDLE of the refId, not as its prefix. `LIKE '%M18:%'` would refund it.
+    const middle = await orphan(tenantId, `${RUN}-M18:x`);
     const own = await orphan(tenantId);
 
     const swept = await releaseOrphanReservations(T0, { olderThanMinutes: 60, since: SINCE });
 
     expect(await refunds(foreign)).toBe(0);
+    expect(await refunds(middle)).toBe(0);
     expect(await refunds(own)).toBe(1);
     expect(swept).toMatchObject({ released: 1, credits: 1 });
-    expect(await balance(tenantId)).toBe(19);
+    // 20 granted, 3 debits, 1 refund (own only).
+    expect(await balance(tenantId)).toBe(18);
   });
 });
