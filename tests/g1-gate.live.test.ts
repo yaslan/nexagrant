@@ -3,7 +3,7 @@ import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { setAgreedBudgetShareRule, withLetterOfIntentRule } from './helpers/gate-rules';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
-import { presentIds } from './helpers/teardown-guard';
+import { presentIds, requireId } from './helpers/teardown-guard';
 
 /**
  * NG-24: the G1 gate on a real database.
@@ -457,7 +457,9 @@ describe('a budget share is saved for the member the screen showed (NG-391)', ()
       expect(fresh).toMatchObject({ agreedAt: expect.any(String), agreedById: agreer.id });
       expect((await evaluateGate(opp, 'G1', tenantId)).passed).toBe(true);
     } finally {
-      await admin!.partnerBudgetShare.deleteMany({ where: { seatId: s, tenantId } });
+      await admin!.partnerBudgetShare.deleteMany({
+        where: { seatId: requireId(s, 'seatId'), tenantId: requireId(tenantId, 'tenantId') },
+      });
       await admin!.user.delete({ where: { id: agreer.id } });
     }
   });

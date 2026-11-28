@@ -139,11 +139,6 @@ export default async function ConsortiumPage({
         }
       }
 
-      // NG-20 (F5/F6/F11): the gap, backup and letter-of-intent lists come from the G1 gate's own
-      // seat rules (src/lib/gates/g1-consortium.ts), read live from the seats. Reads only: no
-      // GateDecision is filed by a page view.
-      g1 = await withTenant(tenantId, (tx) => loadG1ConsortiumInputs(tx, tenantId, id));
-
       // NG-34 budget share ranges (F7). A failed read empties only that column.
       try {
         budgetShares = await listBudgetShares({ tenantId }, id);
@@ -151,6 +146,15 @@ export default async function ConsortiumPage({
         console.error(`[ConsortiumPage] budget shares failed for ${id}: ${errorMessage(e)}`);
         budgetSharesFailed = true;
       }
+
+      // NG-20 (F5/F6/F11): the gap, backup and letter-of-intent lists come from the G1 gate's own
+      // seat rules (src/lib/gates/g1-consortium.ts), read live from the seats. Reads only: no
+      // GateDecision is filed by a page view. NG-391: the agreed-share list uses the rows read above;
+      // when that read failed the band says nothing about shares rather than failing too.
+      const g1Shares = budgetSharesFailed
+        ? null
+        : budgetShares.map((s) => ({ seatId: s.seatId, agreedAt: s.agreedAt === null ? null : new Date(s.agreedAt) }));
+      g1 = await withTenant(tenantId, (tx) => loadG1ConsortiumInputs(tx, tenantId, id, g1Shares));
 
       // F8: a seat can hold a tenant-private partner instead of a CORDIS organisation.
       const partnerOrgIds = [

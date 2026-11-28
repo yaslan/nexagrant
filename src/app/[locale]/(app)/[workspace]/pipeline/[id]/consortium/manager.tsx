@@ -216,9 +216,11 @@ function G1Band({ g1, roleLabel }: { g1: G1ConsortiumInputs | null; roleLabel: (
   const noBackup = g1.criticalRolesWithoutBackup;
   const noLetter = g1.criticalRolesWithoutLoi;
   const letterBlocks = g1.letterOfIntentRequired && noLetter.length > 0;
-  const noShare = g1.criticalRolesWithoutAgreedShare;
+  const noShare = g1.criticalRolesWithoutAgreedShare ?? [];
   const shareBlocks = g1.budgetShareRequired && noShare.length > 0;
-  const clear = unfilled.length === 0 && noBackup.length === 0 && !letterBlocks && !shareBlocks;
+  // NG-391: shares not read (null) are unknown, not agreed: with the rule on the band is not "clear".
+  const shareUnknown = g1.budgetShareRequired && g1.criticalRolesWithoutAgreedShare === null;
+  const clear = unfilled.length === 0 && noBackup.length === 0 && !letterBlocks && !shareBlocks && !shareUnknown;
   return (
     <section aria-labelledby="consortium-g1-heading" className="mb-6 space-y-3">
       <h2 id="consortium-g1-heading" className="sr-only">{t('g1.heading')}</h2>

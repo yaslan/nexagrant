@@ -104,6 +104,25 @@ describe('consortium screen — agreed budget share (NG-391)', () => {
     expect(research.getByTestId('seat-share-unagreed').getAttribute('data-blocking')).toBe('false');
   });
 
+  it('shares not read (null): no share notice or chip; with the rule on the band is not called clear', () => {
+    const { queryByTestId, getByTestId } = render(
+      <ConsortiumManager
+        opportunityId="o-1"
+        seats={seats}
+        candidates={[]}
+        orgMap={{}}
+        g1={{ ...g1(true), criticalRolesWithoutAgreedShare: null }}
+        budgetShares={null}
+      />,
+    );
+
+    expect(queryByTestId('consortium-g1-share-blocker')).toBeNull();
+    expect(queryByTestId('consortium-g1-share-info')).toBeNull();
+    // Unknown is not "met": the rule is on and the shares could not be read.
+    expect(queryByTestId('consortium-g1-clear')).toBeNull();
+    expect(within(getByTestId('m8-builder-seat-research')).queryByTestId('seat-share-unagreed')).toBeNull();
+  });
+
   it('each row says whether its share is agreed or only proposed', () => {
     const { getByTestId } = renderScreen(false);
 
