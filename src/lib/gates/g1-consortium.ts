@@ -152,6 +152,23 @@ export type G1ConsortiumInputs = {
    * default (NG-364, owner decision 25.11.2026): the screen shows a missing letter, not a blocker.
    */
   letterOfIntentRequired: boolean;
+  /**
+   * NG-391: critical roles whose seated member has no agreed budget share (`g1SeatsWithoutAgreedShare`,
+   * the gate's own rule). Listed whether or not the rule is on, as the missing letters are. `null` when
+   * the caller could not read the share rows: the screen then says nothing about agreed shares.
+   */
+  criticalRolesWithoutAgreedShare: string[] | null;
+  /**
+   * The same seats, by seat id: the screen marks a seat, not a role. Two seats can share a role
+   * (`addSeat` does not forbid it), and only the one without an agreed share may carry the blocker.
+   * `null` exactly when `criticalRolesWithoutAgreedShare` is `null`.
+   */
+  criticalSeatsWithoutAgreedShare: { seatId: string; roleKey: string }[] | null;
+  /**
+   * Whether G1 refuses on `criticalRolesWithoutAgreedShare` (`requireAgreedBudgetShareForCriticalSeats`).
+   * Off by default (NG-33): the screen shows an unagreed share as information until the rule is on.
+   */
+  budgetShareRequired: boolean;
   seats: G1ConsortiumSeatView[];
 };
 
@@ -164,6 +181,12 @@ export async function loadG1ConsortiumInputs(
   tx: TenantTx,
   tenantId: string,
   opportunityId: string,
+  /**
+   * NG-391: the seats' budget share rows, as the caller read them. The consortium page reads them
+   * on their own (a failed read empties only the budget column), so they are passed in rather than
+   * read here, where a failed read would take the whole G1 band down. `null`: not read.
+   */
+  budgetShares: readonly G1BudgetShare[] | null = null,
 ): Promise<G1ConsortiumInputs | null> {
   if (!isPresentId(tenantId) || !isPresentId(opportunityId)) return null;
   const opp = await tx.opportunity.findFirst({ where: { id: opportunityId, tenantId }, select: { id: true } });
@@ -195,6 +218,13 @@ export async function loadG1ConsortiumInputs(
     criticalRolesWithoutBackup: withoutBackup.map((s) => s.roleKey),
     criticalRolesWithoutLoi: facts.withoutLetter.map((s) => s.roleKey),
     letterOfIntentRequired: DEFAULT_GATE_RULES.G1.requireLetterOfIntentForCriticalSeats,
+    criticalRolesWithoutAgreedShare:
+      budgetShares === null ? null : g1SeatsWithoutAgreedShare(seats, budgetShares).map((s) => s.roleKey),
+    criticalSeatsWithoutAgreedShare:
+      budgetShares === null
+        ? null
+        : g1SeatsWithoutAgreedShare(seats, budgetShares).map((s) => ({ seatId: s.id, roleKey: s.roleKey })),
+    budgetShareRequired: DEFAULT_GATE_RULES.G1.requireAgreedBudgetShareForCriticalSeats,
     seats: seats.map((s) => ({
       seatId: s.id,
       roleKey: s.roleKey,

@@ -961,6 +961,26 @@ describe('G1 gate: the letter-of-intent rule ships off (NG-364, owner decision 2
       restore();
     }
   });
+
+  // NG-391: the agreed-share list uses the share rows the page read; the loader reads none itself,
+  // so a failed share read on the page cannot take the G1 band down with it.
+  test('the consortium screen input lists unagreed shares from the rows it is given, and none when not given', async () => {
+    const seat = { id: 's-1', roleKey: 'research', required: true, status: 'CONFIRMED', organizationId: 'org-1', partnerOrgId: null,
+      memberStage: null, memberStageAt: null, loiReceivedAt: null, loiDocumentUrl: null };
+    const tx = {
+      opportunity: { findFirst: async () => ({ id: 'opp-1' }) },
+      consortiumSeat: { findMany: async () => [seat] },
+      seatCandidate: { findMany: async () => [] },
+    } as unknown as TenantTx;
+
+    expect(await loadG1ConsortiumInputs(tx, 'tenant-1', 'opp-1', [{ seatId: 's-1', agreedAt: null }])).toMatchObject({
+      criticalRolesWithoutAgreedShare: ['research'],
+      budgetShareRequired: false,
+    });
+    expect(await loadG1ConsortiumInputs(tx, 'tenant-1', 'opp-1', [{ seatId: 's-1', agreedAt: new Date('2026-11-02') }]))
+      .toMatchObject({ criticalRolesWithoutAgreedShare: [] });
+    expect(await loadG1ConsortiumInputs(tx, 'tenant-1', 'opp-1')).toMatchObject({ criticalRolesWithoutAgreedShare: null });
+  });
 });
 
 /**

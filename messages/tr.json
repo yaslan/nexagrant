@@ -820,7 +820,10 @@
       "agreed": "Mutabık",
       "proposed": "Önerildi",
       "missing": "Girilmedi",
-      "readFailed": "Bütçe payları okunamadı"
+      "readFailed": "Bütçe payları okunamadı",
+      "unagreedBlocker": "Pay onaysız: G1 engeli",
+      "unagreedInfo": "Pay onaysız (bilgi)",
+      "memberChanged": "Bu koltuğun üyesi değişti; bütçe payı kaydedilmedi. Güncel üyeyi görmek için sayfayı yenileyin."
     },
     "g1": {
       "heading": "G1 ön kontrolü: konsorsiyum",
@@ -833,7 +836,11 @@
       "source": "Koltukların şu anki durumuna göre, G1 kurallarıyla hesaplandı. Bu ekran G1 kararı kaydetmez.",
       "unavailable": "Bu fırsatın G1 konsorsiyum koşulları okunamadı.",
       "noCriticalSeats": "Bu fırsatta kritik rol tanımlı değil; G1'in konsorsiyum koşullarında denetlenecek koltuk yok.",
-      "clear": "Tüm kritik roller kesinleşti ve her birinin yedek adayı var."
+      "clear": "Tüm kritik roller kesinleşti ve her birinin yedek adayı var.",
+      "shareBlockerTitle": "{count} kritik üyenin bütçe payı onaylı değil",
+      "shareBlockerNote": "G1 her kritik üyeden onaylı bir bütçe payı aralığı istiyor; önerilen ama onaylanmamış pay sayılmaz.",
+      "shareInfoTitle": "Bilgi: {count} kritik üyenin bütçe payı henüz onaylı değil",
+      "shareInfoNote": "G1 şu an onaylı bütçe payını şart koşmuyor; bu bir engel değil."
     },
     "loi": {
       "missingBlocker": "Mektup yok: G1 engeli",

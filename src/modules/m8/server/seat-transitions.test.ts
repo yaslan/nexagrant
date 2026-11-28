@@ -14,8 +14,8 @@ const MATCH = { topicExperience: 20, geographicBalance: 15, collabHistory: 10, r
 const LEGACY_MATCH = { topicExperience: 20, geographicBalance: 10, collabHistory: 10, relationshipWarmth: 5, centrality: 5, rivalRisk: 0 };
 const CONSORTIUM = { topicExperience: 3, networkCentrality: 2, countryDiversity: 1.5, smeBonus: 1, warmthBonus: 0, liveDemandSignal: 0 };
 
-function fakeTx(breakdown: unknown, seated: string | null = null) {
-  const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+function fakeTx(breakdown: unknown, seated: string | null = null, written = 1) {
+  const updateMany = vi.fn().mockResolvedValue({ count: written });
   const shareUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
   const tx = {
     consortiumSeat: { findFirst: vi.fn().mockResolvedValue({ id: 'seat-1', organizationId: seated }), updateMany },
@@ -74,6 +74,16 @@ describe('inviteSeatCandidate — the member stage belongs to the organisation (
     const same = fakeTx(MATCH, 'org-1');
     await inviteSeatCandidate(same.tx, args);
     expect(same.shareUpdateMany).not.toHaveBeenCalled();
+  });
+
+  // NG-391 (NG-33 Ö-1): an invite of another organisation onto a CONFIRMED seat writes no seat
+  // (`count = 0`, the status rule in the WHERE refuses it). The member keeps the seat, so it keeps
+  // the share it agreed: the agreement is cleared only after a seat row was actually written.
+  it('an invite refused by the seat write (count 0) leaves the agreed share alone', async () => {
+    const { tx, updateMany, shareUpdateMany } = fakeTx(MATCH, 'org-confirmed', 0);
+    expect(await inviteSeatCandidate(tx, args)).toBe(0);
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(shareUpdateMany).not.toHaveBeenCalled();
   });
 
   it('inviting the same organisation again keeps its stage and letter', async () => {

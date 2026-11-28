@@ -107,3 +107,27 @@ describe('consortium page — live-demand badge is behind M8 (NG-100 Bulgu A)', 
     expect(props?.liveDemandOrgIds).toEqual(['org-demand']);
   });
 });
+
+// NG-391: the G1 band's agreed-share list comes from the page's own share read, so a failed share
+// read empties only the budget column and the share list; the rest of the G1 band stays.
+describe('consortium page — a failed budget share read does not take the G1 band down (NG-391)', () => {
+  it('shares read: the G1 input carries a share list', async () => {
+    const props = await renderPage(true);
+
+    expect(props?.budgetShares).toEqual([]);
+    expect(props?.g1).toMatchObject({ unfilledCriticalRoles: ['research'], criticalRolesWithoutAgreedShare: [] });
+  });
+
+  it('share read fails: budget column null, G1 band still there with no share list', async () => {
+    h.listBudgetShares.mockRejectedValue(new Error('db down'));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const props = await renderPage(true);
+
+      expect(props?.budgetShares).toBeNull();
+      expect(props?.g1).toMatchObject({ unfilledCriticalRoles: ['research'], criticalRolesWithoutAgreedShare: null });
+    } finally {
+      errors.mockRestore();
+    }
+  });
+});

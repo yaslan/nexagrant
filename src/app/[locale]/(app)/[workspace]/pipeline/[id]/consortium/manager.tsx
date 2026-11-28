@@ -4,6 +4,7 @@ import React, { useState, useTransition } from 'react';
 import { useFormatter, useLocale, useTranslations } from 'next-intl';
 import { addSeat, findCandidates, assignSeat, confirmSeat, getConflicts } from './actions';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
+import { useGateReasonText } from '@/lib/hooks/use-gate-reason-text';
 import { seatBreakdownWriter, seatScoreDimensionScale } from '@/lib/scoring/seat-dimension-scale';
 import { dimensionValueText, scoreNumberText } from '@/modules/m8/components/dimension-value';
 import { formatMinorWhole } from '@/lib/money';
@@ -196,6 +197,7 @@ function RoleLinks({ roleKeys, roleLabel }: { roleKeys: string[]; roleLabel: (ke
  */
 function G1Band({ g1, roleLabel }: { g1: G1ConsortiumInputs | null; roleLabel: (key: string) => string }) {
   const t = useTranslations('Consortium');
+  const reasonText = useGateReasonText();
   if (!g1) {
     return (
       <p data-testid="consortium-g1-none" className="mb-6 rounded-xl border border-border bg-ground p-4 text-sm text-ink-2">
@@ -214,7 +216,12 @@ function G1Band({ g1, roleLabel }: { g1: G1ConsortiumInputs | null; roleLabel: (
   const noBackup = g1.criticalRolesWithoutBackup;
   const noLetter = g1.criticalRolesWithoutLoi;
   const letterBlocks = g1.letterOfIntentRequired && noLetter.length > 0;
-  const clear = unfilled.length === 0 && noBackup.length === 0 && !letterBlocks;
+  // NG-391: one entry per seat (a role can hold two seats); the band counts seats, not roles.
+  const noShare = g1.criticalSeatsWithoutAgreedShare ?? [];
+  const shareBlocks = g1.budgetShareRequired && noShare.length > 0;
+  // NG-391: shares not read (null) are unknown, not agreed: with the rule on the band is not "clear".
+  const shareUnknown = g1.budgetShareRequired && g1.criticalSeatsWithoutAgreedShare === null;
+  const clear = unfilled.length === 0 && noBackup.length === 0 && !letterBlocks && !shareBlocks && !shareUnknown;
   return (
     <section aria-labelledby="consortium-g1-heading" className="mb-6 space-y-3">
       <h2 id="consortium-g1-heading" className="sr-only">{t('g1.heading')}</h2>
@@ -258,6 +265,34 @@ function G1Band({ g1, roleLabel }: { g1: G1ConsortiumInputs | null; roleLabel: (
             <p className="mt-2 text-xs text-muted">{t('g1.loiInfoNote')}</p>
           </div>
         ))}
+      {noShare.length > 0 &&
+        (shareBlocks ? (
+          // NG-391: the gate's own sentence for each refusal (G1_NO_AGREED_BUDGET_SHARE), not a copy.
+          <div data-testid="consortium-g1-share-blocker" className="rounded-xl border border-bad/30 bg-bad/10 p-4 text-sm text-bad-ink">
+            <p className="font-bold">
+              <span aria-hidden="true">⚠ </span>
+              {t('g1.shareBlockerTitle', { count: noShare.length })}
+            </p>
+            <ul className="mt-1 list-disc list-inside space-y-0.5">
+              {noShare.map((s) => (
+                <li key={s.seatId} data-testid="consortium-g1-share-reason">
+                  {reasonText({ code: 'G1_NO_AGREED_BUDGET_SHARE', values: { role: s.roleKey } })}
+                </li>
+              ))}
+            </ul>
+            <RoleLinks roleKeys={[...new Set(noShare.map((s) => s.roleKey))]} roleLabel={roleLabel} />
+            <p className="mt-2 text-xs">{t('g1.shareBlockerNote')}</p>
+          </div>
+        ) : (
+          <div data-testid="consortium-g1-share-info" className="rounded-xl border border-border bg-ground p-4 text-sm text-ink-2">
+            <p className="font-semibold text-ink">
+              <span aria-hidden="true">ⓘ </span>
+              {t('g1.shareInfoTitle', { count: noShare.length })}
+            </p>
+            <RoleLinks roleKeys={[...new Set(noShare.map((s) => s.roleKey))]} roleLabel={roleLabel} />
+            <p className="mt-2 text-xs text-muted">{t('g1.shareInfoNote')}</p>
+          </div>
+        ))}
       <p data-testid="consortium-g1-source" className="text-xs text-muted">
         {t('g1.source')}
       </p>
@@ -278,6 +313,9 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
   const noBackup = new Set(g1?.criticalRolesWithoutBackup ?? []);
   const noLetter = new Set(g1?.criticalRolesWithoutLoi ?? []);
   const letterRequired = g1?.letterOfIntentRequired === true;
+  // NG-391: keyed by seat id, not role: an agreed seat must not carry the blocker of another seat in its role.
+  const noShareSeats = new Set((g1?.criticalSeatsWithoutAgreedShare ?? []).map((s) => s.seatId));
+  const shareRequired = g1?.budgetShareRequired === true;
   const shareBySeat = new Map((budgetShares ?? []).map((s) => [s.seatId, s]));
   const [seats, setSeats] = useState(initSeats);
   const [candidateMap, setCandidateMap] = useState<Record<string, SeatCandidate[]>>(() => {
@@ -469,6 +507,15 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                       {letterRequired ? t('loi.missingBlocker') : t('loi.missingInfo')}
                     </span>
                   )}
+                  {critical && noShareSeats.has(seat.id) && (
+                    <span
+                      data-testid="seat-share-unagreed"
+                      data-blocking={shareRequired ? 'true' : 'false'}
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${shareRequired ? 'border-bad/30 bg-bad/10 text-bad-ink' : 'border-border bg-ground text-ink-2'}`}
+                    >
+                      {shareRequired ? t('budget.unagreedBlocker') : t('budget.unagreedInfo')}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-3">
@@ -543,6 +590,8 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                           {formatMinorWhole(share.maxCents, share.currency, locale)}
                         </span>
                         <span
+                          data-testid="seat-budget-agreement"
+                          data-agreed={share.agreedAt ? 'true' : 'false'}
                           className={`ml-2 inline-block font-semibold px-1.5 py-0.5 rounded ${share.agreedAt ? 'bg-ok/10 text-ok-ink' : 'bg-amber/10 text-amber-ink'}`}
                         >
                           {share.agreedAt ? t('budget.agreed') : t('budget.proposed')}

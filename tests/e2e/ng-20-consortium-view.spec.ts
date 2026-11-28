@@ -41,6 +41,9 @@ const SEAT_NO_G1 = 'ng20-e2e-seat-no-g1';
 const DECISION = 'ng20-e2e-g1-decision';
 const URL = `/tr/${WORKSPACE}/pipeline/${OPP}/consortium`;
 const LETTER_RULE_ON = DEFAULT_GATE_RULES.G1.requireLetterOfIntentForCriticalSeats;
+/** NG-391: the agreed-budget-share rule, read the same way (off by default, NG-33). */
+const SHARE_RULE_ON = DEFAULT_GATE_RULES.G1.requireAgreedBudgetShareForCriticalSeats;
+const SHARE_SHOTS = shotsDir('NG-391-fe-gnd');
 const USER = { id: 'demo-user-alice', email: 'alice@fabrika.test', tenantId: TENANT, role: 'PIPELINE_MANAGER' };
 
 const PIC = {
@@ -296,5 +299,68 @@ test.describe('NG-20 consortium view (Faz 1)', () => {
 
     await page.goto(URL.replace('/tr/', '/en/'));
     await expect(page.getByTestId('consortium-g1-loi-blocker')).toContainText('2 critical members have no letter of intent', { timeout: 30_000 });
+  });
+
+  // NG-391 (NG-33 R-2). Research (confirmed) and widening (invited) seat a member with no agreed
+  // share; the coordinator's is agreed; the empty end-user seat has no member to agree with.
+  test('rule off: a critical member without an agreed budget share is information, not a blocker', async ({ page }) => {
+    test.skip(SHARE_RULE_ON, 'G1 requires agreed budget shares in this checkout; the blocker test covers it');
+    await open(page, URL);
+
+    const info = page.getByTestId('consortium-g1-share-info');
+    await expect(info).toContainText('Bilgi: 2 kritik üyenin bütçe payı henüz onaylı değil', { timeout: 30_000 });
+    await expect(info).toContainText('Araştırma Ortağı');
+    await expect(info).toContainText('Genişleme Ülkesi');
+    await expect(info).not.toContainText('Koordinatör');
+    await expect(info).toContainText('bu bir engel değil');
+    await expect(page.getByTestId('consortium-g1-share-blocker')).toHaveCount(0);
+
+    const researchChip = page.getByTestId('m8-builder-seat-research').getByTestId('seat-share-unagreed');
+    await expect(researchChip).toHaveText('Pay onaysız (bilgi)');
+    await expect(researchChip).toHaveAttribute('data-blocking', 'false');
+    await expect(page.getByTestId('m8-builder-seat-coordinator').getByTestId('seat-share-unagreed')).toHaveCount(0);
+    await expect(page.getByTestId('m8-builder-seat-end_user').getByTestId('seat-share-unagreed')).toHaveCount(0);
+    await expect(page.getByTestId('m8-builder-seat-coordinator').getByTestId('seat-budget-agreement')).toHaveAttribute('data-agreed', 'true');
+    await expect(page.getByTestId('m8-builder-seat-industry').getByTestId('seat-budget-agreement')).toHaveAttribute('data-agreed', 'false');
+
+    // A real click on a role in the notice moves focus to that seat's row.
+    const link = info.getByRole('link', { name: 'Genişleme Ülkesi' });
+    await expectHydrated(link);
+    await link.click();
+    await expect(page.getByTestId('m8-builder-seat-widening')).toBeFocused();
+    await page.screenshot({ path: `${SHARE_SHOTS}/01-share-info-rule-off-tr.png`, fullPage: true });
+
+    await page.goto(URL.replace('/tr/', '/en/'));
+    await expect(page.getByTestId('consortium-g1-share-info')).toContainText(
+      'Info: 2 critical members have no agreed budget share yet',
+      { timeout: 30_000 },
+    );
+    await expect(page.getByTestId('m8-builder-seat-research').getByTestId('seat-share-unagreed')).toHaveText('Share not agreed (info)');
+  });
+
+  test('rule on: a critical member without an agreed budget share is a G1 blocker, with the gate reason', async ({ page }) => {
+    test.skip(!SHARE_RULE_ON, 'G1 does not require agreed budget shares (default, NG-33); the information test covers it');
+    await open(page, URL);
+
+    const blocker = page.getByTestId('consortium-g1-share-blocker');
+    await expect(blocker).toContainText('2 kritik üyenin bütçe payı onaylı değil', { timeout: 30_000 });
+    // The gate's own sentence (GateReason.G1_NO_AGREED_BUDGET_SHARE through useGateReasonText).
+    await expect(blocker.getByTestId('consortium-g1-share-reason')).toHaveText([
+      'Kritik rol (Araştırma Ortağı) için onaylı bir bütçe payı kayıtlı değil.',
+      'Kritik rol (Genişleme Ülkesi) için onaylı bir bütçe payı kayıtlı değil.',
+    ]);
+    await expect(page.getByTestId('consortium-g1-share-info')).toHaveCount(0);
+
+    const researchChip = page.getByTestId('m8-builder-seat-research').getByTestId('seat-share-unagreed');
+    await expect(researchChip).toHaveText('Pay onaysız: G1 engeli');
+    await expect(researchChip).toHaveAttribute('data-blocking', 'true');
+    await page.screenshot({ path: `${SHARE_SHOTS}/02-share-blocker-rule-on-tr.png`, fullPage: true });
+
+    await page.goto(URL.replace('/tr/', '/en/'));
+    await expect(page.getByTestId('consortium-g1-share-blocker').getByTestId('consortium-g1-share-reason').first()).toHaveText(
+      'No agreed budget share is on file for the critical role (Research Partner).',
+      { timeout: 30_000 },
+    );
+    await page.screenshot({ path: `${SHARE_SHOTS}/03-share-blocker-rule-on-en.png`, fullPage: true });
   });
 });
