@@ -20,18 +20,34 @@
 --     pending row with that id AND that e-mail only, and only its link columns ("verifyTokenHash" =
 --     sha256(p_token), "verifyTokenExpiresAt", "ipHash", "lastSubmittedAt", "verifyMailCount",
 --     "verifyMailWindowStart"); the profile, the consents, status and createdAt stay. The e-mail is the
---     form's own key: anyone may re-submit an address, and the new link goes to that mailbox.
+--     form's own key: anyone may re-submit an address. The token is the CALLER's choice: the database
+--     does not send the mail, so it cannot tell the link it stores from one the caller keeps.
 --   * expert_prereg_rollback(p_id, p_token, p_previous): undoes the write of a request whose mail could
---     not be sent. Only the pending row with that id whose link is sha256(p_token) — the link this
---     request has just written, so no other request can undo it. p_previous NULL: the row is new and is
+--     not be sent. Only the pending row with that id whose link is sha256(p_token), i.e. the link the
+--     caller wrote last (see "Remaining risk": a re-issue makes that link the caller's). p_previous NULL: the row is new and is
 --     deleted. p_previous an object: the re-issue is undone, the six link columns go back to its values
 --     (keys verifyTokenHash, verifyTokenExpiresAt, ipHash, lastSubmittedAt, verifyMailCount,
 --     verifyMailWindowStart; timestamps as ISO text, read as UTC).
 --   Each returns the number of rows it touched (0 or 1); a malformed token touches nothing.
 --   SECURITY DEFINER, search_path fixed to public, pg_temp. ExpertPreRegistration is ENABLE (not FORCE)
 --   RLS, so the owner writes it directly and the RESTRICTIVE policies below do not bind it. No scope
---   is entered and app.system_scope is not read or set. EXECUTE: PUBLIC, anon, authenticated revoked;
---   fabrika_app granted by name (NG-213).
+--   is entered or set. Scope check (sec-gnd K2-1 on PR #468): each function touches nothing (returns 0)
+--   unless the transaction holds an open, sealed 'public-intake' scope (enter_system_scope; the seal is
+--   checked by public.system_scope_sealed(), prisma/rls.sql), the one purpose its callers run under.
+--   Outside that scope, under another purpose, or with app.system_scope_purpose forged by SET LOCAL
+--   after another purpose was entered, a write is not reachable. EXECUTE: PUBLIC, anon, authenticated
+--   revoked; fabrika_app granted by name (NG-213).
+--
+-- Remaining risk (sec-gnd K1-1 on PR #468, accepted by the owner 2026-11-28): the token is produced by
+-- the application, and the database does not send the mail. Someone who can run SQL inside
+-- 'public-intake' (as fabrika_app) can read a pending row's id and e-mail (the form's SELECT), call
+-- expert_prereg_reissue with a token of their own choosing, then expert_prereg_verify or
+-- expert_prereg_rollback(p_previous NULL) with that token, and so verify or delete that pending row.
+-- That is NG-243 B-2's effect on pending rows, two calls instead of one; it is NOT closed here and
+-- cannot be closed in the database layer while the application sends the mail. What NG-392 closes:
+-- arbitrary column writes in one statement, any change to the profile or the consents, and any reach
+-- into a verified or disabled row. tests/public-intake-append-only.live.test.ts (P3, P4) measures the
+-- residual as a known value; if it is ever narrowed that test turns red and this text changes with it.
 --   * The DO block at the end is prisma/rls.sql's NG-243 block, byte for byte (tests/rls-coverage.test.ts
 --     compares them): ExpertPreRegistration's intake_no_update / intake_no_delete lose the pending
 --     exception, so under the intake purposes no UPDATE or DELETE reaches any of its rows. The other
@@ -57,6 +73,12 @@ AS $fn$
 DECLARE
   n integer;
 BEGIN
+  -- sec-gnd K2-1 (PR #468): only inside an open, sealed 'public-intake' scope (see the file header).
+  IF NOT (coalesce(current_setting('app.system_scope', true), '') = 'on'
+          AND coalesce(current_setting('app.system_scope_purpose', true), '') = 'public-intake'
+          AND public.system_scope_sealed()) THEN
+    RETURN 0;
+  END IF;
   IF p_token IS NULL OR p_token !~ '^[0-9a-f]{64}$' OR p_now IS NULL THEN
     RETURN 0;
   END IF;
@@ -91,6 +113,12 @@ AS $fn$
 DECLARE
   n integer;
 BEGIN
+  -- sec-gnd K2-1 (PR #468): only inside an open, sealed 'public-intake' scope (see the file header).
+  IF NOT (coalesce(current_setting('app.system_scope', true), '') = 'on'
+          AND coalesce(current_setting('app.system_scope_purpose', true), '') = 'public-intake'
+          AND public.system_scope_sealed()) THEN
+    RETURN 0;
+  END IF;
   IF p_id IS NULL OR p_email IS NULL OR p_token IS NULL OR p_token !~ '^[0-9a-f]{64}$'
      OR p_expires IS NULL OR p_now IS NULL OR p_mail_count IS NULL THEN
     RETURN 0;
@@ -125,6 +153,12 @@ DECLARE
   n integer;
   h text;
 BEGIN
+  -- sec-gnd K2-1 (PR #468): only inside an open, sealed 'public-intake' scope (see the file header).
+  IF NOT (coalesce(current_setting('app.system_scope', true), '') = 'on'
+          AND coalesce(current_setting('app.system_scope_purpose', true), '') = 'public-intake'
+          AND public.system_scope_sealed()) THEN
+    RETURN 0;
+  END IF;
   IF p_id IS NULL OR p_token IS NULL OR p_token !~ '^[0-9a-f]{64}$' THEN
     RETURN 0;
   END IF;

@@ -342,6 +342,80 @@ describe('NG-392: ExpertPreRegistration has no pending exception; its writes go 
     });
   });
 
+  // KNOWN RESIDUAL (sec-gnd K1-1 on PR #468, accepted by the owner 2026-11-28). The application, not
+  // the database, makes the token and sends the mail, so SQL run inside 'public-intake' can re-issue a
+  // pending row whose id and e-mail it read with a token of its own, then verify (P3) or delete (P4)
+  // that row. These two cases pin the residual at its current value (1): they are NOT the desired
+  // behaviour. If the chain is ever narrowed (a value turns 0), this test goes red on purpose: update
+  // the "Remaining risk" text in prisma/rls.sql, expert-prereg-token-writes.sql, docs/DATA_MODEL.md,
+  // scripts/tenant-bypass-baseline.json and token-writes.ts together with it, then flip the expectation.
+  it('(P3, known residual K1-1) reissue with the caller\'s own token, then verify: another person\'s pending row is verified', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    await rolledBack(async () => {
+      const victim = id();
+      await scope('public-intake');
+      await insertPending(victim, token());
+      // What the intake can read: id and e-mail of a pending row (the form's own lookup).
+      const seen = (await client.query<{ id: string; email: string }>(`select id, email from "ExpertPreRegistration" where id = $1 and status = 'pending'`, [victim])).rows[0];
+      expect(seen?.id).toBe(victim);
+      const mine = token();
+      expect(await reissue(victim, seen!.email, mine), 'reissue with the attacker\'s token (residual)').toBe(1);
+      expect(await verify(mine), 'verify with the attacker\'s token (residual)').toBe(1);
+      expect(await row(victim)).toMatchObject({ status: 'verified', verified: true, fullName: 'probe' });
+    });
+  });
+
+  it('(P4, known residual K1-1) reissue with the caller\'s own token, then rollback(NULL): another person\'s pending row is deleted', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    await rolledBack(async () => {
+      const victim = id();
+      await scope('public-intake');
+      await insertPending(victim, token());
+      const seen = (await client.query<{ email: string }>(`select email from "ExpertPreRegistration" where id = $1`, [victim])).rows[0];
+      const mine = token();
+      expect(await reissue(victim, seen!.email, mine), 'reissue with the attacker\'s token (residual)').toBe(1);
+      expect(await rollback(victim, mine), 'rollback(NULL) with the attacker\'s token (residual)').toBe(1);
+      expect(await row(victim)).toBeUndefined();
+    });
+  });
+
+  it('(P5, sec-gnd K2-1) outside a sealed public-intake scope the three functions touch nothing', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    await rolledBack(async () => {
+      const pending = id();
+      const raw = token();
+      const email = `${pending}@ng392.invalid`;
+      await scope('public-intake');
+      await insertPending(pending, raw);
+      const before = await row(pending);
+      const all = async (label: string) => {
+        expect(await reissue(pending, email, token()), `${label}: reissue`).toBe(0);
+        expect(await verify(raw), `${label}: verify`).toBe(0);
+        expect(await rollback(pending, raw), `${label}: rollback`).toBe(0);
+      };
+
+      // Another sealed purpose.
+      await scope('platform-admin');
+      await all('platform-admin');
+      // The purpose forged after another purpose was entered: the seal no longer matches.
+      await client.query(`select set_config('app.system_scope_purpose', 'public-intake', true)`);
+      await all('forged purpose');
+      // No scope at all (what a tenant session holds).
+      await client.query(
+        `select set_config('app.system_scope', '', true), set_config('app.system_scope_purpose', '', true), set_config('app.system_scope_token', '', true)`
+      );
+      await all('no scope');
+      // The scope flag and purpose set by hand, without enter_system_scope's seal.
+      await client.query(`select set_config('app.system_scope', 'on', true), set_config('app.system_scope_purpose', 'public-intake', true)`);
+      await all('unsealed public-intake');
+
+      // Positive control: the same calls inside a sealed public-intake scope reach the row.
+      await scope('public-intake');
+      expect(await row(pending)).toEqual(before);
+      expect(await verify(raw), 'sealed public-intake: verify').toBe(1);
+    });
+  });
+
   it('(f) platform-admin may still set a pending row to disabled (admin console)', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     await rolledBack(async () => {

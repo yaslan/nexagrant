@@ -642,7 +642,16 @@ END $$;
 -- expert_prereg_verify and expert_prereg_rollback touch only the row whose "verifyTokenHash" is
 -- sha256 of the raw token they are given (the stored hash, readable under SELECT, is not a key),
 -- expert_prereg_reissue only the pending row with that id AND e-mail, and only its link columns.
--- Their owner bypasses RLS (the table is ENABLE, not FORCE), so these policies do not bind them.
+-- Their owner bypasses RLS (the table is ENABLE, not FORCE), so these policies do not bind them;
+-- each returns 0 unless the transaction holds a sealed 'public-intake' scope (system_scope_sealed(),
+-- sec-gnd K2-1 on PR #468).
+-- Remaining risk (sec-gnd K1-1 on PR #468, accepted by the owner 2026-11-28): the application, not
+-- the database, makes the token and sends the mail. Someone who can run SQL inside 'public-intake'
+-- can read a pending row's id and e-mail, re-issue it with a token of their own
+-- (expert_prereg_reissue), then verify or delete it with that token (expert_prereg_verify /
+-- expert_prereg_rollback). NG-392 closes arbitrary column writes in one statement, any change to the
+-- profile or consents, and any reach into verified or disabled rows; it does not close that chain
+-- (measured as a known value in tests/public-intake-append-only.live.test.ts, P3/P4).
 -- The purpose test is an InitPlan ((SELECT ...)): evaluated once per statement. The purpose is
 -- bound by the seal (NG-187), so setting the GUC to another purpose does not lift this: it
 -- breaks the seal and system_scope opens nothing. Mirrored in

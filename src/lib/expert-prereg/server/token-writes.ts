@@ -4,15 +4,21 @@ import type { Prisma } from '@prisma/client';
  * NG-392 (sec-gnd B-2 on PR #465) — the three writes the public expert forms make on a pending
  * ExpertPreRegistration row. Under 'public-intake' the table is append-only (prisma/rls.sql, NG-243
  * block): no UPDATE or DELETE reaches a row there. These go through SECURITY DEFINER functions
- * (prisma/migrations/expert-prereg-token-writes.sql) that touch one row, and only the row the
- * request has the key to:
+ * (prisma/migrations/expert-prereg-token-writes.sql) that touch at most one pending row:
  *
  * - verify and rollback take the RAW token and hash it in the database: the row's
  *   verifyTokenHash, which the intake can read, is not enough;
  * - re-issue takes the row's id AND its e-mail, and moves only the link columns.
  *
- * Each returns the rows it touched (0 or 1). Callers run inside withSystemScopeOn(.., 'public-intake', ..);
- * the functions do not need the scope, the reads around them do.
+ * Remaining risk (sec-gnd K1-1 on PR #468, accepted by the owner 2026-11-28): this code, not the
+ * database, makes the token and sends the mail. Someone who can run SQL inside 'public-intake' can
+ * read a pending row's id and e-mail, re-issue it with a token of their own, then verify or delete it
+ * with that token. NG-392 closes arbitrary column writes in one statement, profile / consent changes
+ * and any reach into verified or disabled rows, not that chain (tests/public-intake-append-only.live.test.ts
+ * P3/P4 measure it as a known value).
+ *
+ * Each returns the rows it touched (0 or 1). Callers MUST run inside withSystemScopeOn(.., 'public-intake', ..):
+ * the functions return 0 without a sealed 'public-intake' scope (sec-gnd K2-1), and the reads around them need it too.
  */
 
 /** Prisma's DateTime column is timestamp(3) in UTC: pass it as UTC text, never as a zoned value. */

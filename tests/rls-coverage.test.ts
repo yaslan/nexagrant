@@ -376,6 +376,11 @@ describe('INTAKE_APPEND_ONLY — the anonymous intake tables are append-only for
       expect(body, fn).toContain('SET search_path = public, pg_temp');
       expect(body, fn).toContain(`"status" = 'pending'`);
       expect(body, fn).toContain(`"emailVerifiedAt" IS NULL`);
+      // sec-gnd K2-1 (PR #468): nothing is touched outside a sealed 'public-intake' scope, checked before any write.
+      const guard = body.indexOf(`AND public.system_scope_sealed()) THEN\n    RETURN 0;`);
+      expect(guard, `${fn}: scope guard`).toBeGreaterThan(-1);
+      expect(body.slice(0, guard), fn).toContain(`coalesce(current_setting('app.system_scope_purpose', true), '') = 'public-intake'`);
+      expect(guard, `${fn}: guard before the write`).toBeLessThan(Math.max(body.indexOf('UPDATE "ExpertPreRegistration"'), body.indexOf('DELETE FROM "ExpertPreRegistration"')));
     }
     expect(migration).toContain("EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', f)");
     const down = readFileSync(resolve(process.cwd(), 'prisma/migrations/expert-prereg-token-writes.down.sql'), 'utf8');
