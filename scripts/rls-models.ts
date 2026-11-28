@@ -100,7 +100,9 @@ export const SYSTEM_SCOPE_POLICY: ReadonlySet<string> = new Set(['CookieConsentR
  * NG-243 (NG-9 review Ö-1): the SYSTEM_SCOPE_POLICY tables an anonymous visitor writes. For the
  * intake purposes ('public-intake', 'cookie-consent') they are append-only: prisma/rls.sql adds
  * the RESTRICTIVE policies in INTAKE_APPEND_ONLY_POLICIES to each, next to system_scope, so an
- * UPDATE or DELETE under those purposes touches 0 rows (two narrow exceptions, see rls.sql).
+ * UPDATE or DELETE under those purposes touches 0 rows (one narrow exception: ExpertPreRegAttempt
+ * rows older than 24 hours, see rls.sql). NG-392: ExpertPreRegistration has none; its pending row is
+ * written through token-bound SECURITY DEFINER functions (expert-prereg-token-writes.sql).
  * scripts/check-rls-live.ts allows exactly these names on exactly these tables and compares them
  * with rls.sql; tests/rls-coverage.test.ts pins this set to rls.sql's block and its migration.
  */

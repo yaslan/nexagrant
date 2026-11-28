@@ -629,27 +629,36 @@ END $$;
 -- intake purpose, so platform-admin (consoles), cross-tenant-job (lead forwarder, the three
 -- retention purges: withSystemScope('cross-tenant-job', ...) in src/lib/*retention*.ts and
 -- src/lib/leads/public-lead.ts) and apply-migrations.sh keep UPDATE and DELETE.
--- Two exceptions, each the smallest the forms themselves write (git grep, NG-243 report):
---   * ExpertPreRegistration: a PENDING row (status 'pending', "emailVerifiedAt" NULL) may still be
---     updated and deleted. The new row (WITH CHECK) may only stay pending with no verification
---     time (register.ts re-issues the link and restores it after a failed mail), or become verified
---     WITH a verification time (verify.ts). Disabled, or verified without a time, is refused. Deleted:
---     the rollback of a new row whose mail failed (register.ts). A verified or disabled row is out of reach.
---     KNOWN GAP (sec-gnd B-2, PR #465; confirmed by a live probe): the WITH CHECK does not stop an
---     intake caller that knows the id of a PENDING row from setting it to verified with a verification
---     time, changing its other fields, or deleting it. The intake scope cannot disable an expert or
---     write a disabled or inconsistent state, but it can verify a pending row it has the id of.
---     Closing this means moving verify and rollback writes behind a SECURITY DEFINER function and
---     dropping this pending exception: tracked as NG-392.
+-- One exception, the smallest the forms themselves write (git grep, NG-243 report):
 --   * ExpertPreRegAttempt: rows older than 24 hours may be deleted. register.ts drops attempts
 --     older than ATTEMPT_RETENTION_MS (src/lib/expert-prereg/server/constants.ts, 24 h) before it
 --     counts; a recent attempt cannot be deleted, so the per-IP window cannot be emptied. If the
 --     constant goes below 24 h the cleanup simply leaves the rows between it and 24 h for later.
+-- NG-392 (sec-gnd B-2, PR #465): ExpertPreRegistration has no exception any more. Until NG-392 a
+-- PENDING row (status 'pending', "emailVerifiedAt" NULL) stayed open to UPDATE and DELETE under the
+-- intake purposes, so an intake caller that knew a pending row's id could verify, rewrite or
+-- delete it (live probe: UPDATE 1, DELETE 1). The three writes the forms make on a pending row
+-- now run in SECURITY DEFINER functions (prisma/migrations/expert-prereg-token-writes.sql):
+-- expert_prereg_verify and expert_prereg_rollback touch only the row whose "verifyTokenHash" is
+-- sha256 of the raw token they are given (the stored hash, readable under SELECT, is not a key),
+-- expert_prereg_reissue only the pending row with that id AND e-mail, and only its link columns.
+-- Their owner bypasses RLS (the table is ENABLE, not FORCE), so these policies do not bind them;
+-- each returns 0 unless the transaction holds a sealed 'public-intake' scope (system_scope_sealed(),
+-- sec-gnd K2-1 on PR #468).
+-- Remaining risk (sec-gnd K1-1 on PR #468, accepted by the owner 2026-11-28): the application, not
+-- the database, makes the token and sends the mail. Someone who can run SQL inside 'public-intake'
+-- can read a pending row's id and e-mail, re-issue it with a token of their own
+-- (expert_prereg_reissue), then verify or delete it with that token (expert_prereg_verify /
+-- expert_prereg_rollback). NG-392 closes arbitrary column writes in one statement, any change to the
+-- profile or consents, and any reach into verified or disabled rows; it does not close that chain
+-- (measured as a known value in tests/public-intake-append-only.live.test.ts, P3/P4).
 -- The purpose test is an InitPlan ((SELECT ...)): evaluated once per statement. The purpose is
 -- bound by the seal (NG-187), so setting the GUC to another purpose does not lift this: it
 -- breaks the seal and system_scope opens nothing. Mirrored in
--- prisma/migrations/intake-append-only.sql. The NG-183 block below keeps these two names on these
--- four tables; scripts/check-rls-live.ts (SYSTEM_SCOPE_ALLOWED_EXTRA) compares them with this file.
+-- prisma/migrations/expert-prereg-token-writes.sql (NG-392; prisma/migrations/intake-append-only.sql
+-- holds the NG-243 version with the pending exception, which that later file replaces). The NG-183
+-- block below keeps these two names on these four tables; scripts/check-rls-live.ts
+-- (SYSTEM_SCOPE_ALLOWED_EXTRA) compares them with this file.
 DO $$
 BEGIN
   IF to_regclass('public."CookieConsentRecord"') IS NOT NULL THEN
@@ -683,15 +692,11 @@ BEGIN
   IF to_regclass('public."ExpertPreRegistration"') IS NOT NULL THEN
     DROP POLICY IF EXISTS intake_no_update ON public."ExpertPreRegistration";
     CREATE POLICY intake_no_update ON public."ExpertPreRegistration" AS RESTRICTIVE FOR UPDATE
-      USING ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('public-intake', 'cookie-consent'))
-             OR (status = 'pending' AND "emailVerifiedAt" IS NULL))
-      WITH CHECK ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('public-intake', 'cookie-consent'))
-             OR (status = 'pending' AND "emailVerifiedAt" IS NULL)
-             OR (status = 'verified' AND "emailVerifiedAt" IS NOT NULL));
+      USING ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('public-intake', 'cookie-consent')))
+      WITH CHECK (true);
     DROP POLICY IF EXISTS intake_no_delete ON public."ExpertPreRegistration";
     CREATE POLICY intake_no_delete ON public."ExpertPreRegistration" AS RESTRICTIVE FOR DELETE
-      USING ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('public-intake', 'cookie-consent'))
-             OR (status = 'pending' AND "emailVerifiedAt" IS NULL));
+      USING ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('public-intake', 'cookie-consent')));
   END IF;
 END $$;
 

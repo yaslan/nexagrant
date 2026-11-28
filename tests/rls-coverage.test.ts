@@ -347,21 +347,51 @@ describe('INTAKE_APPEND_ONLY — the anonymous intake tables are append-only for
     const created = [...block.matchAll(/CREATE POLICY (\w+) ON public\."(\w+)" AS (\w+) FOR (\w+)/g)].map((m) => `${m[2]}.${m[1]} ${m[3]} ${m[4]}`);
     const expected = [...INTAKE_APPEND_ONLY].flatMap((t) => INTAKE_APPEND_ONLY_POLICIES.map(({ policy, cmd }) => `${t}.${policy} RESTRICTIVE ${cmd}`));
     expect(created.sort()).toEqual(expected.sort());
-    // Every expression names both intake purposes. The UPDATE policies' WITH CHECK lets the new row
-    // through: true on the three tables without a state exception; on ExpertPreRegistration it lists
-    // the two states the code writes (pending without a time, verified with one), NG-243 B-2.
-    expect([...block.matchAll(/NOT IN \('public-intake', 'cookie-consent'\)/g)]).toHaveLength(expected.length + 1);
-    expect([...block.matchAll(/WITH CHECK \(true\)/g)]).toHaveLength(INTAKE_APPEND_ONLY.size - 1);
-    expect(block).toContain(
-      `WITH CHECK ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('public-intake', 'cookie-consent'))\n             OR (status = 'pending' AND "emailVerifiedAt" IS NULL)\n             OR (status = 'verified' AND "emailVerifiedAt" IS NOT NULL));`
-    );
+    // Every expression names both intake purposes, once each, and nothing else: no state exception
+    // on any table (NG-392 removed ExpertPreRegistration's pending one). Every UPDATE policy's WITH
+    // CHECK is true: the USING already refuses every row under the intake purposes.
+    expect([...block.matchAll(/NOT IN \('public-intake', 'cookie-consent'\)/g)]).toHaveLength(expected.length);
+    expect([...block.matchAll(/WITH CHECK \(true\)/g)]).toHaveLength(INTAKE_APPEND_ONLY.size);
+    expect(block, 'NG-392: no state exception in the intake policies').not.toMatch(/status\s*=|emailVerifiedAt/);
   });
 
-  test('the migration carries the same block, byte for byte', () => {
-    const migration = readFileSync(resolve(process.cwd(), 'prisma/migrations/intake-append-only.sql'), 'utf8');
+  test('the migration carries the same block, byte for byte (NG-392: expert-prereg-token-writes.sql, last in apply-order)', () => {
+    const migration = readFileSync(resolve(process.cwd(), 'prisma/migrations/expert-prereg-token-writes.sql'), 'utf8');
     expect(migration).toContain(ng243Block());
-    const order = readFileSync(resolve(process.cwd(), 'prisma/migrations/apply-order.txt'), 'utf8');
-    expect(order.split('\n').map((l) => l.trim())).toContain('intake-append-only.sql');
+    const order = readFileSync(resolve(process.cwd(), 'prisma/migrations/apply-order.txt'), 'utf8')
+      .split('\n')
+      .map((l) => l.trim());
+    // The later file wins: it must run after intake-append-only.sql, which still creates the NG-243 version.
+    expect(order).toContain('intake-append-only.sql');
+    expect(order.indexOf('expert-prereg-token-writes.sql')).toBeGreaterThan(order.indexOf('intake-append-only.sql'));
+  });
+
+  test('NG-392: the pending row is written only through the three token-bound DEFINER functions', () => {
+    const migration = readFileSync(resolve(process.cwd(), 'prisma/migrations/expert-prereg-token-writes.sql'), 'utf8');
+    for (const fn of ['expert_prereg_verify', 'expert_prereg_reissue', 'expert_prereg_rollback']) {
+      const at = migration.indexOf(`CREATE OR REPLACE FUNCTION public.${fn}(`);
+      expect(at, fn).toBeGreaterThan(-1);
+      const body = migration.slice(at, migration.indexOf('$fn$;', at));
+      expect(body, fn).toContain('SECURITY DEFINER');
+      expect(body, fn).toContain('SET search_path = public, pg_temp');
+      expect(body, fn).toContain(`"status" = 'pending'`);
+      expect(body, fn).toContain(`"emailVerifiedAt" IS NULL`);
+      // sec-gnd K2-1 (PR #468): nothing is touched outside a sealed 'public-intake' scope, checked before any write.
+      const guard = body.indexOf(`AND public.system_scope_sealed()) THEN\n    RETURN 0;`);
+      expect(guard, `${fn}: scope guard`).toBeGreaterThan(-1);
+      expect(body.slice(0, guard), fn).toContain(`coalesce(current_setting('app.system_scope_purpose', true), '') = 'public-intake'`);
+      expect(guard, `${fn}: guard before the write`).toBeLessThan(Math.max(body.indexOf('UPDATE "ExpertPreRegistration"'), body.indexOf('DELETE FROM "ExpertPreRegistration"')));
+    }
+    expect(migration).toContain("EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', f)");
+    const down = readFileSync(resolve(process.cwd(), 'prisma/migrations/expert-prereg-token-writes.down.sql'), 'utf8');
+    expect(down.startsWith('-- Run with scripts/apply-migrations.sh --down')).toBe(true);
+    expect(down).toContain('\\ir ../migration-down-guard.sql');
+    for (const fn of ['expert_prereg_verify', 'expert_prereg_reissue', 'expert_prereg_rollback']) expect(down).toContain(`DROP FUNCTION IF EXISTS public.${fn}(`);
+    // verify.ts and register.ts no longer update or delete the row through Prisma.
+    for (const f of ['src/lib/expert-prereg/server/verify.ts', 'src/lib/expert-prereg/server/register.ts']) {
+      const src = readFileSync(resolve(process.cwd(), f), 'utf8');
+      expect(src, f).not.toMatch(/expertPreRegistration\.(update|delete|updateMany|deleteMany|upsert)\(/);
+    }
   });
 
   test('the NG-183 cleanup keeps exactly these RESTRICTIVE names on exactly these tables', () => {
