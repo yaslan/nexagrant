@@ -23,6 +23,66 @@ const routeFiles = (dir: string): string[] =>
     return e.name === 'route.ts' ? [rel] : [];
   });
 
+/** Every non-test .ts/.tsx file under a directory, repo-relative. */
+const sourceFiles = (dir: string): string[] =>
+  readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((e) => {
+    const rel = `${dir}/${e.name}`;
+    if (e.isDirectory()) return sourceFiles(rel);
+    return /\.(ts|tsx)$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) ? [rel] : [];
+  });
+
+/**
+ * A read or write of the partner data: the CORDIS partner tables and the Partner Search
+ * announcements (the directory the v1 and page routes serve). Only the two real ways to touch a
+ * table count: the Prisma accessor (`tx.cordisOrganization`) and raw SQL after FROM / JOIN / UPDATE /
+ * INTO. A bare name in a string or comment does not (the job manifest lists table names as metadata).
+ */
+const PARTNER_TABLE = new RegExp(
+  String.raw`\.(cordisPartnerProfile|cordisOrganization|partnerSearchAnnouncement)\b` +
+    '|' +
+    String.raw`\b(?:FROM|JOIN|UPDATE|INTO)\s+"?(?:CordisPartnerProfile|CordisOrganization|PartnerSearchAnnouncement)"?\b`,
+  'i'
+);
+/** `from '…'` and `import('…')` specifiers. */
+const IMPORT_SPEC = /\bfrom\s*['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
+
+/** The repo source files a file imports (`@/…` alias or relative), resolved to existing files. */
+const importsOf = (file: string, src: string, known: ReadonlySet<string>): string[] =>
+  [...src.matchAll(IMPORT_SPEC)].flatMap((m) => {
+    const spec = m[1] ?? m[2] ?? '';
+    const base = spec.startsWith('@/')
+      ? `src/${spec.slice(2)}`
+      : spec.startsWith('.')
+        ? path.posix.join(path.posix.dirname(file), spec)
+        : null;
+    if (base === null) return [];
+    const hit = [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`].find((c) => known.has(c));
+    return hit ? [hit] : [];
+  });
+
+/**
+ * Every source file that reads partner data, found by scanning src/app, src/lib and src/modules:
+ * a file that names the partner tables; a src/lib or src/modules helper that imports one (a helper
+ * reads the rows for its caller); and a src/app file that names the tables or imports either.
+ * One helper hop only: a transitive closure would also reach registries such as the job runner,
+ * which import every task and so would flag every page that enqueues a job.
+ */
+const partnerDataFiles = (): Set<string> => {
+  const files = ['src/app', 'src/lib', 'src/modules'].flatMap(sourceFiles);
+  const known = new Set(files);
+  const src = new Map(files.map((f) => [f, read(f)] as const));
+  const deps = new Map(files.map((f) => [f, importsOf(f, src.get(f) ?? '', known)] as const));
+  const named = new Set(files.filter((f) => PARTNER_TABLE.test(src.get(f) ?? '')));
+  const helpers = new Set(
+    files.filter((f) => !f.startsWith('src/app/') && (deps.get(f) ?? []).some((d) => named.has(d)))
+  );
+  const data = new Set([...named, ...helpers]);
+  for (const f of files) {
+    if (f.startsWith('src/app/') && ((deps.get(f) ?? []).some((d) => data.has(d)) || named.has(f))) data.add(f);
+  }
+  return data;
+};
+
 /** The NG-272 literal every key route must pass: the feature and action in the table, verbatim. */
 const keyCallLiteral = (k: { feature: string | null; action: string | null }) =>
   k.feature === null
@@ -99,6 +159,14 @@ describe('NG feature → route bindings (NG-250)', () => {
     }
   });
 
+  /** NG-388: every /api/cordis handler has a key gate entry, not only the ones that read partner data. */
+  it('NG-388: every /api/cordis route is in NG_KEY_ROUTES with the cordis door', () => {
+    const cordis = routeFiles('src/app/api/cordis');
+    expect(cordis.length).toBeGreaterThan(0);
+    const listed = new Set(NG_KEY_ROUTES.filter((k) => k.door === 'cordis').map((k) => k.file));
+    expect(cordis.filter((f) => !listed.has(f)), 'cordis route with no key gate entry').toEqual([]);
+  });
+
   it('a route behind a module names that module in NG_FEATURE_MODULE (U5)', () => {
     for (const b of NG_ROUTE_BINDINGS) {
       expect(NG_FEATURE_MODULE[b.feature] ?? null, `${b.feature} @ ${b.route}`).toBe(b.module);
@@ -127,24 +195,12 @@ describe('NG feature → route bindings (NG-250)', () => {
    * round: every file under src/app that touches partner-search data is bound or excused.
    */
   it('reverse coverage: every src/app file reading partner-search data is bound or excused with a reason', () => {
-    // Two ways in: a direct Prisma read of the partner tables, or an import of a module that
-    // reads them for you. The import check is the one that does not depend on a helper's name
+    // Reach is the import graph (NG-388): a file reads partner data when it names the partner
+    // tables, or imports a file that does, in any of src/app, src/lib or src/modules. No list of
+    // module names: a new helper that reads the tables is covered the day it is written.
     // (review F1, NG-250: the v1 routes reading listAnnouncements / coordinatorLeaders read the data
-    // through a helper and the name list missed them).
-    const DATA = /\b(cordisPartnerProfile|cordisOrganization)\b/;
-    const DATA_MODULES = ['@/modules/m1/server/partner-search/http', '@/lib/k2-cordis/coordinator-leaders', '@/modules/m8/server/matching'];
-    const importsDataModule = (src: string) =>
-      DATA_MODULES.some((m) => new RegExp(`from\\s+['"]${m.replace(/[/.@-]/g, '\\$&')}['"]`).test(src));
-    const walk = (dir: string): string[] =>
-      readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((e) => {
-        const rel = `${dir}/${e.name}`;
-        if (e.isDirectory()) return walk(rel);
-        return /\.(ts|tsx)$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) ? [rel] : [];
-      });
-    const readers = walk('src/app').filter((f) => {
-      const src = read(f);
-      return DATA.test(src) || importsDataModule(src);
-    });
+    // through a helper and a name list missed them; review B1: the pages were not checked at all.)
+    const readers = [...partnerDataFiles()].filter((f) => f.startsWith('src/app/')).sort();
     expect(readers.length).toBeGreaterThan(0);
     // A key route with a feature is bound too (NG-272): its gate is the authenticateApiKey call.
     const bound = new Set([

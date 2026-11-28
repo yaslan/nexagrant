@@ -229,18 +229,40 @@ export const NG_UNBOUND_FEATURES: Readonly<Partial<Record<NgFeatureKey, string>>
  */
 const M8_CONSORTIUM =
   "Consortium building (M8, behind moduleGate('M8') + view_proposal): suggests CORDIS partners for one of the tenant's own proposals. Not the partner_search directory, and M8 is behind no NexaGrant plan feature (NG_FEATURE_MODULE). Open question to PM in the NG-250 report.";
+const PLATFORM_ADMIN =
+  'Platform admin (gated by requirePlatformAdmin / the admin layout), not a tenant member: the NexaGrant plan gates tenant members.';
+const PROFILE_CLIENT =
+  "Client form for the tenant's own PIC profile: it only calls settings/profile/actions.ts, which checks one CordisOrganization row (org_profile), not a search.";
+const CONSORTIUM_CLIENT =
+  'Client component of the M8 consortium page: it only calls consortium/actions.ts, which is excused above with the M8 reason.';
+const ADMIN_CLIENT = 'Platform admin client component: it only renders data from the platform-admin page or actions beside it.';
+const REEXPORT_GATED =
+  'Re-exports a page that is gated by ngPageGate (partner_search) or excused above; this file reads nothing itself.';
+
 export const NG_DATA_FILE_EXCEPTIONS: Readonly<Record<string, string>> = {
   'src/app/[locale]/(app)/[workspace]/opportunities/[id]/matching/page.tsx': M8_CONSORTIUM,
   'src/app/[locale]/(app)/[workspace]/pipeline/[id]/consortium/page.tsx': M8_CONSORTIUM,
   'src/app/[locale]/(app)/[workspace]/pipeline/[id]/consortium/actions.ts': M8_CONSORTIUM,
+  'src/app/[locale]/(app)/[workspace]/pipeline/[id]/consortium/manager.tsx': CONSORTIUM_CLIENT,
   'src/app/[locale]/(app)/[workspace]/settings/profile/page.tsx':
     "The tenant's own organisation profile: one CordisOrganization row by the tenant's own PIC (org_profile, granted on every tier), not a search.",
   'src/app/[locale]/(app)/[workspace]/settings/profile/actions.ts':
     "Saving the tenant's own PIC: checks that one CordisOrganization row exists (org_profile, granted on every tier), not a search.",
-  'src/app/[locale]/admin/cordis/actions.ts':
-    'Platform admin (CORDIS ingest), not a tenant member: the NexaGrant plan belongs to a tenant and gates its members.',
-  'src/app/[locale]/admin/partner-search/actions.ts':
-    'Platform admin (Partner Search moderation), not a tenant member: the NexaGrant plan gates tenant members.',
+  'src/app/[locale]/(app)/[workspace]/settings/profile/profile-form.tsx': PROFILE_CLIENT,
+  'src/app/[locale]/(app)/[workspace]/settings/profile/province-setting.tsx': PROFILE_CLIENT,
+  'src/app/[locale]/(app)/[workspace]/ayarlar/profil/page.tsx': REEXPORT_GATED,
+  'src/app/[locale]/(app)/[workspace]/ortaklar/page.tsx': REEXPORT_GATED,
+  'src/app/[locale]/admin/cordis/actions.ts': PLATFORM_ADMIN,
+  'src/app/[locale]/admin/cordis/client.tsx': ADMIN_CLIENT,
+  'src/app/[locale]/admin/cordis/page.tsx': PLATFORM_ADMIN,
+  'src/app/[locale]/admin/partner-search/actions.ts': PLATFORM_ADMIN,
+  'src/app/[locale]/admin/partner-search/client.tsx': ADMIN_CLIENT,
+  'src/app/[locale]/admin/partner-search/page.tsx': PLATFORM_ADMIN,
+  'src/app/[locale]/admin/interreg/actions.ts': PLATFORM_ADMIN,
+  'src/app/[locale]/admin/interreg/client.tsx': ADMIN_CLIENT,
+  'src/app/[locale]/admin/interreg/page.tsx': PLATFORM_ADMIN,
   'src/app/[locale]/admin/tenants/[tenantId]/page.tsx':
     "Platform admin tenant detail: shows a tenant's own PIC organisation to platform staff; no tenant member, no plan.",
+  'src/app/api/admin/cordis/import/route.ts':
+    'Platform admin API (requirePlatformAdminApi, first in the handler): the CORDIS import writes the cross-tenant corpus; no tenant member.',
 };
