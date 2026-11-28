@@ -572,6 +572,43 @@ describe('FO-45 · pending re-issue, daily mail quota, AUTH_SECRET key', () => {
     expect(sent).toHaveLength(4);
   });
 
+  it('NG-393: a failed mail still counts toward the IP window, so the limit holds', async () => {
+    const { db, rows, attempts } = fakeDb();
+    const failing: Mailer = vi.fn(async () => {
+      throw new MailSendError('ECONNECTION', null);
+    });
+    const kinds: string[] = [];
+    for (let i = 0; i < REGISTRATION_IP_LIMIT + 2; i += 1) {
+      const result = await registerExpertPreRegistration(
+        { ...valid, email: `ipfail-${i}@example.org` },
+        { db, mailer: failing, baseUrl: BASE, now: NOW, ip: IP, salt: SALT }
+      );
+      kinds.push(result.kind);
+    }
+    expect(kinds).toEqual([...Array.from({ length: REGISTRATION_IP_LIMIT }, () => 'unavailable'), 'rate_limited', 'rate_limited']);
+    expect(failing).toHaveBeenCalledTimes(REGISTRATION_IP_LIMIT);
+    // The row is rolled back, the attempt is not.
+    expect(rows).toHaveLength(0);
+    expect(attempts).toHaveLength(REGISTRATION_IP_LIMIT);
+    expect(attempts.every((a) => a.ipHash === hashExpertIp(IP, SALT))).toBe(true);
+  });
+
+  it('NG-393: a failed re-issue mail keeps the one attempt it wrote, and writes no second one', async () => {
+    const { db, attempts } = fakeDb();
+    const { mailer } = recordingMailer();
+    await registerExpertPreRegistration(valid, { db, mailer, baseUrl: BASE, now: NOW, ip: IP, salt: SALT });
+    expect(attempts).toHaveLength(0);
+    const failing: Mailer = vi.fn(async () => {
+      throw new MailSendError('ECONNECTION', null);
+    });
+    const later = new Date(NOW.getTime() + RESEND_COOLDOWN_MS + 1_000);
+    expect(await registerExpertPreRegistration(valid, { db, mailer: failing, baseUrl: BASE, now: later, ip: IP, salt: SALT })).toEqual({
+      kind: 'unavailable',
+      error: 'mail_failed',
+    });
+    expect(attempts).toHaveLength(1);
+  });
+
   it('gives back the day quota of a re-issue whose mail cannot be sent', async () => {
     const { db, rows } = fakeDb();
     const { mailer } = recordingMailer();

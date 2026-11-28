@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createDbClient, prisma } from '@/lib/db';
 import type { Mailer, MailMessage } from '@/lib/email/mailer';
 import { exportExpertPreRegistrationsCsv, listExpertPreRegistrations } from '@/lib/expert-prereg/server/admin';
-import { FOUNDER_SEAT_LIMIT } from '@/lib/expert-prereg/server/constants';
+import { FOUNDER_SEAT_LIMIT, REGISTRATION_IP_LIMIT } from '@/lib/expert-prereg/server/constants';
 import { hashExpertIp, registerExpertPreRegistration } from '@/lib/expert-prereg/server/register';
 import { getRemainingFounderSeats } from '@/lib/expert-prereg/server/seats';
 import { verifyExpertPreRegistration } from '@/lib/expert-prereg/server/verify';
@@ -46,6 +46,12 @@ const failedAddress = `${PREFIX}${RUN}-mailfail@example.org`;
 const SALT = 'app-role-live-salt-0123456789abcdef';
 const IP = `198.51.100.${1 + (Number.parseInt(RUN.slice(-2), 16) % 254)}`;
 const ipHash = hashExpertIp(IP, SALT) ?? '';
+// NG-393: one IP per limit test (TEST-NET-3, TEST-NET-1), so the other cases' attempts do not count there.
+const OCTET = 1 + (Number.parseInt(RUN.slice(-2), 16) % 254);
+const MAILFAIL_IP = `203.0.113.${OCTET}`;
+const MAILOK_IP = `192.0.2.${OCTET}`;
+const mailFailIpHash = hashExpertIp(MAILFAIL_IP, SALT) ?? '';
+const mailOkIpHash = hashExpertIp(MAILOK_IP, SALT) ?? '';
 
 const valid = {
   fullName: 'App Role Expert',
@@ -80,6 +86,8 @@ function tokenFromMail(message: MailMessage): string {
 async function cleanup() {
   await prisma.expertPreRegistration.deleteMany({ where: { email: { startsWith: PREFIX } } });
   await prisma.expertPreRegAttempt.deleteMany({ where: { ipHash: requireId(ipHash, 'ipHash') } });
+  await prisma.expertPreRegAttempt.deleteMany({ where: { ipHash: requireId(mailFailIpHash, 'mailFailIpHash') } });
+  await prisma.expertPreRegAttempt.deleteMany({ where: { ipHash: requireId(mailOkIpHash, 'mailOkIpHash') } });
 }
 
 beforeAll(async () => {
@@ -216,5 +224,53 @@ describe('expert pre-registration as fabrika_app (live Postgres, RLS on)', () =>
     const asOwner = await prisma.$queryRawUnsafe<{ n: number }[]>(sql, address);
     expect(asApp[0]?.n).toBe(0);
     expect(asOwner[0]?.n).toBe(1);
+  });
+});
+
+describe('NG-393: the per-IP limit holds when the mail fails (live Postgres, RLS on)', () => {
+  // A new row whose mail fails is removed (nobody got the link). Before NG-393 nothing else was kept,
+  // so the IP window counted 0 for it: one IP could make the server send (or try) mail without end.
+  // The attempt now stays in ExpertPreRegAttempt; the rollback undoes the row only.
+  it.skipIf(!ready)(`answers rate_limited after REGISTRATION_IP_LIMIT failed mails from one IP`, async () => {
+    if (!rls) throw new Error('setup did not run');
+    const mailer: Mailer = vi.fn(async () => {
+      throw new Error('smtp down');
+    });
+    const now = new Date();
+    const kinds: string[] = [];
+    for (let i = 0; i < REGISTRATION_IP_LIMIT + 2; i += 1) {
+      const result = await registerExpertPreRegistration(
+        { ...valid, email: `${PREFIX}${RUN}-ipfail-${i}@example.org` },
+        { db: rls, mailer, baseUrl: BASE, now, ip: MAILFAIL_IP, salt: SALT }
+      );
+      kinds.push(result.kind === 'unavailable' ? `unavailable:${result.error}` : result.kind);
+    }
+    expect(kinds).toEqual([
+      ...Array.from({ length: REGISTRATION_IP_LIMIT }, () => 'unavailable:mail_failed'),
+      'rate_limited',
+      'rate_limited',
+    ]);
+    expect(mailer).toHaveBeenCalledTimes(REGISTRATION_IP_LIMIT);
+    // The rows are gone (rollback), the attempts stay (one per failed mail).
+    expect(await prisma.expertPreRegistration.count({ where: { email: { startsWith: `${PREFIX}${RUN}-ipfail-` } } })).toBe(0);
+    expect(await prisma.expertPreRegAttempt.count({ where: { ipHash: mailFailIpHash } })).toBe(REGISTRATION_IP_LIMIT);
+  });
+
+  it.skipIf(!ready)('a series whose mails go out is limited as before: REGISTRATION_IP_LIMIT created, then rate_limited', async () => {
+    if (!rls) throw new Error('setup did not run');
+    const { mailer, sent } = recorder();
+    const now = new Date();
+    const kinds: string[] = [];
+    for (let i = 0; i < REGISTRATION_IP_LIMIT + 1; i += 1) {
+      const result = await registerExpertPreRegistration(
+        { ...valid, email: `${PREFIX}${RUN}-ipok-${i}@example.org` },
+        { db: rls, mailer, baseUrl: BASE, now, ip: MAILOK_IP, salt: SALT }
+      );
+      kinds.push(result.kind);
+    }
+    expect(kinds).toEqual([...Array.from({ length: REGISTRATION_IP_LIMIT }, () => 'created'), 'rate_limited']);
+    expect(sent).toHaveLength(REGISTRATION_IP_LIMIT);
+    // A new row counts through its own createdAt: no attempt row next to it (no double count).
+    expect(await prisma.expertPreRegAttempt.count({ where: { ipHash: mailOkIpHash } })).toBe(0);
   });
 });

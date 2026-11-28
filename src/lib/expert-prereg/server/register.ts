@@ -289,12 +289,18 @@ export async function registerExpertPreRegistration(
     // mail does not use up the day's quota. A failure to undo is logged.
     // NG-392: through expert_prereg_rollback, bound to this request's own link (id + raw token), so
     // no other request can undo a row; under 'public-intake' the table takes no UPDATE or DELETE.
+    // NG-393: the rollback undoes the row, never the attempt. A re-issue has already written its
+    // ExpertPreRegAttempt row; a new row counted through its own createdAt, so once it is deleted the
+    // attempt is written here, in the same transaction as the delete: the IP window counts a failed
+    // mail exactly once, and a failing mailer cannot be driven without limit from one IP.
     const undo = previous;
     await withSystemScopeOn(db, 'public-intake', 'expert-prereg.rollback', async (tx) => {
       const undone = await rollbackByToken(tx, { id, rawToken: token, previous: undo }).catch(() => -1);
       if (undone !== 1) {
         logger.error(undo ? 'expert pre-registration link restore failed after a mail error' : 'expert pre-registration rollback failed after a mail error');
+        return;
       }
+      if (!undo && ipHash) await tx.expertPreRegAttempt.create({ data: { ipHash } });
     }).catch(() => {
       // The scope itself failed (the connection dropped). The answer stays mail_failed, not a 500.
       logger.error('expert pre-registration rollback failed after a mail error');
