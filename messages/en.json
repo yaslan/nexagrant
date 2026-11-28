@@ -820,7 +820,10 @@
       "agreed": "Agreed",
       "proposed": "Proposed",
       "missing": "Not entered",
-      "readFailed": "Budget shares could not be read"
+      "readFailed": "Budget shares could not be read",
+      "unagreedBlocker": "Share not agreed: blocks G1",
+      "unagreedInfo": "Share not agreed (info)",
+      "memberChanged": "This seat has a new member, so the budget share was not saved. Refresh the page to see the current member."
     },
     "g1": {
       "heading": "G1 pre-check: consortium",
@@ -833,7 +836,11 @@
       "source": "Worked out from the seats as they are now, with the G1 rules. This screen does not record a G1 decision.",
       "unavailable": "The G1 consortium conditions of this opportunity could not be read.",
       "noCriticalSeats": "This opportunity has no critical roles; there is no seat for the G1 consortium conditions to check.",
-      "clear": "Every critical role is confirmed and has a backup candidate."
+      "clear": "Every critical role is confirmed and has a backup candidate.",
+      "shareBlockerTitle": "{count} critical members have no agreed budget share",
+      "shareBlockerNote": "G1 asks every critical member for an agreed budget share range; a share that is only proposed does not count.",
+      "shareInfoTitle": "Info: {count} critical members have no agreed budget share yet",
+      "shareInfoNote": "G1 does not require an agreed budget share at the moment; this is not a blocker."
     },
     "loi": {
       "missingBlocker": "No letter: blocks G1",

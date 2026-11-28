@@ -54,6 +54,8 @@ function g1(letterOfIntentRequired: boolean): G1ConsortiumInputs {
     criticalRolesWithoutBackup: [],
     criticalRolesWithoutLoi: ['x'],
     letterOfIntentRequired,
+    criticalRolesWithoutAgreedShare: [],
+    budgetShareRequired: false,
     seats: [],
   };
 }

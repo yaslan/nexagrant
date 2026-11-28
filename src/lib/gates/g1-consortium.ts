@@ -152,6 +152,16 @@ export type G1ConsortiumInputs = {
    * default (NG-364, owner decision 25.11.2026): the screen shows a missing letter, not a blocker.
    */
   letterOfIntentRequired: boolean;
+  /**
+   * NG-391: critical roles whose seated member has no agreed budget share (`g1SeatsWithoutAgreedShare`,
+   * the gate's own rule). Listed whether or not the rule is on, as the missing letters are.
+   */
+  criticalRolesWithoutAgreedShare: string[];
+  /**
+   * Whether G1 refuses on `criticalRolesWithoutAgreedShare` (`requireAgreedBudgetShareForCriticalSeats`).
+   * Off by default (NG-33): the screen shows an unagreed share as information until the rule is on.
+   */
+  budgetShareRequired: boolean;
   seats: G1ConsortiumSeatView[];
 };
 
@@ -188,6 +198,7 @@ export async function loadG1ConsortiumInputs(
   const candidates = visibleSeatCandidates(await readG1Candidates(tx, tenantId, seats.map((s) => s.id)));
   const facts = g1ConsortiumFacts(seats, candidates);
   const withoutBackup = facts.withoutBackup ?? [];
+  const shares = await readG1BudgetShares(tx, tenantId, facts.criticalSeats.map((s) => s.id));
 
   return {
     criticalSeatsCount: facts.criticalSeats.length,
@@ -195,6 +206,8 @@ export async function loadG1ConsortiumInputs(
     criticalRolesWithoutBackup: withoutBackup.map((s) => s.roleKey),
     criticalRolesWithoutLoi: facts.withoutLetter.map((s) => s.roleKey),
     letterOfIntentRequired: DEFAULT_GATE_RULES.G1.requireLetterOfIntentForCriticalSeats,
+    criticalRolesWithoutAgreedShare: g1SeatsWithoutAgreedShare(seats, shares).map((s) => s.roleKey),
+    budgetShareRequired: DEFAULT_GATE_RULES.G1.requireAgreedBudgetShareForCriticalSeats,
     seats: seats.map((s) => ({
       seatId: s.id,
       roleKey: s.roleKey,
