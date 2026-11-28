@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { envValue } from './helpers/dotenv';
@@ -12,13 +12,14 @@ import { requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
  * ExpertPreRegistration ('public-intake') used to open UPDATE and DELETE to those purposes
  * as well, because their one policy `system_scope` is FOR ALL. prisma/rls.sql now adds two
  * RESTRICTIVE policies per table (intake_no_update, intake_no_delete): under an intake
- * purpose an UPDATE or DELETE touches 0 rows. The two exceptions are what the forms
- * themselves do, measured in src/:
- *   - ExpertPreRegistration: a PENDING row (status 'pending', emailVerifiedAt NULL) may still be
- *     updated (link re-issue, verification, its rollback) and deleted (the rollback of a row
- *     whose mail failed). A verified or disabled row is not.
+ * purpose an UPDATE or DELETE touches 0 rows. The one exception is what the form itself does:
  *   - ExpertPreRegAttempt: rows older than 24 hours may be deleted (register.ts drops them
  *     before it counts). A recent attempt cannot be deleted, so the IP counter cannot be reset.
+ * NG-392 (sec-gnd B-2): ExpertPreRegistration's pending exception is gone. It was bound to the
+ * row's state, not its owner (anyone who knew an id could verify, rewrite or delete someone
+ * else's pending row). The re-issue, the verification and the rollback of a failed mail now go
+ * through expert_prereg_reissue / _verify / _rollback (SECURITY DEFINER, one row, keyed by the
+ * raw token or by id + e-mail), measured below with a wrong token and the right one.
  * The other purposes (platform-admin, cross-tenant-job: admin lists, forwarder, retention
  * purge) keep UPDATE and DELETE, measured here too.
  *
@@ -165,34 +166,7 @@ describe.each(TABLES)('$table', (t) => {
   });
 });
 
-describe('the two exceptions the forms need', () => {
-  it('ExpertPreRegistration: public-intake still updates and deletes a PENDING row (re-issue, verify, rollback)', async (ctx) => {
-    if (!ready) return ctx.skip(skipReason);
-    await rolledBack(async () => {
-      const pending = id();
-      await scope('public-intake');
-      await client.query(
-        `insert into "ExpertPreRegistration" (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages,
-                                              "kvkkAcceptedAt", "visibilityConsentAt", locale, status)
-         values ($1, 'probe', $1 || '@ng243.invalid', '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr', 'pending')`,
-        [pending]
-      );
-      // re-issue (register.ts) and its rollback
-      expect(await affected(`update "ExpertPreRegistration" set "lastSubmittedAt" = now() where id = $1`, [pending])).toBe(1);
-      // verification (verify.ts): pending -> verified passes the new row's check
-      expect(
-        await affected(`update "ExpertPreRegistration" set status = 'verified', "emailVerifiedAt" = now() where id = $1`, [pending])
-      ).toBe(1);
-      // rollback of a row whose mail failed (register.ts)
-      expect(await affected(`delete from "ExpertPreRegistration" where id = $1`, [pending])).toBe(1);
-
-      // once verified, the intake can neither change it back nor remove it
-      await client.query(`update "ExpertPreRegistration" set status = 'verified', "emailVerifiedAt" = now() where id = $1`, [pending]);
-      expect(await affected(`update "ExpertPreRegistration" set status = 'pending', "emailVerifiedAt" = null where id = $1`, [pending])).toBe(0);
-      expect(await affected(`delete from "ExpertPreRegistration" where id = $1`, [pending])).toBe(0);
-    });
-  });
-
+describe('the one exception the forms need', () => {
   it('ExpertPreRegAttempt: public-intake deletes attempts older than 24 hours, not recent ones', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     await rolledBack(async () => {
@@ -209,86 +183,194 @@ describe('the two exceptions the forms need', () => {
   });
 });
 
-describe('NG-243 B-2: the pending exception on ExpertPreRegistration is bounded by the state it leaves', () => {
-  // sec-gnd (PR #465, live probe): under public-intake a PENDING row of another person could be
-  // set to verified and deleted, because the exception's WITH CHECK was (true). A row may leave
-  // 'pending' only for the two states the code writes: still pending with no verification time,
-  // or verified with one (verify.ts). Anything else is refused.
+describe('NG-392: ExpertPreRegistration has no pending exception; its writes go through token-bound functions', () => {
+  // sec-gnd B-2 (PR #465, live probe): under public-intake the id of someone else's PENDING row was
+  // enough to verify it, rewrite it or delete it (UPDATE 1, DELETE 1). The pending exception is gone:
+  // the intake purposes cannot UPDATE or DELETE any ExpertPreRegistration row. The three writes the
+  // forms need run in SECURITY DEFINER functions that touch one row, and only the row whose link
+  // hash is sha256 of the raw token passed in (verify, rollback) or whose id AND e-mail match (re-issue).
 
-  /** Runs one statement in a savepoint: its row count, or the error it raised. Always rolled back to the savepoint. */
-  async function outcome(sql: string, params: unknown[]): Promise<{ rows: number } | { error: string }> {
-    await client.query('savepoint ng243b2');
-    try {
-      const r = await client.query(sql, params);
-      return { rows: r.rowCount ?? -1 };
-    } catch (error) {
-      return { error: error instanceof Error ? error.message : String(error) };
-    } finally {
-      await client.query('rollback to savepoint ng243b2');
-    }
-  }
+  const sha256 = (raw: string) => createHash('sha256').update(raw, 'utf8').digest('hex');
+  const token = () => randomBytes(32).toString('hex');
+  const NOW = `(now() at time zone 'utc')::timestamp(3)`;
 
-  /** Refused: no row changed, or Postgres refused the new row (the WITH CHECK of an UPDATE). */
-  const refused = (r: { rows: number } | { error: string }): boolean =>
-    'rows' in r ? r.rows === 0 : /row-level security/i.test(r.error);
-
-  const insertPending = (rowId: string) =>
+  /** A pending row with the link of `raw` (valid for a day). */
+  const insertPending = (rowId: string, raw: string) =>
     client.query(
       `insert into "ExpertPreRegistration" (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages,
-                                            "kvkkAcceptedAt", "visibilityConsentAt", locale, status)
-       values ($1, 'probe', $1 || '@ng243.invalid', '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr', 'pending')`,
-      [rowId]
+                                            "kvkkAcceptedAt", "visibilityConsentAt", locale, status, "verifyTokenHash", "verifyTokenExpiresAt")
+       values ($1, 'probe', $1 || '@ng392.invalid', '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr', 'pending', $2,
+               ${NOW} + interval '1 day')`,
+      [rowId, sha256(raw)]
     );
 
-  it('(a) public-intake cannot set a pending row to disabled, nor to a state its timestamps do not back', async (ctx) => {
+  const row = async (rowId: string) =>
+    (
+      await client.query<{ status: string; verified: boolean; fullName: string; verifyTokenHash: string | null; verifyMailCount: number; ipHash: string | null }>(
+        `select status, "emailVerifiedAt" is not null as verified, "fullName", "verifyTokenHash", "verifyMailCount", "ipHash"
+           from "ExpertPreRegistration" where id = $1`,
+        [rowId]
+      )
+    ).rows[0];
+
+  const verify = async (raw: string, at = NOW): Promise<number> =>
+    Number((await client.query<{ n: number }>(`select public.expert_prereg_verify($1, ${at}, null) as n`, [raw])).rows[0]?.n);
+  const rollback = async (rowId: string, raw: string, previous: unknown = null): Promise<number> =>
+    Number(
+      (await client.query<{ n: number }>(`select public.expert_prereg_rollback($1, $2, $3::jsonb) as n`, [rowId, raw, previous === null ? null : JSON.stringify(previous)]))
+        .rows[0]?.n
+    );
+  const reissue = async (rowId: string, email: string, raw: string): Promise<number> =>
+    Number(
+      (
+        await client.query<{ n: number }>(
+          `select public.expert_prereg_reissue($1, $2, $3, ${NOW} + interval '1 day', 'ng392-ip', ${NOW}, 2, ${NOW}) as n`,
+          [rowId, email, raw]
+        )
+      ).rows[0]?.n
+    );
+
+  it('(a) public-intake can neither UPDATE nor DELETE another person\'s PENDING row (the B-2 probe: was 1, is 0)', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     await rolledBack(async () => {
       const pending = id();
       await scope('public-intake');
-      await insertPending(pending);
+      await insertPending(pending, token());
+      const before = await row(pending);
 
-      const attempts = {
-        'pending -> disabled': await outcome(`update "ExpertPreRegistration" set status = 'disabled' where id = $1`, [pending]),
-        'pending -> verified without emailVerifiedAt': await outcome(
-          `update "ExpertPreRegistration" set status = 'verified' where id = $1`,
-          [pending]
-        ),
-        'pending with emailVerifiedAt set': await outcome(
-          `update "ExpertPreRegistration" set "emailVerifiedAt" = now() where id = $1`,
-          [pending]
-        ),
+      expect(await affected(`update "ExpertPreRegistration" set status = 'verified', "emailVerifiedAt" = now() where id = $1`, [pending]), 'verify by id').toBe(0);
+      expect(await affected(`update "ExpertPreRegistration" set "fullName" = 'changed' where id = $1`, [pending]), 'rewrite by id').toBe(0);
+      expect(await affected(`update "ExpertPreRegistration" set "lastSubmittedAt" = now() where id = $1`, [pending]), 'link columns by id').toBe(0);
+      expect(await affected(`delete from "ExpertPreRegistration" where id = $1`, [pending]), 'delete by id').toBe(0);
+      expect(await row(pending)).toEqual(before);
+    });
+  });
+
+  it('(b) expert_prereg_verify verifies only the row of the raw token: a wrong token, the stored hash itself or an expired link touch nothing', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    await rolledBack(async () => {
+      const pending = id();
+      const raw = token();
+      await scope('public-intake');
+      await insertPending(pending, raw);
+
+      expect(await verify(token()), 'wrong token').toBe(0);
+      // The hash is readable to the intake (SELECT); it is not a key: the function hashes what it is given.
+      expect(await verify(sha256(raw)), 'the stored hash passed as the token').toBe(0);
+      expect(await verify('not-a-token'), 'malformed').toBe(0);
+      expect(await verify(raw, `${NOW} + interval '2 days'`), 'expired').toBe(0);
+      expect((await row(pending))?.status).toBe('pending');
+
+      expect(await verify(raw), 'right token').toBe(1);
+      expect(await row(pending)).toMatchObject({ status: 'verified', verified: true });
+      expect(await verify(raw), 'second click').toBe(0);
+    });
+  });
+
+  it('(c) expert_prereg_verify refuses a founder number the counter has not recorded', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    await rolledBack(async () => {
+      const pending = id();
+      const raw = token();
+      await scope('public-intake');
+      await insertPending(pending, raw);
+      await client.query('savepoint ng392c');
+      const error = await client
+        .query(`select public.expert_prereg_verify($1, ${NOW}, 2147483000)`, [raw])
+        .then(() => null)
+        .catch((e: unknown) => (e instanceof Error ? e.message : String(e)));
+      await client.query('rollback to savepoint ng392c');
+      expect(error).toMatch(/founder number/);
+      expect((await row(pending))?.status).toBe('pending');
+    });
+  });
+
+  it('(d) expert_prereg_rollback deletes only the pending row of its own link; restores only on the same token', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    await rolledBack(async () => {
+      const pending = id();
+      const raw = token();
+      await scope('public-intake');
+      await insertPending(pending, raw);
+
+      expect(await rollback(pending, token()), 'wrong token').toBe(0);
+      expect(await rollback(id(), raw), 'other id').toBe(0);
+      const previous = {
+        verifyTokenHash: sha256('previous'),
+        verifyTokenExpiresAt: '2026-10-17T10:00:00.000Z',
+        ipHash: null,
+        lastSubmittedAt: null,
+        verifyMailCount: 0,
+        verifyMailWindowStart: null,
       };
-      for (const [name, result] of Object.entries(attempts)) expect(refused(result), name).toBe(true);
+      expect(await rollback(pending, token(), previous), 'restore with a wrong token').toBe(0);
+      expect((await row(pending))?.verifyTokenHash).toBe(sha256(raw));
+      expect(await rollback(pending, raw, previous), 'restore with its own token').toBe(1);
+      expect(await row(pending)).toMatchObject({ status: 'pending', verifyTokenHash: sha256('previous'), verifyMailCount: 0, fullName: 'probe' });
 
-      // Nothing changed: the row is still the pending row the expert registered.
-      expect(
-        (await client.query(`select status, "emailVerifiedAt" from "ExpertPreRegistration" where id = $1`, [pending])).rows
-      ).toEqual([{ status: 'pending', emailVerifiedAt: null }]);
+      const second = id();
+      const raw2 = token();
+      await insertPending(second, raw2);
+      expect(await rollback(second, raw2), 'delete with its own token').toBe(1);
+      expect(await row(second)).toBeUndefined();
+
+      // A verified row is out of reach, even with its own token.
+      const done = id();
+      const raw3 = token();
+      await insertPending(done, raw3);
+      expect(await verify(raw3)).toBe(1);
+      expect(await rollback(done, raw3), 'verified row').toBe(0);
+      expect((await row(done))?.status).toBe('verified');
     });
   });
 
-  it('(b) public-intake still verifies a pending row when it sets the verification time (verify.ts)', async (ctx) => {
+  it('(e) expert_prereg_reissue moves only the link columns of the pending row with this id AND e-mail', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     await rolledBack(async () => {
       const pending = id();
       await scope('public-intake');
-      await insertPending(pending);
-      expect(
-        await outcome(`update "ExpertPreRegistration" set status = 'verified', "emailVerifiedAt" = now() where id = $1`, [pending])
-      ).toEqual({ rows: 1 });
+      await insertPending(pending, token());
+      const fresh = token();
+
+      expect(await reissue(pending, 'someone-else@ng392.invalid', fresh), 'wrong e-mail').toBe(0);
+      expect(await reissue(pending, `${pending}@ng392.invalid`, 'not-a-token'), 'malformed token').toBe(0);
+      expect(await reissue(pending, `${pending}@ng392.invalid`, fresh), 'own id and e-mail').toBe(1);
+      expect(await row(pending)).toMatchObject({ status: 'pending', verified: false, fullName: 'probe', verifyTokenHash: sha256(fresh), verifyMailCount: 2, ipHash: 'ng392-ip' });
+
+      expect(await verify(fresh)).toBe(1);
+      expect(await reissue(pending, `${pending}@ng392.invalid`, token()), 'verified row').toBe(0);
     });
   });
 
-  it('(c) platform-admin may set a pending row to disabled (admin console; the pending exception does not apply)', async (ctx) => {
+  it('(f) platform-admin may still set a pending row to disabled (admin console)', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     await rolledBack(async () => {
       const pending = id();
       await scope('public-intake');
-      await insertPending(pending);
+      await insertPending(pending, token());
       await scope('platform-admin');
-      expect(
-        await outcome(`update "ExpertPreRegistration" set status = 'disabled' where id = $1`, [pending])
-      ).toEqual({ rows: 1 });
+      expect(await affected(`update "ExpertPreRegistration" set status = 'disabled' where id = $1`, [pending])).toBe(1);
     });
+  });
+
+  it('(g) the three functions are SECURITY DEFINER with a fixed search_path; PUBLIC may not call them', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const facts = await client.query<{ fn: string; definer: boolean; config: string[] | null; pub: boolean; me: boolean }>(
+      `select p.oid::regprocedure::text as fn, p.prosecdef as definer, p.proconfig as config,
+              exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE') as pub,
+              has_function_privilege(current_user, p.oid, 'EXECUTE') as me
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' and p.proname in ('expert_prereg_verify', 'expert_prereg_reissue', 'expert_prereg_rollback')
+        order by 1`
+    );
+    expect(facts.rows.map((r) => r.fn)).toEqual([
+      'expert_prereg_reissue(text,text,text,timestamp without time zone,text,timestamp without time zone,integer,timestamp without time zone)',
+      'expert_prereg_rollback(text,text,jsonb)',
+      'expert_prereg_verify(text,timestamp without time zone,integer)',
+    ]);
+    for (const r of facts.rows) {
+      expect(r, r.fn).toMatchObject({ definer: true, pub: false, me: true });
+      expect((r.config ?? []).some((c) => c.startsWith('search_path=')), r.fn).toBe(true);
+    }
   });
 });

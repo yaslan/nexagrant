@@ -170,6 +170,45 @@ describe('expert pre-registration as fabrika_app (live Postgres, RLS on)', () =>
     expect(left).toBe(0);
   });
 
+  // NG-392: under 'public-intake' the table takes no UPDATE or DELETE; the re-issue and the restore after
+  // a failed mail go through expert_prereg_reissue / expert_prereg_rollback. Measured as the app role.
+  it.skipIf(!ready)('re-issues a pending link, and a failed mail on the re-issue puts the old link back, through the RLS role', async () => {
+    if (!rls) throw new Error('setup did not run');
+    const reissueAddress = `${PREFIX}${RUN}-reissue@example.org`;
+    const first = recorder();
+    const t0 = new Date();
+    expect(
+      await registerExpertPreRegistration({ ...valid, email: reissueAddress }, { db: rls, mailer: first.mailer, baseUrl: BASE, now: t0, ip: null, salt: null })
+    ).toEqual({ kind: 'created' });
+    const oldToken = tokenFromMail(first.sent[0]!);
+    const before = await prisma.expertPreRegistration.findUniqueOrThrow({ where: { email: reissueAddress } });
+
+    // Past the resend cooldown: the re-issue's mail fails, so the row must come back exactly as it was.
+    const t1 = new Date(t0.getTime() + 6 * 60_000);
+    const failing: Mailer = vi.fn(async () => {
+      throw new Error('smtp down');
+    });
+    expect(
+      await registerExpertPreRegistration({ ...valid, email: reissueAddress }, { db: rls, mailer: failing, baseUrl: BASE, now: t1, ip: null, salt: null })
+    ).toEqual({ kind: 'unavailable', error: 'mail_failed' });
+    const restored = await prisma.expertPreRegistration.findUniqueOrThrow({ where: { email: reissueAddress } });
+    for (const k of ['verifyTokenHash', 'verifyTokenExpiresAt', 'ipHash', 'lastSubmittedAt', 'verifyMailCount', 'verifyMailWindowStart'] as const) {
+      expect(restored[k], k).toEqual(before[k]);
+    }
+
+    // A re-issue whose mail goes out moves the link: the old token is dead, the new one verifies.
+    const second = recorder();
+    expect(
+      await registerExpertPreRegistration({ ...valid, email: reissueAddress }, { db: rls, mailer: second.mailer, baseUrl: BASE, now: t1, ip: null, salt: null })
+    ).toEqual({ kind: 'created' });
+    const moved = await prisma.expertPreRegistration.findUniqueOrThrow({ where: { email: reissueAddress } });
+    expect(moved.verifyTokenHash).not.toBe(before.verifyTokenHash);
+    expect(moved.verifyMailCount).toBe(before.verifyMailCount + 1);
+    expect(moved.createdAt).toEqual(before.createdAt);
+    expect(await verifyExpertPreRegistration(oldToken, { db: rls, now: t1 })).toMatchObject({ ok: false, error: 'invalid' });
+    expect(await verifyExpertPreRegistration(tokenFromMail(second.sent[0]!), { db: rls, now: t1 })).toMatchObject({ ok: true });
+  });
+
   it.skipIf(!ready)('sees no row of the table without a scope, while the owner sees the row', async () => {
     if (!rls) throw new Error('setup did not run');
     const sql = `SELECT count(*)::int AS n FROM "ExpertPreRegistration" WHERE email = $1`;
