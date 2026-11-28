@@ -94,13 +94,54 @@ function fakeDb(seed: Row[] = [], attemptSeed: Attempt[] = []) {
       return {};
     }),
   };
-  const tx = { $executeRaw: vi.fn(async () => 0), expertPreRegistration: delegate, expertPreRegAttempt: attemptDelegate };
+  // NG-392: the re-issue and the rollback are SECURITY DEFINER functions, called through $queryRaw
+  // (token-writes.ts). This plays them: one row, keyed as the SQL keys it (id + e-mail; id + sha256(raw)).
+  const sha = (v: unknown) => createHash('sha256').update(String(v), 'utf8').digest('hex');
+  const fromUtc = (v: unknown) => (v === null || v === undefined ? null : new Date(`${String(v).replace(' ', 'T')}Z`));
+  const isPending = (r: Row) => r.status === 'pending' && !r.emailVerifiedAt;
+  const $queryRaw = vi.fn(async (sql: TemplateStringsArray, ...values: unknown[]) => {
+    const text = sql.join('?');
+    if (text.includes('expert_prereg_reissue')) {
+      const [rowId, email, raw, expires, ipHash, now, count, windowStart] = values;
+      const row = rows.find((r) => r.id === rowId && r.email === email && isPending(r));
+      if (!row || !/^[0-9a-f]{64}$/.test(String(raw))) return [{ n: 0 }];
+      Object.assign(row, {
+        verifyTokenHash: sha(raw),
+        verifyTokenExpiresAt: fromUtc(expires),
+        ipHash,
+        lastSubmittedAt: fromUtc(now),
+        verifyMailCount: count,
+        verifyMailWindowStart: fromUtc(windowStart),
+      });
+      return [{ n: 1 }];
+    }
+    if (text.includes('expert_prereg_rollback')) {
+      const [rowId, raw, previous] = values;
+      const index = rows.findIndex((r) => r.id === rowId && r.verifyTokenHash === sha(raw) && isPending(r));
+      if (index === -1) return [{ n: 0 }];
+      if (previous === null) {
+        rows.splice(index, 1);
+      } else {
+        const back = JSON.parse(String(previous)) as Record<string, unknown>;
+        const date = (v: unknown) => (v === null || v === undefined ? null : new Date(String(v)));
+        Object.assign(rows[index]!, {
+          ...back,
+          verifyTokenExpiresAt: date(back.verifyTokenExpiresAt),
+          lastSubmittedAt: date(back.lastSubmittedAt),
+          verifyMailWindowStart: date(back.verifyMailWindowStart),
+        });
+      }
+      return [{ n: 1 }];
+    }
+    throw new Error(`unexpected $queryRaw: ${text}`);
+  });
+  const tx = { $executeRaw: vi.fn(async () => 0), $queryRaw, expertPreRegistration: delegate, expertPreRegAttempt: attemptDelegate };
   const db = {
     $transaction: async <T>(fn: (t: typeof tx) => Promise<T>) => fn(tx),
     expertPreRegistration: delegate,
     expertPreRegAttempt: attemptDelegate,
   } as unknown as PrismaClient;
-  return { db, rows, delegate, attempts, attemptDelegate };
+  return { db, rows, delegate, attempts, attemptDelegate, $queryRaw };
 }
 
 /** The attempt rows held for one IP, as the window counts them. */
@@ -469,7 +510,7 @@ describe('FO-144 · no marketing consent (K-572235)', () => {
 
   it('leaves the marketingConsentAt of a row registered before FO-144 untouched on a re-issue', async () => {
     const earlier = new Date(NOW.getTime() - 60_000);
-    const { db, rows, delegate } = fakeDb();
+    const { db, rows, delegate, $queryRaw } = fakeDb();
     const { mailer } = recordingMailer();
     await registerExpertPreRegistration(valid, { db, mailer, baseUrl: BASE, now: NOW, ip: null, salt: null });
     rows[0]!.marketingConsentAt = earlier;
@@ -478,8 +519,9 @@ describe('FO-144 · no marketing consent (K-572235)', () => {
     const again = await registerExpertPreRegistration(valid, { db, mailer, baseUrl: BASE, now: later, ip: null, salt: null });
 
     expect(again).toEqual({ kind: 'created' });
-    const data = (delegate.update.mock.calls[0]![0] as { data: Record<string, unknown> }).data;
-    expect(data).not.toHaveProperty('marketingConsentAt');
+    // NG-392: the re-issue is expert_prereg_reissue, which writes the six link columns only; no Prisma update.
+    expect(delegate.update).not.toHaveBeenCalled();
+    expect($queryRaw.mock.calls.filter(([sql]) => (sql as TemplateStringsArray).join('?').includes('expert_prereg_reissue'))).toHaveLength(1);
     expect(rows[0]!.marketingConsentAt).toEqual(earlier);
   });
 });
@@ -528,6 +570,43 @@ describe('FO-45 · pending re-issue, daily mail quota, AUTH_SECRET key', () => {
     expect(await attempt(MAIL_DAY_MS + 60_000)).toEqual({ kind: 'created' });
     expect(rows[0]).toMatchObject({ verifyMailCount: 1, verifyMailWindowStart: new Date(NOW.getTime() + MAIL_DAY_MS + 60_000) });
     expect(sent).toHaveLength(4);
+  });
+
+  it('NG-393: a failed mail still counts toward the IP window, so the limit holds', async () => {
+    const { db, rows, attempts } = fakeDb();
+    const failing: Mailer = vi.fn(async () => {
+      throw new MailSendError('ECONNECTION', null);
+    });
+    const kinds: string[] = [];
+    for (let i = 0; i < REGISTRATION_IP_LIMIT + 2; i += 1) {
+      const result = await registerExpertPreRegistration(
+        { ...valid, email: `ipfail-${i}@example.org` },
+        { db, mailer: failing, baseUrl: BASE, now: NOW, ip: IP, salt: SALT }
+      );
+      kinds.push(result.kind);
+    }
+    expect(kinds).toEqual([...Array.from({ length: REGISTRATION_IP_LIMIT }, () => 'unavailable'), 'rate_limited', 'rate_limited']);
+    expect(failing).toHaveBeenCalledTimes(REGISTRATION_IP_LIMIT);
+    // The row is rolled back, the attempt is not.
+    expect(rows).toHaveLength(0);
+    expect(attempts).toHaveLength(REGISTRATION_IP_LIMIT);
+    expect(attempts.every((a) => a.ipHash === hashExpertIp(IP, SALT))).toBe(true);
+  });
+
+  it('NG-393: a failed re-issue mail keeps the one attempt it wrote, and writes no second one', async () => {
+    const { db, attempts } = fakeDb();
+    const { mailer } = recordingMailer();
+    await registerExpertPreRegistration(valid, { db, mailer, baseUrl: BASE, now: NOW, ip: IP, salt: SALT });
+    expect(attempts).toHaveLength(0);
+    const failing: Mailer = vi.fn(async () => {
+      throw new MailSendError('ECONNECTION', null);
+    });
+    const later = new Date(NOW.getTime() + RESEND_COOLDOWN_MS + 1_000);
+    expect(await registerExpertPreRegistration(valid, { db, mailer: failing, baseUrl: BASE, now: later, ip: IP, salt: SALT })).toEqual({
+      kind: 'unavailable',
+      error: 'mail_failed',
+    });
+    expect(attempts).toHaveLength(1);
   });
 
   it('gives back the day quota of a re-issue whose mail cannot be sent', async () => {

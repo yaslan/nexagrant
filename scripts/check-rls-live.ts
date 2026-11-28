@@ -47,7 +47,7 @@
  * turns the skip into exit 1: a go-live gate where an unreachable database (a
  * TLS failure, TASK-MUOG51GJ3PUOG R-S7) must not read as exit 0.
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import pg from 'pg';
@@ -1000,8 +1000,9 @@ const PURPOSE_NARROWED = new Map<string, ReadonlySet<string>>([
 /**
  * NG-243 (NG-9 review Ö-1): the intake tables are append-only for the intake purposes. On one
  * probe row per INTAKE_APPEND_ONLY table (written under PROBE_ROW_PURPOSE inside this
- * transaction; ExpertPreRegistration's is a VERIFIED row, a pending one is the form's own
- * exception), an UPDATE and a DELETE under the table's intake purpose must touch 0 rows, and the
+ * transaction; ExpertPreRegistration's is a PENDING row, the state NG-243 left open and NG-392
+ * closed: its writes go through token-bound functions, see probeExpertPreregTokenWrites), an UPDATE
+ * and a DELETE under the table's intake purpose must touch 0 rows, and the
  * same DELETE under 'cross-tenant-job' (the retention purges) must still touch 1. The catalogue
  * check alone cannot tell a restrictive policy that shuts from one whose expression is `true`.
  * Rolled back, nothing is kept.
@@ -1026,10 +1027,11 @@ const INTAKE_APPEND_ONLY_PROBES = new Map<string, { purpose: string; insert: [st
       purpose: 'public-intake',
       insert: [
         `insert into ${quoteIdent(EXPERT_TABLE)} (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages, "kvkkAcceptedAt", "visibilityConsentAt", locale, status, "emailVerifiedAt")
-         values ($1, 'probe', $2, '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr', 'verified', now())`,
+         values ($1, 'probe', $2, '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr', 'pending', null)`,
         (id) => [id, `${id}@rls-verify.invalid`],
       ],
-      update: `update ${quoteIdent(EXPERT_TABLE)} set "fullName" = 'changed' where id = $1`,
+      // NG-392: what the B-2 gap allowed: someone else's pending row verified by id.
+      update: `update ${quoteIdent(EXPERT_TABLE)} set status = 'verified', "emailVerifiedAt" = now() where id = $1`,
     },
   ],
 ]);
@@ -1626,6 +1628,96 @@ async function probeSealBindsPurpose(m: pg.Client): Promise<{ failures: string[]
 }
 
 /**
+ * NG-392 (sec-gnd B-2 on PR #465): ExpertPreRegistration takes no UPDATE or DELETE under
+ * 'public-intake'; verify.ts and register.ts write a pending row through three SECURITY DEFINER
+ * functions bound to the request's key (prisma/migrations/expert-prereg-token-writes.sql).
+ * Catalogue (DATABASE_URL connection): each exists, DEFINER, search_path fixed, EXECUTE not held by
+ * PUBLIC / anon / authenticated, held by fabrika_app. Behaviour (measuring role, when it may
+ * EXECUTE them): on a pending probe row, a wrong raw token, the stored hash passed as the token and
+ * a wrong e-mail each touch 0 rows; the row's own token verifies it (1). Rolled back.
+ */
+const EXPERT_PREREG_TOKEN_FUNCTIONS = [
+  'public.expert_prereg_verify(text, timestamp, integer)',
+  'public.expert_prereg_reissue(text, text, text, timestamp, text, timestamp, integer, timestamp)',
+  'public.expert_prereg_rollback(text, text, jsonb)',
+] as const;
+
+async function probeExpertPreregTokenWrites(admin: pg.Client, m: pg.Client): Promise<{ failures: string[]; checks: string[] }> {
+  const failures: string[] = [];
+  const checks: string[] = [];
+  for (const fn of EXPERT_PREREG_TOKEN_FUNCTIONS) {
+    const cat = (
+      await admin.query<{ present: boolean; definer: boolean | null; config: string[] | null; pub: boolean | null; api: string[] | null; app: boolean | null }>(
+        `select p.oid is not null as present, p.prosecdef as definer, p.proconfig as config,
+                exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE') as pub,
+                array(select r.rolname::text from pg_roles r where r.rolname in ('anon', 'authenticated') and has_function_privilege(r.oid, p.oid, 'EXECUTE')) as api,
+                case when exists (select 1 from pg_roles where rolname = 'fabrika_app') then has_function_privilege('fabrika_app', p.oid, 'EXECUTE') end as app
+           from (select to_regprocedure($1) as oid) f left join pg_proc p on p.oid = f.oid`,
+        [fn]
+      )
+    ).rows[0];
+    if (!cat?.present) {
+      failures.push(`uzman-token-yazımı: ${fn} yok (prisma/migrations/expert-prereg-token-writes.sql uygulanmamış, NG-392)`);
+      continue;
+    }
+    const bad: string[] = [];
+    if (!cat.definer) bad.push('SECURITY DEFINER değil');
+    if (!(cat.config ?? []).some((c) => c.startsWith('search_path='))) bad.push('search_path sabit değil');
+    if (cat.pub) bad.push('PUBLIC EXECUTE tutuyor');
+    if ((cat.api ?? []).length > 0) bad.push(`Supabase API rolleri EXECUTE tutuyor: ${(cat.api ?? []).join(', ')}`);
+    if (cat.app === false) bad.push('fabrika_app EXECUTE tutmuyor (doğrulama ve yeniden gönderim çalışmaz)');
+    if (bad.length > 0) failures.push(`uzman-token-yazımı: ${fn}: ${bad.join('; ')}`);
+  }
+  if (failures.length > 0) return { failures, checks };
+
+  const mayCall = (
+    await m.query<{ ok: boolean }>(`select bool_and(has_function_privilege(current_user, f::regprocedure, 'EXECUTE')) as ok from unnest($1::text[]) f`, [
+      [...EXPERT_PREREG_TOKEN_FUNCTIONS],
+    ])
+  ).rows[0]?.ok === true;
+  if (!mayCall) {
+    checks.push('uzman-token-yazımı: katalog doğru (3 fonksiyon: DEFINER, search_path, yalnız fabrika_app); ölçüm rolü EXECUTE tutmuyor — davranış sondası atlandı');
+    return { failures, checks };
+  }
+  const id = `rls-verify-${randomBytes(6).toString('hex')}`;
+  const email = `${id}@rls-verify.invalid`;
+  const token = randomBytes(32).toString('hex');
+  const hash = createHash('sha256').update(token, 'utf8').digest('hex');
+  const wrong = randomBytes(32).toString('hex');
+  const at = `(now() at time zone 'utc')::timestamp(3)`;
+  await m.query('begin');
+  try {
+    await m.query('select enter_system_scope($1)', [PROBE_ROW_PURPOSE]);
+    await m.query(
+      `insert into ${quoteIdent(EXPERT_TABLE)} (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages, "kvkkAcceptedAt", "visibilityConsentAt", locale, status, "verifyTokenHash", "verifyTokenExpiresAt")
+       values ($1, 'probe', $2, '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr', 'pending', $3, ${at} + interval '1 day')`,
+      [id, email, hash]
+    );
+    await m.query(`select enter_system_scope('public-intake')`);
+    const n = async (sql: string, params: unknown[]): Promise<number> => Number((await m.query<{ n: number }>(sql, params)).rows[0]?.n ?? -1);
+    const verifyWrong = await n(`select public.expert_prereg_verify($1, ${at}, null) as n`, [wrong]);
+    const verifyHash = await n(`select public.expert_prereg_verify($1, ${at}, null) as n`, [hash.toUpperCase()]);
+    const rollbackWrong = await n(`select public.expert_prereg_rollback($1, $2, null) as n`, [id, wrong]);
+    const reissueWrong = await n(`select public.expert_prereg_reissue($1, $2, $3, ${at} + interval '1 day', 'x', ${at}, 1, ${at}) as n`, [id, `other-${email}`, wrong]);
+    const verifyOwn = await n(`select public.expert_prereg_verify($1, ${at}, null) as n`, [token]);
+    const bad = [
+      verifyWrong !== 0 && `yanlış token ile verify ${verifyWrong}`,
+      verifyHash !== 0 && `saklı hash ile verify ${verifyHash}`,
+      rollbackWrong !== 0 && `yanlış token ile rollback ${rollbackWrong}`,
+      reissueWrong !== 0 && `başka e-posta ile reissue ${reissueWrong}`,
+      verifyOwn !== 1 && `kendi token'ı ile verify ${verifyOwn} (1 beklenir)`,
+    ].filter((x): x is string => typeof x === 'string');
+    if (bad.length > 0) failures.push(`uzman-token-yazımı: ${bad.join('; ')} (0 beklenir)`);
+    else checks.push('uzman-token-yazımı: 3 fonksiyon DEFINER + search_path + yalnız fabrika_app; yanlış token / saklı hash / başka e-posta 0 satır, kendi token 1');
+  } catch (e) {
+    failures.push(`uzman-token-yazımı: sonda hata verdi: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`);
+  } finally {
+    await m.query('rollback');
+  }
+  return { failures, checks };
+}
+
+/**
  * NG-222 (K-583842): `close_own_province_routes` is the tenant scope's only write door to
  * ProvinceLeadRoute. Catalogue (on the DATABASE_URL connection): it exists, SECURITY DEFINER,
  * search_path fixed, EXECUTE not held by PUBLIC / anon / authenticated, held by fabrika_app.
@@ -1985,6 +2077,11 @@ async function main() {
       const seal = await probeSealBindsPurpose(measurer.client);
       failures.push(...seal.failures);
       checks.push(...seal.checks);
+    }
+    if (existing.has(EXPERT_TABLE)) {
+      const tokenWrites = await probeExpertPreregTokenWrites(client, measurer.client);
+      failures.push(...tokenWrites.failures);
+      checks.push(...tokenWrites.checks);
     }
     if (existing.has('ProvinceLeadRoute')) {
       const ownRoute = await probeOwnRouteClose(client, measurer.client);
