@@ -168,5 +168,6 @@ export const creditsMonthlyGrantTask = defineJob(
     // table the scope is derived *from*; every query below it is scoped.
     const tenants = await prisma.tenant.findMany(GRANTABLE_TENANTS_QUERY);
     return grantCreditsToTenants(tenants, withTenant, period);
-  }
+  },
+  { tickRequired: true }
 );

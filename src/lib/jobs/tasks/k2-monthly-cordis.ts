@@ -200,10 +200,15 @@ function safeHost(url: string): string {
  * K2 Monthly CORDIS Sync — 1st of month, 04:00 UTC.
  * Triggers the Python worker, which does the DuckDB transform and the upsert.
  * The month is the tick's month (a retried or backfilled run keeps it), or
- * `payload.month` for a run added by hand. Never throws, so the queue never
- * retries it — the same as under the old scheduler (ADR-0008 §6.3).
+ * `payload.month` for a run added by hand. An unreadable tick fails the attempt
+ * before the body runs, so the queue retries it (NG-389). The body itself never
+ * throws: a reported failure is not retried (ADR-0008 §6.3).
  */
-export const k2MonthlyCordisTask = defineJob('k2-monthly-cordis', async ({ payload, tick }): Promise<K2MonthlyCordisOutput> => {
-  const month = typeof payload.month === 'string' ? payload.month : monthOf(tick);
-  return runK2MonthlyCordis({ month });
-});
+export const k2MonthlyCordisTask = defineJob(
+  'k2-monthly-cordis',
+  async ({ payload, tick }): Promise<K2MonthlyCordisOutput> => {
+    const month = typeof payload.month === 'string' ? payload.month : monthOf(tick);
+    return runK2MonthlyCordis({ month });
+  },
+  { tickRequired: true }
+);

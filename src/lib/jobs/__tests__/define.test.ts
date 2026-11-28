@@ -76,4 +76,70 @@ describe('defineJob with a bad cron tick (NG-375 B-4)', () => {
     expect(body).toHaveBeenCalledTimes(1);
     expect(alerts).toEqual([]);
   });
+
+  it('a null tick is a missing tick, not a bad one: no alert (NG-389 R-4)', async () => {
+    const body = vi.fn(async (_ctx: JobContext) => ({ success: true }));
+    await defineJob(ID, body)({ _cron: { ts: null } }, helpersFor());
+    expect(body).toHaveBeenCalledTimes(1);
+    expect((body.mock.calls[0]?.[0] as JobContext).tick).toBeNull();
+    expect(alerts).toEqual([]);
+  });
+});
+
+describe('defineJob with tickRequired (NG-389)', () => {
+  const OPTS = { tickRequired: true };
+
+  it('a bad tick fails the attempt before the body, so the queue retries it', async () => {
+    const body = vi.fn(async (_ctx: JobContext) => ({ success: true }));
+    const task = defineJob(ID, body, OPTS);
+    await expect(task({ _cron: { ts: 'garbage' } }, helpersFor(1, 5))).rejects.toThrow(/needs its cron tick/);
+    expect(body).not.toHaveBeenCalled();
+    expect(alerts).toEqual([
+      expect.objectContaining({
+        level: 'warn',
+        dedupeKey: `job-queue:${ID}:bad-tick`,
+        message: expect.stringContaining('the run is retried'),
+      }),
+    ]);
+  });
+
+  it('a bad tick on the last attempt also writes the exhausted alert and rethrows', async () => {
+    const body = vi.fn(async (_ctx: JobContext) => ({ success: true }));
+    await expect(defineJob(ID, body, OPTS)({ _cron: { ts: 'garbage' } }, helpersFor(5, 5))).rejects.toThrow();
+    expect(body).not.toHaveBeenCalled();
+    expect(alerts.map((a) => a.dedupeKey)).toEqual([
+      `job-queue:${ID}:bad-tick`,
+      `job-queue:${ID}:exhausted`,
+    ]);
+  });
+
+  it('a valid tick runs the body normally', async () => {
+    const body = vi.fn(async (_ctx: JobContext) => ({ success: true }));
+    await defineJob(ID, body, OPTS)({ _cron: { ts: '2026-11-27T03:45:00.000Z' } }, helpersFor());
+    expect(body).toHaveBeenCalledTimes(1);
+    expect(alerts).toEqual([]);
+  });
+
+  it('a hand-added run with no tick still runs the body (manual path kept), no alert', async () => {
+    const body = vi.fn(async (_ctx: JobContext) => ({ success: true }));
+    await defineJob(ID, body, OPTS)({ period: '2026-10' }, helpersFor());
+    expect(body).toHaveBeenCalledTimes(1);
+    expect((body.mock.calls[0]?.[0] as JobContext).tick).toBeNull();
+    expect(alerts).toEqual([]);
+  });
+
+  it('a null tick is a missing tick: runs the body, no alert (NG-389 R-4)', async () => {
+    const body = vi.fn(async (_ctx: JobContext) => ({ success: true }));
+    await defineJob(ID, body, OPTS)({ _cron: { ts: null } }, helpersFor());
+    expect(body).toHaveBeenCalledTimes(1);
+    expect(alerts).toEqual([]);
+  });
+
+  it('without the option, a bad tick still runs the body (purge jobs keep working)', async () => {
+    const body = vi.fn(async (_ctx: JobContext) => ({ success: true }));
+    await defineJob(ID, body)({ _cron: { ts: 'garbage' } }, helpersFor());
+    expect(body).toHaveBeenCalledTimes(1);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]?.message).toContain('it ran without one');
+  });
 });
