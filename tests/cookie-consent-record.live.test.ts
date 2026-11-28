@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, describe, expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
 /**
  * NG-367 (SEC NG-363 Ö-2, Ö-3, Ö-4) — the cookie consent record on the real `fabrika_app`
@@ -38,6 +38,7 @@ import { COOKIE_POLICY_VERSION } from '@/lib/cookie-consent';
 import { COOKIE_CONSENT_HOURLY_LIMIT, recordCookieConsent } from '@/lib/cookie-consent-record';
 import { SYSTEM_SCOPE_PURPOSES, withSystemScopeOn } from '@/lib/system-scope';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
+import { COOKIE_CONSENT_RECORD_LOCK, holdTestDbLock } from './helpers/test-db-lock';
 
 const SUITE = 'cookie consent record test';
 const admin = createDbClient(OWNER_URL ?? 'postgresql://localhost:5432/unset');
@@ -75,10 +76,17 @@ const row = (visitorId: string) => ({
 });
 
 describe.skipIf(!HAS_DB)('cookie consent record (NG-367)', () => {
+  // NG-399: the NG-243 intake block (rls:verify policy-set file) runs DDL on CookieConsentRecord; hold its lock
+  // for this whole file so that DDL never runs under these reads and writes.
+  let releaseCookieLock: (() => Promise<void>) | undefined;
+  beforeAll(async () => {
+    releaseCookieLock = await holdTestDbLock(OWNER_URL!, COOKIE_CONSENT_RECORD_LOCK);
+  });
   afterAll(async () => {
     await admin.cookieConsentRecord.deleteMany({ where: { visitorId: { in: visitors } } });
     await admin.$disconnect();
     await prisma.$disconnect();
+    await releaseCookieLock?.();
   });
 
   describe('Ö-2: the policy version is on a server allowlist', () => {

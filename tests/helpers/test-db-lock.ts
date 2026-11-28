@@ -36,6 +36,23 @@ export async function withTestDbLock<T>(url: string, name: string, fn: () => Pro
   }
 }
 
+/**
+ * Several locks on ONE connection, taken in the order given and released together when `fn` ends.
+ * Use it where a test needs more than one lock: the order is the caller's, and it must be the
+ * lock order documented on each constant (PUBLIC_LEAD_TABLE_LOCK → EXPERT_DIRECTORY_POLICY_LOCK →
+ * COOKIE_CONSENT_RECORD_LOCK → EXPERT_PREREG_ATTEMPT_LOCK).
+ */
+export async function withTestDbLocks<T>(url: string, names: readonly string[], fn: () => Promise<T>): Promise<T> {
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  try {
+    for (const name of names) await client.query('SELECT pg_advisory_lock(hashtext($1))', [testDbLockKey(name)]);
+    return await fn();
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
+
 /** The shared counter behind note_agency_invite_rejection() for unknown codes. */
 export const UNKNOWN_INVITE_COUNTER_LOCK = 'SystemAlert:agency.invite.rejected.unknown';
 
@@ -133,3 +150,26 @@ export const EXPERT_DIRECTORY_POLICY_LOCK = 'ExpertPreRegistration:expert_direct
  * one of them reads or writes. Other PublicLead files do not take it yet.
  */
 export const PUBLIC_LEAD_TABLE_LOCK = 'PublicLead:ddl';
+
+/**
+ * NG-399 (K3-5 / lock gap): the NG-243 intake block of prisma/rls.sql (intakeBlock() in the policy-set
+ * file) and the NG-183 block DROP/CREATE policies on "CookieConsentRecord" and "ExpertPreRegAttempt" as
+ * well as on PublicLead and ExpertPreRegistration. Until now no constant covered those two tables, so a
+ * DDL run could queue behind (or under) a reader of them. Held by the DDL tests, and for their whole
+ * file by the cookie-consent live files (cookie-consent-record, cookie-consent-retention) and by the
+ * expert-prereg-app-role file for ExpertPreRegAttempt.
+ *
+ * Lock order (every holder, always): PUBLIC_LEAD_TABLE_LOCK → EXPERT_DIRECTORY_POLICY_LOCK →
+ * COOKIE_CONSENT_RECORD_LOCK → EXPERT_PREREG_ATTEMPT_LOCK. A file that holds one of the later locks
+ * never waits for an earlier one, so no wait cycle can form between the files.
+ */
+export const COOKIE_CONSENT_RECORD_LOCK = 'CookieConsentRecord:ddl';
+
+/** See COOKIE_CONSENT_RECORD_LOCK (NG-399): ExpertPreRegAttempt, the per-IP submission counter. */
+export const EXPERT_PREREG_ATTEMPT_LOCK = 'ExpertPreRegAttempt:ddl';
+
+/**
+ * NG-399: the locks the intake DDL block (intakeBlock() and ng183Block()) touches, in lock order. Used
+ * by the watchdog's restore list too, so the restore and the test take them in the same order.
+ */
+export const INTAKE_DDL_LOCKS = [PUBLIC_LEAD_TABLE_LOCK, EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK, EXPERT_PREREG_ATTEMPT_LOCK] as const;

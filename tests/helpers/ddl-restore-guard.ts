@@ -24,19 +24,26 @@ import { testDbLockKey } from './test-db-lock';
 const CHILD = join(import.meta.dirname, 'ddl-restore-guard-child.mjs');
 const READY_TIMEOUT_MS = 15_000;
 
+/**
+ * NG-399 (K3-1): `restore` is one statement or a list. A list is sent one statement per query, so each
+ * DROP/CREATE POLICY commits (and releases its ACCESS EXCLUSIVE lock) on its own. A multi-statement
+ * simple query runs as ONE transaction, and every ACCESS EXCLUSIVE lock it takes is held until that
+ * transaction ends: with several tables in one list, the restore then held all of them at once.
+ */
 export async function withDdlRestoreGuard<T>(
   url: string,
-  restoreSql: string,
+  restore: string | readonly string[],
   fn: () => Promise<T>,
   locks: readonly string[] = []
 ): Promise<T> {
+  const steps = typeof restore === 'string' ? [restore] : [...restore];
   const child = fork(CHILD, [], {
     detached: true,
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     env: {
       ...process.env,
       DDL_RESTORE_GUARD_URL: url,
-      DDL_RESTORE_GUARD_SQL: restoreSql,
+      DDL_RESTORE_GUARD_STEPS: JSON.stringify(steps),
       DDL_RESTORE_GUARD_LOCKS: JSON.stringify(locks.map(testDbLockKey)),
     },
   });
