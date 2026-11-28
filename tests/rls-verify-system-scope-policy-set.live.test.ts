@@ -197,7 +197,9 @@ describe.skipIf(!HAS_DB)('NG-183: system_scope tables carry exactly {system_scop
   });
 
   it('rls:verify --require-db exits 1 on a stray SELECT-only policy on PublicLead', async () => {
-    await guarded(DROP_STRAYS_SQL, [EXPERT_DIRECTORY_POLICY_LOCK], async () => {
+    // NG-394 K2-2: the watchdog's restore touches PublicLead and ProvinceLeadRoute (NG-346 lock) and
+    // ExpertPreRegistration (NG-384 lock). Same order as the file's beforeAll → afterEach: PublicLead, then expert.
+    await guarded(DROP_STRAYS_SQL, [PUBLIC_LEAD_TABLE_LOCK, EXPERT_DIRECTORY_POLICY_LOCK], async () => {
       try {
         await admin.query(`create policy ${STRAY} on "PublicLead" for select to pg_monitor using (true)`);
         const run = spawnSync(TSX, ['scripts/check-rls-live.ts', '--require-db'], {
@@ -321,18 +323,23 @@ describe.skipIf(!HAS_DB)('NG-183: system_scope tables carry exactly {system_scop
   it('rls:verify --require-db exits 1 when an intake append-only policy is not the one rls.sql writes (NG-243)', async () => {
     // RESTRICTIVE, but `using (true)` lifts the append-only rule: an intake caller could DELETE leads.
     // Restored in finally; NG-394: and by the watchdog if this process dies first.
-    await guarded(intakeBlock(), [PUBLIC_LEAD_TABLE_LOCK], async () => {
-      try {
-        await admin.query(`drop policy intake_no_delete on "PublicLead"`);
-        await admin.query(`create policy intake_no_delete on "PublicLead" as restrictive for delete using (true)`);
-        const { status, out } = rlsVerify();
-        expect(status, out.slice(-2000)).toBe(1);
-        expect(out).toContain(`PublicLead: politika kümesi {intake_no_delete, intake_no_update, system_scope}, beklenen tam {system_scope}${INTAKE_SUFFIX} — fazla: intake_no_delete (DELETE) — intake_no_delete sapması: qual rls.sql'deki ifadeden farklı`);
-        expect(out).toMatch(/append-only: PublicLead public-intake ile UPDATE 0, DELETE 1 satır \(0 beklenir\)/);
-      } finally {
-        await admin.query(intakeBlock());
-      }
-    });
+    // NG-394 K2-2: intakeBlock() restores four tables (PublicLead, ExpertPreRegistration, CookieConsentRecord,
+    // ExpertPreRegAttempt), so the expert lock is held here too, after PublicLead (file-level), in the
+    // same order as the other tests. The watchdog takes the same two locks, in the same order.
+    await withTestDbLock(OWNER_URL!, EXPERT_DIRECTORY_POLICY_LOCK, () =>
+      guarded(intakeBlock(), [PUBLIC_LEAD_TABLE_LOCK, EXPERT_DIRECTORY_POLICY_LOCK], async () => {
+        try {
+          await admin.query(`drop policy intake_no_delete on "PublicLead"`);
+          await admin.query(`create policy intake_no_delete on "PublicLead" as restrictive for delete using (true)`);
+          const { status, out } = rlsVerify();
+          expect(status, out.slice(-2000)).toBe(1);
+          expect(out).toContain(`PublicLead: politika kümesi {intake_no_delete, intake_no_update, system_scope}, beklenen tam {system_scope}${INTAKE_SUFFIX} — fazla: intake_no_delete (DELETE) — intake_no_delete sapması: qual rls.sql'deki ifadeden farklı`);
+          expect(out).toMatch(/append-only: PublicLead public-intake ile UPDATE 0, DELETE 1 satır \(0 beklenir\)/);
+        } finally {
+          await admin.query(intakeBlock());
+        }
+      })
+    );
   }, 180_000);
 
   it('the NG-183 block of prisma/rls.sql drops stray policies on system_scope tables only', async () => {
