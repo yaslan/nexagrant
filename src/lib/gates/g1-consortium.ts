@@ -159,6 +159,12 @@ export type G1ConsortiumInputs = {
    */
   criticalRolesWithoutAgreedShare: string[] | null;
   /**
+   * The same seats, by seat id: the screen marks a seat, not a role. Two seats can share a role
+   * (`addSeat` does not forbid it), and only the one without an agreed share may carry the blocker.
+   * `null` exactly when `criticalRolesWithoutAgreedShare` is `null`.
+   */
+  criticalSeatsWithoutAgreedShare: { seatId: string; roleKey: string }[] | null;
+  /**
    * Whether G1 refuses on `criticalRolesWithoutAgreedShare` (`requireAgreedBudgetShareForCriticalSeats`).
    * Off by default (NG-33): the screen shows an unagreed share as information until the rule is on.
    */
@@ -214,6 +220,10 @@ export async function loadG1ConsortiumInputs(
     letterOfIntentRequired: DEFAULT_GATE_RULES.G1.requireLetterOfIntentForCriticalSeats,
     criticalRolesWithoutAgreedShare:
       budgetShares === null ? null : g1SeatsWithoutAgreedShare(seats, budgetShares).map((s) => s.roleKey),
+    criticalSeatsWithoutAgreedShare:
+      budgetShares === null
+        ? null
+        : g1SeatsWithoutAgreedShare(seats, budgetShares).map((s) => ({ seatId: s.id, roleKey: s.roleKey })),
     budgetShareRequired: DEFAULT_GATE_RULES.G1.requireAgreedBudgetShareForCriticalSeats,
     seats: seats.map((s) => ({
       seatId: s.id,

@@ -216,10 +216,11 @@ function G1Band({ g1, roleLabel }: { g1: G1ConsortiumInputs | null; roleLabel: (
   const noBackup = g1.criticalRolesWithoutBackup;
   const noLetter = g1.criticalRolesWithoutLoi;
   const letterBlocks = g1.letterOfIntentRequired && noLetter.length > 0;
-  const noShare = g1.criticalRolesWithoutAgreedShare ?? [];
+  // NG-391: one entry per seat (a role can hold two seats); the band counts seats, not roles.
+  const noShare = g1.criticalSeatsWithoutAgreedShare ?? [];
   const shareBlocks = g1.budgetShareRequired && noShare.length > 0;
   // NG-391: shares not read (null) are unknown, not agreed: with the rule on the band is not "clear".
-  const shareUnknown = g1.budgetShareRequired && g1.criticalRolesWithoutAgreedShare === null;
+  const shareUnknown = g1.budgetShareRequired && g1.criticalSeatsWithoutAgreedShare === null;
   const clear = unfilled.length === 0 && noBackup.length === 0 && !letterBlocks && !shareBlocks && !shareUnknown;
   return (
     <section aria-labelledby="consortium-g1-heading" className="mb-6 space-y-3">
@@ -273,13 +274,13 @@ function G1Band({ g1, roleLabel }: { g1: G1ConsortiumInputs | null; roleLabel: (
               {t('g1.shareBlockerTitle', { count: noShare.length })}
             </p>
             <ul className="mt-1 list-disc list-inside space-y-0.5">
-              {noShare.map((role) => (
-                <li key={role} data-testid="consortium-g1-share-reason">
-                  {reasonText({ code: 'G1_NO_AGREED_BUDGET_SHARE', values: { role } })}
+              {noShare.map((s) => (
+                <li key={s.seatId} data-testid="consortium-g1-share-reason">
+                  {reasonText({ code: 'G1_NO_AGREED_BUDGET_SHARE', values: { role: s.roleKey } })}
                 </li>
               ))}
             </ul>
-            <RoleLinks roleKeys={noShare} roleLabel={roleLabel} />
+            <RoleLinks roleKeys={[...new Set(noShare.map((s) => s.roleKey))]} roleLabel={roleLabel} />
             <p className="mt-2 text-xs">{t('g1.shareBlockerNote')}</p>
           </div>
         ) : (
@@ -288,7 +289,7 @@ function G1Band({ g1, roleLabel }: { g1: G1ConsortiumInputs | null; roleLabel: (
               <span aria-hidden="true">ⓘ </span>
               {t('g1.shareInfoTitle', { count: noShare.length })}
             </p>
-            <RoleLinks roleKeys={noShare} roleLabel={roleLabel} />
+            <RoleLinks roleKeys={[...new Set(noShare.map((s) => s.roleKey))]} roleLabel={roleLabel} />
             <p className="mt-2 text-xs text-muted">{t('g1.shareInfoNote')}</p>
           </div>
         ))}
@@ -312,7 +313,8 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
   const noBackup = new Set(g1?.criticalRolesWithoutBackup ?? []);
   const noLetter = new Set(g1?.criticalRolesWithoutLoi ?? []);
   const letterRequired = g1?.letterOfIntentRequired === true;
-  const noShare = new Set(g1?.criticalRolesWithoutAgreedShare ?? []);
+  // NG-391: keyed by seat id, not role: an agreed seat must not carry the blocker of another seat in its role.
+  const noShareSeats = new Set((g1?.criticalSeatsWithoutAgreedShare ?? []).map((s) => s.seatId));
   const shareRequired = g1?.budgetShareRequired === true;
   const shareBySeat = new Map((budgetShares ?? []).map((s) => [s.seatId, s]));
   const [seats, setSeats] = useState(initSeats);
@@ -505,7 +507,7 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                       {letterRequired ? t('loi.missingBlocker') : t('loi.missingInfo')}
                     </span>
                   )}
-                  {critical && noShare.has(rawRoleKey) && (
+                  {critical && noShareSeats.has(seat.id) && (
                     <span
                       data-testid="seat-share-unagreed"
                       data-blocking={shareRequired ? 'true' : 'false'}

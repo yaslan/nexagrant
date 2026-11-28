@@ -65,6 +65,7 @@ function g1(budgetShareRequired: boolean): G1ConsortiumInputs {
     criticalRolesWithoutLoi: [],
     letterOfIntentRequired: false,
     criticalRolesWithoutAgreedShare: ['research'],
+    criticalSeatsWithoutAgreedShare: [{ seatId: 's-r', roleKey: 'research' }],
     budgetShareRequired,
     seats: [],
   };
@@ -111,7 +112,7 @@ describe('consortium screen — agreed budget share (NG-391)', () => {
         seats={seats}
         candidates={[]}
         orgMap={{}}
-        g1={{ ...g1(true), criticalRolesWithoutAgreedShare: null }}
+        g1={{ ...g1(true), criticalRolesWithoutAgreedShare: null, criticalSeatsWithoutAgreedShare: null }}
         budgetShares={null}
       />,
     );
@@ -121,6 +122,38 @@ describe('consortium screen — agreed budget share (NG-391)', () => {
     // Unknown is not "met": the rule is on and the shares could not be read.
     expect(queryByTestId('consortium-g1-clear')).toBeNull();
     expect(within(getByTestId('m8-builder-seat-research')).queryByTestId('seat-share-unagreed')).toBeNull();
+  });
+
+  // NG-391 K2-1: two critical seats with the SAME role. Only the seat without an agreed share may
+  // carry the blocker; the agreed one must not, even though its role is in the unagreed list.
+  it('two seats in one role: only the seat without an agreed share carries the blocker (K2-1)', () => {
+    const sameRoleSeats: ConsortiumSeat[] = [
+      { id: 's-1', tenantId: 't-1', opportunityId: 'o-1', roleKey: 'industry', required: true, organizationId: 'org-1', status: 'CONFIRMED' },
+      { id: 's-2', tenantId: 't-1', opportunityId: 'o-1', roleKey: 'industry', required: true, organizationId: 'org-2', status: 'CONFIRMED' },
+    ];
+    const sameRoleShares: BudgetShareView[] = [
+      { seatId: 's-1', minCents: 5_000_000, maxCents: 8_000_000, currency: 'EUR', agreedAt: '2026-11-02T00:00:00.000Z', agreedById: 'u-1' },
+      { seatId: 's-2', minCents: 6_000_000, maxCents: 9_000_000, currency: 'EUR', agreedAt: null, agreedById: null },
+    ];
+    const inputs: G1ConsortiumInputs = {
+      ...g1(true),
+      criticalSeatsCount: 2,
+      criticalRolesWithoutAgreedShare: ['industry'],
+      criticalSeatsWithoutAgreedShare: [{ seatId: 's-2', roleKey: 'industry' }],
+    };
+    const { getByTestId, getAllByTestId, queryAllByTestId } = render(
+      <ConsortiumManager opportunityId="o-1" seats={sameRoleSeats} candidates={[]} orgMap={{}} g1={inputs} budgetShares={sameRoleShares} />,
+    );
+
+    // Both rows carry the same testid (the role key); they are told apart by order (s-1, then s-2).
+    expect(getAllByTestId('seat-share-unagreed')).toHaveLength(1);
+    const rows = getAllByTestId('m8-builder-seat-industry');
+    expect(rows).toHaveLength(2);
+    expect(within(rows[1] as HTMLElement).getByTestId('seat-share-unagreed')).toBeTruthy();
+    expect(within(rows[0] as HTMLElement).queryByTestId('seat-share-unagreed')).toBeNull();
+    // The band counts seats: one unagreed seat, one refusal line.
+    expect(getByTestId('consortium-g1-share-blocker')).toBeTruthy();
+    expect(queryAllByTestId('consortium-g1-share-reason')).toHaveLength(1);
   });
 
   it('each row says whether its share is agreed or only proposed', () => {
