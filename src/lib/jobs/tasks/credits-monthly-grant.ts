@@ -156,7 +156,8 @@ export const GRANTABLE_TENANTS_QUERY = {
  * Credits Monthly Grant — 1st of month, 6 AM UTC.
  * Grants AI credits to active tenants based on their plan entitlements, for
  * the tick's month (`payload.period` on a job added by hand). A second run for
- * the same month grants nothing (see grantCreditsToTenants).
+ * the same month grants nothing (see grantCreditsToTenants). An unreadable tick
+ * is not retried; the run ends and the operator enqueues it with `payload.period`.
  */
 export const creditsMonthlyGrantTask = defineJob(
   'credits-monthly-grant',

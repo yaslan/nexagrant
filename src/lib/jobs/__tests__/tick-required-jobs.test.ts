@@ -42,19 +42,23 @@ beforeEach(() => {
 });
 
 describe('tick-dependent monthly jobs with an unreadable cron tick (NG-389)', () => {
-  it.each(TASKS)('%s rejects so the queue retries, and writes the bad-tick alert', async (id, task) => {
-    await expect(task({ _cron: { ts: 'garbage' } }, helpersFor(1, 5))).rejects.toThrow(/needs its cron tick/);
+  // The guard is what stops the body here. The mocks above throw on any DB touch, so a
+  // missing guard shows as a rejected run (not a resolved one) plus bodyGuard.calls > 0.
+  it.each(TASKS)('%s ends without a throw (not retried), never touches the body, writes the bad-tick alert', async (id, task) => {
+    await expect(task({ _cron: { ts: 'garbage' } }, helpersFor(1, 5))).resolves.toBeUndefined();
     expect(bodyGuard.calls).toBe(0);
     expect(alerts).toEqual([
       expect.objectContaining({
         level: 'warn',
         dedupeKey: `job-queue:${id}:bad-tick`,
+        message: expect.stringContaining('is not retried'),
       }),
     ]);
   });
 
-  it.each(TASKS)('%s writes the exhausted alert on the last attempt too', async (id, task) => {
-    await expect(task({ _cron: { ts: '' } }, helpersFor(5, 5))).rejects.toThrow();
-    expect(alerts.map((a) => a.dedupeKey)).toEqual([`job-queue:${id}:bad-tick`, `job-queue:${id}:exhausted`]);
+  it.each(TASKS)('%s with an empty tick on the last attempt: no throw, no exhausted alert, body untouched', async (id, task) => {
+    await expect(task({ _cron: { ts: '' } }, helpersFor(5, 5))).resolves.toBeUndefined();
+    expect(bodyGuard.calls).toBe(0);
+    expect(alerts.map((a) => a.dedupeKey)).toEqual([`job-queue:${id}:bad-tick`]);
   });
 });

@@ -89,28 +89,26 @@ describe('defineJob with a bad cron tick (NG-375 B-4)', () => {
 describe('defineJob with tickRequired (NG-389)', () => {
   const OPTS = { tickRequired: true };
 
-  it('a bad tick fails the attempt before the body, so the queue retries it', async () => {
+  it('a bad tick is not retried: the body is skipped, the run ends without a throw, and the alert says so', async () => {
     const body = vi.fn(async (_ctx: JobContext) => ({ success: true }));
     const task = defineJob(ID, body, OPTS);
-    await expect(task({ _cron: { ts: 'garbage' } }, helpersFor(1, 5))).rejects.toThrow(/needs its cron tick/);
+    await expect(task({ _cron: { ts: 'garbage' } }, helpersFor(1, 5))).resolves.toBeUndefined();
     expect(body).not.toHaveBeenCalled();
     expect(alerts).toEqual([
       expect.objectContaining({
         level: 'warn',
         dedupeKey: `job-queue:${ID}:bad-tick`,
-        message: expect.stringContaining('the run is retried'),
+        message: expect.stringContaining('is not retried'),
       }),
     ]);
+    expect(alerts[0]?.message).not.toContain('the run is retried');
   });
 
-  it('a bad tick on the last attempt also writes the exhausted alert and rethrows', async () => {
+  it('a bad tick on the last attempt writes only the bad-tick alert, never the exhausted one', async () => {
     const body = vi.fn(async (_ctx: JobContext) => ({ success: true }));
-    await expect(defineJob(ID, body, OPTS)({ _cron: { ts: 'garbage' } }, helpersFor(5, 5))).rejects.toThrow();
+    await expect(defineJob(ID, body, OPTS)({ _cron: { ts: 'garbage' } }, helpersFor(5, 5))).resolves.toBeUndefined();
     expect(body).not.toHaveBeenCalled();
-    expect(alerts.map((a) => a.dedupeKey)).toEqual([
-      `job-queue:${ID}:bad-tick`,
-      `job-queue:${ID}:exhausted`,
-    ]);
+    expect(alerts.map((a) => a.dedupeKey)).toEqual([`job-queue:${ID}:bad-tick`]);
   });
 
   it('a valid tick runs the body normally', async () => {
