@@ -1,6 +1,10 @@
 import type { SystemTx } from '@/lib/system-scope';
 
-/** Rows one purge statement deletes at a time (NG-375 B-2). Bounds lock time and WAL per statement. */
+/**
+ * Rows one purge statement deletes at a time (NG-375 B-2). This caps the size of
+ * each DELETE statement only. Every batch runs inside the purge's single
+ * transaction, so row locks accumulate until that transaction commits.
+ */
 export const PURGE_BATCH_SIZE = 1000;
 
 /**

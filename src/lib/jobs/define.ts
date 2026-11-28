@@ -30,6 +30,20 @@ function summary(result: unknown): string {
   }
 }
 
+export interface JobOptions {
+  /**
+   * The job works on its cron tick's month (monthly jobs). An unreadable
+   * `_cron.ts` is a deterministic input error: the payload keeps the same bad
+   * tick on every retry, so the run is not retried. It ends as a reported
+   * failure (ADR-0008 §6.3) and the body never runs, so it never falls back to
+   * "now" for its period (NG-389). The operator enqueues the job again with the
+   * period in the payload. A missing tick (a job added by hand) runs the body,
+   * which takes its period from the payload, or from now if it has none. Purge
+   * jobs do not need a tick and leave this off.
+   */
+  tickRequired?: boolean;
+}
+
 /**
  * A graphile-worker task around a job body (ADR-0008 §6.1, §6.4).
  *
@@ -40,27 +54,39 @@ function summary(result: unknown): string {
  * would tell an operator. `job-queue-health` raises the same alert from the
  * jobs table if this write itself fails.
  */
-export function defineJob(id: JobId, body: (ctx: JobContext) => Promise<unknown>): Task {
+export function defineJob(id: JobId, body: (ctx: JobContext) => Promise<unknown>, options: JobOptions = {}): Task {
   return async (rawPayload, helpers) => {
     const { job, logger } = helpers;
     const raw = (rawPayload && typeof rawPayload === 'object' ? rawPayload : {}) as Record<string, unknown>;
     const { _cron, ...payload } = raw as { _cron?: { ts?: unknown } } & Record<string, unknown>;
     const tick = parseCronTick(_cron?.ts);
+    // A tick that is present but unreadable. A null or absent `ts` is a run added by hand.
+    const tickUnreadable = _cron?.ts != null && tick === null;
     const where = `job=${job.id} attempt=${job.attempts}/${job.max_attempts} tick=${tick?.toISOString() ?? '-'}`;
 
-    // A bad tick must not drop the run (NG-375 B-4): the body still runs, without a
-    // tick, and the operator is told. Before this, a throw here skipped the body silently.
-    if (_cron?.ts !== undefined && tick === null) {
-      logger.error(`[${id}] unreadable _cron.ts, body runs without a tick: ${where}`);
+    // A bad tick is reported (NG-375 B-4). A purge job still runs its body without a
+    // tick. A tick-required job ends as a reported failure with no retry: the bad tick
+    // is stored in the payload, so a retry would read the same value (NG-389).
+    if (tickUnreadable) {
+      const outcome = options.tickRequired
+        ? 'the run is not retried; enqueue it again with its period in the payload'
+        : 'it ran without one';
+      logger.error(`[${id}] unreadable _cron.ts, ${outcome}: ${where}`);
       await recordAlert({
-        level: 'warn',
+        // A tick-required run loses its period (money/credits): `error`, so job-queue-health's error filter shows it (NG-389 K2-A).
+        level: options.tickRequired ? 'error' : 'warn',
         source: 'job-queue',
-        message: `${id} got an unreadable cron tick; it ran without one`,
+        message: `${id} got an unreadable cron tick; ${outcome}`,
         meta: { job: id, jobId: String(job.id), rawTick: String(_cron.ts).slice(0, 64) },
         dedupeKey: `job-queue:${id}:bad-tick`,
       }).catch((alertError) => {
         logger.error(`[${id}] could not write the bad-tick SystemAlert: ${errorMessage(alertError)}`);
       });
+    }
+
+    if (tickUnreadable && options.tickRequired) {
+      logger.warn(`[${id}] DONE (reported failure) ${where} reason=unreadable-cron-tick`);
+      return;
     }
 
     logger.info(`[${id}] START ${where}`);

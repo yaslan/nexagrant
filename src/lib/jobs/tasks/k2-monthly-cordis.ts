@@ -200,10 +200,21 @@ function safeHost(url: string): string {
  * K2 Monthly CORDIS Sync — 1st of month, 04:00 UTC.
  * Triggers the Python worker, which does the DuckDB transform and the upsert.
  * The month is the tick's month (a retried or backfilled run keeps it), or
- * `payload.month` for a run added by hand. Never throws, so the queue never
- * retries it — the same as under the old scheduler (ADR-0008 §6.3).
+ * `payload.month` for a run added by hand. An unreadable tick ends the run before
+ * the body runs, with no retry: the payload keeps the bad tick, so a retry reads
+ * the same value. The operator enqueues it again with `payload.month` (NG-389).
+ * A malformed `payload.month` throws before the worker is called (as credits-monthly-grant
+ * does), so the queue retries it and an exhausted `error` alert is written (NG-389 K3-1).
  */
-export const k2MonthlyCordisTask = defineJob('k2-monthly-cordis', async ({ payload, tick }): Promise<K2MonthlyCordisOutput> => {
-  const month = typeof payload.month === 'string' ? payload.month : monthOf(tick);
-  return runK2MonthlyCordis({ month });
-});
+export const k2MonthlyCordisTask = defineJob(
+  'k2-monthly-cordis',
+  async ({ payload, tick }): Promise<K2MonthlyCordisOutput> => {
+    const month = typeof payload.month === 'string' ? payload.month : monthOf(tick);
+    // Same YYYY-MM rule as credits-monthly-grant: a malformed month never reaches the Python worker (NG-389 K3-1).
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      throw new Error(`k2-monthly-cordis: month must be YYYY-MM, got ${JSON.stringify(month)}`);
+    }
+    return runK2MonthlyCordis({ month });
+  },
+  { tickRequired: true }
+);
