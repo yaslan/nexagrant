@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { withDdlRestoreGuard } from './helpers/ddl-restore-guard';
 import { envValue } from './helpers/dotenv';
 import { isGithubActions, isLocalDbUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { EXPERT_DIRECTORY_POLICY_LOCK, holdTestDbLock, PUBLIC_LEAD_TABLE_LOCK, withTestDbLock } from './helpers/test-db-lock';
@@ -28,12 +29,20 @@ import { INTAKE_APPEND_ONLY, INTAKE_APPEND_ONLY_POLICIES } from '../scripts/rls-
  * table's policies are rebuilt under a parallel suite. DDL, so local databases only (isLocalDbUrl).
  *
  * The ExpertDirectoryEntry mutation tests (NG-188) are NOT safe on the shared "fabrika" database
- * (NG-206, review D-B1): they commit a mutated view, and only the `finally` restores it. A SIGKILL,
- * an OOM or a closed pane leaves the mutated view behind, so unconsented experts would be listed
- * or `email` readable for every session on that database. They skip by default (MUTATION_SKIP, with a
+ * (NG-206, review D-B1): they commit a mutated view, and while the test runs unconsented experts
+ * are listed or `email` is readable for every session on that database (before NG-394 a SIGKILL,
+ * an OOM or a closed pane also left the view behind, see below). They skip by default (MUTATION_SKIP, with a
  * WARNING line naming the reason) and run only on an isolated database, e.g. a throwaway Docker Postgres,
  * opted in with RLS_MUTATION_DB=<that database's name>. "fabrika" is never opted in off GitHub Actions.
  * In GitHub Actions the CI database is allowed (isGithubActions).
+ *
+ * NG-394 (NG-243 review Ö-1): every committed mutation runs under withDdlRestoreGuard, a detached
+ * watchdog that restores the object if this process dies before its `finally` (kill -9 measured in
+ * the NG-394 report; tests/ddl-restore-guard.live.test.ts keeps that measurement). BEGIN … ROLLBACK
+ * is not an option for them: rls:verify measures in its own processes and connections, which never
+ * see uncommitted DDL. The NG-183 block test measures on this connection, so it runs in one
+ * transaction and rolls back. The allowlist above stays: while a test runs, its mutation is still
+ * visible to every session on the database.
  */
 const SUITE = 'rls:verify system_scope policy set live test';
 const REPO = resolve(import.meta.dirname, '..');
@@ -81,7 +90,7 @@ const MUTATION_SKIP = !MUTATION_ALLOWED;
 if (HAS_DB && MUTATION_SKIP) {
   skipOrFailInCi(
     `${SUITE} (ExpertDirectoryEntry mutation tests)`,
-    `they commit a mutated view and restore it only in \`finally\`; not allowed on "${DB_NAME}" — run on an isolated database and set RLS_MUTATION_DB=<its name>`
+    `they commit a mutated view that every session sees until it is restored; not allowed on "${DB_NAME}" — run on an isolated database and set RLS_MUTATION_DB=<its name>`
   );
 }
 
@@ -144,14 +153,29 @@ async function policySets(): Promise<Record<string, string[]>> {
   return Object.fromEntries(rows.map((r) => [r.t, r.p]));
 }
 
+/** Drops every policy this file creates under a stray name; idempotent, so also the watchdog's restore. */
+const DROP_STRAYS_SQL = [
+  `drop policy if exists ${STRAY} on "PublicLead"`,
+  `drop policy if exists ${STRAY} on "ProvinceLeadRoute"`,
+  `drop policy if exists ${STRAY} on "ExpertPreRegistration"`,
+  `drop policy if exists expert_directory on "PublicLead"`,
+  `drop policy if exists expert_directory on "ExpertPreRegistration"`,
+  `drop policy if exists ${STRAY_TENANT} on "${TENANT_TABLE}"`,
+  `drop policy if exists intake_no_update on "ProvinceLeadRoute"`,
+].join(';\n');
+
+const DROP_EXPERT_DIRECTORY_SQL = `drop policy if exists expert_directory on "ExpertPreRegistration"`;
+
 async function dropStrays(): Promise<void> {
-  await admin.query(`drop policy if exists ${STRAY} on "PublicLead"`);
-  await admin.query(`drop policy if exists ${STRAY} on "ProvinceLeadRoute"`);
-  await admin.query(`drop policy if exists ${STRAY} on "ExpertPreRegistration"`);
-  await admin.query(`drop policy if exists expert_directory on "PublicLead"`);
-  await admin.query(`drop policy if exists expert_directory on "ExpertPreRegistration"`);
-  await admin.query(`drop policy if exists ${STRAY_TENANT} on "${TENANT_TABLE}"`);
-  await admin.query(`drop policy if exists intake_no_update on "ProvinceLeadRoute"`);
+  await admin.query(DROP_STRAYS_SQL);
+}
+
+/**
+ * NG-394: `fn` commits a mutation that `restoreSql` undoes; if this process dies before the test's own
+ * restore, the watchdog runs `restoreSql` under `locks`.
+ */
+function guarded<T>(restoreSql: string, locks: readonly string[], fn: () => Promise<T>): Promise<T> {
+  return withDdlRestoreGuard(OWNER_URL!, restoreSql, fn, locks);
 }
 
 describe.skipIf(!HAS_DB)('NG-183: system_scope tables carry exactly {system_scope}', () => {
@@ -173,18 +197,24 @@ describe.skipIf(!HAS_DB)('NG-183: system_scope tables carry exactly {system_scop
   });
 
   it('rls:verify --require-db exits 1 on a stray SELECT-only policy on PublicLead', async () => {
-    await admin.query(`create policy ${STRAY} on "PublicLead" for select to pg_monitor using (true)`);
-    const run = spawnSync(TSX, ['scripts/check-rls-live.ts', '--require-db'], {
-      cwd: REPO,
-      env: { ...process.env, DATABASE_URL: OWNER_URL, DATABASE_URL_RLS_TEST: RLS_URL },
-      encoding: 'utf8',
-      timeout: 170_000,
+    await guarded(DROP_STRAYS_SQL, [EXPERT_DIRECTORY_POLICY_LOCK], async () => {
+      try {
+        await admin.query(`create policy ${STRAY} on "PublicLead" for select to pg_monitor using (true)`);
+        const run = spawnSync(TSX, ['scripts/check-rls-live.ts', '--require-db'], {
+          cwd: REPO,
+          env: { ...process.env, DATABASE_URL: OWNER_URL, DATABASE_URL_RLS_TEST: RLS_URL },
+          encoding: 'utf8',
+          timeout: 170_000,
+        });
+        const out = `${run.stdout}${run.stderr}`;
+        expect(run.status, out.slice(-2000)).toBe(1);
+        expect(out).toContain(
+          `PublicLead: politika kümesi {intake_no_delete, intake_no_update, ${STRAY}, system_scope}, beklenen tam {system_scope}${INTAKE_SUFFIX} — fazla: ${STRAY} (SELECT)`
+        );
+      } finally {
+        await admin.query(`drop policy if exists ${STRAY} on "PublicLead"`);
+      }
     });
-    const out = `${run.stdout}${run.stderr}`;
-    expect(run.status, out.slice(-2000)).toBe(1);
-    expect(out).toContain(
-      `PublicLead: politika kümesi {intake_no_delete, intake_no_update, ${STRAY}, system_scope}, beklenen tam {system_scope}${INTAKE_SUFFIX} — fazla: ${STRAY} (SELECT)`
-    );
   }, 180_000);
 
   it('rls:verify --require-db exits 1 when the NG-52 expert_directory policy comes back on ExpertPreRegistration (NG-188)', async () => {
@@ -193,42 +223,52 @@ describe.skipIf(!HAS_DB)('NG-183: system_scope tables carry exactly {system_scop
     // exception, so the catalogue check names it. TO pg_monitor: no real session reads through it.
     // NG-384: the policy is visible to every fabrika_app read of ExpertPreRegistration until dropStrays,
     // so the expert-prereg files must not read the table meanwhile: hold their lock for the whole test.
-    await withTestDbLock(OWNER_URL!, EXPERT_DIRECTORY_POLICY_LOCK, async () => {
-      await admin.query(
-        `create policy expert_directory on "ExpertPreRegistration" for select to pg_monitor using (status = 'verified' and "visibilityConsentAt" is not null)`
-      );
-      const { status, out } = rlsVerify();
-      expect(status, out.slice(-2000)).toBe(1);
-      expect(out).toContain(EXPERT_DIRECTORY_BACK);
-    });
+    await withTestDbLock(OWNER_URL!, EXPERT_DIRECTORY_POLICY_LOCK, () =>
+      guarded(DROP_EXPERT_DIRECTORY_SQL, [EXPERT_DIRECTORY_POLICY_LOCK], async () => {
+        try {
+          await admin.query(
+            `create policy expert_directory on "ExpertPreRegistration" for select to pg_monitor using (status = 'verified' and "visibilityConsentAt" is not null)`
+          );
+          const { status, out } = rlsVerify();
+          expect(status, out.slice(-2000)).toBe(1);
+          expect(out).toContain(EXPERT_DIRECTORY_BACK);
+        } finally {
+          await admin.query(DROP_EXPERT_DIRECTORY_SQL);
+        }
+      })
+    );
   }, 180_000);
 
   it.skipIf(MUTATION_SKIP)('rls:verify --require-db exits 1 when ExpertDirectoryEntry loses its verified + consent condition (NG-188 mutation)', async () => {
-    await withTestDbLock(OWNER_URL!, EXPERT_DIRECTORY_POLICY_LOCK, async () => {
-      try {
-        await admin.query(
-          mutatedView((v) => v.replace(`AND e.status = 'verified'\n     AND e."visibilityConsentAt" IS NOT NULL;`, 'AND true;'))
-        );
-        const { status, out } = rlsVerify();
-        expect(status, out.slice(-2000)).toBe(1);
-        expect(out).toContain('expert-directory: ExpertDirectoryEntry prob satırlarından görünen 3/3 (yalnız verified görünmeli) — doğrulanmamış/rızasız görünüyor: pending, disabled');
-      } finally {
-        await admin.query(expertDirectoryView());
-      }
-    });
+    await withTestDbLock(OWNER_URL!, EXPERT_DIRECTORY_POLICY_LOCK, () =>
+      guarded(expertDirectoryView(), [EXPERT_DIRECTORY_POLICY_LOCK], async () => {
+        try {
+          await admin.query(
+            mutatedView((v) => v.replace(`AND e.status = 'verified'\n     AND e."visibilityConsentAt" IS NOT NULL;`, 'AND true;'))
+          );
+          const { status, out } = rlsVerify();
+          expect(status, out.slice(-2000)).toBe(1);
+          expect(out).toContain('expert-directory: ExpertDirectoryEntry prob satırlarından görünen 3/3 (yalnız verified görünmeli) — doğrulanmamış/rızasız görünüyor: pending, disabled');
+        } finally {
+          await admin.query(expertDirectoryView());
+        }
+      })
+    );
   }, 180_000);
 
   it.skipIf(MUTATION_SKIP)('rls:verify --require-db exits 1 when ExpertDirectoryEntry gains a personal-data column (NG-188 mutation)', async () => {
-    await withTestDbLock(OWNER_URL!, EXPERT_DIRECTORY_POLICY_LOCK, async () => {
-      try {
-        await admin.query(mutatedView((v) => v.replace('AS "listOrder"', 'AS "listOrder", e.email')));
-        const { status, out } = rlsVerify();
-        expect(status, out.slice(-2000)).toBe(1);
-        expect(out).toMatch(/expert-directory: ExpertDirectoryEntry sütunları \{[^}]*\} — fazla: email/);
-      } finally {
-        await admin.query(expertDirectoryView());
-      }
-    });
+    await withTestDbLock(OWNER_URL!, EXPERT_DIRECTORY_POLICY_LOCK, () =>
+      guarded(expertDirectoryView(), [EXPERT_DIRECTORY_POLICY_LOCK], async () => {
+        try {
+          await admin.query(mutatedView((v) => v.replace('AS "listOrder"', 'AS "listOrder", e.email')));
+          const { status, out } = rlsVerify();
+          expect(status, out.slice(-2000)).toBe(1);
+          expect(out).toMatch(/expert-directory: ExpertDirectoryEntry sütunları \{[^}]*\} — fazla: email/);
+        } finally {
+          await admin.query(expertDirectoryView());
+        }
+      })
+    );
   }, 180_000);
 
   /**
@@ -247,14 +287,16 @@ describe.skipIf(!HAS_DB)('NG-183: system_scope tables carry exactly {system_scop
          AND "visibilityConsentAt" IS NOT NULL`;
 
   async function rlsVerifyWithExpertDirectory(clauses: string): Promise<{ status: number | null; out: string }> {
-    return withTestDbLock(OWNER_URL!, EXPERT_DIRECTORY_POLICY_LOCK, async () => {
-      try {
-        await admin.query(`create policy expert_directory on "ExpertPreRegistration" ${clauses} using (${NG52_EXPERT_DIRECTORY_QUAL})`);
-        return rlsVerify();
-      } finally {
-        await admin.query(`drop policy if exists expert_directory on "ExpertPreRegistration"`);
-      }
-    });
+    return withTestDbLock(OWNER_URL!, EXPERT_DIRECTORY_POLICY_LOCK, () =>
+      guarded(DROP_EXPERT_DIRECTORY_SQL, [EXPERT_DIRECTORY_POLICY_LOCK], async () => {
+        try {
+          await admin.query(`create policy expert_directory on "ExpertPreRegistration" ${clauses} using (${NG52_EXPERT_DIRECTORY_QUAL})`);
+          return rlsVerify();
+        } finally {
+          await admin.query(DROP_EXPERT_DIRECTORY_SQL);
+        }
+      })
+    );
   }
 
   it.skipIf(MUTATION_SKIP)('rls:verify --require-db exits 1 when expert_directory comes back with its qual, granted to the app role (NG-191)', async () => {
@@ -277,46 +319,56 @@ describe.skipIf(!HAS_DB)('NG-183: system_scope tables carry exactly {system_scop
   }, 180_000);
 
   it('rls:verify --require-db exits 1 when an intake append-only policy is not the one rls.sql writes (NG-243)', async () => {
-    // RESTRICTIVE, so it can only shut rows: no reader sees more through it. Restored in finally.
-    try {
-      await admin.query(`drop policy intake_no_delete on "PublicLead"`);
-      await admin.query(`create policy intake_no_delete on "PublicLead" as restrictive for delete using (true)`);
-      const { status, out } = rlsVerify();
-      expect(status, out.slice(-2000)).toBe(1);
-      expect(out).toContain(`PublicLead: politika kümesi {intake_no_delete, intake_no_update, system_scope}, beklenen tam {system_scope}${INTAKE_SUFFIX} — fazla: intake_no_delete (DELETE) — intake_no_delete sapması: qual rls.sql'deki ifadeden farklı`);
-      expect(out).toMatch(/append-only: PublicLead public-intake ile UPDATE 0, DELETE 1 satır \(0 beklenir\)/);
-    } finally {
-      await admin.query(intakeBlock());
-    }
+    // RESTRICTIVE, but `using (true)` lifts the append-only rule: an intake caller could DELETE leads.
+    // Restored in finally; NG-394: and by the watchdog if this process dies first.
+    await guarded(intakeBlock(), [PUBLIC_LEAD_TABLE_LOCK], async () => {
+      try {
+        await admin.query(`drop policy intake_no_delete on "PublicLead"`);
+        await admin.query(`create policy intake_no_delete on "PublicLead" as restrictive for delete using (true)`);
+        const { status, out } = rlsVerify();
+        expect(status, out.slice(-2000)).toBe(1);
+        expect(out).toContain(`PublicLead: politika kümesi {intake_no_delete, intake_no_update, system_scope}, beklenen tam {system_scope}${INTAKE_SUFFIX} — fazla: intake_no_delete (DELETE) — intake_no_delete sapması: qual rls.sql'deki ifadeden farklı`);
+        expect(out).toMatch(/append-only: PublicLead public-intake ile UPDATE 0, DELETE 1 satır \(0 beklenir\)/);
+      } finally {
+        await admin.query(intakeBlock());
+      }
+    });
   }, 180_000);
 
   it('the NG-183 block of prisma/rls.sql drops stray policies on system_scope tables only', async () => {
     // NG-384: the block DROPs policies on ExpertPreRegistration and this test creates expert_directory
     // there; hold the expert lock for the whole test so no expert-prereg read sees the policy.
+    // NG-394: every step and every measurement is on `admin`, so the whole test is one transaction
+    // and rolls back: nothing of it is ever committed, a kill -9 included.
     await withTestDbLock(OWNER_URL!, EXPERT_DIRECTORY_POLICY_LOCK, async () => {
-      await admin.query(`create policy ${STRAY} on "PublicLead" for select to pg_monitor using (true)`);
-      await admin.query(`create policy ${STRAY} on "ProvinceLeadRoute" to pg_monitor using (true) with check (true)`);
-      await admin.query(`create policy ${STRAY_TENANT} on "${TENANT_TABLE}" for select to pg_monitor using (false)`);
-      await admin.query(`create policy ${STRAY} on "ExpertPreRegistration" for select to pg_monitor using (true)`);
-      await admin.query(`create policy expert_directory on "PublicLead" for select to pg_monitor using (true)`);
-      // NG-188: the NG-52 exception is gone; the old policy is dropped like any stray one.
-      await admin.query(`create policy expert_directory on "ExpertPreRegistration" for select to pg_monitor using (true)`);
-      // NG-243: a PERMISSIVE policy under an append-only name would OPEN rows; it is dropped as a
-      // stray (only the RESTRICTIVE ones are kept). A RESTRICTIVE one on another table is dropped too.
-      await admin.query(`drop policy intake_no_update on "CookieConsentRecord"`);
-      await admin.query(`create policy intake_no_update on "CookieConsentRecord" for update to pg_monitor using (true)`);
-      await admin.query(`create policy intake_no_update on "ProvinceLeadRoute" as restrictive for update to pg_monitor using (true)`);
-      expect((await policySets()).PublicLead).toContain(STRAY);
+      await admin.query('begin');
+      try {
+        await admin.query(`create policy ${STRAY} on "PublicLead" for select to pg_monitor using (true)`);
+        await admin.query(`create policy ${STRAY} on "ProvinceLeadRoute" to pg_monitor using (true) with check (true)`);
+        await admin.query(`create policy ${STRAY_TENANT} on "${TENANT_TABLE}" for select to pg_monitor using (false)`);
+        await admin.query(`create policy ${STRAY} on "ExpertPreRegistration" for select to pg_monitor using (true)`);
+        await admin.query(`create policy expert_directory on "PublicLead" for select to pg_monitor using (true)`);
+        // NG-188: the NG-52 exception is gone; the old policy is dropped like any stray one.
+        await admin.query(`create policy expert_directory on "ExpertPreRegistration" for select to pg_monitor using (true)`);
+        // NG-243: a PERMISSIVE policy under an append-only name would OPEN rows; it is dropped as a
+        // stray (only the RESTRICTIVE ones are kept). A RESTRICTIVE one on another table is dropped too.
+        await admin.query(`drop policy intake_no_update on "CookieConsentRecord"`);
+        await admin.query(`create policy intake_no_update on "CookieConsentRecord" for update to pg_monitor using (true)`);
+        await admin.query(`create policy intake_no_update on "ProvinceLeadRoute" as restrictive for update to pg_monitor using (true)`);
+        expect((await policySets()).PublicLead).toContain(STRAY);
 
-      await admin.query(ng183Block());
-      const permissiveLeft = await admin.query(`select 1 from pg_policies where tablename = 'CookieConsentRecord' and policyname = 'intake_no_update'`);
-      expect(permissiveLeft.rowCount, 'a permissive intake_no_update must be dropped').toBe(0);
-      await admin.query(intakeBlock());
+        await admin.query(ng183Block());
+        const permissiveLeft = await admin.query(`select 1 from pg_policies where tablename = 'CookieConsentRecord' and policyname = 'intake_no_update'`);
+        expect(permissiveLeft.rowCount, 'a permissive intake_no_update must be dropped').toBe(0);
+        await admin.query(intakeBlock());
 
-      const sets = await policySets();
-      for (const t of SYSTEM_SCOPE_TABLES) if (sets[t]) expect(sets[t], t).toEqual(expectedSet(t));
-      const kept = await admin.query('select 1 from pg_policies where tablename = $1 and policyname = $2', [TENANT_TABLE, STRAY_TENANT]);
-      expect(kept.rowCount, 'tenant table policy must be left alone').toBe(1);
+        const sets = await policySets();
+        for (const t of SYSTEM_SCOPE_TABLES) if (sets[t]) expect(sets[t], t).toEqual(expectedSet(t));
+        const kept = await admin.query('select 1 from pg_policies where tablename = $1 and policyname = $2', [TENANT_TABLE, STRAY_TENANT]);
+        expect(kept.rowCount, 'tenant table policy must be left alone').toBe(1);
+      } finally {
+        await admin.query('rollback');
+      }
     });
   });
 });
