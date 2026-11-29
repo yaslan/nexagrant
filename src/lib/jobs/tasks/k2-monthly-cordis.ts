@@ -4,6 +4,7 @@ import { env } from '@/lib/env';
 import { recordAlert } from '@/lib/observability/system-alert';
 import { recordRawFetch } from '@/lib/k2-cordis/raw-fetch';
 import { K2MonthlyCordisOutputSchema, type K2MonthlyCordisOutput } from '../events';
+import { isYearMonth } from '../year-month';
 
 /** `YYYY-MM` for the month a run belongs to. */
 function currentMonth(): string {
@@ -43,6 +44,21 @@ export async function runK2MonthlyCordis(
   options: K2MonthlyCordisOptions = {}
 ): Promise<K2MonthlyCordisOutput> {
   const month = options.month ?? currentMonth();
+  // Refuse a malformed month before the worker sees it. Every entry point (the
+  // scheduled tick, `pnpm jobs:k2`, the queue spike) lands here, so the check
+  // lives here, not in each caller. A bad `2026-9` used to go out as-is.
+  if (!isYearMonth(month)) {
+    const message = `CORDIS run refused: month must look like YYYY-MM, got ${JSON.stringify(String(month).slice(0, 32))}`;
+    await recordAlert({
+      level: 'error',
+      source: 'k2_monthly_cordis',
+      message,
+      meta: { month: String(month).slice(0, 32) },
+      // Static on purpose: a bad value is one defect, however many runs send it.
+      dedupeKey: 'k2:invalid-month',
+    });
+    return K2MonthlyCordisOutputSchema.parse({ success: false, message, error: message });
+  }
   const workerUrl = options.workerUrl || env.WORKER_URL || 'http://localhost:8000';
   const workerToken = env.WORKER_TOKEN || '';
   const endpoint = `${workerUrl}/jobs/cordis?month=${encodeURIComponent(month)}`;
@@ -203,17 +219,17 @@ function safeHost(url: string): string {
  * `payload.month` for a run added by hand. An unreadable tick ends the run before
  * the body runs, with no retry: the payload keeps the bad tick, so a retry reads
  * the same value. The operator enqueues it again with `payload.month` (NG-389).
- * A malformed `payload.month` throws before the worker is called (as credits-monthly-grant
- * does), so the queue retries it and an exhausted `error` alert is written (NG-389 K3-1).
+ * A malformed `payload.month` is refused inside `runK2MonthlyCordis`: the worker is
+ * not called, the result is `success: false` with the reason, and a `SystemAlert`
+ * is written (NG-403; this replaces NG-389's throw, which the queue retried for
+ * no gain — the value is the same on every attempt).
  */
 export const k2MonthlyCordisTask = defineJob(
   'k2-monthly-cordis',
   async ({ payload, tick }): Promise<K2MonthlyCordisOutput> => {
-    const month = typeof payload.month === 'string' ? payload.month : monthOf(tick);
-    // Same YYYY-MM rule as credits-monthly-grant: a malformed month never reaches the Python worker (NG-389 K3-1).
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
-      throw new Error(`k2-monthly-cordis: month must be YYYY-MM, got ${JSON.stringify(month)}`);
-    }
+    // A present `payload.month` is passed on whatever its type: a number or null
+    // is refused by runK2MonthlyCordis, not replaced by the tick's month.
+    const month = payload.month === undefined ? monthOf(tick) : String(payload.month);
     return runK2MonthlyCordis({ month });
   },
   { tickRequired: true }
