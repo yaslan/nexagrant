@@ -4,7 +4,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { envValue } from './helpers/dotenv';
 import { acquireExpertPreRegLiveLock } from './helpers/expert-prereg-live-lock';
 import { requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
-import { holdTestDbLock, PUBLIC_LEAD_TABLE_LOCK } from './helpers/test-db-lock';
+import {
+  COOKIE_CONSENT_RECORD_LOCK,
+  EXPERT_PREREG_ATTEMPT_LOCK,
+  holdTestDbLock,
+  PUBLIC_LEAD_TABLE_LOCK,
+} from './helpers/test-db-lock';
 
 /**
  * NG-243 (NG-9 review Ö-1) — the anonymous intake tables are append-only for the purposes
@@ -43,6 +48,12 @@ let skipReason = '';
  * holds the same two keys for its whole run, in the same order everywhere (PublicLead first,
  * then the expert serial key, then the expert directory key). Without them, its rows read back
  * as absent (dev CI 46160970343, 302dfa92: "expected +0 to be 1", "expected undefined to be 'pending'").
+ *
+ * NG-399 (K3-5 / lock gap): the file also writes CookieConsentRecord and ExpertPreRegAttempt (TABLES
+ * below), and intakeBlock() runs DDL on both. It therefore holds COOKIE_CONSENT_RECORD_LOCK and
+ * EXPERT_PREREG_ATTEMPT_LOCK for its whole run too. The full order is the documented one:
+ * PUBLIC_LEAD → EXPERT_DIRECTORY_POLICY (inside acquireExpertPreRegLiveLock) → COOKIE_CONSENT_RECORD →
+ * EXPERT_PREREG_ATTEMPT. Each lock is taken after the ones before it and released in reverse.
  */
 const releaseSharedLocks: Array<() => Promise<void>> = [];
 
@@ -69,6 +80,8 @@ beforeAll(async () => {
   if (!ownerUrl) throw new Error(`${SUITE}: DATABASE_URL is not set (the shared test locks need it)`);
   releaseSharedLocks.push(await holdTestDbLock(ownerUrl, PUBLIC_LEAD_TABLE_LOCK));
   releaseSharedLocks.push(await acquireExpertPreRegLiveLock());
+  releaseSharedLocks.push(await holdTestDbLock(ownerUrl, COOKIE_CONSENT_RECORD_LOCK));
+  releaseSharedLocks.push(await holdTestDbLock(ownerUrl, EXPERT_PREREG_ATTEMPT_LOCK));
   ready = true;
 });
 

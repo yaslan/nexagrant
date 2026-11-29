@@ -11,6 +11,7 @@ import { verifyExpertPreRegistration } from '@/lib/expert-prereg/server/verify';
 import { acquireExpertPreRegLiveLock } from './helpers/expert-prereg-live-lock';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
+import { EXPERT_PREREG_ATTEMPT_LOCK, holdTestDbLock } from './helpers/test-db-lock';
 import { requireId } from './helpers/teardown-guard';
 
 /**
@@ -39,6 +40,8 @@ const reachable = rls ? await rls.$queryRaw`SELECT 1`.then(() => true).catch(() 
 if (rls && !reachable) skipOrFailInCi(SUITE, 'database unavailable');
 const ready = reachable;
 let releaseLock: (() => Promise<void>) | null = null;
+let releaseAttemptLock: (() => Promise<void>) | null = null;
+const OWNER_URL = envValue('DATABASE_URL');
 
 const address = `${PREFIX}${RUN}@example.org`;
 const failedAddress = `${PREFIX}${RUN}-mailfail@example.org`;
@@ -95,6 +98,10 @@ beforeAll(async () => {
   // A BYPASSRLS role here would pass for the wrong reason: refuse it.
   await assertRlsSubjectRole(rls, SUITE);
   releaseLock = await acquireExpertPreRegLiveLock();
+  // NG-399: this file reads and writes ExpertPreRegAttempt directly; the intake DDL block of the
+  // policy-set file runs on that table. Taken after the expert lock (INTAKE_DDL_LOCKS order).
+  if (!OWNER_URL) throw new Error('DATABASE_URL is not set');
+  releaseAttemptLock = await holdTestDbLock(OWNER_URL, EXPERT_PREREG_ATTEMPT_LOCK);
   await cleanup();
 });
 
@@ -102,6 +109,7 @@ afterAll(async () => {
   if (ready) await cleanup();
   await rls?.$disconnect();
   await prisma.$disconnect();
+  await releaseAttemptLock?.();
   await releaseLock?.();
 });
 
