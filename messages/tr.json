@@ -840,7 +840,11 @@
       "shareBlockerTitle": "{count} kritik üyenin bütçe payı onaylı değil",
       "shareBlockerNote": "G1 her kritik üyeden onaylı bir bütçe payı aralığı istiyor; önerilen ama onaylanmamış pay sayılmaz.",
       "shareInfoTitle": "Bilgi: {count} kritik üyenin bütçe payı henüz onaylı değil",
-      "shareInfoNote": "G1 şu an onaylı bütçe payını şart koşmuyor; bu bir engel değil."
+      "shareInfoNote": "G1 şu an onaylı bütçe payını şart koşmuyor; bu bir engel değil.",
+      "shareUnreadTitle": "Bütçe payları okunamadı",
+      "shareUnreadNote": "Bu sayfada G1 bütçe payı koşulu doğrulanamadı. Tekrar denemek için sayfayı yenileyin.",
+      "shareSeatOrg": "Koltuk: {org}",
+      "shareSeatNumber": "Koltuk {number}"
     },
     "loi": {
       "missingBlocker": "Mektup yok: G1 engeli",
@@ -2540,6 +2544,9 @@
     "typeOfActionLabel": "Eylem Türü (Type of Action):",
     "deadlineLabel": "Son Başvuru Tarihi:",
     "budgetLabel": "Tahmini Bütçe:",
+    "topicTrlLabel": "Beklenen TRL:",
+    "topicTrlValue": "TRL {n}",
+    "topicTrlUnknown": "Bilinmiyor",
     "summaryScope": "Çağrı Özeti & Amaç",
     "deadlineStages": "Başvuru Aşamaları",
     "convertToOpportunity": "Proje Fırsatına Dönüştür →",
@@ -3032,6 +3039,7 @@
     "subtitle": "Ülkeye göre açık fon çağrılarına göz atın",
     "deadline": "Son başvuru",
     "budget": "Bütçe",
+    "budgetUnknown": "Bütçe bilinmiyor",
     "view_details": "Detayları Gör",
     "tba": "Belirlenmedi",
     "country_tr": "🇹🇷 Türkiye"
