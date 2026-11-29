@@ -8,9 +8,19 @@ import { formatMinorWhole } from '@/lib/money';
 import { requireTenantPage } from '@/lib/tenant';
 import { normalizeWorkspaceSlug, resolveScopedWorkspace } from '@/lib/workspaces';
 import { getWorkspaceRoute, publicCallDetailHref } from '@/lib/routes';
+import { Tabs } from '@/components/ui/Tabs';
+import { AiSummaryBox, ChangeHistory, PrepWarning, type CallAiSummary, type CallChangeEntry } from '@/components/calls/CallDetailSections';
+import { ZonedDateTime } from '@/components/calls/ZonedDateTime';
 import AddToPipelineButton from './add-button';
 import { PartnerSignalBox } from '@/modules/m1/ui/partner-search/PartnerSignalBox';
 import { createRelationship } from '../../relationships/actions';
+
+// BE-06 (NG-47) and BE-07 (NG-48) are not merged yet: until they are, the AI summary, the
+// preparation-time warning and the change history have no server source, so the page passes
+// the empty values and the sections show their honest empty states. Nothing here is invented.
+const AI_SUMMARY: CallAiSummary | null = null;
+const PREP_WARNING: string | null = null;
+const CHANGE_HISTORY: CallChangeEntry[] = [];
 
 export default async function CallDetailsPage({
   params,
@@ -38,7 +48,6 @@ export default async function CallDetailsPage({
   if (scoped.slug !== workspace) {
     redirect(getWorkspaceRoute('callDetail', locale, scoped.slug, encodeURIComponent(id)));
   }
-  const isTr = locale === 'tr';
   const t = await getTranslations('callDetails');
 
   let call: {
@@ -115,6 +124,83 @@ export default async function CallDetailsPage({
     notFound();
   }
 
+  const tabs = [
+    {
+      id: 'summary',
+      label: t('tabSummary'),
+      content: (
+        <div className="space-y-8">
+          <div>
+            <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
+              {t('deadlinesTitle')}
+            </h3>
+            <ul className="space-y-3 text-xs sm:text-sm text-ink-2">
+              {call.deadlines.map((d) => (
+                <li key={d.stage}>
+                  <strong className="text-ink">{t('stageLabel', { stage: d.stage })}</strong>{' '}
+                  <ZonedDateTime iso={d.at} locale={locale} />
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <h2 className="text-lg sm:text-xl font-bold text-ink mb-4 font-heading">
+              {t('topicDescriptionTitle')}
+            </h2>
+            <div className="prose max-w-none text-ink-2 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">
+              {call.description}
+            </div>
+          </div>
+          <div>
+            <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
+              {t('keywordsTitle')}
+            </h3>
+            <div className="flex flex-wrap gap-2">
+              {call.keywords.map((kw) => (
+                <span key={kw} className="bg-ground border border-border text-ink-2 px-3 py-1 rounded-full text-xs font-medium">
+                  {kw}
+                </span>
+              ))}
+            </div>
+          </div>
+          <PartnerSignalBox
+            topicIdentifier={call.id}
+            upgradeHref={getWorkspaceRoute('settingsBilling', locale, workspace)}
+            links={{
+              partnerHref: getWorkspaceRoute('partnerDetail', locale, workspace, ':pic'),
+              addToRelationships: createRelationship,
+            }}
+          />
+        </div>
+      ),
+    },
+    {
+      id: 'rules',
+      label: t('tabRules'),
+      content: (
+        <ul className="space-y-2 text-xs sm:text-sm text-ink-2">
+          <li>
+            <strong className="text-ink">{t('budgetPerProject')}</strong>{' '}
+            {formatMinorWhole(call.budgetPerProjectCents, call.currency, locale)}
+          </li>
+          <li>
+            <strong className="text-ink">{t('expectedProjects')}</strong> {call.numProjects}
+          </li>
+        </ul>
+      ),
+    },
+    {
+      id: 'documents',
+      label: t('tabDocuments'),
+      content: <p className="text-sm text-ink-2">{t('documentsEmpty')}</p>,
+    },
+    {
+      id: 'history',
+      label: t('tabHistory'),
+      content: <ChangeHistory entries={CHANGE_HISTORY} locale={locale} />,
+    },
+  ];
+
   return (
     <div className="max-w-4xl mx-auto py-4 sm:px-4 md:p-8">
       <div className="mb-6">
@@ -155,65 +241,10 @@ export default async function CallDetailsPage({
           />
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mb-8 border-t border-b border-border py-6">
-          <div>
-            <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
-              {t('keyMetrics')}
-            </h3>
-            <ul className="space-y-2 text-xs sm:text-sm text-ink-2">
-              <li>
-                <strong className="text-ink">{t('budgetPerProject')}</strong> {formatMinorWhole(call.budgetPerProjectCents, call.currency, locale)}
-              </li>
-              <li>
-                <strong className="text-ink">{t('expectedProjects')}</strong> {call.numProjects}
-              </li>
-            </ul>
-          </div>
-          <div>
-            <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
-              {t('deadlinesTitle')}
-            </h3>
-            <ul className="space-y-2 text-xs sm:text-sm text-ink-2 font-mono">
-              {call.deadlines.map((d) => (
-                <li key={d.stage}>
-                  <strong className="text-ink font-sans">{t('stageLabel', { stage: d.stage })}</strong>{' '}
-                  {new Date(d.at).toLocaleDateString(isTr ? 'tr-TR' : 'en-US')}
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
+        <PrepWarning message={PREP_WARNING} />
+        <AiSummaryBox summary={AI_SUMMARY} locale={locale} />
 
-        <div>
-          <h2 className="text-lg sm:text-xl font-bold text-ink mb-4 font-heading">
-            {t('topicDescriptionTitle')}
-          </h2>
-          <div className="prose max-w-none text-ink-2 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">
-            {call.description}
-          </div>
-        </div>
-
-        <div className="mt-8 pt-6 border-t border-border">
-          <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
-            {t('keywordsTitle')}
-          </h3>
-          <div className="flex flex-wrap gap-2">
-            {call.keywords.map((kw) => (
-              <span key={kw} className="bg-ground border border-border text-ink-2 px-3 py-1 rounded-full text-xs font-medium">
-                {kw}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        <PartnerSignalBox
-          topicIdentifier={call.id}
-          upgradeHref={getWorkspaceRoute('settingsBilling', locale, workspace)}
-          links={{
-            partnerHref: getWorkspaceRoute('partnerDetail', locale, workspace, ':pic'),
-            addToRelationships: createRelationship,
-          }}
-        />
+        <Tabs label={t('tabsLabel')} items={tabs} />
       </div>
     </div>
   );

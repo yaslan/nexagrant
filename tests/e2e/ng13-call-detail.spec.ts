@@ -1,0 +1,153 @@
+import { test, expect, type Page } from '@playwright/test';
+
+import { prisma } from '../../src/lib/db';
+import { shotsDir } from './fixtures/shots';
+import { presentIds } from '../helpers/teardown-guard';
+import { signInAs } from './fixtures/session';
+import { expectHydrated } from './fixtures/hydration';
+
+/**
+ * NG-13 (TASK-MVWH03SYYX2H2) — the call detail screen: tabs (summary, financial rules,
+ * documents, change history), the AI summary box that is always a draft, and the deadline
+ * shown in Brussels time and in the viewer's own zone. In a real browser against a real DB.
+ *
+ * The tenant, workspace, call and topic are fixture rows with their own ids, removed afterwards.
+ * The AI summary and the change history are empty here on purpose: their sources (BE-06, BE-07)
+ * are not merged, so the screen must show the honest empty states.
+ */
+
+const SHOTS = shotsDir('NG-13-screenshots');
+
+const PROGRAMME = 'NG13E2E';
+const CALL = 'ng13-e2e-call';
+const TOPIC = 'NG13-E2E-TOPIC-01';
+const TOPIC_TITLE = 'NG-13 e2e topic: call detail tabs';
+
+const OWNER = {
+  tenantId: 'ng13-e2e-tenant',
+  workspaceId: 'ng13-e2e-ws',
+  workspace: 'ng13-e2e',
+  userId: 'ng13-e2e-owner',
+  email: 'ng13-owner@e2e.nexagrant.test',
+};
+
+const TENANTS = [OWNER.tenantId];
+const USERS = [OWNER.userId];
+
+async function rollback() {
+  await prisma.topic.deleteMany({ where: { identifier: TOPIC } });
+  await prisma.call.deleteMany({ where: { id: CALL } });
+  await prisma.programme.deleteMany({ where: { id: PROGRAMME } });
+  await prisma.relationship.deleteMany({ where: { tenantId: { in: presentIds(TENANTS) } } });
+  await prisma.membership.deleteMany({ where: { tenantId: { in: presentIds(TENANTS) } } });
+  await prisma.moduleState.deleteMany({ where: { tenantId: { in: presentIds(TENANTS) } } });
+  await prisma.subscription.deleteMany({ where: { tenantId: { in: presentIds(TENANTS) } } });
+  await prisma.workspace.deleteMany({ where: { tenantId: { in: presentIds(TENANTS) } } });
+  await prisma.user.deleteMany({ where: { id: { in: presentIds(USERS) } } });
+  await prisma.tenant.deleteMany({ where: { id: { in: presentIds(TENANTS) } } });
+}
+
+async function seed() {
+  await rollback();
+  await prisma.programme.create({ data: { id: PROGRAMME, name: 'NG-13 e2e programme', sourceKey: 'fixture' } });
+  await prisma.call.create({
+    data: { id: CALL, programmeId: PROGRAMME, callIdentifier: 'NG13-E2E-CALL', title: 'NG-13 e2e call' },
+  });
+  await prisma.topic.create({
+    data: {
+      callId: CALL,
+      identifier: TOPIC,
+      title: TOPIC_TITLE,
+      status: 'OPEN',
+      budgetPerProjectCents: BigInt(300000000),
+      numProjects: 4,
+      // 15 January 2027 14:00 UTC: 15:00 in Brussels, a different wall clock for the viewer.
+      deadlines: [{ stage: 1, at: '2027-01-15T14:00:00Z', tz: 'Europe/Brussels' }],
+      keywords: ['e2e'],
+      description: 'NG-13 fixture description.',
+    },
+  });
+  await prisma.tenant.create({
+    data: { id: OWNER.tenantId, name: 'NG-13 e2e (internal)', slug: OWNER.tenantId, country: 'TR', orgType: 'SME' },
+  });
+  await prisma.subscription.create({ data: { tenantId: OWNER.tenantId, planId: 'pro', status: 'ACTIVE' } });
+  await prisma.moduleState.create({
+    data: { tenantId: OWNER.tenantId, moduleId: 'M1', status: 'ON', changedBy: 'ng-13 e2e fixture' },
+  });
+  await prisma.workspace.create({
+    data: { id: OWNER.workspaceId, tenantId: OWNER.tenantId, name: 'NG-13 workspace', slug: OWNER.workspace },
+  });
+  await prisma.user.create({ data: { id: OWNER.userId, email: OWNER.email, name: 'NG-13 owner', locale: 'tr' } });
+  await prisma.membership.create({
+    data: { tenantId: OWNER.tenantId, userId: OWNER.userId, role: 'TENANT_OWNER', workspaceIds: [OWNER.workspaceId] },
+  });
+}
+
+async function openCall(page: Page, locale: 'tr' | 'en') {
+  await signInAs(page, { id: OWNER.userId, email: OWNER.email, tenantId: OWNER.tenantId, role: 'TENANT_OWNER' });
+  await page.goto(`/${locale}/${OWNER.workspace}/cagrilar/${TOPIC}`);
+  await page.waitForURL(`**/${locale}/${OWNER.workspace}/cagrilar/${TOPIC}**`, { timeout: 30_000 });
+}
+
+test.describe('NG-13 call detail tabs', () => {
+  test.describe.configure({ mode: 'serial' });
+  test.setTimeout(120_000);
+
+  test.beforeAll(seed);
+  test.afterAll(async () => {
+    await rollback();
+    await prisma.$disconnect();
+  });
+
+  test('tr: tabs switch by click and keyboard; AI summary is a labelled draft; deadline shows both zones', async ({ page }) => {
+    await openCall(page, 'tr');
+    await expectHydrated(page.getByRole('tablist', { name: 'Çağrı detay bölümleri' }));
+
+    await expect(page.getByRole('heading', { name: TOPIC_TITLE })).toBeVisible();
+
+    // YZ özeti: always labelled "Taslak", never a decision text.
+    const ai = page.getByRole('region', { name: 'YZ özeti' });
+    await expect(ai.getByText('Taslak', { exact: true })).toBeVisible();
+    await expect(ai.getByText(/[Kk]arar metni değildir/)).toBeVisible();
+    await expect(ai.getByText('Bu çağrı için henüz YZ özeti üretilmedi.')).toBeVisible();
+
+    // Summary tab: deadline in Brussels time, with the viewer's own zone shown when it differs.
+    const summaryPanel = page.getByRole('tabpanel');
+    await expect(summaryPanel.getByText(/Brüksel saati:/).first()).toBeVisible();
+    await expect(summaryPanel.getByText(/15 Oca 2027/).first()).toBeVisible();
+
+    // Click a tab.
+    const rules = page.getByRole('tab', { name: 'Mali kurallar' });
+    await rules.click();
+    await expect(rules).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tabpanel').getByText('Proje Başına Bütçe:')).toBeVisible();
+
+    // Keyboard: ArrowRight moves to Belgeler, End jumps to Değişiklik geçmişi.
+    await rules.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByRole('tab', { name: 'Belgeler' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tabpanel').getByText('Bu çağrıya bağlı belge yok.')).toBeVisible();
+    await page.keyboard.press('End');
+    await expect(page.getByRole('tab', { name: 'Değişiklik geçmişi' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tabpanel').getByText('Henüz değişiklik kaydı yok.')).toBeVisible();
+
+    // Visual evidence of the history tab, at a phone and a desktop width.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: `${SHOTS}/01-call-detail-history-tr-mobile.png`, fullPage: true });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.getByRole('tab', { name: 'Özet' }).click();
+    await expect(page.getByRole('tab', { name: 'Özet' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tab', { name: 'Değişiklik geçmişi' })).toHaveAttribute('aria-selected', 'false');
+    await page.screenshot({ path: `${SHOTS}/02-call-detail-summary-tr-desktop.png`, fullPage: true });
+  });
+
+  test('en: the same screen in English, the AI summary still reads as a draft', async ({ page }) => {
+    await openCall(page, 'en');
+    await expectHydrated(page.getByRole('tablist', { name: 'Call detail sections' }));
+    const ai = page.getByRole('region', { name: 'AI summary' });
+    await expect(ai.getByText('Draft', { exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Financial rules' })).toBeVisible();
+    await expect(page.getByText(/Brussels time:/).first()).toBeVisible();
+    await page.screenshot({ path: `${SHOTS}/03-call-detail-summary-en.png`, fullPage: true });
+  });
+});
