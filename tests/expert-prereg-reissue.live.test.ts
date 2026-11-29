@@ -107,8 +107,15 @@ describe('registration re-issue (live Postgres)', () => {
       locale: 'en',
     });
 
+    // NG-398: the re-issue's expiry and cooldown are checked against the database clock (now()), so the row is
+    // backdated past the 5-minute cooldown with the owner connection and the re-registration runs at the real time.
+    // The fake T_EXPIRED is used only for the TS-side 'expired' answer above.
+    await prisma.expertPreRegistration.updateMany({
+      where: { email: address },
+      data: { lastSubmittedAt: new Date(Date.now() - 6 * 60_000) },
+    });
     const second = recorder();
-    const again = await registerExpertPreRegistration(valid(address), { ...opts(second.mailer, T_EXPIRED), db: prisma });
+    const again = await registerExpertPreRegistration(valid(address), { ...opts(second.mailer, new Date()), db: prisma });
     expect(again).toEqual({ kind: 'created' });
     const newToken = tokenFromMail(second.sent[0]!);
     expect(newToken).not.toBe(oldToken);
@@ -124,7 +131,7 @@ describe('registration re-issue (live Postgres)', () => {
       error: 'invalid',
       locale: 'tr',
     });
-    const verified = await verifyExpertPreRegistration(newToken, { db: prisma, now: T_EXPIRED });
+    const verified = await verifyExpertPreRegistration(newToken, { db: prisma, now: new Date() });
     expect(verified).toMatchObject({ ok: true, locale: 'en' });
   });
 
