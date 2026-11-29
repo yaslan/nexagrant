@@ -23,6 +23,98 @@ const routeFiles = (dir: string): string[] =>
     return e.name === 'route.ts' ? [rel] : [];
   });
 
+/** Every non-test .ts/.tsx file under a directory, repo-relative. */
+const sourceFiles = (dir: string): string[] =>
+  readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((e) => {
+    const rel = `${dir}/${e.name}`;
+    if (e.isDirectory()) return sourceFiles(rel);
+    return /\.(ts|tsx)$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) ? [rel] : [];
+  });
+
+const PARTNER_NAMES = 'cordisPartnerProfile|cordisOrganization|partnerSearchAnnouncement';
+const PARTNER_SQL_NAMES = 'CordisPartnerProfile|CordisOrganization|PartnerSearchAnnouncement';
+/**
+ * A read or write of the partner data: the CORDIS partner tables and the Partner Search
+ * announcements (the directory the v1 and page routes serve). The shapes that count (NG-388 K2-2):
+ * the Prisma accessor `tx.cordisOrganization`; the bracket accessor `prisma["cordisOrganization"]`;
+ * a destructuring `const { cordisOrganization } = tx`; a relation `include` / `select` naming the
+ * table; and raw SQL after FROM / JOIN / UPDATE / INTO, bare or schema-qualified (`public."X"`).
+ * A bare name in a string, a comment, or a string array (the job manifest lists table names as
+ * metadata, `'CordisOrganization',`) does not count.
+ */
+const PARTNER_TABLE = new RegExp(
+  [
+    String.raw`\.(?:${PARTNER_NAMES})\b`,
+    String.raw`[\w$)\]]\s*\[\s*['"](?:${PARTNER_NAMES})['"]\s*\]`,
+    String.raw`\{[^{}]*\b(?:${PARTNER_NAMES})\b[^{}]*\}\s*=(?![=>])`,
+    String.raw`\b(?:${PARTNER_NAMES})\s*:\s*(?:true\b|\{)`,
+    String.raw`\b(?:FROM|JOIN|UPDATE|INTO)\s+(?:"?public"?\s*\.\s*)?"?(?:${PARTNER_SQL_NAMES})"?\b`,
+  ].join('|'),
+  'i'
+);
+/** `from '…'` and `import('…')` specifiers. */
+const IMPORT_SPEC = /\bfrom\s*['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
+
+/** The repo source files a file imports (`@/…` alias or relative), resolved to existing files. */
+const importsOf = (file: string, src: string, known: ReadonlySet<string>): string[] =>
+  [...src.matchAll(IMPORT_SPEC)].flatMap((m) => {
+    const spec = m[1] ?? m[2] ?? '';
+    const base = spec.startsWith('@/')
+      ? `src/${spec.slice(2)}`
+      : spec.startsWith('.')
+        ? path.posix.join(path.posix.dirname(file), spec)
+        : null;
+    if (base === null) return [];
+    const hit = [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`].find((c) => known.has(c));
+    return hit ? [hit] : [];
+  });
+
+/**
+ * Every source file that reads partner data, from the files under src/app, src/lib and src/modules
+ * (pure: the caller supplies the paths and their text, so fixtures run without the disk):
+ * - a file that names the partner tables (PARTNER_TABLE);
+ * - a src/lib or src/modules file that imports one of those: one hop only. A helper reads the rows
+ *   for its caller, but a transitive closure over lib would reach registries such as the job runner,
+ *   which import every task, and would flag every page that enqueues a job. So a lib file that only
+ *   imports a lib helper (two hops) is NOT reached; that limit is fixed, not order-dependent;
+ * - a src/app file that names the tables or imports a file already in the set. This layer runs to a
+ *   fixed point (NG-388 K2-1): an app helper that reads the rows makes its route a reader, whatever
+ *   the directory order, so a route behind an excused helper cannot slip through by its name.
+ * The paths are sorted first, so the answer is the same for any listing order.
+ */
+const scanPartnerData = (paths: readonly string[], source: (f: string) => string): Set<string> => {
+  const files = [...new Set(paths)].sort();
+  const known = new Set(files);
+  const src = new Map(files.map((f) => [f, source(f)] as const));
+  const deps = new Map(files.map((f) => [f, importsOf(f, src.get(f) ?? '', known)] as const));
+  const named = new Set(files.filter((f) => PARTNER_TABLE.test(src.get(f) ?? '')));
+  const helpers = new Set(
+    files.filter((f) => !f.startsWith('src/app/') && (deps.get(f) ?? []).some((d) => named.has(d)))
+  );
+  const data = new Set([...named, ...helpers]);
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const f of files) {
+      if (!f.startsWith('src/app/') || data.has(f)) continue;
+      if ((deps.get(f) ?? []).some((d) => data.has(d))) {
+        data.add(f);
+        changed = true;
+      }
+    }
+  }
+  return data;
+};
+const partnerDataFiles = (): Set<string> =>
+  scanPartnerData(['src/app', 'src/lib', 'src/modules'].flatMap(sourceFiles), read);
+
+/** Reader files under src/app that no NexaGrant binding or excuse covers. */
+const unaccountedReaders = (
+  data: ReadonlySet<string>,
+  bound: ReadonlySet<string>,
+  excused: Readonly<Record<string, string>>
+): string[] =>
+  [...data].filter((f) => f.startsWith('src/app/') && !bound.has(f) && !Object.hasOwn(excused, f)).sort();
+
 /** The NG-272 literal every key route must pass: the feature and action in the table, verbatim. */
 const keyCallLiteral = (k: { feature: string | null; action: string | null }) =>
   k.feature === null
@@ -99,6 +191,14 @@ describe('NG feature → route bindings (NG-250)', () => {
     }
   });
 
+  /** NG-388: every /api/cordis handler has a key gate entry, not only the ones that read partner data. */
+  it('NG-388: every /api/cordis route is in NG_KEY_ROUTES with the cordis door', () => {
+    const cordis = routeFiles('src/app/api/cordis');
+    expect(cordis.length).toBeGreaterThan(0);
+    const listed = new Set(NG_KEY_ROUTES.filter((k) => k.door === 'cordis').map((k) => k.file));
+    expect(cordis.filter((f) => !listed.has(f)), 'cordis route with no key gate entry').toEqual([]);
+  });
+
   it('a route behind a module names that module in NG_FEATURE_MODULE (U5)', () => {
     for (const b of NG_ROUTE_BINDINGS) {
       expect(NG_FEATURE_MODULE[b.feature] ?? null, `${b.feature} @ ${b.route}`).toBe(b.module);
@@ -127,24 +227,15 @@ describe('NG feature → route bindings (NG-250)', () => {
    * round: every file under src/app that touches partner-search data is bound or excused.
    */
   it('reverse coverage: every src/app file reading partner-search data is bound or excused with a reason', () => {
-    // Two ways in: a direct Prisma read of the partner tables, or an import of a module that
-    // reads them for you. The import check is the one that does not depend on a helper's name
+    // Reach is the import graph (NG-388): a file reads partner data when it names the partner
+    // tables, or imports a file that does, in any of src/app, src/lib or src/modules. No list of
+    // module names. Covered as written: a route under src/app, however it reaches a reader through
+    // src/app helpers (any depth); a src/lib or src/modules helper that names the tables, and a
+    // route that imports it (one lib hop). Not covered: a lib file that imports a lib helper
+    // which reads the tables (two lib hops), which the one-hop rule leaves out on purpose.
     // (review F1, NG-250: the v1 routes reading listAnnouncements / coordinatorLeaders read the data
-    // through a helper and the name list missed them).
-    const DATA = /\b(cordisPartnerProfile|cordisOrganization)\b/;
-    const DATA_MODULES = ['@/modules/m1/server/partner-search/http', '@/lib/k2-cordis/coordinator-leaders', '@/modules/m8/server/matching'];
-    const importsDataModule = (src: string) =>
-      DATA_MODULES.some((m) => new RegExp(`from\\s+['"]${m.replace(/[/.@-]/g, '\\$&')}['"]`).test(src));
-    const walk = (dir: string): string[] =>
-      readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((e) => {
-        const rel = `${dir}/${e.name}`;
-        if (e.isDirectory()) return walk(rel);
-        return /\.(ts|tsx)$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) ? [rel] : [];
-      });
-    const readers = walk('src/app').filter((f) => {
-      const src = read(f);
-      return DATA.test(src) || importsDataModule(src);
-    });
+    // through a helper and a name list missed them; review B1: the pages were not checked at all.)
+    const readers = [...partnerDataFiles()].filter((f) => f.startsWith('src/app/')).sort();
     expect(readers.length).toBeGreaterThan(0);
     // A key route with a feature is bound too (NG-272): its gate is the authenticateApiKey call.
     const bound = new Set([
@@ -172,5 +263,64 @@ describe('NG feature → route bindings (NG-250)', () => {
     for (const [kind, file] of want) {
       expect(NG_ROUTE_BINDINGS.find((b) => b.file === file), file).toMatchObject({ kind, feature: 'partner_search', module: 'M1' });
     }
+  });
+});
+
+/**
+ * NG-388 K2 (PR #473 review): the reverse scan must not depend on file order, and must not miss
+ * the real ways a module touches the partner tables. Fixtures are in-memory, so they run on any OS.
+ */
+describe('NG-388 partner-data scan (fixtures)', () => {
+  const READER = 'src/lib/ng388-c/reader.ts';
+  const HELPER = 'src/app/api/ng388-c/helper.ts';
+  const route = (dir: string) => `src/app/api/ng388-c/${dir}/route.ts`;
+  const readerText = 'export const rows = () => prisma.cordisOrganization.findMany();\n';
+  const helperText = "import { rows } from '@/lib/ng388-c/reader';\nexport const load = () => rows();\n";
+  const routeText = "import { load } from '../helper';\nexport async function GET() { return load(); }\n";
+  const EXCUSED = { [HELPER]: 'fixture: helper reads through the excused reader, route binding is the test subject' };
+
+  /** Mutant C (review K2-1): the route sits in directory `dir`; the helper is excused, the route is not bound. */
+  const mutantC = (dir: string) => {
+    const files: Record<string, string> = { [READER]: readerText, [HELPER]: helperText, [route(dir)]: routeText };
+    // Listed in sorted order, which is the order readdirSync gives on disk for these names.
+    const paths = Object.keys(files).sort();
+    return { paths, source: (f: string) => files[f] ?? '' };
+  };
+
+  it.each(['a', 'z'])('route under src/app/api/ng388-c/%s behind an excused helper is flagged', (dir) => {
+    const { paths, source } = mutantC(dir);
+    const data = scanPartnerData(paths, source);
+    expect(unaccountedReaders(data, new Set(), EXCUSED), `route dir ${dir}`).toEqual([route(dir)]);
+  });
+
+  it('K2-1: the result does not depend on the order the files are listed in', () => {
+    const { paths, source } = mutantC('a');
+    const forward = [...scanPartnerData(paths, source)].sort();
+    const backward = [...scanPartnerData([...paths].reverse(), source)].sort();
+    expect(backward).toEqual(forward);
+  });
+
+  /** K2-2: every real access shape the reviewer named, plus the shapes that must not count. */
+  it.each([
+    ['prisma accessor', 'await tx.cordisOrganization.findMany()', true],
+    ['raw FROM quoted', 'SELECT * FROM "CordisOrganization"', true],
+    ['raw schema-qualified', 'SELECT * FROM public."CordisOrganization"', true],
+    ['raw schema-qualified JOIN', 'JOIN public . "CordisPartnerProfile" p ON 1=1', true],
+    ['destructured accessor', 'const { cordisOrganization: co } = tx', true],
+    ['destructured shorthand', 'const { cordisOrganization } = tx', true],
+    ['bracket accessor', 'await prisma["cordisOrganization"].count()', true],
+    ['bracket single quote', "await prisma['partnerSearchAnnouncement'].count()", true],
+    ['relation include', 'findMany({ include: { cordisOrganization: true } })', true],
+    ['relation select object', 'findMany({ select: { cordisOrganization: { select: { id: true } } } })', true],
+    ['string-only mention', "const note = 'the cordisOrganization table'", false],
+    ['m1 manifest array element', "  'CordisOrganization',", false],
+    ['const string array', "const TABLES = ['partnerSearchAnnouncement'];", false],
+    ['unrelated code', 'const a = 1; // nothing here', false],
+  ])('K2-2 pattern: %s → %s', (_name, text, expected) => {
+    expect(PARTNER_TABLE.test(text)).toBe(expected);
+  });
+
+  it('K2-2: the real m1 manifest, which lists the table names as metadata, is not a reader', () => {
+    expect(PARTNER_TABLE.test(read('src/modules/m1/manifest.ts'))).toBe(false);
   });
 });
