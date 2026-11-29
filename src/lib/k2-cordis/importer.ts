@@ -16,6 +16,7 @@ import {
   RawCsvRow,
 } from './cordisSchema';
 import { errorMessage } from '@/lib/errors';
+import { isPresentId } from '@/lib/required-id';
 import { logger } from '@/lib/logger';
 import type { CordisImportFailureCode } from './failure-codes';
 import { recordRawFetch } from './raw-fetch';
@@ -468,16 +469,23 @@ export async function sweepStaleCordisRuns(now: Date = new Date()): Promise<numb
   });
   if (stale.length === 0) return 0;
 
-  await prisma.cordisImportRun.updateMany({
-    where: { runId: { in: stale.map((r) => r.runId) }, status: 'RUNNING' },
-    data: {
-      status: 'FAILED',
-      finishedAt: now,
-      error: 'Stale RUNNING: no finish was recorded (process killed before it could write FAILED).',
-    },
-  });
-
+  // One guarded row at a time: a `where` key that is undefined drops out of Prisma's
+  // filter and would rewrite every RUNNING run (the B-1 shape; tests/where-guard-src.test.ts).
+  // The status guard keeps a run that finished between the read and this write intact,
+  // and the alert is raised only for a row this sweep actually closed.
+  let closed = 0;
   for (const run of stale) {
+    if (!isPresentId(run.runId)) continue;
+    const result = await prisma.cordisImportRun.updateMany({
+      where: { runId: run.runId, status: 'RUNNING' },
+      data: {
+        status: 'FAILED',
+        finishedAt: now,
+        error: 'Stale RUNNING: no finish was recorded (process killed before it could write FAILED).',
+      },
+    });
+    if (result.count !== 1) continue;
+    closed++;
     await recordAlert({
       level: 'error',
       source: 'k2_cordis_import',
@@ -486,7 +494,7 @@ export async function sweepStaleCordisRuns(now: Date = new Date()): Promise<numb
       dedupeKey: `k2:cordis-import-stale:${run.dataset}`,
     });
   }
-  return stale.length;
+  return closed;
 }
 
 /**

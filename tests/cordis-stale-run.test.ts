@@ -30,12 +30,13 @@ vi.mock('../src/lib/db', () => ({
           where,
           data,
         }: {
-          where: { runId: { in: string[] }; status: string };
+          where: { runId: string | { in: string[] }; status: string };
           data: Partial<RunRow>;
         }) => {
           let count = 0;
+          const ids = typeof where.runId === 'string' ? [where.runId] : where.runId.in;
           for (const r of runs) {
-            if (where.runId.in.includes(r.runId) && r.status === where.status) {
+            if (ids.includes(r.runId) && r.status === where.status) {
               Object.assign(r, data);
               count++;
             }
