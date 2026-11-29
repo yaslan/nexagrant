@@ -29,6 +29,9 @@ const READY_TIMEOUT_MS = 15_000;
  * DROP/CREATE POLICY commits (and releases its ACCESS EXCLUSIVE lock) on its own. A multi-statement
  * simple query runs as ONE transaction, and every ACCESS EXCLUSIVE lock it takes is held until that
  * transaction ends: with several tables in one list, the restore then held all of them at once.
+ *
+ * A list is NOT atomic: it is committed step by step, so a failure part-way leaves the earlier steps
+ * applied. Every step therefore has to be idempotent (re-running the whole list must be harmless).
  */
 export async function withDdlRestoreGuard<T>(
   url: string,

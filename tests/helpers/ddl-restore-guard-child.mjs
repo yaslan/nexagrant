@@ -40,7 +40,9 @@ function logFailure(stage, err) {
   const reason = err instanceof Error ? err.message : String(err);
   const line = `${new Date().toISOString()} pid=${process.pid} ${stage}: ${oneLine(reason)} [steps: ${oneLine(steps.join('; '))}] [at: ${current ? oneLine(current) : '-'}]`;
   try {
-    appendFileSync(LOG_FILE, `${line}\n`);
+    // NG-399 K3-b: the line names DDL text and error messages, so the file is owner-only (0600).
+    // `mode` applies when the file is created; an existing file keeps its mode.
+    appendFileSync(LOG_FILE, `${line}\n`, { mode: 0o600 });
   } catch {
     // Nothing else to do: the process is exiting with a non-zero code either way.
   }
@@ -65,7 +67,12 @@ async function restore() {
     // The dead test's advisory locks went with its connections; take them again so the restore does
     // not run under a file that holds them (the same locks the test held around its mutation).
     current = 'pg_advisory_lock';
-    for (const key of lockKeys) await client.query('SELECT pg_advisory_lock(hashtext($1))', [key]);
+    // NG-399 K3-a: `current` names the lock being waited on, so a deadline line says which one.
+    for (const key of lockKeys) {
+      current = `pg_advisory_lock ${key}`;
+      await client.query('SELECT pg_advisory_lock(hashtext($1))', [key]);
+    }
+    current = 'pg_advisory_lock';
     for (const step of steps) {
       current = step;
       await client.query(step);
