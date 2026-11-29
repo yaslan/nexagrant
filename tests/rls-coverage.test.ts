@@ -487,6 +487,8 @@ describe('Supabase ensure_rls — policy-less tables are DISABLEd explicitly (TA
     // A green check that inspects nothing is not a green check.
     expect(tables.map((t) => t.table).sort()).toEqual([
       'BlogPost',
+      // NG-47: prisma/migrations/add-call-document-and-ai-summary.sql (RLS DISABLEd in the same file)
+      'CallDocument',
       'ExpertPreRegistration',
       // FO-58: prisma/migrations/add-partner-search.sql
       'PartnerProfileSnapshot',

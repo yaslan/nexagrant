@@ -19,7 +19,7 @@ BEGIN
     'NotificationPreference','NotificationEmailItem',
     'LeadOrganization','LeadContact','LeadMatch','Deal','DealActivity','DealTask',
     'ServicePackage','ServiceQuote','FunderRule','LeadEligibilityReport',
-    'NgSubscription','NgAiQuotaHold'
+    'NgSubscription','NgAiQuotaHold','CallAiSummary'
   ] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
@@ -132,7 +132,7 @@ DO $$
 DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY[
-    'Account','AddOnCatalog','BlogPost','Call','CordisCoParticipation','CordisImportRun',
+    'Account','AddOnCatalog','BlogPost','Call','CallDocument','CordisCoParticipation','CordisImportRun',
     'CordisOrganization','CordisParticipation','CordisPartnerProfile','CordisProject',
     'CordisProjectSciVoc','CordisProjectTopic','ModuleCatalog','PartnerProfileSnapshot',
     'PartnerSearchAnnouncement','PartnerSearchIngestionRun','PartnerSearchTopicStat','PicLookupBudget','PlatformSetting','Programme',

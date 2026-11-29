@@ -915,6 +915,16 @@ export const AI_ACTION_CREDITS: Readonly<Record<string, AiCreditEntry>> = {
       'once, before the call, under M18:eligibility-pre-report and given back when no DRAFT is saved ' +
       '(empty answer, failed call or failed write). The call is still logged in AiUsageLog.',
   },
+  // NG-47 (BE-06): the draft AI summary of one call topic on the call detail screen.
+  'M0:call-summary': {
+    credits: 1,
+    approval: 'pending-owner-approval',
+    note:
+      'Draft AI summary of one call topic (NG-47 / BE-06), always labelled "taslak / iç ön ' +
+      'değerlendirme". Proposed 1 by parity with M3 (kaynak özeti): one public text, one short ' +
+      'summary. Booked to M0 (Call Fit, the module that owns Call). Stored per tenant and locale; ' +
+      'reading it again is free, only a new generation is charged.',
+  },
   'M6:esr-parser': {
     credits: 0,
     approval: 'pending-owner-approval',
