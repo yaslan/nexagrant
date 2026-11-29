@@ -1,5 +1,5 @@
 import React from 'react';
-import { prisma } from '@/lib/db';
+import { withSystemScope } from '@/lib/system-scope';
 import { errorMessage } from '@/lib/errors';
 import { getTranslations } from 'next-intl/server';
 import { Users } from 'lucide-react';
@@ -34,19 +34,23 @@ export default async function AdminUsersPage({
   let users: AdminUserRow[] = [];
   let loadError: string | null = null;
   try {
-    const rows = await prisma.user.findMany({
-      take: 100,
-      orderBy: { createdAt: 'desc' },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        isPlatformAdmin: true,
-        deletedAt: true,
-        createdAt: true,
-        _count: { select: { memberships: true } },
-      },
-    });
+    // The membership count is a tenant-scoped relation, so the read runs under a
+    // platform-admin system scope rather than as a bare query on the platform table.
+    const rows = await withSystemScope('platform-admin', 'admin-users.list', (tx) =>
+      tx.user.findMany({
+        take: 100,
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          isPlatformAdmin: true,
+          deletedAt: true,
+          createdAt: true,
+          _count: { select: { memberships: true } },
+        },
+      })
+    );
     users = rows.map((u) => ({
       id: u.id,
       name: u.name,
