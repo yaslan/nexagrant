@@ -1639,7 +1639,7 @@ async function probeSealBindsPurpose(m: pg.Client): Promise<{ failures: string[]
 const EXPERT_PREREG_TOKEN_FUNCTIONS = [
   'public.expert_prereg_verify(text, integer)',
   'public.expert_prereg_reissue(text, text, text, timestamp, text)',
-  'public.expert_prereg_rollback(text, text, jsonb)',
+  'public.expert_prereg_rollback(text, text, boolean)',
 ] as const;
 
 async function probeExpertPreregTokenWrites(admin: pg.Client, m: pg.Client): Promise<{ failures: string[]; checks: string[] }> {
@@ -1712,7 +1712,7 @@ async function probeExpertPreregTokenWrites(admin: pg.Client, m: pg.Client): Pro
     const n = async (sql: string, params: unknown[]): Promise<number> => Number((await m.query<{ n: number }>(sql, params)).rows[0]?.n ?? -1);
     const verifyWrong = await n(`select public.expert_prereg_verify($1, null) as n`, [wrong]);
     const verifyHash = await n(`select public.expert_prereg_verify($1, null) as n`, [hash.toUpperCase()]);
-    const rollbackWrong = await n(`select public.expert_prereg_rollback($1, $2, null) as n`, [id, wrong]);
+    const rollbackWrong = await n(`select public.expert_prereg_rollback($1, $2, false) as n`, [id, wrong]);
     const reissueWrong = await n(`select public.expert_prereg_reissue($1, $2, $3, ${at} + interval '1 day', null::text) as n`, [id, `other-${email}`, wrong]);
     const verifyOwn = await n(`select public.expert_prereg_verify($1, null) as n`, [token]);
     const bad = [

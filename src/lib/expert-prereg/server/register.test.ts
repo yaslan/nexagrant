@@ -118,6 +118,10 @@ function fakeDb(seed: Row[] = [], attemptSeed: Attempt[] = []) {
       const today = windowOpen ? ((row.verifyMailCount as number | null) ?? 0) : 0;
       if (today >= EXPERT_PREREG_DAILY_MAIL_LIMIT) return [{ n: 0 }];
       Object.assign(row, {
+        // NG-398 K2-1: the replaced link stays on the row, the rollback's only source.
+        verifyTokenHashPrev: row.verifyTokenHash ?? null,
+        verifyTokenExpiresAtPrev: row.verifyTokenExpiresAt ?? null,
+        ipHashPrev: row.ipHash ?? null,
         verifyTokenHash: sha(raw),
         verifyTokenExpiresAt: expiresAt,
         ipHash,
@@ -128,22 +132,30 @@ function fakeDb(seed: Row[] = [], attemptSeed: Attempt[] = []) {
       return [{ n: 1 }];
     }
     if (text.includes('expert_prereg_rollback')) {
-      const [rowId, raw, previous] = values;
+      const [rowId, raw, restore] = values;
+      if (typeof restore !== 'boolean') throw new Error('p_restore must be a boolean');
       const index = rows.findIndex((r) => r.id === rowId && r.verifyTokenHash === sha(raw) && isPending(r));
       if (index === -1) return [{ n: 0 }];
-      if (previous === null) {
+      if (!restore) {
         rows.splice(index, 1);
-      } else {
-        // NG-398 K1: the SQL writes back the link only (hash, expiry, IP hash); the cooldown and the counters stay.
-        const back = JSON.parse(String(previous)) as Record<string, unknown>;
-        if (!['verifyTokenHash', 'verifyTokenExpiresAt', 'ipHash'].every((k) => k in back)) throw new Error('p_previous must be an object with verifyTokenHash, verifyTokenExpiresAt and ipHash');
-        const date = (v: unknown) => (v === null || v === undefined ? null : new Date(String(v)));
-        Object.assign(rows[index]!, {
-          verifyTokenHash: back.verifyTokenHash,
-          verifyTokenExpiresAt: date(back.verifyTokenExpiresAt),
-          ipHash: back.ipHash,
-        });
+        return [{ n: 1 }];
       }
+      // NG-398 K2-1: the SQL restores from the row's own …Prev columns only, never past the current
+      // expiry, and clears them; no Prev, nothing written. (The "current link unexpired" check is the
+      // database clock's; tests/public-intake-append-only.live.test.ts measures it.) K1: the cooldown
+      // and the counters stay.
+      const r = rows[index]!;
+      if (r.verifyTokenHashPrev == null) return [{ n: 0 }];
+      const cur = r.verifyTokenExpiresAt as Date;
+      const prev = r.verifyTokenExpiresAtPrev as Date | null;
+      Object.assign(r, {
+        verifyTokenHash: r.verifyTokenHashPrev,
+        verifyTokenExpiresAt: prev === null ? null : prev.getTime() < cur.getTime() ? prev : cur,
+        ipHash: r.ipHashPrev,
+        verifyTokenHashPrev: null,
+        verifyTokenExpiresAtPrev: null,
+        ipHashPrev: null,
+      });
       return [{ n: 1 }];
     }
     throw new Error(`unexpected $queryRaw: ${text}`);
@@ -651,7 +663,7 @@ describe('FO-45 · pending re-issue, daily mail quota, AUTH_SECRET key', () => {
     expect(sent).toHaveLength(0);
   });
 
-  it('sends the rollback only the link keys, never the counters or the cooldown (NG-398 K1)', async () => {
+  it('sends the rollback no link value: id, raw token and restore=true only (NG-398 K1, K2-1)', async () => {
     const { db, rows, $queryRaw } = fakeDb();
     const { mailer } = recordingMailer();
     await registerExpertPreRegistration(valid, { db, mailer, baseUrl: BASE, now: NOW, ip: null, salt: null });
@@ -661,11 +673,27 @@ describe('FO-45 · pending re-issue, daily mail quota, AUTH_SECRET key', () => {
     });
     await registerExpertPreRegistration(valid, { db, mailer: failing, baseUrl: BASE, now: new Date(NOW.getTime() + RESEND_COOLDOWN_MS + 1_000), ip: null, salt: null });
 
-    // Third template value of the rollback call is p_previous (id, raw token, previous).
+    // The rollback call's template values are exactly (id, raw token, restore): no hash, expiry or
+    // counter travels, so the database restores from its own …Prev columns (K2-1).
     const rollbacks = $queryRaw.mock.calls.filter(([sql]) => (sql as TemplateStringsArray).join('?').includes('expert_prereg_rollback'));
     expect(rollbacks).toHaveLength(1);
-    const previous = JSON.parse(String(rollbacks[0]![3])) as Record<string, unknown>;
-    expect(Object.keys(previous).sort()).toEqual(['ipHash', 'verifyTokenExpiresAt', 'verifyTokenHash']);
+    const [, rowId, raw, restore, ...rest] = rollbacks[0]!;
+    expect(rowId).toBe(rows[0]!.id);
+    expect(String(raw)).toMatch(/^[0-9a-f]{64}$/);
+    expect(restore).toBe(true);
+    expect(rest).toEqual([]);
+  });
+
+  it('a new row whose mail fails is rolled back with restore=false (deleted)', async () => {
+    const { db, rows, $queryRaw } = fakeDb();
+    const failing: Mailer = vi.fn(async () => {
+      throw new MailSendError('smtp-down', 421);
+    });
+    await registerExpertPreRegistration(valid, { db, mailer: failing, baseUrl: BASE, now: NOW, ip: null, salt: null });
+    const rollbacks = $queryRaw.mock.calls.filter(([sql]) => (sql as TemplateStringsArray).join('?').includes('expert_prereg_rollback'));
+    expect(rollbacks).toHaveLength(1);
+    expect(rollbacks[0]![3]).toBe(false);
+    expect(rows).toHaveLength(0);
   });
 
   it('keys the IP hash with AUTH_SECRET when neither the salt option nor EXPERT_PREREG_IP_SALT is given (crw2 MINOR-B)', async () => {

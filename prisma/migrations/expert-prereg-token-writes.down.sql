@@ -11,7 +11,7 @@
 -- `pnpm db:rls`). With the new code still running, dropping the functions makes verification and the
 -- re-issue fail closed (an error, no row written).
 -- Puts back the NG-243 pair on ExpertPreRegistration (pending exception, the sec-gnd B-2 gap) and
--- drops the three functions. No row is touched. Idempotent: DROP ... IF EXISTS, DROP POLICY IF EXISTS.
+-- drops the three functions and the three …Prev columns (NG-398 K2-1). No row is deleted. Idempotent: DROP ... IF EXISTS, DROP POLICY IF EXISTS.
 -- ─────────────────────────────────────────────────────────────────────────────
 
 DO $$
@@ -32,10 +32,17 @@ BEGIN
 END $$;
 
 -- NG-398 signatures (the current ones) and the NG-392 ones, in case this file runs on a database the NG-398 apply never reached.
--- expert_prereg_rollback keeps its signature across NG-398 (only its body changed: link columns only,
--- sec-gnd K1 on PR #482), so the one DROP below removes either version.
+-- expert_prereg_rollback took (text, text, jsonb) up to NG-398 K1 and takes (text, text, boolean) from
+-- NG-398 K2-1 (sec-gnd 2nd re-verify on PR #482); both are dropped.
 DROP FUNCTION IF EXISTS public.expert_prereg_verify(text, integer);
 DROP FUNCTION IF EXISTS public.expert_prereg_reissue(text, text, text, timestamp, text);
 DROP FUNCTION IF EXISTS public.expert_prereg_verify(text, timestamp, integer);
 DROP FUNCTION IF EXISTS public.expert_prereg_reissue(text, text, text, timestamp, text, timestamp, integer, timestamp);
+DROP FUNCTION IF EXISTS public.expert_prereg_rollback(text, text, boolean);
 DROP FUNCTION IF EXISTS public.expert_prereg_rollback(text, text, jsonb);
+
+-- NG-398 K2-1: the link a re-issue replaced. Only the functions above read or write these columns;
+-- dropping them loses at most the one former link of a row whose re-issue mail is in flight.
+ALTER TABLE "ExpertPreRegistration" DROP COLUMN IF EXISTS "verifyTokenHashPrev";
+ALTER TABLE "ExpertPreRegistration" DROP COLUMN IF EXISTS "verifyTokenExpiresAtPrev";
+ALTER TABLE "ExpertPreRegistration" DROP COLUMN IF EXISTS "ipHashPrev";
