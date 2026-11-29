@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { withDdlRestoreGuard } from './helpers/ddl-restore-guard';
 import { envValue } from './helpers/dotenv';
 import { isGithubActions, isLocalDbUrl, skipOrFailInCi } from './helpers/live-db-role';
-import { EXPERT_DIRECTORY_POLICY_LOCK, holdTestDbLock, PUBLIC_LEAD_TABLE_LOCK, withTestDbLock } from './helpers/test-db-lock';
+import { EXPERT_DIRECTORY_POLICY_LOCK, holdTestDbLock, INTAKE_DDL_LOCKS, PUBLIC_LEAD_TABLE_LOCK, withTestDbLock, withTestDbLocks } from './helpers/test-db-lock';
 import { INTAKE_APPEND_ONLY, INTAKE_APPEND_ONLY_POLICIES } from '../scripts/rls-models';
 
 /**
@@ -153,8 +153,12 @@ async function policySets(): Promise<Record<string, string[]>> {
   return Object.fromEntries(rows.map((r) => [r.t, r.p]));
 }
 
-/** Drops every policy this file creates under a stray name; idempotent, so also the watchdog's restore. */
-const DROP_STRAYS_SQL = [
+/**
+ * Drops every policy this file creates under a stray name; idempotent, so also the watchdog's restore.
+ * NG-399 (K3-1): one statement per entry. A single multi-statement query runs as one transaction, and
+ * each DROP POLICY's ACCESS EXCLUSIVE lock on its table is then held until the last one is done.
+ */
+const DROP_STRAYS_STEPS = [
   `drop policy if exists ${STRAY} on "PublicLead"`,
   `drop policy if exists ${STRAY} on "ProvinceLeadRoute"`,
   `drop policy if exists ${STRAY} on "ExpertPreRegistration"`,
@@ -162,19 +166,26 @@ const DROP_STRAYS_SQL = [
   `drop policy if exists expert_directory on "ExpertPreRegistration"`,
   `drop policy if exists ${STRAY_TENANT} on "${TENANT_TABLE}"`,
   `drop policy if exists intake_no_update on "ProvinceLeadRoute"`,
-].join(';\n');
+];
 
 const DROP_EXPERT_DIRECTORY_SQL = `drop policy if exists expert_directory on "ExpertPreRegistration"`;
 
 async function dropStrays(): Promise<void> {
-  await admin.query(DROP_STRAYS_SQL);
+  for (const step of DROP_STRAYS_STEPS) await admin.query(step);
 }
+
+/**
+ * NG-399: the intake DDL block (intakeBlock() / ng183Block()) touches PublicLead, ExpertPreRegistration,
+ * CookieConsentRecord and ExpertPreRegAttempt. The file holds PUBLIC_LEAD (beforeAll); a test that runs
+ * that DDL takes the other three, in INTAKE_DDL_LOCKS order, and the watchdog takes all four in the same order.
+ */
+const INTAKE_DDL_UNDER_FILE_LOCK = INTAKE_DDL_LOCKS.slice(1);
 
 /**
  * NG-394: `fn` commits a mutation that `restoreSql` undoes; if this process dies before the test's own
  * restore, the watchdog runs `restoreSql` under `locks`.
  */
-function guarded<T>(restoreSql: string, locks: readonly string[], fn: () => Promise<T>): Promise<T> {
+function guarded<T>(restoreSql: string | readonly string[], locks: readonly string[], fn: () => Promise<T>): Promise<T> {
   return withDdlRestoreGuard(OWNER_URL!, restoreSql, fn, locks);
 }
 
@@ -199,7 +210,7 @@ describe.skipIf(!HAS_DB)('NG-183: system_scope tables carry exactly {system_scop
   it('rls:verify --require-db exits 1 on a stray SELECT-only policy on PublicLead', async () => {
     // NG-394 K2-2: the watchdog's restore touches PublicLead and ProvinceLeadRoute (NG-346 lock) and
     // ExpertPreRegistration (NG-384 lock). Same order as the file's beforeAll → afterEach: PublicLead, then expert.
-    await guarded(DROP_STRAYS_SQL, [PUBLIC_LEAD_TABLE_LOCK, EXPERT_DIRECTORY_POLICY_LOCK], async () => {
+    await guarded(DROP_STRAYS_STEPS, [PUBLIC_LEAD_TABLE_LOCK, EXPERT_DIRECTORY_POLICY_LOCK], async () => {
       try {
         await admin.query(`create policy ${STRAY} on "PublicLead" for select to pg_monitor using (true)`);
         const run = spawnSync(TSX, ['scripts/check-rls-live.ts', '--require-db'], {
@@ -324,10 +335,10 @@ describe.skipIf(!HAS_DB)('NG-183: system_scope tables carry exactly {system_scop
     // RESTRICTIVE, but `using (true)` lifts the append-only rule: an intake caller could DELETE leads.
     // Restored in finally; NG-394: and by the watchdog if this process dies first.
     // NG-394 K2-2: intakeBlock() restores four tables (PublicLead, ExpertPreRegistration, CookieConsentRecord,
-    // ExpertPreRegAttempt), so the expert lock is held here too, after PublicLead (file-level), in the
-    // same order as the other tests. The watchdog takes the same two locks, in the same order.
-    await withTestDbLock(OWNER_URL!, EXPERT_DIRECTORY_POLICY_LOCK, () =>
-      guarded(intakeBlock(), [PUBLIC_LEAD_TABLE_LOCK, EXPERT_DIRECTORY_POLICY_LOCK], async () => {
+    // ExpertPreRegAttempt). NG-399: the cookie and attempt locks are taken too (INTAKE_DDL_LOCKS order), and
+    // the watchdog takes the same locks in the same order.
+    await withTestDbLocks(OWNER_URL!, INTAKE_DDL_UNDER_FILE_LOCK, () =>
+      guarded(intakeBlock(), [...INTAKE_DDL_LOCKS], async () => {
         try {
           await admin.query(`drop policy intake_no_delete on "PublicLead"`);
           await admin.query(`create policy intake_no_delete on "PublicLead" as restrictive for delete using (true)`);
@@ -346,8 +357,9 @@ describe.skipIf(!HAS_DB)('NG-183: system_scope tables carry exactly {system_scop
     // NG-384: the block DROPs policies on ExpertPreRegistration and this test creates expert_directory
     // there; hold the expert lock for the whole test so no expert-prereg read sees the policy.
     // NG-394: every step and every measurement is on `admin`, so the whole test is one transaction
-    // and rolls back: nothing of it is ever committed, a kill -9 included.
-    await withTestDbLock(OWNER_URL!, EXPERT_DIRECTORY_POLICY_LOCK, async () => {
+    // and rolls back: nothing of it is ever committed, a kill -9 included. NG-399: the cookie and
+    // attempt tables are in the block too, so their locks are held (INTAKE_DDL_LOCKS order).
+    await withTestDbLocks(OWNER_URL!, INTAKE_DDL_UNDER_FILE_LOCK, async () => {
       await admin.query('begin');
       try {
         await admin.query(`create policy ${STRAY} on "PublicLead" for select to pg_monitor using (true)`);
