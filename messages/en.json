@@ -5727,6 +5727,10 @@
     "modulesDesc": "OFF, DEV, PILOT, ON transitions",
     "tenantsLabel": "Tenant Accounts",
     "tenantsDesc": "Organisation and member management",
+    "usersLabel": "Users",
+    "usersDesc": "Platform-wide accounts (read-only)",
+    "metricsLabel": "Success Metrics",
+    "metricsDesc": "System success panel (waiting for BE-18)",
     "billingLabel": "Billing & Subscriptions",
     "billingDesc": "Stripe packages & limits",
     "feedbackLabel": "Feedback Triage",
@@ -5774,6 +5778,41 @@
     "cascadeLead": "Disabling <strong>{module}</strong> will automatically disable the following dependent modules:",
     "cancel": "Cancel",
     "disableDependents": "Disable All Dependent Modules"
+  },
+  "adminUsers": {
+    "title": "Users",
+    "subtitle": "Platform-wide accounts. This screen is read-only and changes no user.",
+    "loadError": "The user list could not be read (database unreachable).",
+    "empty": "No users yet.",
+    "userCount": "{count} users",
+    "tableCaption": "Platform user list",
+    "colName": "Name",
+    "colEmail": "Email",
+    "colRole": "Role",
+    "colMemberships": "Memberships",
+    "colStatus": "Status",
+    "colCreatedAt": "Created",
+    "noName": "No name",
+    "roleAdmin": "Platform admin",
+    "roleUser": "User",
+    "statusActive": "Active",
+    "statusDeleted": "Deleted"
+  },
+  "adminMetrics": {
+    "title": "Success Metrics",
+    "subtitle": "System success panel (spec §14). Values come from the BE-18 calculation.",
+    "badge": "Waiting for BE-18",
+    "waitingTitle": "Waiting for BE-18",
+    "waitingBody": "This panel shows no real data until the BE-18 (NG-44) calculations are connected. Values stay blank here until they are tied to a measured source.",
+    "waitingValueLabel": "No value yet: waiting for BE-18",
+    "tableCaption": "Success metric figures",
+    "colMetric": "Metric",
+    "colValue": "Value",
+    "metrics": {
+      "applications": "Application count",
+      "acceptanceRate": "Acceptance rate",
+      "jointResponseRate": "Joint response rate"
+    }
   },
   "adminSettingsPage": {
     "title": "System & Global Configuration",

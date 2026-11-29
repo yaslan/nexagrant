@@ -5727,6 +5727,10 @@
     "modulesDesc": "OFF, DEV, PILOT, ON geçişleri",
     "tenantsLabel": "Kiracı Hesapları",
     "tenantsDesc": "Kurum ve üye yönetimi",
+    "usersLabel": "Kullanıcılar",
+    "usersDesc": "Platform genelindeki hesaplar (salt okunur)",
+    "metricsLabel": "Başarı Ölçümü",
+    "metricsDesc": "Sistem başarı paneli (BE-18 bekliyor)",
     "billingLabel": "Faturalama & Planlar",
     "billingDesc": "Stripe paketleri & limitler",
     "feedbackLabel": "Geri Bildirim Triyajı",
@@ -5774,6 +5778,41 @@
     "cascadeLead": "<strong>{module}</strong> kapatılırsa aşağıdaki bağlı modüller de otomatik olarak kapatılır:",
     "cancel": "Vazgeç",
     "disableDependents": "Bağlı Tüm Modülleri Kapat"
+  },
+  "adminUsers": {
+    "title": "Kullanıcılar",
+    "subtitle": "Platform genelindeki hesaplar. Bu ekran yalnızca okur; hiçbir kullanıcıyı değiştirmez.",
+    "loadError": "Kullanıcı listesi okunamadı (veritabanına ulaşılamıyor).",
+    "empty": "Kayıtlı kullanıcı yok.",
+    "userCount": "{count} kullanıcı",
+    "tableCaption": "Platform kullanıcı listesi",
+    "colName": "Ad",
+    "colEmail": "E-posta",
+    "colRole": "Rol",
+    "colMemberships": "Üyelik",
+    "colStatus": "Durum",
+    "colCreatedAt": "Oluşturulma",
+    "noName": "İsimsiz",
+    "roleAdmin": "Platform yöneticisi",
+    "roleUser": "Kullanıcı",
+    "statusActive": "Aktif",
+    "statusDeleted": "Silinmiş"
+  },
+  "adminMetrics": {
+    "title": "Başarı Ölçümü",
+    "subtitle": "Sistem başarı paneli (şartname §14). Değerler BE-18 hesaplamasından gelir.",
+    "badge": "BE-18 bekliyor",
+    "waitingTitle": "BE-18 bekliyor",
+    "waitingBody": "Bu panel BE-18 (NG-44) hesaplamaları bağlanana kadar gerçek veri göstermez. Bu ekrandaki değerler ölçülmüş bir kaynağa bağlanana kadar boş bırakılır.",
+    "waitingValueLabel": "Değer henüz yok: BE-18 bekliyor",
+    "tableCaption": "Başarı ölçüm metrikleri",
+    "colMetric": "Metrik",
+    "colValue": "Değer",
+    "metrics": {
+      "applications": "Başvuru sayısı",
+      "acceptanceRate": "Kabul oranı",
+      "jointResponseRate": "Ortak yanıt oranı"
+    }
   },
   "adminSettingsPage": {
     "title": "Sistem & Küresel Konfigürasyon",
