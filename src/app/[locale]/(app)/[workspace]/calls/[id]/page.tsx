@@ -56,12 +56,15 @@ export default async function CallDetailsPage({
     programme: string;
     status: string;
     typeOfAction: string;
-    budgetPerProjectCents: number;
+    /** null when the source does not publish a budget: the screen says "unknown", never a guess. */
+    budgetPerProjectCents: number | null;
     /** ISO-4217 of `budgetPerProjectCents` (Call.currency for a stored topic; SEDIA is always EUR). */
     currency: string;
-    numProjects: number;
+    /** null when the source does not publish a count. */
+    numProjects: number | null;
     deadlines: Array<{ stage: number; at: string }>;
-    description: string;
+    /** null when the topic has no recorded description; the screen says so. */
+    description: string | null;
     keywords: string[];
   } | null = null;
 
@@ -78,19 +81,18 @@ export default async function CallDetailsPage({
         programme: dbTopic.call?.programme?.name || 'Horizon Europe',
         status: dbTopic.status,
         typeOfAction: dbTopic.typeOfAction || 'RIA (Research & Innovation Action)',
-        // The stored amount when the topic has one (TR agency topics are in TRY); the old placeholder
-        // only stands in for a topic that publishes none, and is euro.
+        // The stored amount (TR agency topics are in TRY). A topic that publishes none shows "unknown".
         budgetPerProjectCents:
           dbTopic.budgetPerProjectCents !== null &&
           dbTopic.budgetPerProjectCents <= BigInt(Number.MAX_SAFE_INTEGER)
             ? Number(dbTopic.budgetPerProjectCents)
-            : 500000000,
+            : null,
         currency:
           dbTopic.budgetPerProjectCents !== null ? dbTopic.call?.currency?.trim() || 'EUR' : 'EUR',
-        numProjects: 3,
+        numProjects: dbTopic.numProjects,
         deadlines: (dbTopic.deadlines as Array<{ stage: number; at: string }>) || [],
-        description: t('mockDescription'),
-        keywords: t('mockKeywords').split(',').map((kw) => kw.trim()),
+        description: dbTopic.description?.trim() ? dbTopic.description : null,
+        keywords: dbTopic.keywords,
       };
     } else {
       // Try live SEDIA fetch for valid topic identifier
@@ -107,12 +109,12 @@ export default async function CallDetailsPage({
           programme: matched.frameworkProgramme || 'Horizon Europe',
           status: matched.status,
           typeOfAction: matched.typeOfAction || 'RIA (Research & Innovation Action)',
-          budgetPerProjectCents: matched.budgetPerProjectCents || 500000000,
+          budgetPerProjectCents: matched.budgetPerProjectCents ?? null,
           currency: 'EUR',
-          numProjects: matched.numProjects || 3,
+          numProjects: matched.numProjects ?? null,
           deadlines: matched.deadlines?.map((d) => ({ stage: d.stage, at: d.at })) || [],
-          description: matched.description || t('mockDescription'),
-          keywords: matched.keywords || t('mockKeywords').split(',').map((kw) => kw.trim()),
+          description: matched.description?.trim() ? matched.description : null,
+          keywords: matched.keywords ?? [],
         };
       }
     }
@@ -147,21 +149,29 @@ export default async function CallDetailsPage({
             <h2 className="text-lg sm:text-xl font-bold text-ink mb-4 font-heading">
               {t('topicDescriptionTitle')}
             </h2>
-            <div className="prose max-w-none text-ink-2 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">
-              {call.description}
-            </div>
+            {call.description ? (
+              <div className="prose max-w-none text-ink-2 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">
+                {call.description}
+              </div>
+            ) : (
+              <p className="text-sm text-muted">{t('descriptionEmpty')}</p>
+            )}
           </div>
           <div>
             <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
               {t('keywordsTitle')}
             </h3>
-            <div className="flex flex-wrap gap-2">
-              {call.keywords.map((kw) => (
-                <span key={kw} className="bg-ground border border-border text-ink-2 px-3 py-1 rounded-full text-xs font-medium">
-                  {kw}
-                </span>
-              ))}
-            </div>
+            {call.keywords.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {call.keywords.map((kw) => (
+                  <span key={kw} className="bg-ground border border-border text-ink-2 px-3 py-1 rounded-full text-xs font-medium">
+                    {kw}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-muted">{t('keywordsEmpty')}</p>
+            )}
           </div>
           <PartnerSignalBox
             topicIdentifier={call.id}
@@ -181,10 +191,13 @@ export default async function CallDetailsPage({
         <ul className="space-y-2 text-xs sm:text-sm text-ink-2">
           <li>
             <strong className="text-ink">{t('budgetPerProject')}</strong>{' '}
-            {formatMinorWhole(call.budgetPerProjectCents, call.currency, locale)}
+            {call.budgetPerProjectCents === null
+              ? t('unknownValue')
+              : formatMinorWhole(call.budgetPerProjectCents, call.currency, locale)}
           </li>
           <li>
-            <strong className="text-ink">{t('expectedProjects')}</strong> {call.numProjects}
+            <strong className="text-ink">{t('expectedProjects')}</strong>{' '}
+            {call.numProjects ?? t('unknownValue')}
           </li>
         </ul>
       ),

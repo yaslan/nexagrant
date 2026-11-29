@@ -89,6 +89,10 @@ async function openCall(page: Page, locale: 'tr' | 'en') {
   await page.waitForURL(`**/${locale}/${OWNER.workspace}/cagrilar/${TOPIC}**`, { timeout: 30_000 });
 }
 
+// The fixture deadline is 14:00 UTC: 15:00 in Brussels and 09:00 in New York. Pinning the
+// viewer's zone makes the "Sizin saatiniz" / "Your time" line deterministic on every runner.
+test.use({ timezoneId: 'America/New_York' });
+
 test.describe('NG-13 call detail tabs', () => {
   test.describe.configure({ mode: 'serial' });
   test.setTimeout(120_000);
@@ -111,25 +115,36 @@ test.describe('NG-13 call detail tabs', () => {
     await expect(ai.getByText(/[Kk]arar metni değildir/)).toBeVisible();
     await expect(ai.getByText('Bu çağrı için henüz YZ özeti üretilmedi.')).toBeVisible();
 
-    // Summary tab: deadline in Brussels time, with the viewer's own zone shown when it differs.
+    // Summary tab: the stored description (not a placeholder), and the deadline in Brussels time
+    // with the viewer's own zone on a second line (the viewer is pinned to New York above).
     const summaryPanel = page.getByRole('tabpanel');
-    await expect(summaryPanel.getByText(/Brüksel saati:/).first()).toBeVisible();
-    await expect(summaryPanel.getByText(/15 Oca 2027/).first()).toBeVisible();
+    await expect(summaryPanel.getByText('NG-13 fixture description.')).toBeVisible();
+    await expect(summaryPanel.getByText('e2e', { exact: true })).toBeVisible();
+    await expect(summaryPanel.getByText(/Brüksel saati: 15 Oca 2027 15:00/).first()).toBeVisible();
+    await expect(summaryPanel.getByText(/Sizin saatiniz: 15 Oca 2027 09:00/).first()).toBeVisible({ timeout: 15_000 });
 
     // Click a tab.
     const rules = page.getByRole('tab', { name: 'Mali kurallar' });
     await rules.click();
     await expect(rules).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByRole('tabpanel').getByText('Proje Başına Bütçe:')).toBeVisible();
+    const rulesPanel = page.getByRole('tabpanel');
+    await expect(rulesPanel.getByText('Proje Başına Bütçe:')).toBeVisible();
+    // The stored budget (3.000.000 €) and expected project count (4) from the fixture, not mock values.
+    await expect(rulesPanel.locator('li', { hasText: 'Beklenen Proje Sayısı:' })).toHaveText(/Beklenen Proje Sayısı:\s*4$/);
+    await expect(rulesPanel.locator('li', { hasText: 'Proje Başına Bütçe:' })).toContainText('3.000.000');
 
     // Keyboard: ArrowRight moves to Belgeler, End jumps to Değişiklik geçmişi.
     await rules.focus();
     await page.keyboard.press('ArrowRight');
     await expect(page.getByRole('tab', { name: 'Belgeler' })).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByRole('tabpanel').getByText('Bu çağrıya bağlı belge yok.')).toBeVisible();
+    await expect(
+      page.getByRole('tabpanel').getByText('Belge arşivi henüz bu ekrana bağlı değil; bağlandığında bu çağrıya ait belgeler burada listelenecek.'),
+    ).toBeVisible();
     await page.keyboard.press('End');
     await expect(page.getByRole('tab', { name: 'Değişiklik geçmişi' })).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByRole('tabpanel').getByText('Henüz değişiklik kaydı yok.')).toBeVisible();
+    await expect(
+      page.getByRole('tabpanel').getByText('Değişiklik kaydı henüz bu ekrana bağlı değil; bağlandığında bu çağrıdaki değişiklikler burada listelenecek.'),
+    ).toBeVisible();
 
     // Visual evidence of the history tab, at a phone and a desktop width.
     await page.setViewportSize({ width: 390, height: 844 });
@@ -147,7 +162,8 @@ test.describe('NG-13 call detail tabs', () => {
     const ai = page.getByRole('region', { name: 'AI summary' });
     await expect(ai.getByText('Draft', { exact: true })).toBeVisible();
     await expect(page.getByRole('tab', { name: 'Financial rules' })).toBeVisible();
-    await expect(page.getByText(/Brussels time:/).first()).toBeVisible();
+    await expect(page.getByText(/Brussels time: 15 Jan 2027, 15:00/).first()).toBeVisible();
+    await expect(page.getByText(/Your time: 15 Jan 2027, 09:00/).first()).toBeVisible({ timeout: 15_000 });
     await page.screenshot({ path: `${SHOTS}/03-call-detail-summary-en.png`, fullPage: true });
   });
 });
