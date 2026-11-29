@@ -240,19 +240,21 @@ export async function registerExpertPreRegistration(
         };
         // The new link replaces the old one (its hash is gone, so the old link answers invalid).
         // createdAt stays: it is the first registration. This attempt is counted in ExpertPreRegAttempt.
-        if (ipHash) await tx.expertPreRegAttempt.create({ data: { ipHash } });
         // NG-392: through expert_prereg_reissue (id AND e-mail, link columns only); under 'public-intake'
         // the table takes no UPDATE. It stores sha256(token), the same hash as tokenHash.
+        // NG-398 K2-2: the database computes the cooldown, the day window and the counter itself, and
+        // answers 0 when it refuses (cooldown, daily limit, or no pending row): that is a 429 and writes
+        // no attempt. The counters in mailCounters are for a new row only.
         const reissued = await reissueLink(tx, {
           id: existing.id,
           email: data.email,
           rawToken: token,
           expires,
           ipHash,
-          now,
-          ...mailCounters,
         });
-        if (reissued !== 1) throw new Error('expert_prereg_reissue touched no row');
+        if (reissued === 0) return { status: 429 as const };
+        if (reissued !== 1) throw new Error('expert_prereg_reissue touched more than one row');
+        if (ipHash) await tx.expertPreRegAttempt.create({ data: { ipHash } });
         return {
           status: 201 as const,
           id: existing.id,
@@ -287,8 +289,8 @@ export async function registerExpertPreRegistration(
     // could not register again, so it is removed. A re-issued row goes back to the
     // link the expert already has, and its mail counters go back too, so a failed
     // mail does not use up the day's quota. A failure to undo is logged.
-    // NG-392: through expert_prereg_rollback, bound to this request's own link (id + raw token), so
-    // no other request can undo a row; under 'public-intake' the table takes no UPDATE or DELETE.
+    // NG-392: through expert_prereg_rollback, bound to the link the caller wrote last (id + raw token);
+    // see the remaining risk in token-writes.ts (K1-1). Under 'public-intake' the table takes no UPDATE or DELETE.
     // NG-393: the rollback undoes the row, never the attempt. A re-issue has already written its
     // ExpertPreRegAttempt row; a new row counted through its own createdAt, so once it is deleted the
     // attempt is written here, in the same transaction as the delete: the IP window counts a failed

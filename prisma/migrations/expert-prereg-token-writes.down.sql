@@ -31,6 +31,9 @@ BEGIN
   END IF;
 END $$;
 
+-- NG-398 signatures (the current ones) and the NG-392 ones, in case this file runs on a database the NG-398 apply never reached.
+DROP FUNCTION IF EXISTS public.expert_prereg_verify(text, integer);
+DROP FUNCTION IF EXISTS public.expert_prereg_reissue(text, text, text, timestamp, text);
 DROP FUNCTION IF EXISTS public.expert_prereg_verify(text, timestamp, integer);
 DROP FUNCTION IF EXISTS public.expert_prereg_reissue(text, text, text, timestamp, text, timestamp, integer, timestamp);
 DROP FUNCTION IF EXISTS public.expert_prereg_rollback(text, text, jsonb);

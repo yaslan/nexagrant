@@ -30,14 +30,17 @@ function touched(rows: Array<{ n: number | bigint | null }>): number {
   return Number(rows[0]?.n ?? 0);
 }
 
-/** Verifies the pending, unexpired row of `rawToken`. `founderNumber` must be null or the value the founder counter holds now. */
+/**
+ * Verifies the pending, unexpired row of `rawToken`. `founderNumber` must be null or the value the founder counter holds now.
+ * NG-398: expiry and the verification time are the database's now(); no clock is passed.
+ */
 export async function verifyByToken(
   tx: Prisma.TransactionClient,
-  args: { rawToken: string; now: Date; founderNumber: number | null }
+  args: { rawToken: string; founderNumber: number | null }
 ): Promise<number> {
   return touched(
     await tx.$queryRaw<Array<{ n: number }>>`
-      SELECT public.expert_prereg_verify(${args.rawToken}, ${utc(args.now)}::timestamp(3), ${args.founderNumber}::integer) AS n`
+      SELECT public.expert_prereg_verify(${args.rawToken}, ${args.founderNumber}::integer) AS n`
   );
 }
 
@@ -51,25 +54,19 @@ export interface LinkState {
   verifyMailWindowStart: Date | null;
 }
 
-/** Re-issues the link of the pending row with this id AND e-mail. Only the link columns move. */
+/**
+ * Re-issues the link of the pending row with this id AND e-mail. Only the link columns move.
+ * NG-398 K2-2: the database computes the cooldown, the day window and the mail counter from its own clock;
+ * it returns 0 when it refuses (cooldown, daily limit, or no pending row).
+ */
 export async function reissueLink(
   tx: Prisma.TransactionClient,
-  args: {
-    id: string;
-    email: string;
-    rawToken: string;
-    expires: Date;
-    ipHash: string | null;
-    now: Date;
-    verifyMailCount: number;
-    verifyMailWindowStart: Date;
-  }
+  args: { id: string; email: string; rawToken: string; expires: Date; ipHash: string | null }
 ): Promise<number> {
   return touched(
     await tx.$queryRaw<Array<{ n: number }>>`
       SELECT public.expert_prereg_reissue(
-        ${args.id}, ${args.email}, ${args.rawToken}, ${utc(args.expires)}::timestamp(3), ${args.ipHash}::text,
-        ${utc(args.now)}::timestamp(3), ${args.verifyMailCount}::integer, ${utc(args.verifyMailWindowStart)}::timestamp(3)) AS n`
+        ${args.id}, ${args.email}, ${args.rawToken}, ${utc(args.expires)}::timestamp(3), ${args.ipHash}::text) AS n`
   );
 }
 

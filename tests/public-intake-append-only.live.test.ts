@@ -211,13 +211,13 @@ describe('NG-392: ExpertPreRegistration has no pending exception; its writes go 
   const token = () => randomBytes(32).toString('hex');
   const NOW = `(now() at time zone 'utc')::timestamp(3)`;
 
-  /** A pending row with the link of `raw` (valid for a day). */
-  const insertPending = (rowId: string, raw: string) =>
+  /** A pending row with the link of `raw` (valid for a day, or until `expires`, a SQL expression). */
+  const insertPending = (rowId: string, raw: string, expires = `${NOW} + interval '1 day'`) =>
     client.query(
       `insert into "ExpertPreRegistration" (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages,
                                             "kvkkAcceptedAt", "visibilityConsentAt", locale, status, "verifyTokenHash", "verifyTokenExpiresAt")
        values ($1, 'probe', $1 || '@ng392.invalid', '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr', 'pending', $2,
-               ${NOW} + interval '1 day')`,
+               ${expires})`,
       [rowId, sha256(raw)]
     );
 
@@ -230,19 +230,22 @@ describe('NG-392: ExpertPreRegistration has no pending exception; its writes go 
       )
     ).rows[0];
 
-  const verify = async (raw: string, at = NOW): Promise<number> =>
-    Number((await client.query<{ n: number }>(`select public.expert_prereg_verify($1, ${at}, null) as n`, [raw])).rows[0]?.n);
+  // NG-398: no clock argument: expiry and the verification time are the database's now().
+  const verify = async (raw: string): Promise<number> =>
+    Number((await client.query<{ n: number }>(`select public.expert_prereg_verify($1, null) as n`, [raw])).rows[0]?.n);
   const rollback = async (rowId: string, raw: string, previous: unknown = null): Promise<number> =>
     Number(
       (await client.query<{ n: number }>(`select public.expert_prereg_rollback($1, $2, $3::jsonb) as n`, [rowId, raw, previous === null ? null : JSON.stringify(previous)]))
         .rows[0]?.n
     );
+  // NG-398: five arguments; the counter, the window and the cooldown are the database's. The IP hash must be 64 hex or NULL.
+  const IP_HASH = sha256('ng392-ip');
   const reissue = async (rowId: string, email: string, raw: string): Promise<number> =>
     Number(
       (
         await client.query<{ n: number }>(
-          `select public.expert_prereg_reissue($1, $2, $3, ${NOW} + interval '1 day', 'ng392-ip', ${NOW}, 2, ${NOW}) as n`,
-          [rowId, email, raw]
+          `select public.expert_prereg_reissue($1, $2, $3, ${NOW} + interval '1 day', $4) as n`,
+          [rowId, email, raw, IP_HASH]
         )
       ).rows[0]?.n
     );
@@ -275,12 +278,24 @@ describe('NG-392: ExpertPreRegistration has no pending exception; its writes go 
       // The hash is readable to the intake (SELECT); it is not a key: the function hashes what it is given.
       expect(await verify(sha256(raw)), 'the stored hash passed as the token').toBe(0);
       expect(await verify('not-a-token'), 'malformed').toBe(0);
-      expect(await verify(raw, `${NOW} + interval '2 days'`), 'expired').toBe(0);
       expect((await row(pending))?.status).toBe('pending');
 
       expect(await verify(raw), 'right token').toBe(1);
       expect(await row(pending)).toMatchObject({ status: 'verified', verified: true });
       expect(await verify(raw), 'second click').toBe(0);
+    });
+  });
+
+  it('(b2, NG-398 K3-1) an expired link is refused by the database clock: no caller time can revive it', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    await rolledBack(async () => {
+      const expired = id();
+      const raw = token();
+      await scope('public-intake');
+      // The row's link ended an hour ago; verify takes no clock, so nothing the caller sends can move that.
+      await insertPending(expired, raw, `${NOW} - interval '1 hour'`);
+      expect(await verify(raw), 'expired link, database clock').toBe(0);
+      expect((await row(expired))?.status, 'expired row is still pending').toBe('pending');
     });
   });
 
@@ -293,7 +308,7 @@ describe('NG-392: ExpertPreRegistration has no pending exception; its writes go 
       await insertPending(pending, raw);
       await client.query('savepoint ng392c');
       const error = await client
-        .query(`select public.expert_prereg_verify($1, ${NOW}, 2147483000)`, [raw])
+        .query(`select public.expert_prereg_verify($1, 2147483000)`, [raw])
         .then(() => null)
         .catch((e: unknown) => (e instanceof Error ? e.message : String(e)));
       await client.query('rollback to savepoint ng392c');
@@ -322,6 +337,16 @@ describe('NG-392: ExpertPreRegistration has no pending exception; its writes go 
       };
       expect(await rollback(pending, token(), previous), 'restore with a wrong token').toBe(0);
       expect((await row(pending))?.verifyTokenHash).toBe(sha256(raw));
+      // NG-398 K2-2: the values written back must have the shape the row holds (hash 64 hex, IP hash 64 hex or NULL, count 0..3).
+      for (const bad of [{ ...previous, verifyTokenHash: 'not-hex' }, { ...previous, ipHash: 'x' }, { ...previous, verifyMailCount: 99 }]) {
+        await client.query('savepoint ng398d');
+        const error = await client
+          .query(`select public.expert_prereg_rollback($1, $2, $3::jsonb)`, [pending, raw, JSON.stringify(bad)])
+          .then(() => null)
+          .catch((e: unknown) => (e instanceof Error ? e.message : String(e)));
+        await client.query('rollback to savepoint ng398d');
+        expect(error, JSON.stringify(bad)).toMatch(/out of shape/);
+      }
       expect(await rollback(pending, raw, previous), 'restore with its own token').toBe(1);
       expect(await row(pending)).toMatchObject({ status: 'pending', verifyTokenHash: sha256('previous'), verifyMailCount: 0, fullName: 'probe' });
 
@@ -352,10 +377,41 @@ describe('NG-392: ExpertPreRegistration has no pending exception; its writes go 
       expect(await reissue(pending, 'someone-else@ng392.invalid', fresh), 'wrong e-mail').toBe(0);
       expect(await reissue(pending, `${pending}@ng392.invalid`, 'not-a-token'), 'malformed token').toBe(0);
       expect(await reissue(pending, `${pending}@ng392.invalid`, fresh), 'own id and e-mail').toBe(1);
-      expect(await row(pending)).toMatchObject({ status: 'pending', verified: false, fullName: 'probe', verifyTokenHash: sha256(fresh), verifyMailCount: 2, ipHash: 'ng392-ip' });
+      expect(await row(pending)).toMatchObject({ status: 'pending', verified: false, fullName: 'probe', verifyTokenHash: sha256(fresh), verifyMailCount: 1, ipHash: IP_HASH });
+
+      // NG-398 K2-2: the cooldown is the database's: a second re-issue within five minutes is refused, and the row keeps its link.
+      expect(await reissue(pending, `${pending}@ng392.invalid`, token()), 'within the 5-minute cooldown').toBe(0);
+      expect((await row(pending))?.verifyTokenHash).toBe(sha256(fresh));
 
       expect(await verify(fresh)).toBe(1);
       expect(await reissue(pending, `${pending}@ng392.invalid`, token()), 'verified row').toBe(0);
+    });
+  });
+
+  it('(e2, NG-398 K2-2) the day window and the counter are the database\'s: at the daily limit a re-issue is refused, a new window restarts at 1', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    await rolledBack(async () => {
+      const pending = id();
+      await scope('public-intake');
+      await insertPending(pending, token());
+      const email = `${pending}@ng392.invalid`;
+      // The intake cannot UPDATE a pending row; the platform-admin purpose sets the state a day-long run would leave.
+      const setState = async (sql: string) => {
+        await scope('platform-admin');
+        await client.query(`update "ExpertPreRegistration" set ${sql} where id = $1`, [pending]);
+        await scope('public-intake');
+      };
+
+      // Ten minutes after the last link, the window open at 3 mails: the daily limit (3) refuses.
+      await setState(`"lastSubmittedAt" = now() at time zone 'utc' - interval '10 minutes', "verifyMailCount" = 3, "verifyMailWindowStart" = now() at time zone 'utc' - interval '1 hour'`);
+      expect(await reissue(pending, email, token()), 'at the daily limit').toBe(0);
+      expect(await row(pending)).toMatchObject({ verifyMailCount: 3 });
+
+      // The window is 24 h old: it has closed, so the count restarts at 1 whatever the stored count said.
+      await setState(`"verifyMailWindowStart" = now() at time zone 'utc' - interval '25 hours'`);
+      const fresh = token();
+      expect(await reissue(pending, email, fresh), 'new window').toBe(1);
+      expect(await row(pending)).toMatchObject({ verifyMailCount: 1, verifyTokenHash: sha256(fresh) });
     });
   });
 
@@ -454,10 +510,11 @@ describe('NG-392: ExpertPreRegistration has no pending exception; its writes go 
         where n.nspname = 'public' and p.proname in ('expert_prereg_verify', 'expert_prereg_reissue', 'expert_prereg_rollback')
         order by 1`
     );
+    // NG-398: no caller clock and no caller counters in any signature (K2-2, K3-1): the only overloads are these.
     expect(facts.rows.map((r) => r.fn)).toEqual([
-      'expert_prereg_reissue(text,text,text,timestamp without time zone,text,timestamp without time zone,integer,timestamp without time zone)',
+      'expert_prereg_reissue(text,text,text,timestamp without time zone,text)',
       'expert_prereg_rollback(text,text,jsonb)',
-      'expert_prereg_verify(text,timestamp without time zone,integer)',
+      'expert_prereg_verify(text,integer)',
     ]);
     for (const r of facts.rows) {
       expect(r, r.fn).toMatchObject({ definer: true, pub: false, me: true });

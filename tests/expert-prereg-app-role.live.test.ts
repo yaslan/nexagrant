@@ -189,10 +189,15 @@ describe('expert pre-registration as fabrika_app (live Postgres, RLS on)', () =>
       await registerExpertPreRegistration({ ...valid, email: reissueAddress }, { db: rls, mailer: first.mailer, baseUrl: BASE, now: t0, ip: null, salt: null })
     ).toEqual({ kind: 'created' });
     const oldToken = tokenFromMail(first.sent[0]!);
+    // NG-398 K2-2: the resend cooldown is the database's clock (now()), not this test's `now`. The first link is
+    // pushed six minutes back on the owner connection, so the re-issues below are past the cooldown on both clocks.
+    await prisma.expertPreRegistration.update({ where: { email: reissueAddress }, data: { lastSubmittedAt: new Date(t0.getTime() - 6 * 60_000) } });
     const before = await prisma.expertPreRegistration.findUniqueOrThrow({ where: { email: reissueAddress } });
 
     // Past the resend cooldown: the re-issue's mail fails, so the row must come back exactly as it was.
-    const t1 = new Date(t0.getTime() + 6 * 60_000);
+    // NG-398: the expiry the re-issue writes must be within 24 h of the DATABASE clock, so the re-issue time is real now.
+    // The cooldown is moved by the lastSubmittedAt update above, not by this clock.
+    const t1 = new Date();
     const failing: Mailer = vi.fn(async () => {
       throw new Error('smtp down');
     });

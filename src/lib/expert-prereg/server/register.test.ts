@@ -96,22 +96,34 @@ function fakeDb(seed: Row[] = [], attemptSeed: Attempt[] = []) {
   };
   // NG-392: the re-issue and the rollback are SECURITY DEFINER functions, called through $queryRaw
   // (token-writes.ts). This plays them: one row, keyed as the SQL keys it (id + e-mail; id + sha256(raw)).
+  // NG-398: the re-issue no longer takes a clock or counters; the SQL computes the cooldown, the day
+  // window and the count from the database's now(). The fake recovers that clock from the expiry
+  // (register.ts sets expires = now + VERIFY_TOKEN_TTL_MS) and applies the same rules as the SQL.
   const sha = (v: unknown) => createHash('sha256').update(String(v), 'utf8').digest('hex');
   const fromUtc = (v: unknown) => (v === null || v === undefined ? null : new Date(`${String(v).replace(' ', 'T')}Z`));
   const isPending = (r: Row) => r.status === 'pending' && !r.emailVerifiedAt;
   const $queryRaw = vi.fn(async (sql: TemplateStringsArray, ...values: unknown[]) => {
     const text = sql.join('?');
     if (text.includes('expert_prereg_reissue')) {
-      const [rowId, email, raw, expires, ipHash, now, count, windowStart] = values;
+      const [rowId, email, raw, expires, ipHash] = values;
       const row = rows.find((r) => r.id === rowId && r.email === email && isPending(r));
       if (!row || !/^[0-9a-f]{64}$/.test(String(raw))) return [{ n: 0 }];
+      const expiresAt = fromUtc(expires);
+      if (!expiresAt) return [{ n: 0 }];
+      const now = new Date(expiresAt.getTime() - VERIFY_TOKEN_TTL_MS);
+      const last = row.lastSubmittedAt as Date | null;
+      if (last && last.getTime() > now.getTime() - RESEND_COOLDOWN_MS) return [{ n: 0 }];
+      const windowStart = row.verifyMailWindowStart as Date | null;
+      const windowOpen = windowStart != null && now.getTime() - windowStart.getTime() < MAIL_DAY_MS;
+      const today = windowOpen ? ((row.verifyMailCount as number | null) ?? 0) : 0;
+      if (today >= EXPERT_PREREG_DAILY_MAIL_LIMIT) return [{ n: 0 }];
       Object.assign(row, {
         verifyTokenHash: sha(raw),
-        verifyTokenExpiresAt: fromUtc(expires),
+        verifyTokenExpiresAt: expiresAt,
         ipHash,
-        lastSubmittedAt: fromUtc(now),
-        verifyMailCount: count,
-        verifyMailWindowStart: fromUtc(windowStart),
+        lastSubmittedAt: now,
+        verifyMailCount: today + 1,
+        verifyMailWindowStart: windowOpen ? windowStart : now,
       });
       return [{ n: 1 }];
     }
