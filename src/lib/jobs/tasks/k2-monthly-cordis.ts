@@ -3,6 +3,8 @@ import { defineJob, monthOf } from '../define';
 import { env } from '@/lib/env';
 import { recordAlert } from '@/lib/observability/system-alert';
 import { recordRawFetch } from '@/lib/k2-cordis/raw-fetch';
+import { runCordisImport } from '@/lib/k2-cordis/importer';
+import { generatePartnerProfiles } from '@/lib/k2-cordis/partnerProfileJob';
 import { K2MonthlyCordisOutputSchema, type K2MonthlyCordisOutput } from '../events';
 
 /** `YYYY-MM` for the month a run belongs to. */
@@ -197,9 +199,53 @@ function safeHost(url: string): string {
 }
 
 /**
+ * The scheduled K2 CORDIS run, on the real source: the HORIZON dump is loaded by
+ * `runCordisImport` (the same loader as `scripts/cordis-import.ts`), then the M1
+ * partner profiles are rebuilt, as the CLI does.
+ *
+ * It does not call the Python worker. The worker's pipeline has no real source
+ * (it answers 501 unless `CORDIS_WORKER_ALLOW_MOCK` is set, and then writes the
+ * `MOCK-` sample dataset), so a schedule that went through it never loaded CORDIS.
+ * Unchanged dumps are skipped by file hash, so a monthly run is cheap when nothing
+ * moved. `payload.month` is still validated and kept for the run's record.
+ */
+export async function runK2MonthlyCordisImport(options: { month: string }): Promise<K2MonthlyCordisOutput> {
+  const res = await runCordisImport({ dataset: 'HORIZON' });
+  if (!res.success) {
+    const code = res.errorCode ?? 'IMPORT_FAILED';
+    return K2MonthlyCordisOutputSchema.parse({
+      success: false,
+      message: `CORDIS HORIZON import failed (${code})`,
+      error: code,
+      workerResponse: { month: options.month, runId: res.runId },
+    });
+  }
+  if (res.skipped) {
+    return K2MonthlyCordisOutputSchema.parse({
+      success: true,
+      message: 'CORDIS HORIZON already current (file hash unchanged)',
+      workerResponse: { month: options.month, runId: res.runId, skipped: true },
+    });
+  }
+  const profiles = await generatePartnerProfiles();
+  return K2MonthlyCordisOutputSchema.parse({
+    success: true,
+    message: 'CORDIS HORIZON import finished successfully',
+    workerResponse: {
+      month: options.month,
+      runId: res.runId,
+      rowCounts: res.rowCounts,
+      profiles: {
+        updatedProfiles: profiles.updatedProfiles,
+        updatedCoParticipations: profiles.updatedCoParticipations,
+      },
+    },
+  });
+}
+
+/**
  * K2 Monthly CORDIS Sync — 1st of month, 04:00 UTC.
- * Triggers the Python worker, which does the DuckDB transform and the upsert.
- * The month is the tick's month (a retried or backfilled run keeps it), or
+ * Loads the HORIZON dump via `runK2MonthlyCordisImport`. The month is the tick's month (a retried or backfilled run keeps it), or
  * `payload.month` for a run added by hand. An unreadable tick ends the run before
  * the body runs, with no retry: the payload keeps the bad tick, so a retry reads
  * the same value. The operator enqueues it again with `payload.month` (NG-389).
@@ -214,7 +260,7 @@ export const k2MonthlyCordisTask = defineJob(
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
       throw new Error(`k2-monthly-cordis: month must be YYYY-MM, got ${JSON.stringify(month)}`);
     }
-    return runK2MonthlyCordis({ month });
+    return runK2MonthlyCordisImport({ month });
   },
   { tickRequired: true }
 );
