@@ -340,28 +340,49 @@ describe('NG-392: ExpertPreRegistration has no pending exception; its writes go 
 
       expect(await rollback(pending, token()), 'wrong token').toBe(0);
       expect(await rollback(id(), raw), 'other id').toBe(0);
-      const previous = {
-        verifyTokenHash: sha256('previous'),
-        verifyTokenExpiresAt: '2026-10-17T10:00:00.000Z',
-        ipHash: null,
-        lastSubmittedAt: null,
-        verifyMailCount: 0,
-        verifyMailWindowStart: null,
-      };
-      expect(await rollback(pending, token(), previous), 'restore with a wrong token').toBe(0);
-      expect((await row(pending))?.verifyTokenHash).toBe(sha256(raw));
-      // NG-398 K2-2: the values written back must have the shape the row holds (hash 64 hex, IP hash 64 hex or NULL, count 0..3).
-      for (const bad of [{ ...previous, verifyTokenHash: 'not-hex' }, { ...previous, ipHash: 'x' }, { ...previous, verifyMailCount: 99 }]) {
+      // NG-398 K1 (sec-gnd on PR #482): the rollback puts back the link only. The re-issue below writes
+      // the cooldown and the counters (count 1, lastSubmittedAt now); a p_previous that also carries a
+      // reset (count 0, no last send, an old window) must leave them as they are.
+      const reissued = token();
+      expect(await reissue(pending, `${pending}@ng392.invalid`, reissued), 'the re-issue the rollback undoes').toBe(1);
+      const counters = async () =>
+        (
+          await client.query<{ verifyMailCount: number; lastSubmittedAt: Date | null; verifyMailWindowStart: Date | null }>(
+            `select "verifyMailCount", "lastSubmittedAt", "verifyMailWindowStart" from "ExpertPreRegistration" where id = $1`,
+            [pending]
+          )
+        ).rows[0];
+      const written = await counters();
+      expect(written?.verifyMailCount).toBe(1);
+      expect(written?.lastSubmittedAt).not.toBeNull();
+      const link = { verifyTokenHash: sha256(raw), verifyTokenExpiresAt: '2026-10-17T10:00:00.000Z', ipHash: null };
+      const reset = { ...link, lastSubmittedAt: null, verifyMailCount: 0, verifyMailWindowStart: '2000-01-01T00:00:00.000Z' };
+      expect(await rollback(pending, token(), reset), 'restore with a wrong token').toBe(0);
+      expect((await row(pending))?.verifyTokenHash).toBe(sha256(reissued));
+      // The link written back must have the shape the row holds (hash 64 hex or NULL, IP hash 64 hex or NULL,
+      // expiry at most now() + 24 h + 1 min), and the three link keys must all be there.
+      const far = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
+      const cases: Array<[unknown, RegExp]> = [
+        [{ ...link, verifyTokenHash: 'not-hex' }, /out of shape/],
+        [{ ...link, ipHash: 'x' }, /out of shape/],
+        [{ ...link, verifyTokenExpiresAt: far }, /out of shape/],
+        [{ lastSubmittedAt: null, verifyMailCount: 0, verifyMailWindowStart: '2000-01-01T00:00:00.000Z' }, /must be an object with verifyTokenHash/],
+        [[link], /must be an object with verifyTokenHash/],
+      ];
+      for (const [bad, message] of cases) {
         await client.query('savepoint ng398d');
         const error = await client
-          .query(`select public.expert_prereg_rollback($1, $2, $3::jsonb)`, [pending, raw, JSON.stringify(bad)])
+          .query(`select public.expert_prereg_rollback($1, $2, $3::jsonb)`, [pending, reissued, JSON.stringify(bad)])
           .then(() => null)
           .catch((e: unknown) => (e instanceof Error ? e.message : String(e)));
         await client.query('rollback to savepoint ng398d');
-        expect(error, JSON.stringify(bad)).toMatch(/out of shape/);
+        expect(error, JSON.stringify(bad)).toMatch(message);
       }
-      expect(await rollback(pending, raw, previous), 'restore with its own token').toBe(1);
-      expect(await row(pending)).toMatchObject({ status: 'pending', verifyTokenHash: sha256('previous'), verifyMailCount: 0, fullName: 'probe' });
+      expect(await rollback(pending, reissued, reset), 'restore with its own token').toBe(1);
+      expect(await row(pending)).toMatchObject({ status: 'pending', verifyTokenHash: sha256(raw), fullName: 'probe' });
+      // The reset keys were not read: the cooldown and the counters are the re-issue's.
+      expect(await counters()).toEqual(written);
+      expect(await reissue(pending, `${pending}@ng392.invalid`, token()), 'still in the cooldown after the rollback').toBe(0);
 
       const second = id();
       const raw2 = token();
@@ -398,6 +419,25 @@ describe('NG-392: ExpertPreRegistration has no pending exception; its writes go 
 
       expect(await verify(fresh)).toBe(1);
       expect(await reissue(pending, `${pending}@ng392.invalid`, token()), 'verified row').toBe(0);
+
+      // NG-398 K2-b: p_expires comes from the application's clock. One minute of slack past 24 h is
+      // accepted (an app clock a little ahead of the database), more is refused, a past expiry too.
+      const skewed = id();
+      await insertPending(skewed, token());
+      const reissueUntil = async (expires: string): Promise<number> =>
+        Number(
+          (
+            await client.query<{ n: number }>(`select public.expert_prereg_reissue($1, $2, $3, ${expires}, $4) as n`, [
+              skewed,
+              `${skewed}@ng392.invalid`,
+              token(),
+              IP_HASH,
+            ])
+          ).rows[0]?.n
+        );
+      expect(await reissueUntil(`${NOW} + interval '24 hours 2 minutes'`), '24 h + 2 min: beyond the slack').toBe(0);
+      expect(await reissueUntil(`${NOW} - interval '1 second'`), 'already expired').toBe(0);
+      expect(await reissueUntil(`${NOW} + interval '24 hours 30 seconds'`), '24 h + 30 s: app clock 30 s ahead').toBe(1);
     });
   });
 

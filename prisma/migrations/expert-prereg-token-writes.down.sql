@@ -32,6 +32,8 @@ BEGIN
 END $$;
 
 -- NG-398 signatures (the current ones) and the NG-392 ones, in case this file runs on a database the NG-398 apply never reached.
+-- expert_prereg_rollback keeps its signature across NG-398 (only its body changed: link columns only,
+-- sec-gnd K1 on PR #482), so the one DROP below removes either version.
 DROP FUNCTION IF EXISTS public.expert_prereg_verify(text, integer);
 DROP FUNCTION IF EXISTS public.expert_prereg_reissue(text, text, text, timestamp, text);
 DROP FUNCTION IF EXISTS public.expert_prereg_verify(text, timestamp, integer);

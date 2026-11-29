@@ -26,15 +26,17 @@
 --     while now() - verifyMailWindowStart < 24 h, then verifyMailCount = count + 1, else the window
 --     restarts at now() with count 1; a count already at 3 (EXPERT_PREREG_DAILY_MAIL_LIMIT, constants.ts)
 --     returns 0. The caller sends no counter, window or clock, so it cannot reset them. p_expires must
---     lie in (now(), now() + 24 h] (VERIFY_TOKEN_TTL_MS). The e-mail is the
+--     lie in (now(), now() + 24 h + 1 min] (VERIFY_TOKEN_TTL_MS; the minute is clock slack, K2-b). The e-mail is the
 --     form's own key: anyone may re-submit an address. The token is the CALLER's choice: the database
 --     does not send the mail, so it cannot tell the link it stores from one the caller keeps.
 --   * expert_prereg_rollback(p_id, p_token, p_previous): undoes the write of a request whose mail could
 --     not be sent. Only the pending row with that id whose link is sha256(p_token), i.e. the link the
 --     caller wrote last (see "Remaining risk": a re-issue makes that link the caller's). p_previous NULL: the row is new and is
---     deleted. p_previous an object: the re-issue is undone, the six link columns go back to its values
---     (keys verifyTokenHash, verifyTokenExpiresAt, ipHash, lastSubmittedAt, verifyMailCount,
---     verifyMailWindowStart; timestamps as ISO text, read as UTC).
+--     deleted. p_previous an object: the re-issue's link is undone, verifyTokenHash, verifyTokenExpiresAt
+--     and ipHash go back to its values (all three keys required; the expiry as ISO text, read as UTC, at
+--     most now() + 24 h + 1 min). NG-398 K1 (sec-gnd on PR #482): lastSubmittedAt, verifyMailCount and
+--     verifyMailWindowStart are NOT written back: a failed mail uses up its cooldown and its place in the
+--     day quota, so a rollback cannot reset either.
 --   Each returns the number of rows it touched (0 or 1); a malformed token touches nothing.
 --   SECURITY DEFINER, search_path fixed to public, pg_temp. ExpertPreRegistration is ENABLE (not FORCE)
 --   RLS, so the owner writes it directly and the RESTRICTIVE policies below do not bind it. No scope
@@ -142,7 +144,9 @@ BEGIN
     RETURN 0;
   END IF;
   -- The link lives at most one day (constants.ts VERIFY_TOKEN_TTL_MS); the IP hash is HMAC-SHA256 hex or NULL.
-  IF p_expires <= v_now OR p_expires > v_now + interval '24 hours' THEN
+  -- NG-398 K2-b: the application sets p_expires from its own clock; one minute of slack keeps an app
+  -- clock slightly ahead of the database (or a rounding of now() to ms) from turning every re-issue into 0.
+  IF p_expires <= v_now OR p_expires > v_now + interval '24 hours 1 minute' THEN
     RETURN 0;
   END IF;
   IF p_ip_hash IS NOT NULL AND p_ip_hash !~ '^[0-9a-f]{64}$' THEN
@@ -214,25 +218,29 @@ BEGIN
     DELETE FROM "ExpertPreRegistration"
      WHERE "id" = p_id AND "verifyTokenHash" = h AND "status" = 'pending' AND "emailVerifiedAt" IS NULL;
   ELSE
-    IF jsonb_typeof(p_previous) <> 'object' OR jsonb_typeof(p_previous -> 'verifyMailCount') IS DISTINCT FROM 'number' THEN
-      RAISE EXCEPTION 'expert_prereg_rollback: p_previous must be an object with a numeric verifyMailCount'
+    -- NG-398 K1 (sec-gnd on PR #482): only the link goes back. lastSubmittedAt, verifyMailCount and
+    -- verifyMailWindowStart stay as expert_prereg_reissue wrote them, so a failed mail keeps its place
+    -- in the cooldown and the day quota, and p_previous cannot reset either. Other keys are not read.
+    IF jsonb_typeof(p_previous) <> 'object'
+       OR NOT (p_previous ?& ARRAY['verifyTokenHash', 'verifyTokenExpiresAt', 'ipHash']) THEN
+      RAISE EXCEPTION 'expert_prereg_rollback: p_previous must be an object with verifyTokenHash, verifyTokenExpiresAt and ipHash'
         USING ERRCODE = 'invalid_parameter_value';
     END IF;
-    -- NG-398 K2-2: the values written back must be shaped like the ones the row can hold: a hash
-    -- (NULL or 64 hex), an IP hash (NULL or 64 hex), and a mail count between 0 and 3.
+    -- The values written back must be shaped like the ones the row can hold: a hash (NULL or 64 hex),
+    -- an IP hash (NULL or 64 hex), and an expiry no later than a link issued now could have
+    -- (24 h + the reissue's 1 minute of clock slack), so a rollback cannot lengthen a link's life.
     IF NOT (p_previous ->> 'verifyTokenHash' IS NULL OR p_previous ->> 'verifyTokenHash' ~ '^[0-9a-f]{64}$')
        OR NOT (p_previous ->> 'ipHash' IS NULL OR p_previous ->> 'ipHash' ~ '^[0-9a-f]{64}$')
-       OR NOT ((p_previous ->> 'verifyMailCount')::integer BETWEEN 0 AND 3) THEN
-      RAISE EXCEPTION 'expert_prereg_rollback: p_previous has a link hash, IP hash or mail count out of shape'
+       OR NOT (p_previous ->> 'verifyTokenExpiresAt' IS NULL
+               OR ((p_previous ->> 'verifyTokenExpiresAt')::timestamptz AT TIME ZONE 'UTC')
+                  <= (now() AT TIME ZONE 'utc') + interval '24 hours 1 minute') THEN
+      RAISE EXCEPTION 'expert_prereg_rollback: p_previous has a link hash, IP hash or link expiry out of shape'
         USING ERRCODE = 'invalid_parameter_value';
     END IF;
     UPDATE "ExpertPreRegistration"
        SET "verifyTokenHash" = p_previous ->> 'verifyTokenHash',
            "verifyTokenExpiresAt" = (p_previous ->> 'verifyTokenExpiresAt')::timestamptz AT TIME ZONE 'UTC',
-           "ipHash" = p_previous ->> 'ipHash',
-           "lastSubmittedAt" = (p_previous ->> 'lastSubmittedAt')::timestamptz AT TIME ZONE 'UTC',
-           "verifyMailCount" = (p_previous ->> 'verifyMailCount')::integer,
-           "verifyMailWindowStart" = (p_previous ->> 'verifyMailWindowStart')::timestamptz AT TIME ZONE 'UTC'
+           "ipHash" = p_previous ->> 'ipHash'
      WHERE "id" = p_id AND "verifyTokenHash" = h AND "status" = 'pending' AND "emailVerifiedAt" IS NULL;
   END IF;
   GET DIAGNOSTICS n = ROW_COUNT;
@@ -241,7 +249,7 @@ END
 $fn$;
 
 COMMENT ON FUNCTION public.expert_prereg_rollback(text, text, jsonb) IS
-  'NG-392: undoes a registration write whose mail failed, on the pending ExpertPreRegistration row with this id whose verifyTokenHash is sha256(p_token) only: p_previous NULL deletes it, an object restores its six link columns. Returns rows touched (0|1).';
+  'NG-392: undoes a registration write whose mail failed, on the pending ExpertPreRegistration row with this id whose verifyTokenHash is sha256(p_token) only: p_previous NULL deletes it, an object restores verifyTokenHash, verifyTokenExpiresAt and ipHash only (NG-398 K1: the cooldown and the mail counters stay). Returns rows touched (0|1).';
 
 DO $$
 DECLARE

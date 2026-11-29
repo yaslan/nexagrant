@@ -44,14 +44,15 @@ export async function verifyByToken(
   );
 }
 
-/** The link columns a re-issue writes, and the state a failed mail puts back (register.ts ReissueState). */
+/**
+ * The link a failed re-issue mail puts back (register.ts ReissueState). NG-398 K1 (sec-gnd on PR #482):
+ * the link only. lastSubmittedAt and the mail counters stay as the re-issue wrote them, so a failed mail
+ * uses up its cooldown and its place in the day quota, and a rollback cannot reset them.
+ */
 export interface LinkState {
   verifyTokenHash: string | null;
   verifyTokenExpiresAt: Date | null;
   ipHash: string | null;
-  lastSubmittedAt: Date | null;
-  verifyMailCount: number;
-  verifyMailWindowStart: Date | null;
 }
 
 /**
@@ -72,13 +73,21 @@ export async function reissueLink(
 
 /**
  * Undoes this request's write after its mail failed: deletes the new row (`previous` null) or puts
- * the re-issued row's link columns back. Only the pending row with this id whose link is `rawToken`.
+ * the re-issued row's link (hash, expiry, IP hash) back. Only the pending row with this id whose link is `rawToken`.
  */
 export async function rollbackByToken(
   tx: Prisma.TransactionClient,
   args: { id: string; rawToken: string; previous: LinkState | null }
 ): Promise<number> {
-  const previous = args.previous === null ? null : JSON.stringify(args.previous);
+  // Exactly the three keys the function reads; nothing else of the row travels.
+  const previous =
+    args.previous === null
+      ? null
+      : JSON.stringify({
+          verifyTokenHash: args.previous.verifyTokenHash,
+          verifyTokenExpiresAt: args.previous.verifyTokenExpiresAt,
+          ipHash: args.previous.ipHash,
+        });
   return touched(
     await tx.$queryRaw<Array<{ n: number }>>`
       SELECT public.expert_prereg_rollback(${args.id}, ${args.rawToken}, ${previous}::jsonb) AS n`

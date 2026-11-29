@@ -202,7 +202,7 @@ describe('expert pre-registration as fabrika_app (live Postgres, RLS on)', () =>
     await prisma.expertPreRegistration.update({ where: { email: reissueAddress }, data: { lastSubmittedAt: new Date(t0.getTime() - 6 * 60_000) } });
     const before = await prisma.expertPreRegistration.findUniqueOrThrow({ where: { email: reissueAddress } });
 
-    // Past the resend cooldown: the re-issue's mail fails, so the row must come back exactly as it was.
+    // Past the resend cooldown: the re-issue's mail fails, so the row's link must come back as it was.
     // NG-398: the expiry the re-issue writes must be within 24 h of the DATABASE clock, so the re-issue time is real now.
     // The cooldown is moved by the lastSubmittedAt update above, not by this clock.
     const t1 = new Date();
@@ -213,9 +213,16 @@ describe('expert pre-registration as fabrika_app (live Postgres, RLS on)', () =>
       await registerExpertPreRegistration({ ...valid, email: reissueAddress }, { db: rls, mailer: failing, baseUrl: BASE, now: t1, ip: null, salt: null })
     ).toEqual({ kind: 'unavailable', error: 'mail_failed' });
     const restored = await prisma.expertPreRegistration.findUniqueOrThrow({ where: { email: reissueAddress } });
-    for (const k of ['verifyTokenHash', 'verifyTokenExpiresAt', 'ipHash', 'lastSubmittedAt', 'verifyMailCount', 'verifyMailWindowStart'] as const) {
+    // NG-398 K1 (sec-gnd on PR #482): the link comes back; the failed mail keeps its place in the day
+    // quota and starts the cooldown, so the rollback cannot reset either.
+    for (const k of ['verifyTokenHash', 'verifyTokenExpiresAt', 'ipHash', 'verifyMailWindowStart'] as const) {
       expect(restored[k], k).toEqual(before[k]);
     }
+    expect(restored.verifyMailCount, 'verifyMailCount').toBe(before.verifyMailCount + 1);
+    expect(restored.lastSubmittedAt!.getTime(), 'lastSubmittedAt').toBeGreaterThan(before.lastSubmittedAt!.getTime());
+
+    // The failed mail's cooldown is pushed back the same way, so the next re-issue is past it.
+    await prisma.expertPreRegistration.update({ where: { email: reissueAddress }, data: { lastSubmittedAt: new Date(t1.getTime() - 6 * 60_000) } });
 
     // A re-issue whose mail goes out moves the link: the old token is dead, the new one verifies.
     const second = recorder();
@@ -224,7 +231,7 @@ describe('expert pre-registration as fabrika_app (live Postgres, RLS on)', () =>
     ).toEqual({ kind: 'created' });
     const moved = await prisma.expertPreRegistration.findUniqueOrThrow({ where: { email: reissueAddress } });
     expect(moved.verifyTokenHash).not.toBe(before.verifyTokenHash);
-    expect(moved.verifyMailCount).toBe(before.verifyMailCount + 1);
+    expect(moved.verifyMailCount).toBe(before.verifyMailCount + 2);
     expect(moved.createdAt).toEqual(before.createdAt);
     expect(await verifyExpertPreRegistration(oldToken, { db: rls, now: t1 })).toMatchObject({ ok: false, error: 'invalid' });
     expect(await verifyExpertPreRegistration(tokenFromMail(second.sent[0]!), { db: rls, now: t1 })).toMatchObject({ ok: true });

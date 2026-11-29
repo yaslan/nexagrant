@@ -67,8 +67,9 @@ export function hashExpertIp(ip: string | null, salt: string | null | undefined)
 /**
  * What a re-issue changes on a pending row (F6): the link, the IP, the resend
  * timestamp and the mail counters. Everything the expert typed and consented to
- * stays as it was, and so does createdAt (FO-26). This is the state the row had
- * before, so a mail that cannot go out restores all of it (expert_prereg_rollback, NG-392).
+ * stays as it was, and so does createdAt (FO-26). This is the link the row had
+ * before, so a mail that cannot go out puts that link back (expert_prereg_rollback, NG-392);
+ * the resend timestamp and the counters stay used up (NG-398 K1).
  */
 type ReissueState = LinkState;
 
@@ -234,9 +235,6 @@ export async function registerExpertPreRegistration(
           verifyTokenHash: existing.verifyTokenHash,
           verifyTokenExpiresAt: existing.verifyTokenExpiresAt,
           ipHash: existing.ipHash,
-          lastSubmittedAt: existing.lastSubmittedAt,
-          verifyMailCount: existing.verifyMailCount,
-          verifyMailWindowStart: existing.verifyMailWindowStart,
         };
         // The new link replaces the old one (its hash is gone, so the old link answers invalid).
         // createdAt stays: it is the first registration. This attempt is counted in ExpertPreRegAttempt.
@@ -287,8 +285,10 @@ export async function registerExpertPreRegistration(
   } catch (error) {
     // A new row must not outlive a mail nobody got: the expert could not verify and
     // could not register again, so it is removed. A re-issued row goes back to the
-    // link the expert already has, and its mail counters go back too, so a failed
-    // mail does not use up the day's quota. A failure to undo is logged.
+    // link the expert already has. NG-398 K1 (sec-gnd on PR #482): its resend timestamp
+    // and mail counters stay as the re-issue wrote them, so a failed mail uses up its
+    // cooldown and its place in the day quota (as the IP window counts it, NG-393), and
+    // the rollback cannot be used to reset either. A failure to undo is logged.
     // NG-392: through expert_prereg_rollback, bound to the link the caller wrote last (id + raw token);
     // see the remaining risk in token-writes.ts (K1-1). Under 'public-intake' the table takes no UPDATE or DELETE.
     // NG-393: the rollback undoes the row, never the attempt. A re-issue has already written its

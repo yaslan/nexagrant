@@ -134,13 +134,14 @@ function fakeDb(seed: Row[] = [], attemptSeed: Attempt[] = []) {
       if (previous === null) {
         rows.splice(index, 1);
       } else {
+        // NG-398 K1: the SQL writes back the link only (hash, expiry, IP hash); the cooldown and the counters stay.
         const back = JSON.parse(String(previous)) as Record<string, unknown>;
+        if (!['verifyTokenHash', 'verifyTokenExpiresAt', 'ipHash'].every((k) => k in back)) throw new Error('p_previous must be an object with verifyTokenHash, verifyTokenExpiresAt and ipHash');
         const date = (v: unknown) => (v === null || v === undefined ? null : new Date(String(v)));
         Object.assign(rows[index]!, {
-          ...back,
+          verifyTokenHash: back.verifyTokenHash,
           verifyTokenExpiresAt: date(back.verifyTokenExpiresAt),
-          lastSubmittedAt: date(back.lastSubmittedAt),
-          verifyMailWindowStart: date(back.verifyMailWindowStart),
+          ipHash: back.ipHash,
         });
       }
       return [{ n: 1 }];
@@ -621,7 +622,7 @@ describe('FO-45 · pending re-issue, daily mail quota, AUTH_SECRET key', () => {
     expect(attempts).toHaveLength(1);
   });
 
-  it('gives back the day quota of a re-issue whose mail cannot be sent', async () => {
+  it('keeps the day quota and the cooldown used up by a re-issue whose mail cannot be sent; only the link goes back (NG-398 K1)', async () => {
     const { db, rows } = fakeDb();
     const { mailer } = recordingMailer();
     await registerExpertPreRegistration(valid, { db, mailer, baseUrl: BASE, now: NOW, ip: null, salt: null });
@@ -634,7 +635,37 @@ describe('FO-45 · pending re-issue, daily mail quota, AUTH_SECRET key', () => {
     const result = await registerExpertPreRegistration(valid, { db, mailer: failing, baseUrl: BASE, now: later, ip: null, salt: null });
 
     expect(result).toEqual({ kind: 'unavailable', error: 'mail_failed' });
-    expect(rows[0]).toMatchObject({ verifyMailCount: before.verifyMailCount, verifyMailWindowStart: before.verifyMailWindowStart });
+    // The link is the one the expert already has; the failed mail still counts and restarts the cooldown.
+    expect(rows[0]).toMatchObject({
+      verifyTokenHash: before.verifyTokenHash,
+      verifyTokenExpiresAt: before.verifyTokenExpiresAt,
+      verifyMailCount: (before.verifyMailCount as number) + 1,
+      verifyMailWindowStart: before.verifyMailWindowStart,
+      lastSubmittedAt: later,
+    });
+
+    // A retry inside the cooldown of the failed mail is refused and sends nothing.
+    const { mailer: retryMailer, sent } = recordingMailer();
+    const retry = await registerExpertPreRegistration(valid, { db, mailer: retryMailer, baseUrl: BASE, now: new Date(later.getTime() + 1_000), ip: null, salt: null });
+    expect(retry).toEqual({ kind: 'rate_limited' });
+    expect(sent).toHaveLength(0);
+  });
+
+  it('sends the rollback only the link keys, never the counters or the cooldown (NG-398 K1)', async () => {
+    const { db, rows, $queryRaw } = fakeDb();
+    const { mailer } = recordingMailer();
+    await registerExpertPreRegistration(valid, { db, mailer, baseUrl: BASE, now: NOW, ip: null, salt: null });
+    expect(rows).toHaveLength(1);
+    const failing: Mailer = vi.fn(async () => {
+      throw new MailSendError('smtp-down', 421);
+    });
+    await registerExpertPreRegistration(valid, { db, mailer: failing, baseUrl: BASE, now: new Date(NOW.getTime() + RESEND_COOLDOWN_MS + 1_000), ip: null, salt: null });
+
+    // Third template value of the rollback call is p_previous (id, raw token, previous).
+    const rollbacks = $queryRaw.mock.calls.filter(([sql]) => (sql as TemplateStringsArray).join('?').includes('expert_prereg_rollback'));
+    expect(rollbacks).toHaveLength(1);
+    const previous = JSON.parse(String(rollbacks[0]![3])) as Record<string, unknown>;
+    expect(Object.keys(previous).sort()).toEqual(['ipHash', 'verifyTokenExpiresAt', 'verifyTokenHash']);
   });
 
   it('keys the IP hash with AUTH_SECRET when neither the salt option nor EXPERT_PREREG_IP_SALT is given (crw2 MINOR-B)', async () => {
