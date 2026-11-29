@@ -2,7 +2,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { envValue } from './helpers/dotenv';
+import { acquireExpertPreRegLiveLock } from './helpers/expert-prereg-live-lock';
 import { requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
+import { holdTestDbLock, PUBLIC_LEAD_TABLE_LOCK } from './helpers/test-db-lock';
 
 /**
  * NG-243 (NG-9 review Ö-1) — the anonymous intake tables are append-only for the purposes
@@ -33,6 +35,16 @@ const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
 const client = new pg.Client({ connectionString: RLS_URL ?? 'postgresql://localhost:5432/unset', connectionTimeoutMillis: 3000 });
 let ready = false;
 let skipReason = '';
+/**
+ * NG-400: the policy-mutating files (rls-verify-system-scope-policy-set, the expert-prereg files,
+ * the public-lead files) commit DDL on PublicLead and ExpertPreRegistration while they run, and
+ * the NG-191 expert_directory policy makes every SELECT on ExpertPreRegistration through
+ * fabrika_app return 0 rows while it is in place. This file reads and writes both tables, so it
+ * holds the same two keys for its whole run, in the same order everywhere (PublicLead first,
+ * then the expert serial key, then the expert directory key). Without them, its rows read back
+ * as absent (dev CI 46160970343, 302dfa92: "expected +0 to be 1", "expected undefined to be 'pending'").
+ */
+const releaseSharedLocks: Array<() => Promise<void>> = [];
 
 beforeAll(async () => {
   if (!requireRlsTestUrl(RLS_URL, SUITE)) {
@@ -53,10 +65,15 @@ beforeAll(async () => {
   if (!role || role.rolsuper || role.rolbypassrls) {
     throw new Error(`${SUITE}: connected as "${role?.u}" — RLS does not apply; point DATABASE_URL_RLS_TEST at fabrika_app`);
   }
+  const ownerUrl = envValue('DATABASE_URL');
+  if (!ownerUrl) throw new Error(`${SUITE}: DATABASE_URL is not set (the shared test locks need it)`);
+  releaseSharedLocks.push(await holdTestDbLock(ownerUrl, PUBLIC_LEAD_TABLE_LOCK));
+  releaseSharedLocks.push(await acquireExpertPreRegLiveLock());
   ready = true;
 });
 
 afterAll(async () => {
+  for (const release of releaseSharedLocks.reverse()) await release().catch(() => {});
   await client.end().catch(() => {});
 });
 
