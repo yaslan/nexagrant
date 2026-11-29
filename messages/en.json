@@ -2550,6 +2550,8 @@
     "viewOnEuPortal": "View on EU Portal",
     "notSpecified": "N/A",
     "seeDetails": "See Details",
+    "budgetUnknown": "Budget unknown",
+    "brusselsTime": "Brussels time",
     "lumpSum": "Lump Sum",
     "stageNumber": "Stage {stage}"
   },

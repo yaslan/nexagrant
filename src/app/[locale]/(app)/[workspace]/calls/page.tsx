@@ -7,6 +7,8 @@ import { useTranslations } from 'next-intl';
 import { ngRefusalCodeOf, type NgRefusalCode } from '@/lib/billing/nexagrant/codes';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { SEDIA_RESULT_WINDOW, CALLS_SEARCH_MAX_LENGTH, clampSearchText, lastReachablePage } from '@/lib/calls-paging';
+import { budgetDisplay, effectiveTopicStatus } from '@/lib/call-display';
+import { deadlineDisplay } from '@/lib/deadline-display';
 
 interface SediaTopic {
   identifier: string;
@@ -446,15 +448,25 @@ export default function CallsPage({
     }
   };
 
-  const formatCurrency = (cents?: number) => {
-    if (!cents || cents <= 0) return t('seeDetails');
-    const euros = cents / 100;
-    return new Intl.NumberFormat(isTr ? 'tr-TR' : 'en-US', {
-      style: 'currency',
-      currency: 'EUR',
-      maximumFractionDigits: 0,
-    }).format(euros);
+  const intlLocale = isTr ? 'tr-TR' : 'en-US';
+  // A missing or zero budget is "unknown", not "0 EUR" (NG-404; same rule as the public list).
+  const formatBudget = (cents?: number) => {
+    if (cents === undefined || cents === null || !Number.isFinite(cents)) return t('budgetUnknown');
+    const budget = budgetDisplay(BigInt(Math.trunc(cents)), 'EUR', intlLocale);
+    return budget.known ? budget.text : t('budgetUnknown');
   };
+  // Deadline in the reader's own clock and in Brussels time (CLAUDE.md rule 10).
+  const formatDeadline = (dateStr?: string | null) => {
+    const d = deadlineDisplay(dateStr, intlLocale);
+    if (!d.known) return t('notSpecified');
+    return `${d.local} · ${t('brusselsTime')}: ${d.brussels}`;
+  };
+  // A passed deadline reads as closed even when the stored status still says OPEN (NG-404).
+  const statusOf = (call: SediaTopic) =>
+    effectiveTopicStatus(
+      { status: call.status, nextDeadlineAt: call.nextDeadlineAt ? new Date(call.nextDeadlineAt) : null },
+      new Date(),
+    );
 
   return (
     <div className="max-w-7xl mx-auto py-3 sm:p-6 md:p-8 overflow-x-hidden">
@@ -779,16 +791,16 @@ export default function CallsPage({
                     <td className="px-6 py-4 align-top">
                       <span
                         className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold border ${
-                          call.status === 'OPEN'
+                          statusOf(call) === 'OPEN'
                             ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20'
-                            : call.status === 'FORTHCOMING'
+                            : statusOf(call) === 'FORTHCOMING'
                             ? 'bg-blue-500/10 text-blue-600 border-blue-500/20'
                             : 'bg-gray-500/10 text-gray-500 border-gray-500/20'
                         }`}
                       >
-                        {call.status === 'OPEN'
+                        {statusOf(call) === 'OPEN'
                           ? t('statusOpen')
-                          : call.status === 'FORTHCOMING'
+                          : statusOf(call) === 'FORTHCOMING'
                           ? t('statusForthcoming')
                           : t('statusClosed')}
                       </span>
@@ -824,11 +836,11 @@ export default function CallsPage({
                     </td>
 
                     <td className="px-6 py-4 text-xs sm:text-sm text-ink font-semibold align-top whitespace-nowrap">
-                      {formatCurrency(call.budgetPerProjectCents)}
+                      {formatBudget(call.budgetPerProjectCents)}
                     </td>
 
-                    <td className="px-6 py-4 text-xs sm:text-sm text-ink font-mono align-top whitespace-nowrap">
-                      {formatDate(call.nextDeadlineAt)}
+                    <td className="px-6 py-4 text-xs sm:text-sm text-ink font-mono align-top min-w-[12rem]">
+                      {formatDeadline(call.nextDeadlineAt)}
                     </td>
 
                     <td className="px-6 py-4 text-right align-top whitespace-nowrap">
@@ -958,13 +970,13 @@ export default function CallsPage({
               <div>
                 <span className="text-muted block">{t('deadlineLabel')}</span>
                 <span className="font-mono font-semibold text-accent">
-                  {formatDate(selectedTopic.nextDeadlineAt)}
+                  {formatDeadline(selectedTopic.nextDeadlineAt)}
                 </span>
               </div>
               <div>
                 <span className="text-muted block">{t('budgetLabel')}</span>
                 <span className="font-semibold text-ink">
-                  {formatCurrency(selectedTopic.budgetPerProjectCents)}
+                  {formatBudget(selectedTopic.budgetPerProjectCents)}
                 </span>
               </div>
             </div>

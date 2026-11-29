@@ -2550,6 +2550,8 @@
     "viewOnEuPortal": "AB Portalında İncele",
     "notSpecified": "Belirtilmedi",
     "seeDetails": "Bütçe Detayda",
+    "budgetUnknown": "Bütçe bilinmiyor",
+    "brusselsTime": "Brüksel saati",
     "lumpSum": "Götürü Bedel",
     "stageNumber": "Aşama {stage}"
   },
