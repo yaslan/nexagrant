@@ -8,6 +8,8 @@
  *   FIXTURE_MODE=bare-hang    without the guard (the pre-NG-394 shape), waits to be killed;
  *   FIXTURE_MODE=guard-return under the guard, returns without restoring (the guard must not restore
  *                             after a disarm), prints DONE and exits.
+ * NG-399: FIXTURE_LOCKS (JSON array of lock names) are passed to the guard as the locks the restore
+ * takes; FIXTURE_RESTORE (optional) replaces the restore SQL, to make the restore fail on purpose.
  */
 import pg from 'pg';
 import { withDdlRestoreGuard } from './ddl-restore-guard';
@@ -24,18 +26,19 @@ const mutate = async (): Promise<void> => {
   console.log('MUTATED');
 };
 const hang = (): Promise<never> => new Promise(() => {});
-const restore = `drop schema if exists ${table} cascade`;
+const restore = process.env.FIXTURE_RESTORE ?? `drop schema if exists ${table} cascade`;
+const locks: string[] = JSON.parse(process.env.FIXTURE_LOCKS ?? '[]');
 
 if (mode === 'guard-hang') {
   await withDdlRestoreGuard(url, restore, async () => {
     await mutate();
     return hang();
-  });
+  }, locks);
 } else if (mode === 'bare-hang') {
   await mutate();
   await hang();
 } else if (mode === 'guard-return') {
-  await withDdlRestoreGuard(url, restore, mutate);
+  await withDdlRestoreGuard(url, restore, mutate, locks);
   await client.end();
   console.log('DONE');
 } else throw new Error(`fixture: unknown FIXTURE_MODE ${String(mode)}`);

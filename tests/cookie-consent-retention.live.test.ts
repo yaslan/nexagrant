@@ -42,6 +42,7 @@ import {
   purgeOldCookieConsents,
 } from '@/lib/cookie-consent-retention';
 import { assertRlsSubjectRole, isGithubActions, requireRlsTestUrl, skipOrFailInCi, usedDatabaseName } from './helpers/live-db-role';
+import { COOKIE_CONSENT_RECORD_LOCK, holdTestDbLock } from './helpers/test-db-lock';
 
 const admin = createDbClient(OWNER_URL ?? 'postgresql://fabrika:fabrika@localhost:5432/fabrika');
 const SUITE = 'cookie consent retention test';
@@ -91,8 +92,12 @@ async function cleanRows(): Promise<void> {
   await admin.cookieConsentRecord.deleteMany({ where: { visitorId: { startsWith: VISITOR_PREFIX } } });
 }
 
+// NG-399: the NG-243 intake block runs DDL on CookieConsentRecord; hold its lock for the whole file.
+let releaseCookieLock: (() => Promise<void>) | undefined;
+
 beforeAll(async () => {
   if (!HAS_DB) return;
+  releaseCookieLock = await holdTestDbLock(OWNER_URL!, COOKIE_CONSENT_RECORD_LOCK);
   await cleanRows();
 });
 
@@ -105,6 +110,7 @@ afterAll(async () => {
   if (!HAS_DB) return;
   await cleanRows();
   await admin.$disconnect();
+  await releaseCookieLock?.();
 });
 
 describe.skipIf(!HAS_DB)('cookie consent retention (live database, fabrika_app)', () => {

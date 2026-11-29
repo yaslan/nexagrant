@@ -8,7 +8,7 @@ import { SYSTEM_SCOPE_PURPOSES, withSystemScopeOn } from '@/lib/system-scope';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { presentIds } from './helpers/teardown-guard';
-import { EXPERT_DIRECTORY_POLICY_LOCK, withTestDbLock } from './helpers/test-db-lock';
+import { COOKIE_CONSENT_RECORD_LOCK, EXPERT_DIRECTORY_POLICY_LOCK, withTestDbLocks } from './helpers/test-db-lock';
 
 /**
  * TASK-MTVTPVTEBCF5Z — the sanctioned cross-tenant path, measured where it is
@@ -373,7 +373,7 @@ describe('public-intake opens only the expert form tables', () => {
     const id = `epr-intake-${RUN}`;
     // NG-285: a base-table read, so it waits out the policy-set test's committed expert_directory
     // policy (NG-191 AS RESTRICTIVE closes every SELECT here while it exists). EXPERT_DIRECTORY_POLICY_LOCK.
-    const seen = await withTestDbLock(ADMIN_URL!, EXPERT_DIRECTORY_POLICY_LOCK, () =>
+    const seen = await withTestDbLocks(ADMIN_URL!, [EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK], () =>
       inScope('public-intake', async (c) => {
         await c.query(
           `INSERT INTO "ExpertPreRegistration" (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages, "kvkkAcceptedAt", "visibilityConsentAt", locale)
@@ -412,7 +412,7 @@ describe('expert pre-registrations open only for the purposes that handle them',
     if (!ready) return ctx.skip(skipReason);
     const id = `epr-reverse-${RUN}`;
     // NG-285: base-table reads; same lock as the arm above, for the same reason.
-    const seen = await withTestDbLock(ADMIN_URL!, EXPERT_DIRECTORY_POLICY_LOCK, () =>
+    const seen = await withTestDbLocks(ADMIN_URL!, [EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK], () =>
       asApp(async (c) => {
         await c.query('BEGIN');
         try {
@@ -484,7 +484,7 @@ describe('expert-directory reads the card of verified experts from the view and 
     const verified = `epr-dir-verified-${RUN}`;
     const pending = `epr-dir-pending-${RUN}`;
     // rls-verify-system-scope-policy-set.live swaps the view out under this lock.
-    const seen = await withTestDbLock(ADMIN_URL!, EXPERT_DIRECTORY_POLICY_LOCK, () =>
+    const seen = await withTestDbLocks(ADMIN_URL!, [EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK], () =>
       asApp(async (c) => {
         await c.query('BEGIN');
         try {
@@ -527,7 +527,7 @@ describe('expert-directory reads the card of verified experts from the view and 
   test('outside the scope, with a forged purpose and under another sealed purpose the view is empty', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     const verified = `epr-dir-closed-${RUN}`;
-    const seen = await withTestDbLock(ADMIN_URL!, EXPERT_DIRECTORY_POLICY_LOCK, () =>
+    const seen = await withTestDbLocks(ADMIN_URL!, [EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK], () =>
       asApp(async (c) => {
         const viewRows = async () =>
           Number((await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM "ExpertDirectoryEntry" WHERE id = $1`, [verified])).rows[0]?.n ?? -1);
@@ -591,7 +591,7 @@ describe('NG-187: the seal binds the purpose, a later purpose change opens nothi
     if (!ready) return ctx.skip(skipReason);
     const { verified, pending } = ids('f2');
     // rls-verify-system-scope-policy-set.live swaps expert_directory out under this lock.
-    const seen = await withTestDbLock(ADMIN_URL!, EXPERT_DIRECTORY_POLICY_LOCK, () =>
+    const seen = await withTestDbLocks(ADMIN_URL!, [EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK], () =>
       asApp(async (c) => {
         await c.query('BEGIN');
         try {
@@ -626,7 +626,7 @@ describe('NG-187: the seal binds the purpose, a later purpose change opens nothi
   test('for every purpose, changing the purpose after the seal (to any other purpose or empty) opens nothing', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     const { verified, pending } = ids('all');
-    const result = await withTestDbLock(ADMIN_URL!, EXPERT_DIRECTORY_POLICY_LOCK, () =>
+    const result = await withTestDbLocks(ADMIN_URL!, [EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK], () =>
       asApp(async (c) => {
         await c.query('BEGIN');
         try {
