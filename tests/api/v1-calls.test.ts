@@ -279,6 +279,24 @@ describe('GET /api/v1/calls', () => {
     expect(body.meta.trlFilter).toEqual({ min: 3, max: 6, includeUnknown: false });
   });
 
+  test('NG-46 K2-1: country reaches the query as an eligibleCountries condition', async () => {
+    const res = await getCalls(request('?country=tr'));
+    expect(res.status).toBe(200);
+    const args = (await topicFindMany()).mock.calls[0]?.[0];
+    expect(args.where.AND).toHaveLength(1);
+    expect(JSON.stringify(args.where.AND)).toContain('"array_contains":["TR"]');
+    expect((await res.json()).meta.countryFilter).toBe('TR');
+  });
+
+  test('NG-46 K2-1: an invalid country is a 400, the query never runs', async () => {
+    const res = await getCalls(request('?country=TUR'));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe('CALLS_INVALID_FILTER');
+    expect(body.message).toContain('"country"');
+    expect((await topicFindMany()).mock.calls).toHaveLength(0);
+  });
+
   test('NG-46: an invalid filter is a 400, the query never runs', async () => {
     const res = await getCalls(request('?trlMin=7&trlMax=2'));
     expect(res.status).toBe(400);

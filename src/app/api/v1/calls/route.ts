@@ -166,7 +166,7 @@ export async function GET(req: Request) {
     );
   }
 
-  // NG-46: applicant type and TRL, all optional (src/lib/calls-filters.ts).
+  // NG-46: applicant type, country and TRL, all optional (src/lib/calls-filters.ts).
   const parsedFilters = parseCallFilters(searchParams);
   if (!parsedFilters.ok) {
     return NextResponse.json(
@@ -251,6 +251,7 @@ export async function GET(req: Request) {
       programmeFilter: programme || null,
       // NG-46: echoed as parsed; null = not given.
       orgTypeFilter: filters.orgType ?? null,
+      countryFilter: filters.country ?? null,
       trlFilter:
         filters.trlMin === undefined && filters.trlMax === undefined
           ? null

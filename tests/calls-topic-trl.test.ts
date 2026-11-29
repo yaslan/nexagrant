@@ -46,6 +46,27 @@ describe('lookupTopicTrl', () => {
     mocks.findMany.mockRejectedValue(new Error('column "trl" does not exist'));
     expect((await lookupTopicTrl('t-1', ['A-01'])).size).toBe(0);
   });
+
+  test('K3-1: an already aborted signal → no query, every TRL unknown', async () => {
+    const ac = new AbortController();
+    ac.abort();
+    expect((await lookupTopicTrl('t-1', ['A-01'], ac.signal)).size).toBe(0);
+    expect(mocks.findMany).not.toHaveBeenCalled();
+  });
+
+  test('K3-1: a read still waiting when the budget fires answers "unknown" at once', async () => {
+    mocks.findMany.mockReturnValue(new Promise(() => {})); // a transaction stuck on maxWait
+    const ac = new AbortController();
+    const pending = lookupTopicTrl('t-1', ['A-01'], ac.signal);
+    ac.abort();
+    expect((await pending).size).toBe(0);
+  });
+
+  test('K3-1: with a live signal the stored value still comes back', async () => {
+    mocks.findMany.mockResolvedValue([{ identifier: 'A-01', trl: 5 }]);
+    const map = await lookupTopicTrl('t-1', ['A-01'], new AbortController().signal);
+    expect(map.get('A-01')).toBe(5);
+  });
 });
 
 describe('withTopicTrl', () => {

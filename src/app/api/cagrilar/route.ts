@@ -197,10 +197,13 @@ export async function GET(request: NextRequest) {
     // cron 02:00); a live search only reads SEDIA.
 
     // NG-46: the hand-entered `Topic.trl` beside each SEDIA topic (null = not
-    // known, shown as "unknown" on the calls page). A read, never a write.
-    const trlByIdentifier = signal.aborted
-      ? new Map<string, number | null>()
-      : await lookupTopicTrl(tenant.scope.tenantId, processedTopics.map((t) => t.identifier));
+    // known, shown as "unknown" on the calls page). A read, never a write;
+    // bound to the budget (an abort answers "unknown" at once).
+    const trlByIdentifier = await lookupTopicTrl(
+      tenant.scope.tenantId,
+      processedTopics.map((t) => t.identifier),
+      signal
+    );
 
     return NextResponse.json({
       success: true,

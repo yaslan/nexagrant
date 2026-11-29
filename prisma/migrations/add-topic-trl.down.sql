@@ -12,6 +12,9 @@
 -- deleted. Export first if the values matter, e.g.:
 --   \copy (SELECT identifier, trl FROM "Topic" WHERE trl IS NOT NULL) TO 'topic-trl-backup.csv' CSV HEADER
 --
+-- Re-applying add-topic-trl.sql after this brings the column back empty: the demo seed's TRL
+-- values (prisma/seed-calls.ts) are NULL too until `pnpm db:seed` runs again.
+--
 -- Idempotent: IF EXISTS, a second run is a no-op.
 
 ALTER TABLE "Topic" DROP CONSTRAINT IF EXISTS "Topic_trl_range_check";

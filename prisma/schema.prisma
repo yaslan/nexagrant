@@ -709,7 +709,7 @@ model Topic {
   // NG-46 (K-587827 = B): the topic's expected TRL, 1..9 (CHECK in prisma/migrations/add-topic-trl.sql).
   // NULL = not known. SEDIA publishes none, so it is filled by hand; the TRL fit term then stays neutral.
   trl            Int?
-  fetchedAt     DateTime @default(now())
+  fetchedAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   call           Call     @relation(fields: [callId], references: [id])
   matches        TopicMatch[]

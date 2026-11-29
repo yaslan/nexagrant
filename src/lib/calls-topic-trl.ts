@@ -11,14 +11,36 @@ import { logger } from '@/lib/logger';
  * Fails soft: a lookup error leaves every TRL unknown (null) and logs a warning.
  * The list is the SEDIA answer; a missing TRL must not turn it into a 500. An
  * unknown TRL is shown as "unknown", never as a number.
+ *
+ * Bound to the caller's `signal` (the route budget, NG-46 K3-1): when it fires
+ * before the read is back (e.g. the pool is full and the transaction waits),
+ * the answer is "every TRL unknown" at once instead of a reply held past the
+ * budget. The read itself is left to finish or fail on its own.
  */
 export async function lookupTopicTrl(
   tenantId: string,
-  identifiers: readonly string[]
+  identifiers: readonly string[],
+  signal?: AbortSignal
 ): Promise<Map<string, number | null>> {
-  const out = new Map<string, number | null>();
   const wanted = [...new Set(identifiers.filter((id) => id.length > 0))];
-  if (wanted.length === 0) return out;
+  if (wanted.length === 0 || signal?.aborted) return new Map();
+  const read = readTopicTrl(tenantId, wanted);
+  if (!signal) return read;
+
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<Map<string, number | null>>((resolve) => {
+    onAbort = () => resolve(new Map());
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([read, aborted]);
+  } finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+async function readTopicTrl(tenantId: string, wanted: string[]): Promise<Map<string, number | null>> {
+  const out = new Map<string, number | null>();
   try {
     const rows = await withTenant(tenantId, (tx) =>
       tx.topic.findMany({ where: { identifier: { in: wanted } }, select: { identifier: true, trl: true } })

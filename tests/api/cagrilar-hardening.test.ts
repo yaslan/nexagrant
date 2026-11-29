@@ -81,7 +81,7 @@ describe('/api/cagrilar Topic.trl (NG-46)', () => {
     mocks.lookupTopicTrl.mockResolvedValue(new Map([[TOPIC.identifier, 6]]));
     const body = await (await get('?lang=en')).json();
     expect(body.topics[0].trl).toBe(6);
-    expect(mocks.lookupTopicTrl).toHaveBeenCalledWith('t-1', [TOPIC.identifier]);
+    expect(mocks.lookupTopicTrl).toHaveBeenCalledWith('t-1', [TOPIC.identifier], expect.any(AbortSignal));
   });
 
   test('a topic with no stored TRL says null (shown as "unknown"), never a number', async () => {

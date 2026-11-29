@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'vitest';
-import { parseCallFilters, rowTrlFit, topicFilterWhere } from '../src/lib/calls-filters';
+import { Prisma } from '@prisma/client';
+import {
+  countryEligibilityTokens,
+  parseCallFilters,
+  rowTrlFit,
+  topicAdmitsCountry,
+  topicFilterWhere,
+} from '../src/lib/calls-filters';
+import { EU_EEA_CH } from '../src/lib/adapters/schemas/common';
+import { ISO_3166_ALPHA2 } from '../src/lib/iso-country';
 import { callTrlRangeOf, scoreWithTrlFit } from '../src/lib/scoring/trl-fit';
 
 /** NG-46 — the calls API filters (applicant type, TRL) and the per-row TRL fit. */
@@ -80,6 +89,70 @@ describe('topicFilterWhere', () => {
             { eligibleApplicantTypes: { isEmpty: true } },
           ],
         },
+      },
+    ]);
+  });
+});
+
+describe('country filter (Topic.eligibility.eligibleCountries)', () => {
+  test('reads an ISO code in any case, upper-cased', () => {
+    expect(parsed('country=tr')).toEqual({ country: 'TR' });
+    expect(parsed('country=DE&orgType=SME')).toEqual({ country: 'DE', orgType: 'SME' });
+  });
+
+  test.each(['TUR', 'T', '1A', 'D3', 'XX', 'EU', 'UK', 'ZZ', 'T%C3%9C', 'TR%27--'])('rejects country=%s', (code) => {
+    const r = parseCallFilters(params(`country=${code}`));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.field).toBe('country');
+  });
+
+  test('the ISO list holds the 249 assigned codes', () => {
+    expect(ISO_3166_ALPHA2.size).toBe(249);
+    for (const code of ['TR', 'DE', 'GB', 'GR', 'CH', 'NO', 'AQ']) expect(ISO_3166_ALPHA2.has(code)).toBe(true);
+  });
+
+  test('empty list, missing key or null → kept (no restriction recorded)', () => {
+    expect(topicAdmitsCountry({ eligibleCountries: [] }, 'TR')).toBe(true);
+    expect(topicAdmitsCountry({}, 'TR')).toBe(true);
+    expect(topicAdmitsCountry({ eligibleCountries: null }, 'TR')).toBe(true);
+    expect(topicAdmitsCountry(null, 'TR')).toBe(true);
+  });
+
+  test('listed country → kept; another country → left out', () => {
+    expect(topicAdmitsCountry({ eligibleCountries: ['TR'] }, 'TR')).toBe(true);
+    expect(topicAdmitsCountry({ eligibleCountries: ['TR'] }, 'DE')).toBe(false);
+    expect(topicAdmitsCountry({ eligibleCountries: ['DE', 'FR'] }, 'TR')).toBe(false);
+  });
+
+  test('EU/EEA/CH group tokens: members match, TR (associated) does not', () => {
+    const euOnly = { eligibleCountries: [...EU_EEA_CH] };
+    expect(topicAdmitsCountry(euOnly, 'DE')).toBe(true);
+    expect(topicAdmitsCountry(euOnly, 'NO')).toBe(true);
+    expect(topicAdmitsCountry(euOnly, 'CH')).toBe(true);
+    expect(topicAdmitsCountry(euOnly, 'TR')).toBe(false);
+    expect(topicAdmitsCountry({ eligibleCountries: ['EU'] }, 'NO')).toBe(false);
+    expect(countryEligibilityTokens('DE')).toEqual(['DE', 'EU', 'EEA']);
+    expect(countryEligibilityTokens('NO')).toEqual(['NO', 'EEA']);
+    expect(countryEligibilityTokens('CH')).toEqual(['CH']);
+    expect(countryEligibilityTokens('TR')).toEqual(['TR']);
+  });
+
+  test('the group tokens are the ones the adapters write', () => {
+    // A change to inferEligibilityFromText's tokens must change countryEligibilityTokens too.
+    expect([...EU_EEA_CH].sort()).toEqual(['CH', 'EEA', 'EU']);
+  });
+
+  test('where fragment: missing/null, empty, then one array_contains per token', () => {
+    const path = ['eligibleCountries'];
+    expect(topicFilterWhere(parsed('country=de'))).toEqual([
+      {
+        OR: [
+          { eligibility: { path, equals: Prisma.AnyNull } },
+          { eligibility: { path, equals: [] } },
+          { eligibility: { path, array_contains: ['DE'] } },
+          { eligibility: { path, array_contains: ['EU'] } },
+          { eligibility: { path, array_contains: ['EEA'] } },
+        ],
       },
     ]);
   });
