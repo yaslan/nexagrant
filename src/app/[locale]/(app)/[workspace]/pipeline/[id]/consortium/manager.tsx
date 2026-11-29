@@ -195,7 +195,16 @@ function RoleLinks({ roleKeys, roleLabel }: { roleKeys: string[]; roleLabel: (ke
  * seat rules `evaluateGate` uses. A missing letter of intent is a blocker only while the gate
  * requires letters (`letterOfIntentRequired`); otherwise it is shown as information.
  */
-function G1Band({ g1, roleLabel }: { g1: G1ConsortiumInputs | null; roleLabel: (key: string) => string }) {
+function G1Band({
+  g1,
+  roleLabel,
+  seatTag,
+}: {
+  g1: G1ConsortiumInputs | null;
+  roleLabel: (key: string) => string;
+  /** NG-401 K3-4: names one seat (its organisation, else its place among the role's seats). */
+  seatTag: (seatId: string) => string;
+}) {
   const t = useTranslations('Consortium');
   const reasonText = useGateReasonText();
   if (!g1) {
@@ -265,6 +274,16 @@ function G1Band({ g1, roleLabel }: { g1: G1ConsortiumInputs | null; roleLabel: (
             <p className="mt-2 text-xs text-muted">{t('g1.loiInfoNote')}</p>
           </div>
         ))}
+      {/* NG-401 K3-3: shares not read (null) said in words, on either rule setting. */}
+      {g1.criticalSeatsWithoutAgreedShare === null && (
+        <div data-testid="consortium-g1-share-unread" className="rounded-xl border border-amber/30 bg-amber/10 p-4 text-sm text-amber-ink">
+          <p className="font-bold">
+            <span aria-hidden="true">⚠ </span>
+            {t('g1.shareUnreadTitle')}
+          </p>
+          <p className="mt-1 text-xs">{t('g1.shareUnreadNote')}</p>
+        </div>
+      )}
       {noShare.length > 0 &&
         (shareBlocks ? (
           // NG-391: the gate's own sentence for each refusal (G1_NO_AGREED_BUDGET_SHARE), not a copy.
@@ -277,6 +296,10 @@ function G1Band({ g1, roleLabel }: { g1: G1ConsortiumInputs | null; roleLabel: (
               {noShare.map((s) => (
                 <li key={s.seatId} data-testid="consortium-g1-share-reason">
                   {reasonText({ code: 'G1_NO_AGREED_BUDGET_SHARE', values: { role: s.roleKey } })}
+                  {/* NG-401 K3-4: two seats in one role give the same sentence; the tag tells them apart. */}
+                  <span className="block text-xs text-muted" data-testid="consortium-g1-share-seat">
+                    {seatTag(s.seatId)}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -334,6 +357,16 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
   const [expandedSeat, setExpandedSeat] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const errorText = useActionErrorText();
+
+  /** NG-401 K3-4: the organisation of a seat, else its place among the seats of the same role. */
+  const seatTagOf = (seatId: string): string => {
+    const seat = seats.find((s) => s.id === seatId);
+    if (!seat) return t('g1.shareSeatNumber', { number: '?' });
+    const org = seat.organizationId ? orgMap[seat.organizationId] : undefined;
+    if (org) return t('g1.shareSeatOrg', { org: org.shortName || org.name });
+    const sameRole = seats.filter((s) => s.roleKey === seat.roleKey);
+    return t('g1.shareSeatNumber', { number: sameRole.indexOf(seat) + 1 });
+  };
 
   /** A pilot refusal is said on the page; any other error goes on to the error boundary, as before. */
   const refuse = (err: unknown) => {
@@ -449,7 +482,7 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
         </div>
       )}
 
-      <G1Band g1={g1} roleLabel={roleLabelOf} />
+      <G1Band g1={g1} roleLabel={roleLabelOf} seatTag={seatTagOf} />
 
       {/* Role Matrix / Seats */}
       <div className="space-y-4 mb-8">
