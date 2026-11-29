@@ -250,6 +250,11 @@ export const NG_DATA_FILE_EXCEPTIONS: Readonly<Record<string, string>> = {
     "Saving the tenant's own PIC: checks that one CordisOrganization row exists (org_profile, granted on every tier), not a search.",
   'src/app/[locale]/(app)/[workspace]/settings/profile/profile-form.tsx': PROFILE_CLIENT,
   'src/app/[locale]/(app)/[workspace]/settings/profile/province-setting.tsx': PROFILE_CLIENT,
+  // NG-388 K2-1: the fixed-point scan reaches this layout through province-setting.tsx (excused
+  // above) and its actions.ts. The layout itself reads only the tenant row (province), behind
+  // view_proposal; the partner-table touch lives in actions.ts, which is excused above.
+  'src/app/[locale]/(app)/[workspace]/settings/profile/layout.tsx':
+    "Layout of the tenant's own profile page: reads the tenant row (province) behind view_proposal, not partner data. It reaches the partner table only through province-setting.tsx and settings/profile/actions.ts, both excused above.",
   'src/app/[locale]/(app)/[workspace]/ayarlar/profil/page.tsx': REEXPORT_GATED,
   'src/app/[locale]/(app)/[workspace]/ortaklar/page.tsx': REEXPORT_GATED,
   'src/app/[locale]/admin/cordis/actions.ts': PLATFORM_ADMIN,
