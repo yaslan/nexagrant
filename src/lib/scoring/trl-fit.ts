@@ -11,10 +11,11 @@
  *   score    = round(base * factor)
  *
  * What is deliberately not here:
- *   - No call TRL is invented. The schema has no call-side TRL (`Topic` and `Call`
- *     carry none, and src/lib/adapters/sedia.ts does not map one). When the call's
- *     range is unknown, the TRL term is not applied at all: `trlFactor` is null and
- *     the score is returned unchanged. An unknown TRL is not a zero.
+ *   - No call TRL is invented. The call side is `Topic.trl` (NG-46, K-587827 = B),
+ *     nullable and filled by hand: src/lib/adapters/sedia.ts maps none. Read it
+ *     through `callTrlRangeOf`. When it is unknown, the TRL term is not applied at
+ *     all: `trlFactor` is null and the score is returned unchanged. An unknown TRL
+ *     is not a zero.
  *   - No tenant range is used here. `TenantProfile.trlRange` is the company's own
  *     range, not a property of the call.
  *   - No weight is set on the TRL term against the other score parts; that is a
@@ -51,24 +52,42 @@ function distanceOutside(trl: number, [lo, hi]: readonly [number, number]): numb
   return 0;
 }
 
+/**
+ * NG-46 (K-587827 = B): the call-side range for a topic's stored `Topic.trl`.
+ * A single TRL is the range [trl, trl]. NULL, or anything that is not an integer
+ * 1..9, is "not known" and returns null, so the TRL term stays neutral.
+ */
+export function callTrlRangeOf(topicTrl: number | null | undefined): readonly [number, number] | null {
+  return isValidIdeaTrl(topicTrl ?? null) ? [topicTrl as number, topicTrl as number] : null;
+}
+
+/** The TRL term alone, without a base score: the multiplier and why. */
+export function trlFit(
+  ideaTrl: number | null,
+  callTrlRange: readonly [number, number] | null
+): Omit<TrlFitResult, 'score'> {
+  if (!isValidIdeaTrl(ideaTrl)) {
+    return { trlFactor: null, reason: 'idea_trl_missing', version: TRL_FIT_VERSION };
+  }
+  if (callTrlRange === null) {
+    return { trlFactor: null, reason: 'call_trl_unknown', version: TRL_FIT_VERSION };
+  }
+  const distance = distanceOutside(ideaTrl, callTrlRange);
+  return {
+    trlFactor: Math.max(0, 1 - distance / (TRL_MAX - TRL_MIN)),
+    reason: 'scored',
+    version: TRL_FIT_VERSION,
+  };
+}
+
 export function scoreWithTrlFit(
   baseScore: number,
   ideaTrl: number | null,
   callTrlRange: readonly [number, number] | null
 ): TrlFitResult {
-  if (!isValidIdeaTrl(ideaTrl)) {
-    return { score: baseScore, trlFactor: null, reason: 'idea_trl_missing', version: TRL_FIT_VERSION };
-  }
-  if (callTrlRange === null) {
-    return { score: baseScore, trlFactor: null, reason: 'call_trl_unknown', version: TRL_FIT_VERSION };
-  }
-
-  const distance = distanceOutside(ideaTrl, callTrlRange);
-  const trlFactor = Math.max(0, 1 - distance / (TRL_MAX - TRL_MIN));
+  const fit = trlFit(ideaTrl, callTrlRange);
   return {
-    score: Math.round(baseScore * trlFactor),
-    trlFactor,
-    reason: 'scored',
-    version: TRL_FIT_VERSION,
+    ...fit,
+    score: fit.trlFactor === null ? baseScore : Math.round(baseScore * fit.trlFactor),
   };
 }
