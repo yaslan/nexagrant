@@ -183,8 +183,10 @@ function anthropicReply(stopReason = 'end_turn'): Response {
  * K2-1 (NG-395 crw-gnd): a run killed earlier leaves an unrefunded `usage:M18` debit in this file's
  * window, and the sweep would refund it into THIS run's counts. Such a debit has no `refund:M18` row
  * and no AiUsageLog marker with the same refId (the sweep's own definition of an orphan). Only
- * tenants named `ng387-*` that own such a debit inside [from, to) are removed; the tenant delete
- * cascades to their ledger rows. Settled debits (delivered, refunded) and other rows are untouched.
+ * tenants named `ng387-*` that own such a debit inside [from, to) are removed, and the WHOLE tenant
+ * goes, settled rows included (its delivered or refunded debits too): one unrefunded debit is enough.
+ * Its CreditLedger rows go by the cascade; its AiUsageLog rows do not (no relation to Tenant), so they
+ * are deleted first. Other tenants' rows are untouched.
  * Returns how many tenants were removed. The prefix is a literal in the deleteMany `where`
  * (tests/teardown-where-guard: a parameter there is not a guarded value).
  */
@@ -201,7 +203,8 @@ async function clearLeftovers(from: Date, to: Date): Promise<number> {
   ]);
   const stale = [...new Set(debits.flatMap((d) => (d.refId !== null && !settled.has(d.refId) ? [d.tenantId] : [])))];
   if (stale.length === 0) return 0;
-  await admin.tenant.deleteMany({ where: { id: { in: stale }, name: { startsWith: 'ng387-' } } });
+  await admin.aiUsageLog.deleteMany({ where: { tenantId: { in: presentIds(stale) } } });
+  await admin.tenant.deleteMany({ where: { id: { in: presentIds(stale) }, name: { startsWith: 'ng387-' } } });
   return stale.length;
 }
 
@@ -230,7 +233,10 @@ describe.skipIf(!HAS_DB)('orphaned M18 credit reservations (NG-387, live, fabrik
   let alertsAfterBlank = -1;
 
   beforeAll(async () => {
-    // K2-1: this file's window only (2000-12-29 .. 2001-01-01, the cut-off to T0).
+    // K2-1: this file's window only: from the cut-off (2000-12-29) up to T0 (2001-01-01).
+    // K3-3: the upper bound is T0, not the sweep's own cut (T0 - 60 min). Scenario v's young row
+    // (T0 - 30 min) is above the sweep's cut, so the sweep never refunds it and it cannot move a count;
+    // a window ending at T0 - 60 min would leave such a leftover from a killed run in the database for good.
     const removed = await clearLeftovers(new Date('2000-12-29T00:00:00.000Z'), new Date('2001-01-01T00:00:00.000Z'));
     process.stderr.write(`${SUITE}: removed ${removed} leftover test tenant(s) from earlier killed runs\n`);
 

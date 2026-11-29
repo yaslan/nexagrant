@@ -840,7 +840,11 @@
       "shareBlockerTitle": "{count} critical members have no agreed budget share",
       "shareBlockerNote": "G1 asks every critical member for an agreed budget share range; a share that is only proposed does not count.",
       "shareInfoTitle": "Info: {count} critical members have no agreed budget share yet",
-      "shareInfoNote": "G1 does not require an agreed budget share at the moment; this is not a blocker."
+      "shareInfoNote": "G1 does not require an agreed budget share at the moment; this is not a blocker.",
+      "shareUnreadTitle": "Budget shares could not be read",
+      "shareUnreadNote": "The G1 budget share condition is not confirmed on this page. Reload to try again.",
+      "shareSeatOrg": "Seat: {org}",
+      "shareSeatNumber": "Seat {number}"
     },
     "loi": {
       "missingBlocker": "No letter: blocks G1",
@@ -3035,6 +3039,7 @@
     "subtitle": "Browse available fund calls by country",
     "deadline": "Deadline",
     "budget": "Budget",
+    "budgetUnknown": "Budget unknown",
     "view_details": "View Details",
     "tba": "TBA",
     "country_tr": "🇹🇷 Turkey"

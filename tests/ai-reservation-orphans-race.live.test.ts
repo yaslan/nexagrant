@@ -216,8 +216,10 @@ const orphanAlertEvents = () => alerts.events.filter((e) => e.source === ORPHAN_
  * window, and the sweep would refund it into THIS run's counts (`released`, balance). Such a debit is
  * one with no `refund:M18` row and no AiUsageLog marker with the same refId, i.e. exactly what the
  * sweep would pick. Only tenants named `ng395-*` that own such a debit inside [from, to) are
- * removed; the tenant delete cascades to their ledger rows. Settled debits and other tests' rows
- * are not touched. Returns how many tenants were removed. The prefix is a literal in the deleteMany
+ * removed, and the WHOLE tenant goes, settled rows included (its delivered or refunded debits too):
+ * one unrefunded debit is enough. Its CreditLedger rows go by the cascade; its AiUsageLog rows do not
+ * (no relation to Tenant), so they are deleted first. Other tenants' rows are not touched. Returns how
+ * many tenants were removed. The prefix is a literal in the deleteMany
  * `where` (tests/teardown-where-guard: a parameter there is not a guarded value).
  */
 async function clearLeftovers(from: Date, to: Date): Promise<number> {
@@ -233,7 +235,8 @@ async function clearLeftovers(from: Date, to: Date): Promise<number> {
   ]);
   const stale = [...new Set(debits.flatMap((d) => (d.refId !== null && !settled.has(d.refId) ? [d.tenantId] : [])))];
   if (stale.length === 0) return 0;
-  await admin.tenant.deleteMany({ where: { id: { in: stale }, name: { startsWith: 'ng395-' } } });
+  await admin.aiUsageLog.deleteMany({ where: { tenantId: { in: presentIds(stale) } } });
+  await admin.tenant.deleteMany({ where: { id: { in: presentIds(stale) }, name: { startsWith: 'ng395-' } } });
   return stale.length;
 }
 
@@ -251,6 +254,8 @@ describe.skipIf(!HAS_DB)('orphan sweep race guards (NG-395, live, fabrika_app)',
 
   afterAll(async () => {
     process.stderr.write(`${SUITE}: ${passed} tests passed on database "${DB_NAME}"\n`);
+    // No relation from AiUsageLog to Tenant: no cascade, so its rows go first (NG-402 K3-1).
+    await admin.aiUsageLog.deleteMany({ where: { tenantId: { in: presentIds(tenantIds) } } });
     await admin.creditLedger.deleteMany({ where: { tenantId: { in: presentIds(tenantIds) } } });
     await admin.tenant.deleteMany({ where: { id: { in: presentIds(tenantIds) } } });
     await admin.$disconnect();
