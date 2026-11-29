@@ -3036,6 +3036,7 @@
     "subtitle": "Browse available fund calls by country",
     "deadline": "Deadline",
     "budget": "Budget",
+    "budgetUnknown": "Budget unknown",
     "view_details": "View Details",
     "tba": "TBA",
     "country_tr": "🇹🇷 Turkey"

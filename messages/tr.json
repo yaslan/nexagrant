@@ -3036,6 +3036,7 @@
     "subtitle": "Ülkeye göre açık fon çağrılarına göz atın",
     "deadline": "Son başvuru",
     "budget": "Bütçe",
+    "budgetUnknown": "Bütçe bilinmiyor",
     "view_details": "Detayları Gör",
     "tba": "Belirlenmedi",
     "country_tr": "🇹🇷 Türkiye"
