@@ -159,6 +159,50 @@ test.describe('NG-13 call detail tabs', () => {
     await expect(page.getByRole('tab', { name: 'Özet' })).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('tab', { name: 'Değişiklik geçmişi' })).toHaveAttribute('aria-selected', 'false');
     await page.screenshot({ path: `${SHOTS}/02-call-detail-summary-tr-desktop.png`, fullPage: true });
+
+    // NG-405 option A at 360 px: all four tabs in one row, each fully inside the strip, none
+    // clipped, at least 44 px tall; nothing scrolls sideways.
+    await page.setViewportSize({ width: 360, height: 800 });
+    const strip = page.getByRole('tablist', { name: 'Çağrı detay bölümleri' });
+    const stripBox = await strip.boundingBox();
+    expect(stripBox).not.toBeNull();
+    const names = ['Özet', 'Mali kurallar', 'Belgeler', 'Değişiklik geçmişi'];
+    const boxes = [];
+    for (const name of names) {
+      const tab = page.getByRole('tab', { name });
+      await expect(tab).toBeInViewport({ ratio: 1 });
+      const box = await tab.boundingBox();
+      expect(box, name).not.toBeNull();
+      boxes.push(box!);
+      expect(box!.height, `${name} height`).toBeGreaterThanOrEqual(44);
+      expect(box!.x, `${name} left`).toBeGreaterThanOrEqual(stripBox!.x - 0.5);
+      expect(box!.x + box!.width, `${name} right`).toBeLessThanOrEqual(stripBox!.x + stripBox!.width + 0.5);
+      // The label is not cut: the button's content fits its own box.
+      const clipped = await tab.evaluate((el) => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight);
+      expect(clipped, `${name} clipped`).toBe(false);
+    }
+    // One row: the same top for all four.
+    expect(new Set(boxes.map((b) => Math.round(b.y))).size).toBe(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    // The keyboard still walks the strip at this width.
+    await page.getByRole('tab', { name: 'Özet' }).focus();
+    await page.keyboard.press('End');
+    await expect(page.getByRole('tab', { name: 'Değişiklik geçmişi' })).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByRole('tab', { name: 'Özet' })).toHaveAttribute('aria-selected', 'true');
+    await page.screenshot({ path: `${SHOTS}/04-call-detail-tabs-tr-360.png`, fullPage: true });
+
+    // 320 px: the strip is narrower than 300 px, so it turns into a 2x2 grid instead of squeezing.
+    await page.setViewportSize({ width: 320, height: 800 });
+    const narrow = [];
+    for (const name of names) {
+      const box = await page.getByRole('tab', { name }).boundingBox();
+      narrow.push(box!);
+      expect(box!.height, `${name} height at 320`).toBeGreaterThanOrEqual(44);
+    }
+    expect(new Set(narrow.map((b) => Math.round(b.y))).size).toBe(2);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: `${SHOTS}/05-call-detail-tabs-tr-320.png`, fullPage: true });
   });
 
   test('en: the same screen in English, the AI summary still reads as a draft', async ({ page }) => {

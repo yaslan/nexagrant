@@ -262,7 +262,7 @@ export default async function CallDetailsPage({
         <PrepWarning message={PREP_WARNING} />
         <AiSummaryBox summary={AI_SUMMARY} locale={locale} />
 
-        <Tabs label={t('tabsLabel')} items={tabs} />
+        <Tabs label={t('tabsLabel')} items={tabs} fit />
       </div>
     </div>
   );
