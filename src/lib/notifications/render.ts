@@ -96,16 +96,6 @@ export function renderNotification(
       };
     }
 
-    case 'CALL_CHANGED': {
-      const { topicIdentifier } = p;
-      if (typeof topicIdentifier !== 'string' || topicIdentifier === '') return generic(t);
-      return {
-        title: t('callChangedTitle'),
-        description: t('callChangedDesc', { topicIdentifier }),
-        icon: 'warning',
-      };
-    }
-
     default:
       return generic(t);
   }

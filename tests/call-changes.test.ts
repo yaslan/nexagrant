@@ -332,6 +332,21 @@ describe('propagateInTenant: linked opportunities go back to G0 and are warned',
     expect((await propagateInTenant(tx, 'tenant-1', [EVENT], NOW)).notificationsDispatched).toBe(0);
   });
 
+  // NG-48 K3-1: the dedupe key carries the change id, so a second change on the same call is a
+  // second warning, not swallowed by the first one's key.
+  it('a second change on the same call is a new warning: the dedupe key carries the change id', async () => {
+    const { tx } = fakeTx({
+      opportunities: [{ id: 'o1', topicId: 'topic-1', status: 'ACTIVE', ownerId: 'u1', workspaceId: 'w1', g0ReapprovalRequiredAt: null }],
+      members: [{ userId: 'u1', role: 'MEMBER' }],
+    });
+    await propagateInTenant(tx, 'tenant-1', [EVENT], NOW);
+    await propagateInTenant(tx, 'tenant-1', [{ ...EVENT, changeId: 'change-2' }], NOW);
+
+    const keys = vi.mocked(dispatchNotification).mock.calls.map(([, n]) => n.dedupeKey);
+    expect(keys).toEqual([callChangedDedupeKey('o1', 'change-1'), callChangedDedupeKey('o1', 'change-2')]);
+    expect(new Set(keys).size).toBe(2);
+  });
+
   it('no events → no read at all', async () => {
     const { tx, raw } = fakeTx({ opportunities: [] });
     await propagateInTenant(tx, 'tenant-1', [], NOW);
