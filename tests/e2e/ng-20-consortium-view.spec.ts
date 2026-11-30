@@ -345,10 +345,12 @@ test.describe('NG-20 consortium view (Faz 1)', () => {
     const blocker = page.getByTestId('consortium-g1-share-blocker');
     await expect(blocker).toContainText('2 kritik üyenin bütçe payı onaylı değil', { timeout: 30_000 });
     // The gate's own sentence (GateReason.G1_NO_AGREED_BUDGET_SHARE through useGateReasonText).
-    await expect(blocker.getByTestId('consortium-g1-share-reason')).toHaveText([
-      'Kritik rol (Araştırma Ortağı) için onaylı bir bütçe payı kayıtlı değil.',
-      'Kritik rol (Genişleme Ülkesi) için onaylı bir bütçe payı kayıtlı değil.',
-    ]);
+    // NG-401 K3-4: each line also names its seat (organisation), so the sentence is checked with contain.
+    const reasons = blocker.getByTestId('consortium-g1-share-reason');
+    await expect(reasons).toHaveCount(2);
+    await expect(reasons.nth(0)).toContainText('Kritik rol (Araştırma Ortağı) için onaylı bir bütçe payı kayıtlı değil.');
+    await expect(reasons.nth(1)).toContainText('Kritik rol (Genişleme Ülkesi) için onaylı bir bütçe payı kayıtlı değil.');
+    await expect(blocker.getByTestId('consortium-g1-share-seat')).toHaveCount(2);
     await expect(page.getByTestId('consortium-g1-share-info')).toHaveCount(0);
 
     const researchChip = page.getByTestId('m8-builder-seat-research').getByTestId('seat-share-unagreed');
@@ -357,7 +359,7 @@ test.describe('NG-20 consortium view (Faz 1)', () => {
     await page.screenshot({ path: `${SHARE_SHOTS}/02-share-blocker-rule-on-tr.png`, fullPage: true });
 
     await page.goto(URL.replace('/tr/', '/en/'));
-    await expect(page.getByTestId('consortium-g1-share-blocker').getByTestId('consortium-g1-share-reason').first()).toHaveText(
+    await expect(page.getByTestId('consortium-g1-share-blocker').getByTestId('consortium-g1-share-reason').first()).toContainText(
       'No agreed budget share is on file for the critical role (Research Partner).',
       { timeout: 30_000 },
     );

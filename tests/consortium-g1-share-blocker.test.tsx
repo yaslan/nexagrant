@@ -85,7 +85,7 @@ describe('consortium screen — agreed budget share (NG-391)', () => {
     expect(queryByTestId('consortium-g1-share-info')).toBeNull();
     expect(queryByTestId('consortium-g1-clear')).toBeNull();
     expect(getAllByTestId('consortium-g1-share-reason').map((li) => li.textContent)).toEqual([
-      'No agreed budget share is on file for the critical role (Research Partner).',
+      'No agreed budget share is on file for the critical role (Research Partner).Seat 1',
     ]);
 
     const research = within(getByTestId('m8-builder-seat-research'));
@@ -122,6 +122,29 @@ describe('consortium screen — agreed budget share (NG-391)', () => {
     // Unknown is not "met": the rule is on and the shares could not be read.
     expect(queryByTestId('consortium-g1-clear')).toBeNull();
     expect(within(getByTestId('m8-builder-seat-research')).queryByTestId('seat-share-unagreed')).toBeNull();
+    // NG-401 K3-3: the unread state is said in words, not left as a silent gap.
+    expect(getByTestId('consortium-g1-share-unread').textContent).toContain('Budget shares could not be read');
+  });
+
+  it('NG-401 K3-3: shares not read also shows the note with the rule off', () => {
+    const { getByTestId, queryByTestId } = render(
+      <ConsortiumManager
+        opportunityId="o-1"
+        seats={seats}
+        candidates={[]}
+        orgMap={{}}
+        g1={{ ...g1(false), criticalRolesWithoutAgreedShare: null, criticalSeatsWithoutAgreedShare: null }}
+        budgetShares={null}
+      />,
+    );
+
+    expect(getByTestId('consortium-g1-share-unread').textContent).toContain('Budget shares could not be read');
+    expect(queryByTestId('consortium-g1-share-info')).toBeNull();
+  });
+
+  it('NG-401 K3-3: a readable share list shows no unread note', () => {
+    const { queryByTestId } = renderScreen(true);
+    expect(queryByTestId('consortium-g1-share-unread')).toBeNull();
   });
 
   // NG-391 K2-1: two critical seats with the SAME role. Only the seat without an agreed share may
@@ -154,6 +177,39 @@ describe('consortium screen — agreed budget share (NG-391)', () => {
     // The band counts seats: one unagreed seat, one refusal line.
     expect(getByTestId('consortium-g1-share-blocker')).toBeTruthy();
     expect(queryAllByTestId('consortium-g1-share-reason')).toHaveLength(1);
+    // NG-401 K3-4: the line names its seat by place among the role's seats (no org name on the map).
+    expect(getAllByTestId('consortium-g1-share-seat').map((el) => el.textContent)).toEqual(['Seat 2']);
+  });
+
+  // NG-401 K3-4: with the organisation known, the seat line names the organisation.
+  it('NG-401 K3-4: two unagreed seats in one role are told apart by organisation name', () => {
+    const sameRoleSeats: ConsortiumSeat[] = [
+      { id: 's-1', tenantId: 't-1', opportunityId: 'o-1', roleKey: 'industry', required: true, organizationId: 'org-1', status: 'CONFIRMED' },
+      { id: 's-2', tenantId: 't-1', opportunityId: 'o-1', roleKey: 'industry', required: true, organizationId: 'org-2', status: 'CONFIRMED' },
+    ];
+    const noneAgreed: BudgetShareView[] = [
+      { seatId: 's-1', minCents: 5_000_000, maxCents: 8_000_000, currency: 'EUR', agreedAt: null, agreedById: null },
+      { seatId: 's-2', minCents: 6_000_000, maxCents: 9_000_000, currency: 'EUR', agreedAt: null, agreedById: null },
+    ];
+    const orgMap = {
+      'org-1': { id: 'org-1', name: 'Alpha Universitat', shortName: 'AUNI', country: 'DE', isSme: false },
+      'org-2': { id: 'org-2', name: 'Beta Ltd', shortName: null, country: 'FR', isSme: true },
+    };
+    const inputs: G1ConsortiumInputs = {
+      ...g1(true),
+      criticalRolesWithoutAgreedShare: ['industry'],
+      criticalSeatsWithoutAgreedShare: [
+        { seatId: 's-1', roleKey: 'industry' },
+        { seatId: 's-2', roleKey: 'industry' },
+      ],
+    };
+    const { getAllByTestId } = render(
+      <ConsortiumManager opportunityId="o-1" seats={sameRoleSeats} candidates={[]} orgMap={orgMap} g1={inputs} budgetShares={noneAgreed} />,
+    );
+
+    const reasons = getAllByTestId('consortium-g1-share-reason');
+    expect(reasons).toHaveLength(2);
+    expect(getAllByTestId('consortium-g1-share-seat').map((el) => el.textContent)).toEqual(['Seat: AUNI', 'Seat: Beta Ltd']);
   });
 
   it('each row says whether its share is agreed or only proposed', () => {

@@ -840,7 +840,11 @@
       "shareBlockerTitle": "{count} kritik üyenin bütçe payı onaylı değil",
       "shareBlockerNote": "G1 her kritik üyeden onaylı bir bütçe payı aralığı istiyor; önerilen ama onaylanmamış pay sayılmaz.",
       "shareInfoTitle": "Bilgi: {count} kritik üyenin bütçe payı henüz onaylı değil",
-      "shareInfoNote": "G1 şu an onaylı bütçe payını şart koşmuyor; bu bir engel değil."
+      "shareInfoNote": "G1 şu an onaylı bütçe payını şart koşmuyor; bu bir engel değil.",
+      "shareUnreadTitle": "Bütçe payları okunamadı",
+      "shareUnreadNote": "Bu sayfada G1 bütçe payı koşulu doğrulanamadı. Tekrar denemek için sayfayı yenileyin.",
+      "shareSeatOrg": "Koltuk: {org}",
+      "shareSeatNumber": "Koltuk {number}"
     },
     "loi": {
       "missingBlocker": "Mektup yok: G1 engeli",

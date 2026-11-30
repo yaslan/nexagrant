@@ -20,7 +20,10 @@ vi.mock('@/lib/k2-cordis/importer', () => ({
 vi.mock('@/lib/k2-cordis/partnerProfileJob', () => ({
   generatePartnerProfiles: () => generatePartnerProfilesMock(),
 }));
-vi.mock('@/lib/observability/system-alert', () => ({ recordAlert: vi.fn(async () => {}) }));
+const recordAlertMock = vi.fn(async (_alert: Record<string, unknown>) => {});
+vi.mock('@/lib/observability/system-alert', () => ({
+  recordAlert: (alert: Record<string, unknown>) => recordAlertMock(alert),
+}));
 
 const { k2MonthlyCordisTask, runK2MonthlyCordisImport } = await import('../tasks/k2-monthly-cordis');
 
@@ -90,8 +93,37 @@ describe('k2-monthly-cordis loads the real HORIZON source (NG-45 c)', () => {
     expect(generatePartnerProfilesMock).not.toHaveBeenCalled();
   });
 
-  it('still rejects a malformed payload.month before any import starts', async () => {
-    await expect(k2MonthlyCordisTask({ month: '2026-13' }, helpersFor())).rejects.toThrow(/month must be YYYY-MM/);
+  it('refuses a malformed payload.month as success:false with an alert, and never starts the import (NG-403)', async () => {
+    recordAlertMock.mockClear();
+
+    const out = await runK2MonthlyCordisImport({ month: '2026-13' });
+
+    expect(out).toMatchObject({ success: false, error: expect.stringMatching(/month must look like YYYY-MM/) });
+    expect(recordAlertMock).toHaveBeenCalledWith(
+      expect.objectContaining({ level: 'error', source: 'k2_monthly_cordis', dedupeKey: 'k2:invalid-month' })
+    );
+    expect(runCordisImportMock).not.toHaveBeenCalled();
+    expect(generatePartnerProfilesMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('the scheduled task does not throw on a malformed payload.month: it alerts and never starts the import', async () => {
+    recordAlertMock.mockClear();
+
+    await expect(k2MonthlyCordisTask({ month: '2026-13' }, helpersFor())).resolves.toBeUndefined();
+
+    expect(recordAlertMock).toHaveBeenCalledWith(expect.objectContaining({ dedupeKey: 'k2:invalid-month' }));
+    expect(runCordisImportMock).not.toHaveBeenCalled();
+    expect(generatePartnerProfilesMock).not.toHaveBeenCalled();
+  });
+
+  it('a non-string payload.month (number) is refused the same way, without touching the importer', async () => {
+    recordAlertMock.mockClear();
+
+    const out = await runK2MonthlyCordisImport({ month: 202611 as unknown as string });
+
+    expect(out).toMatchObject({ success: false });
+    expect(recordAlertMock).toHaveBeenCalledWith(expect.objectContaining({ dedupeKey: 'k2:invalid-month' }));
     expect(runCordisImportMock).not.toHaveBeenCalled();
   });
 });
