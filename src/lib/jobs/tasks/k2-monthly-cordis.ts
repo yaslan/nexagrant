@@ -26,8 +26,10 @@ const REQUIRED_WORKER_FIELDS = ['message'] as const;
 /**
  * Ask the Python worker to run the monthly CORDIS pipeline.
  *
- * Split out of the job wrapper so `pnpm jobs:k2` and the unit tests drive the
- * exact same path — the same shape `syncK1Topics` has.
+ * NOT the scheduled K2 job any more: `k2MonthlyCordisTask` runs
+ * `runK2MonthlyCordisImport` (the HORIZON importer), and so does `pnpm jobs:k2`.
+ * This worker path stays for `scripts/spike-jobq` and `tests/cordis-k2-job.test.ts`.
+ * Its shape matches `syncK1Topics`.
  *
  * CLAUDE.md rule 6 in three parts, all of which this used to miss:
  *  - the raw answer is written to `RawFetch` (keyed on its own hash, so a
@@ -234,7 +236,7 @@ function safeHost(url: string): string {
  * malformed one is refused here, before the import starts (NG-403), with the same
  * `success: false` result and `k2:invalid-month` SystemAlert as the worker path.
  */
-export async function runK2MonthlyCordisImport(options: { month: string }): Promise<K2MonthlyCordisOutput> {
+export async function runK2MonthlyCordisImport(options: { month: unknown }): Promise<K2MonthlyCordisOutput> {
   if (!isYearMonth(options.month)) return refuseInvalidMonth(options.month, 'CORDIS HORIZON import refused');
   const res = await runCordisImport({ dataset: 'HORIZON' });
   if (!res.success) {
@@ -283,10 +285,12 @@ export async function runK2MonthlyCordisImport(options: { month: string }): Prom
 export const k2MonthlyCordisTask = defineJob(
   'k2-monthly-cordis',
   async ({ payload, tick }): Promise<K2MonthlyCordisOutput> => {
-    // A present `payload.month` is passed on whatever its type: a number or null
-    // is refused by runK2MonthlyCordisImport, not replaced by the tick's month.
+    // A present `payload.month` is passed on as it is, whatever its type. Only a
+    // string that matches YYYY-MM gets through runK2MonthlyCordisImport; a number,
+    // null, or array is refused there (not replaced by the tick's month, and not
+    // coerced with String(), which turned ['2026-09'] into a valid month).
     // No `throw` here (NG-403): the refusal is a `success: false` result plus a SystemAlert.
-    const month = payload.month === undefined ? monthOf(tick) : String(payload.month);
+    const month: unknown = payload.month === undefined ? monthOf(tick) : payload.month;
     return runK2MonthlyCordisImport({ month });
   },
   { tickRequired: true }
