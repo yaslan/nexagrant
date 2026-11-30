@@ -60,6 +60,8 @@ vi.mock('../src/lib/db', () => ({
         mockImportRuns.set(where.runId, record);
         return record;
       }),
+      findMany: vi.fn(async () => []),
+      updateMany: vi.fn(async () => ({ count: 0 })),
       findFirst: vi.fn().mockImplementation(async ({ where }) => {
         const runs = Array.from(mockImportRuns.values()).filter(
           (r) => r.dataset === where?.dataset && r.status === 'SUCCESS'
@@ -67,6 +69,26 @@ vi.mock('../src/lib/db', () => ({
         return runs[runs.length - 1] || null;
       }),
     },
+    // The importer's batched writes (write-batches.ts): one JSON array per statement,
+    // with the table named in the SQL text. Rows land in the same maps the upserts fill.
+    $executeRaw: vi.fn().mockImplementation(async (strings: TemplateStringsArray, payload?: string) => {
+      const sql = strings.join('?');
+      const rows = typeof payload === 'string' ? (JSON.parse(payload) as MockRow[]) : [];
+      if (sql.includes('INSERT INTO "CordisProject"')) {
+        for (const r of rows) mockProjects.set(String(r.id), { ...mockProjects.get(String(r.id)), ...r });
+      } else if (sql.includes('INSERT INTO "CordisOrganization"')) {
+        for (const r of rows) {
+          const key = String(r.organisationId);
+          mockOrganizations.set(key, { ...mockOrganizations.get(key), ...r });
+        }
+      } else if (sql.includes('INSERT INTO "CordisParticipation"')) {
+        for (const r of rows) {
+          const key = `${r.projectId}:${r.organisationId}`;
+          mockParticipations.set(key, { ...mockParticipations.get(key), ...r });
+        }
+      }
+      return rows.length;
+    }),
     cordisProject: {
       upsert: vi.fn().mockImplementation(async ({ where, create, update }) => {
         const existing = mockProjects.get(where.id);

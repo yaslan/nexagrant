@@ -101,11 +101,6 @@ const writes = {
 };
 
 vi.mock('../src/lib/db', () => {
-  const upsertCounter = (key: 'projects' | 'participations' | null) =>
-    vi.fn(async (args: { create: unknown }) => {
-      if (key) writes[key]++;
-      return args.create;
-    });
   return {
     prisma: {
       rawFetch: {
@@ -126,13 +121,22 @@ vi.mock('../src/lib/db', () => {
           }
         ),
         findFirst: vi.fn(async () => null),
+        findMany: vi.fn(async () => []),
+        updateMany: vi.fn(async () => ({ count: 0 })),
       },
-      cordisProject: { upsert: upsertCounter('projects'), count: vi.fn(async () => 0) },
-      cordisOrganization: { upsert: upsertCounter(null), count: vi.fn(async () => 0) },
-      cordisParticipation: { upsert: upsertCounter('participations'), count: vi.fn(async () => 0) },
+      cordisProject: { count: vi.fn(async () => 0) },
+      cordisOrganization: { count: vi.fn(async () => 0) },
+      cordisParticipation: { count: vi.fn(async () => 0) },
       cordisPartnerProfile: { count: vi.fn(async () => 0) },
-      cordisProjectTopic: { upsert: upsertCounter(null) },
-      cordisProjectSciVoc: { upsert: upsertCounter(null) },
+      // The importer's batched writes (write-batches.ts) arrive as one JSON array per
+      // statement; the table is named in the SQL text.
+      $executeRaw: vi.fn(async (strings: TemplateStringsArray, payload?: string) => {
+        const sql = strings.join('?');
+        const rows = typeof payload === 'string' ? (JSON.parse(payload) as unknown[]) : [];
+        if (sql.includes('INSERT INTO "CordisProject"')) writes.projects += rows.length;
+        if (sql.includes('INSERT INTO "CordisParticipation"')) writes.participations += rows.length;
+        return rows.length;
+      }),
       systemAlert: {
         findMany: vi.fn(async () => []),
         create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
