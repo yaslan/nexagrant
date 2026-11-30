@@ -16,6 +16,9 @@ import type {
 } from '@/lib/k2-cordis/cordisSchema';
 import { isGithubActions, skipOrFailInCi, usedDatabaseName } from './helpers/live-db-role';
 
+/** The owner connection builds the fixtures and runs the code under test: one connection, so one name. */
+const admin = prisma;
+
 /**
  * NG-408 (review NG-406 K2-2). `write-batches.ts` writes every CORDIS table with
  * one raw `INSERT ... SELECT FROM jsonb_to_recordset ... ON CONFLICT DO UPDATE`
@@ -193,7 +196,7 @@ beforeAll(async () => {
   // The fixtures are global CORDIS rows; on the shared local "fabrika" database another
   // developer's data would sit next to them. Outside GitHub Actions, refuse it (as
   // tests/expert-prereg-retention.live.test.ts does). GitHub Actions' own DB is "fabrika" too, so CI runs.
-  const dbName = await usedDatabaseName(prisma, prisma, SUITE);
+  const dbName = await usedDatabaseName(prisma, admin, SUITE);
   if (dbName === undefined) return;
   if (dbName === 'fabrika' && !isGithubActions()) {
     skipOrFailInCi(SUITE, 'refusing to write fixtures into the shared "fabrika" database; use an isolated database');
