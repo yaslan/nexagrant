@@ -183,6 +183,7 @@ Bkz. `docs/agent-results/ADR-0002-geli-tirici-2.md` §6.
 | Modül | Eylem | Kredi | Durum |
 |---|---|---|---|
 | M0 | Çağrı özeti (çağrı detayında YZ özeti; her yerde "taslak / iç ön değerlendirme" etiketli; kiracı ve dil başına saklanır, yeniden okumak ücretsiz, yalnız yeni üretim kredi düşer; NG-47) | 1 | Bekliyor |
+| M0 | Çağrı özeti — model çağrısı (ücretsiz; kredi yukarıdaki rezervasyonla düşer, AiUsageLog satırı 0 kredi gösterir; model boş dönerse ya da kayıt yazılamazsa `refund:M0` +1) | 0 | Bekliyor |
 | M1 | Profil özeti | 1 | Yayımlandı |
 | M2 | Taslak | 1 | Yayımlandı |
 | M3 | Kaynak özeti | 1 | Yayımlandı |

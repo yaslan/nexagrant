@@ -5,6 +5,7 @@
  */
 import { prisma, withTenant } from '@/lib/db';
 import { requireTenantApi } from '@/lib/tenant';
+import { assertModuleAccess } from '@/lib/modules/access';
 import { promptLocale } from '@/lib/ai/prompts/locale';
 import { listCallDocuments, recordCallDocuments } from '@/lib/calls/call-documents';
 import type { CallDetailApiDeps } from '@/lib/calls/call-detail-api';
@@ -27,6 +28,7 @@ export const callDetailDeps: CallDetailApiDeps = {
   listDocuments: (topicId) => listCallDocuments(prisma, topicId),
   recordDocuments: (topicId, docs) => recordCallDocuments(prisma, topicId, docs),
   inTenant: (tenantId, fn) => withTenant(tenantId, fn),
+  assertModule: (moduleId) => assertModuleAccess(moduleId),
   defaultLocale: promptLocale,
   now: () => new Date(),
 };

@@ -6199,7 +6199,7 @@
     "pageTitle": "This feature is not available"
   },
   "callPrep": {
-    "shortPreparation": "Short preparation time: {days, plural, =0 {the stage {stage} deadline is today} one {# day left to the stage {stage} deadline} other {# days left to the stage {stage} deadline}}. The suggested minimum for this kind of proposal is {threshold} days.",
+    "shortPreparation": "Short preparation time: {days, plural, =0 {the stage {stage} deadline is today} one {# day left to the stage {stage} deadline} other {# days left to the stage {stage} deadline}}. The platform's preparation threshold is {threshold} days.",
     "summaryLabel": "Draft / internal pre-assessment",
     "summaryStale": "This summary was generated before the call text or its document list changed."
   }

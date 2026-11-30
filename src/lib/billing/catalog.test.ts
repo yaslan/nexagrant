@@ -499,6 +499,7 @@ describe('AI credit catalogue — docs/BILLING.md and the code say one number', 
     // M0 (NG-47): the draft call summary, proposed 1 by parity with M3, until the owner approves.
     expect(pending).toEqual([
       'M0:call-summary',
+      'M0:call-summary-attempt',
       'M17:evaluate',
       'M17:evaluate-attempt',
       'M17:evaluate-retry',

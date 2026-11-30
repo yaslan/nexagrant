@@ -17,6 +17,7 @@ import type { TenantScope } from '@/lib/tenant';
 import type { TenantTx } from '@/lib/db';
 import type { LlmCompletion, LlmGenerateOptions } from '@/lib/llm';
 import { NgPlanLimitError } from '@/lib/billing/nexagrant/usage';
+import { ModuleAccessError } from '@/lib/modules/access';
 import type { PromptLocale } from '@/lib/ai/prompts';
 import type { CallDetailData, CallDocumentView } from '@/core/contracts/call-detail';
 import { CallDocumentBatchSchema, type CallDocumentInput } from '@/lib/calls/call-documents';
@@ -42,6 +43,11 @@ export interface CallDetailApiDeps {
   listDocuments: (topicId: string) => Promise<CallDocumentView[]>;
   recordDocuments: (topicId: string, docs: readonly CallDocumentInput[]) => Promise<CallDocumentView[]>;
   inTenant: <T>(tenantId: string, fn: (tx: TenantTx) => Promise<T>) => Promise<T>;
+  /**
+   * The module gate of a credit-spending action (`assertModuleAccess`: module state AND plan), run
+   * before any credit is reserved. Throws ModuleAccessError when the tenant may not use the module.
+   */
+  assertModule: (moduleId: 'M0') => Promise<unknown>;
   /** Tests only; unset, call-summary.ts uses src/lib/llm.ts `generateCompletion`. */
   generate?: (options: LlmGenerateOptions) => Promise<LlmCompletion>;
   /** The user's UI locale (promptLocale()) when the request names none. */
@@ -132,6 +138,16 @@ export async function getSummary(req: Request, identifier: string, deps: CallDet
 export async function postSummary(req: Request, identifier: string, deps: CallDetailApiDeps): Promise<Response> {
   const scope = await deps.requireScope({ write: true });
   if (!scope.ok) return scope.response;
+  // The module gate comes before the locale check, the topic read and any credit (NG-47 K2-2): an M0
+  // tenant that is switched off, or whose plan does not cover M0, gets 403 and spends nothing.
+  try {
+    await deps.assertModule('M0');
+  } catch (error) {
+    if (error instanceof ModuleAccessError) {
+      return NextResponse.json({ error: 'forbidden', code: error.reason, module: error.moduleId }, { status: 403 });
+    }
+    throw error;
+  }
   const locale = await localeOf(req, deps);
   if (!locale) return badRequest('INVALID_LOCALE');
   try {

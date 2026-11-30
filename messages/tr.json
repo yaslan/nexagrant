@@ -6199,7 +6199,7 @@
     "pageTitle": "Bu özellik şu anda kullanılamıyor"
   },
   "callPrep": {
-    "shortPreparation": "Hazırlık süresi kısa: {days, plural, =0 {{stage}. aşamanın son tarihi bugün} other {{stage}. aşama son tarihine # gün kaldı}}. Bu tür bir başvuru için önerilen en az süre {threshold} gün.",
+    "shortPreparation": "Hazırlık süresi kısa: {days, plural, =0 {{stage}. aşamanın son tarihi bugün} other {{stage}. aşama son tarihine # gün kaldı}}. Platformun hazırlık eşiği {threshold} gün.",
     "summaryLabel": "Taslak / iç ön değerlendirme",
     "summaryStale": "Bu özet, çağrı metni ya da belge listesi değişmeden önce üretildi."
   }

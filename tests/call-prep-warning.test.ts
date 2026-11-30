@@ -173,10 +173,10 @@ describe('prepWarningMessage', () => {
   });
 
   test.each([
-    ['tr', trMessages, 4, 'Hazırlık süresi kısa: 1. aşama son tarihine 4 gün kaldı. Bu tür bir başvuru için önerilen en az süre 60 gün.'],
-    ['tr', trMessages, 0, 'Hazırlık süresi kısa: 1. aşamanın son tarihi bugün. Bu tür bir başvuru için önerilen en az süre 60 gün.'],
-    ['en', enMessages, 1, 'Short preparation time: 1 day left to the stage 1 deadline. The suggested minimum for this kind of proposal is 60 days.'],
-    ['en', enMessages, 4, 'Short preparation time: 4 days left to the stage 1 deadline. The suggested minimum for this kind of proposal is 60 days.'],
+    ['tr', trMessages, 4, 'Hazırlık süresi kısa: 1. aşama son tarihine 4 gün kaldı. Platformun hazırlık eşiği 60 gün.'],
+    ['tr', trMessages, 0, 'Hazırlık süresi kısa: 1. aşamanın son tarihi bugün. Platformun hazırlık eşiği 60 gün.'],
+    ['en', enMessages, 1, "Short preparation time: 1 day left to the stage 1 deadline. The platform's preparation threshold is 60 days."],
+    ['en', enMessages, 4, "Short preparation time: 4 days left to the stage 1 deadline. The platform's preparation threshold is 60 days."],
   ])('renders with the real %s catalogue (days=%i)', (locale, messages, days, expected) => {
     const t = createTranslator({ locale, messages, namespace: 'callPrep' });
     const warning = { reason: 'SHORT_PREPARATION' as const, daysLeft: days, thresholdDays: 60, deadlineAt: '2026-12-04T16:00:00.000Z', deadlineTz: BXL, stage: 1 };

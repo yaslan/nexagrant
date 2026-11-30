@@ -925,6 +925,17 @@ export const AI_ACTION_CREDITS: Readonly<Record<string, AiCreditEntry>> = {
       'summary. Booked to M0 (Call Fit, the module that owns Call). Stored per tenant and locale; ' +
       'reading it again is free, only a new generation is charged.',
   },
+  // NG-47 (K2-1): the model call of M0:call-summary, the M18 `-attempt` pattern. The price above is
+  // reserved before the call (src/lib/calls/call-summary.ts) and refunded when no summary is saved;
+  // the call itself is booked here at 0 so it is logged without a second debit.
+  'M0:call-summary-attempt': {
+    credits: 0,
+    approval: 'pending-owner-approval',
+    note:
+      'The model call of an M0:call-summary run (NG-47). Priced 0: the price is reserved once, before ' +
+      'the call, under M0:call-summary and given back when no summary is saved (empty answer, failed ' +
+      'call or failed write). The call is still logged in AiUsageLog.',
+  },
   'M6:esr-parser': {
     credits: 0,
     approval: 'pending-owner-approval',

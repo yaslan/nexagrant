@@ -3,6 +3,7 @@ import type { LlmCompletion, LlmGenerateOptions } from '@/lib/llm';
 import type { TenantTx } from '@/lib/db';
 import type { TenantScope } from '@/lib/tenant';
 import type { CallDocumentView } from '@/core/contracts/call-detail';
+import { ModuleAccessError } from '@/lib/modules/access';
 import {
   getDetail,
   getDocuments,
@@ -54,6 +55,13 @@ function deps(over: Partial<CallDetailApiDeps> & { summaryRow?: Record<string, u
     },
     inTenant: async <T,>(_tenantId: string, fn: (tx: TenantTx) => Promise<T>) =>
       fn({
+        // The reservation (lock, balance, one usage debit) runs against this ledger; balance 10 covers it.
+        $executeRaw: async () => 0,
+        creditLedger: {
+          aggregate: async () => ({ _sum: { delta: 10 } }),
+          create: async () => ({}),
+          findFirst: async () => null,
+        },
         callAiSummary: {
           findUnique: async () => row,
           upsert: async (a: { create: Record<string, unknown> }) => ({ id: 's1', ...a.create }),
@@ -63,6 +71,7 @@ function deps(over: Partial<CallDetailApiDeps> & { summaryRow?: Record<string, u
       log.generate.push(o);
       return { text: 'Özet', inputTokens: 1, outputTokens: 1, credits: 1, provider: 'anthropic', model: 'claude-sonnet-5', stopReason: 'end_turn' } as LlmCompletion;
     },
+    assertModule: async () => ({ allowed: true }),
     defaultLocale: async () => 'tr',
     now: () => new Date('2026-11-30T09:00:00Z'),
     ...over,
@@ -136,7 +145,7 @@ describe('summary', () => {
     const res = await postSummary(req('/x?locale=en', { method: 'POST' }), topic.identifier, d);
     expect(res.status).toBe(200);
     expect(log.scopes).toEqual([{ write: true }]);
-    expect(log.generate[0]).toMatchObject({ module: 'M0', purpose: 'call-summary', tenantId: 'ten1', userId: 'u1' });
+    expect(log.generate[0]).toMatchObject({ module: 'M0', purpose: 'call-summary-attempt', creditsReserved: true, tenantId: 'ten1', userId: 'u1' });
     const json = await res.json();
     expect(json.credits).toBe(1);
     expect(json.summary).toMatchObject({ label: 'DRAFT', text: 'Özet', modelVersion: 'claude-sonnet-5', locale: 'en', stale: false, source: `SEDIA ${topic.identifier}` });
@@ -151,6 +160,40 @@ describe('summary', () => {
     const res = await postSummary(req('/x', { method: 'POST' }), topic.identifier, d);
     expect(res.status).toBe(402);
     expect(await res.json()).toMatchObject({ code: 'NO_CREDITS' });
+  });
+
+  test('POST is refused with 403 when M0 is off: no credit, no model call', async () => {
+    const seen: string[] = [];
+    const { d, log } = deps({
+      assertModule: async (id) => {
+        seen.push(id);
+        throw new ModuleAccessError('M0', 'OFF', 'MODULE_OFF');
+      },
+    });
+    const res = await postSummary(req('/x?locale=en', { method: 'POST' }), topic.identifier, d);
+    expect(seen).toEqual(['M0']);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ error: 'forbidden', code: 'MODULE_OFF', module: 'M0' });
+    expect(log.generate).toEqual([]);
+  });
+
+  test('POST is refused with 403 when the plan does not cover M0 (module on, plan refusal)', async () => {
+    const { d, log } = deps({
+      assertModule: async () => {
+        throw new ModuleAccessError('M0', 'ON', 'PLAN_UPGRADE_REQUIRED');
+      },
+    });
+    const res = await postSummary(req('/x', { method: 'POST' }), topic.identifier, d);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: 'PLAN_UPGRADE_REQUIRED' });
+    expect(log.generate).toEqual([]);
+  });
+
+  test('POST with M0 on and the plan covering it reaches the model (200)', async () => {
+    const { d, log } = deps({ assertModule: async () => ({ allowed: true }) });
+    const res = await postSummary(req('/x', { method: 'POST' }), topic.identifier, d);
+    expect(res.status).toBe(200);
+    expect(log.generate).toHaveLength(1);
   });
 
   test('POST with an empty model answer is 502 and stores nothing', async () => {
