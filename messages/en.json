@@ -2491,6 +2491,8 @@
     "historyWhat": "What changed",
     "timeLocalLabel": "Your time",
     "timeBrusselsLabel": "Brussels time",
+    "timeIstanbulLabel": "Istanbul time",
+    "timeZoneLabel": "{zone} time",
     "descriptionEmpty": "No description has been recorded for this topic yet.",
     "keywordsEmpty": "No keywords are recorded for this topic.",
     "unknownValue": "Unknown"

@@ -109,6 +109,11 @@ test.describe('NG-13 call detail tabs', () => {
 
     await expect(page.getByRole('heading', { name: TOPIC_TITLE })).toBeVisible();
 
+    // The fixture has no typeOfAction: the badge says "Bilinmiyor", never an invented action type.
+    await expect(page.getByText('Bilinmiyor', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('RIA (Research & Innovation Action)')).toHaveCount(0);
+    await expect(page.getByText('Horizon Europe')).toHaveCount(0);
+
     // YZ özeti: always labelled "Taslak", never a decision text.
     const ai = page.getByRole('region', { name: 'YZ özeti' });
     await expect(ai.getByText('Taslak', { exact: true })).toBeVisible();

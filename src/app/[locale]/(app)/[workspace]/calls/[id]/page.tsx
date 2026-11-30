@@ -53,16 +53,19 @@ export default async function CallDetailsPage({
   let call: {
     id: string;
     title: string;
-    programme: string;
+    /** null when the source does not name a programme: the screen says "unknown", never a default. */
+    programme: string | null;
     status: string;
-    typeOfAction: string;
+    /** null when the source does not publish an action type: the screen says "unknown", never a default. */
+    typeOfAction: string | null;
     /** null when the source does not publish a budget: the screen says "unknown", never a guess. */
     budgetPerProjectCents: number | null;
     /** ISO-4217 of `budgetPerProjectCents` (Call.currency for a stored topic; SEDIA is always EUR). */
     currency: string;
     /** null when the source does not publish a count. */
     numProjects: number | null;
-    deadlines: Array<{ stage: number; at: string }>;
+    /** `tz` is the zone the record names for the deadline (null when it has none: shown in UTC). */
+    deadlines: Array<{ stage: number; at: string; tz: string | null }>;
     /** null when the topic has no recorded description; the screen says so. */
     description: string | null;
     keywords: string[];
@@ -78,9 +81,9 @@ export default async function CallDetailsPage({
       call = {
         id: dbTopic.identifier,
         title: dbTopic.title,
-        programme: dbTopic.call?.programme?.name || 'Horizon Europe',
+        programme: dbTopic.call?.programme?.name?.trim() || null,
         status: dbTopic.status,
-        typeOfAction: dbTopic.typeOfAction || 'RIA (Research & Innovation Action)',
+        typeOfAction: dbTopic.typeOfAction?.trim() || null,
         // The stored amount (TR agency topics are in TRY). A topic that publishes none shows "unknown".
         budgetPerProjectCents:
           dbTopic.budgetPerProjectCents !== null &&
@@ -90,7 +93,9 @@ export default async function CallDetailsPage({
         currency:
           dbTopic.budgetPerProjectCents !== null ? dbTopic.call?.currency?.trim() || 'EUR' : 'EUR',
         numProjects: dbTopic.numProjects,
-        deadlines: (dbTopic.deadlines as Array<{ stage: number; at: string }>) || [],
+        deadlines: (
+          (dbTopic.deadlines as Array<{ stage: number; at: string; tz?: string | null }>) || []
+        ).map((d) => ({ stage: d.stage, at: d.at, tz: d.tz ?? null })),
         description: dbTopic.description?.trim() ? dbTopic.description : null,
         keywords: dbTopic.keywords,
       };
@@ -106,13 +111,13 @@ export default async function CallDetailsPage({
         call = {
           id: matched.identifier,
           title: matched.title,
-          programme: matched.frameworkProgramme || 'Horizon Europe',
+          programme: matched.frameworkProgramme?.trim() || null,
           status: matched.status,
-          typeOfAction: matched.typeOfAction || 'RIA (Research & Innovation Action)',
+          typeOfAction: matched.typeOfAction?.trim() || null,
           budgetPerProjectCents: matched.budgetPerProjectCents ?? null,
           currency: 'EUR',
           numProjects: matched.numProjects ?? null,
-          deadlines: matched.deadlines?.map((d) => ({ stage: d.stage, at: d.at })) || [],
+          deadlines: matched.deadlines?.map((d) => ({ stage: d.stage, at: d.at, tz: d.tz })) || [],
           description: matched.description?.trim() ? matched.description : null,
           keywords: matched.keywords ?? [],
         };
@@ -140,7 +145,7 @@ export default async function CallDetailsPage({
               {call.deadlines.map((d) => (
                 <li key={d.stage}>
                   <strong className="text-ink">{t('stageLabel', { stage: d.stage })}</strong>{' '}
-                  <ZonedDateTime iso={d.at} locale={locale} />
+                  <ZonedDateTime iso={d.at} zone={d.tz} locale={locale} />
                 </li>
               ))}
             </ul>
@@ -230,13 +235,13 @@ export default async function CallDetailsPage({
           <div>
             <div className="flex flex-wrap items-center gap-2 mb-2">
               <span className="text-xs font-semibold bg-accent/15 text-accent-ink border border-accent/20 px-2.5 py-0.5 rounded-full uppercase tracking-wider">
-                {call.programme}
+                {call.programme ?? t('unknownValue')}
               </span>
-              <span className="text-xs font-semibold bg-ok/15 text-ok border border-ok/20 px-2.5 py-0.5 rounded-full uppercase tracking-wider">
+              <span className="text-xs font-semibold bg-ok/15 text-ok-ink border border-ok/20 px-2.5 py-0.5 rounded-full uppercase tracking-wider">
                 {call.status}
               </span>
               <span className="text-xs font-semibold bg-ground text-ink-2 border border-border px-2.5 py-0.5 rounded-full uppercase tracking-wider">
-                {call.typeOfAction}
+                {call.typeOfAction ?? t('unknownValue')}
               </span>
             </div>
             <h1 className="text-2xl md:text-3xl font-bold font-heading text-ink mb-2">{call.title}</h1>

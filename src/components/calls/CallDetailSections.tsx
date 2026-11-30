@@ -1,5 +1,6 @@
 import { getTranslations } from 'next-intl/server';
 import { ZonedDateTime } from './ZonedDateTime';
+import { CALL_TIME_ZONE } from './zoned-time';
 
 /**
  * The AI summary of a call (BE-06 / NG-47). Every value comes from the server that generated it;
@@ -51,7 +52,7 @@ export async function AiSummaryBox({
             <div>
               <dt className="inline font-semibold text-ink-2">{t('aiGeneratedAt')}: </dt>
               <dd className="inline">
-                <ZonedDateTime iso={summary.generatedAt} locale={locale} />
+                <ZonedDateTime iso={summary.generatedAt} zone={CALL_TIME_ZONE} locale={locale} />
               </dd>
             </div>
           </dl>
@@ -114,7 +115,7 @@ export async function ChangeHistory({
           {entries.map((entry) => {
             return (
               <tr key={entry.id} className="border-b border-border align-top">
-                <td className="py-2 pr-4"><ZonedDateTime iso={entry.at} locale={locale} /></td>
+                <td className="py-2 pr-4"><ZonedDateTime iso={entry.at} zone={CALL_TIME_ZONE} locale={locale} /></td>
                 <td className="py-2 pr-4">{entry.actor}</td>
                 <td className="py-2">{entry.change}</td>
               </tr>

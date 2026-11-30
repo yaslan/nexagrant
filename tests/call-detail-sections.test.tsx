@@ -7,6 +7,7 @@ import { NextIntlClientProvider } from 'next-intl';
 import trMessages from '../messages/tr.json';
 import enMessages from '../messages/en.json';
 import { AiSummaryBox, ChangeHistory, PrepWarning } from '@/components/calls/CallDetailSections';
+import { ZonedDateTime } from '@/components/calls/ZonedDateTime';
 
 /**
  * NG-13 (K2-3): the filled states of the call detail sections. The page passes `null` / `[]` until
@@ -139,5 +140,43 @@ describe('ChangeHistory (filled)', () => {
         'Değişiklik kaydı henüz bu ekrana bağlı değil; bağlandığında bu çağrıdaki değişiklikler burada listelenecek.',
       ),
     ).toBeTruthy();
+  });
+});
+
+/**
+ * NG-13 (K3-3): the deadline names the zone the record stores. Brussels keeps its own label, an
+ * Istanbul record is never called "Brüksel saati", and any other zone is named by its id.
+ */
+describe('deadline zone label (NG-13 K3-3)', () => {
+  const INSTANT = '2027-01-15T14:00:00Z';
+  const renderZoned = (locale: 'tr' | 'en', zone: string | null) =>
+    render(
+      <NextIntlClientProvider locale={locale} messages={locale === 'tr' ? trMessages : enMessages} timeZone="UTC">
+        <ZonedDateTime iso={INSTANT} zone={zone} locale={locale} />
+      </NextIntlClientProvider>,
+    );
+
+  test('an Istanbul record is labelled Istanbul time, with the Istanbul wall clock', () => {
+    const { container } = renderZoned('tr', 'Europe/Istanbul');
+    expect(container.textContent).toContain('İstanbul saati');
+    expect(container.textContent).not.toContain('Brüksel saati');
+    expect(container.textContent).toContain('17:00');
+    cleanup();
+  });
+
+  test('a Brussels record keeps the Brussels label', () => {
+    const { container } = renderZoned('en', 'Europe/Brussels');
+    expect(container.textContent).toContain('Brussels time');
+    expect(container.textContent).toContain('15:00');
+    cleanup();
+  });
+
+  test('another zone is named by its id, and a missing zone is shown as UTC', () => {
+    const tokyo = renderZoned('en', 'Asia/Tokyo');
+    expect(tokyo.container.textContent).toContain('Asia/Tokyo time');
+    cleanup();
+    const none = renderZoned('en', null);
+    expect(none.container.textContent).toContain('UTC time');
+    cleanup();
   });
 });

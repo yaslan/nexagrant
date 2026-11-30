@@ -2491,6 +2491,8 @@
     "historyWhat": "Ne değişti",
     "timeLocalLabel": "Sizin saatiniz",
     "timeBrusselsLabel": "Brüksel saati",
+    "timeIstanbulLabel": "İstanbul saati",
+    "timeZoneLabel": "{zone} saati",
     "descriptionEmpty": "Bu konu için açıklama henüz kaydedilmemiş.",
     "keywordsEmpty": "Bu konu için anahtar kelime kaydı yok.",
     "unknownValue": "Bilinmiyor"
