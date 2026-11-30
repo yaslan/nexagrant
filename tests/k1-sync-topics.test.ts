@@ -175,4 +175,23 @@ describe('syncK1Topics', () => {
     expect(alert!.level).toBe('warn');
     expect((alert!.meta as { duplicateIdentifiers: string[] }).duplicateIdentifiers).toEqual(['DUP-1']);
   });
+
+  // NG-13 K2-1: Prisma skips an `undefined` field on update, so a type of action the feed stopped
+  // publishing would stay on the row and the call detail would keep showing it.
+  it('clears a stored typeOfAction when the adapter now returns null (null, not undefined)', async () => {
+    const { prisma } = await import('@/lib/db');
+    const update = vi.mocked(prisma.topic.update);
+    update.mockClear();
+
+    await syncK1Topics([source([topic('TOA-1', { typeOfAction: 'RIA' } as Partial<BaseTopic>)])]);
+    expect(topics.get('TOA-1')!.typeOfAction).toBe('RIA');
+
+    await syncK1Topics([source([topic('TOA-1', { typeOfAction: null } as unknown as Partial<BaseTopic>)])]);
+
+    expect(update).toHaveBeenCalledTimes(1);
+    const data = update.mock.calls[0]![0].data as StubRow;
+    expect(Object.prototype.hasOwnProperty.call(data, 'typeOfAction')).toBe(true);
+    expect(data.typeOfAction).toBeNull();
+    expect(topics.get('TOA-1')!.typeOfAction).toBeNull();
+  });
 });
