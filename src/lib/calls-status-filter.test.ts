@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest';
+import {
+  SEDIA_STATUS_CODE,
+  filterByEffectiveStatus,
+  sediaStatusCodesFor,
+  totalIsUpperBound,
+} from './calls-status-filter';
+
+const NOW = new Date('2026-11-30T12:00:00Z');
+const PAST = '2026-11-01T12:00:00.000Z';
+const FUTURE = '2026-12-15T12:00:00.000Z';
+
+const row = (identifier: string, status: 'OPEN' | 'FORTHCOMING' | 'CLOSED', nextDeadlineAt: string | null) => ({
+  identifier,
+  status,
+  nextDeadlineAt,
+});
+
+describe('sediaStatusCodesFor', () => {
+  it('maps the requested statuses to SEDIA codes', () => {
+    expect(sediaStatusCodesFor(['OPEN'])).toEqual([SEDIA_STATUS_CODE.OPEN]);
+    expect(sediaStatusCodesFor(['FORTHCOMING', 'OPEN']).sort()).toEqual(
+      [SEDIA_STATUS_CODE.FORTHCOMING, SEDIA_STATUS_CODE.OPEN].sort(),
+    );
+  });
+
+  it('asks SEDIA for every status when CLOSED is requested, because a passed deadline makes an OPEN row CLOSED', () => {
+    expect(sediaStatusCodesFor(['CLOSED']).sort()).toEqual(
+      ['31094501', '31094502', '31094503'],
+    );
+    expect(sediaStatusCodesFor(['OPEN', 'CLOSED']).sort()).toEqual(
+      ['31094501', '31094502', '31094503'],
+    );
+  });
+});
+
+describe('filterByEffectiveStatus', () => {
+  const rows = [
+    row('open-future', 'OPEN', FUTURE),
+    row('open-past', 'OPEN', PAST),
+    row('forthcoming-past', 'FORTHCOMING', PAST),
+    row('forthcoming-no-deadline', 'FORTHCOMING', null),
+    row('stored-closed-future', 'CLOSED', FUTURE),
+    row('open-no-deadline', 'OPEN', null),
+  ];
+  const ids = (list: Array<{ identifier: string }>) => list.map((r) => r.identifier);
+
+  it('OPEN keeps only rows whose deadline has not passed, and reads them OPEN', () => {
+    const out = filterByEffectiveStatus(rows, ['OPEN'], NOW);
+    expect(ids(out)).toEqual(['open-future', 'open-no-deadline']);
+    expect(out.every((r) => r.status === 'OPEN')).toBe(true);
+  });
+
+  it('OPEN + FORTHCOMING drops the passed-deadline rows of both statuses', () => {
+    expect(ids(filterByEffectiveStatus(rows, ['OPEN', 'FORTHCOMING'], NOW))).toEqual([
+      'open-future',
+      'forthcoming-no-deadline',
+      'open-no-deadline',
+    ]);
+  });
+
+  it('CLOSED keeps stored-CLOSED rows and passed-deadline rows that SEDIA still labels OPEN or FORTHCOMING', () => {
+    const out = filterByEffectiveStatus(rows, ['CLOSED'], NOW);
+    expect(ids(out)).toEqual(['open-past', 'forthcoming-past', 'stored-closed-future']);
+    expect(out.every((r) => r.status === 'CLOSED')).toBe(true);
+  });
+
+  it('does not mutate the input rows', () => {
+    const input = [row('open-past', 'OPEN', PAST)];
+    filterByEffectiveStatus(input, ['CLOSED'], NOW);
+    expect(input[0]?.status).toBe('OPEN');
+  });
+
+  it('returns nothing for an empty page', () => {
+    expect(filterByEffectiveStatus([], ['OPEN'], NOW)).toEqual([]);
+  });
+});
+
+describe('totalIsUpperBound', () => {
+  it('is exact only when every status is requested (no row can be dropped)', () => {
+    expect(totalIsUpperBound(['OPEN', 'FORTHCOMING', 'CLOSED'])).toBe(false);
+    expect(totalIsUpperBound(['OPEN'])).toBe(true);
+    expect(totalIsUpperBound(['OPEN', 'FORTHCOMING'])).toBe(true);
+    expect(totalIsUpperBound(['CLOSED'])).toBe(true);
+  });
+});

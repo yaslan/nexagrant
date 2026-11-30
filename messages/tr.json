@@ -2514,6 +2514,7 @@
     "closed": "Kapanmış",
     "loadingData": "Canlı veriler yükleniyor...",
     "resultsCount": "Toplam {count} çağrı bulundu ({page}. sayfa)",
+    "resultsCountUpTo": "En fazla {count} çağrı ({page}. sayfa; son tarihi geçenler listeden çıkarıldı)",
     "windowNote": "İlk {count, number} sonuç gösteriliyor, aramayı daraltın.",
     "colStatus": "Durum",
     "colTopic": "Çağrı Başlığı & Kodu",
@@ -2553,6 +2554,8 @@
     "viewOnEuPortal": "AB Portalında İncele",
     "notSpecified": "Belirtilmedi",
     "seeDetails": "Bütçe Detayda",
+    "budgetUnknown": "Bütçe bilinmiyor",
+    "brusselsTime": "Brüksel saati",
     "lumpSum": "Götürü Bedel",
     "stageNumber": "Aşama {stage}"
   },

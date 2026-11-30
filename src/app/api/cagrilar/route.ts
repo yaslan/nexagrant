@@ -9,6 +9,8 @@ import { logger } from '@/lib/logger';
 import { UserWindowLimiter } from '@/lib/user-rate-limit';
 import { SEDIA_RESULT_WINDOW, clampSearchText } from '@/lib/calls-paging';
 import { cagrilarCache, searchCacheKey, shareInFlight } from '@/lib/cagrilar-cache';
+import type { TopicStatusCode } from '@/lib/call-display';
+import { filterByEffectiveStatus, sediaStatusCodesFor, totalIsUpperBound } from '@/lib/calls-status-filter';
 import { lookupTopicTrl, withTopicTrl } from '@/lib/calls-topic-trl';
 
 /**
@@ -115,20 +117,22 @@ export async function GET(request: NextRequest) {
     }
     const lang = (searchParams.get('lang') || searchParams.get('locale') || 'tr').toLowerCase();
     
-    // Status filter: 'OPEN', 'FORTHCOMING', 'CLOSED' or numeric codes ('31094501', '31094502', '31094503')
+    // Status filter: 'OPEN', 'FORTHCOMING', 'CLOSED' or numeric codes ('31094501', '31094502', '31094503').
+    // The requested statuses are the effective ones (a passed deadline is CLOSED); SEDIA is asked
+    // for the codes that can produce them, and the rows are filtered below (NG-404 K2-2).
     const statusParam = searchParams.get('status');
-    let statuses: string[] = ['31094501', '31094502']; // Default: Forthcoming and Open
-    
+    let requestedStatuses: TopicStatusCode[] = ['FORTHCOMING', 'OPEN']; // Default: Forthcoming and Open
+
     if (statusParam) {
-      const parts = statusParam.split(',').map(s => s.trim().toUpperCase());
-      const mapped: string[] = [];
-      parts.forEach(p => {
-        if (p === 'FORTHCOMING' || p === '31094501') mapped.push('31094501');
-        if (p === 'OPEN' || p === '31094502') mapped.push('31094502');
-        if (p === 'CLOSED' || p === '31094503') mapped.push('31094503');
-      });
-      if (mapped.length > 0) statuses = mapped;
+      const mapped = new Set<TopicStatusCode>();
+      for (const p of statusParam.split(',').map((s) => s.trim().toUpperCase())) {
+        if (p === 'FORTHCOMING' || p === '31094501') mapped.add('FORTHCOMING');
+        if (p === 'OPEN' || p === '31094502') mapped.add('OPEN');
+        if (p === 'CLOSED' || p === '31094503') mapped.add('CLOSED');
+      }
+      if (mapped.size > 0) requestedStatuses = [...mapped];
     }
+    const statuses = sediaStatusCodesFor(requestedStatuses);
 
     // Framework Programme filter
     const frameworkParam = searchParams.get('framework');
@@ -174,7 +178,11 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    let processedTopics = result.topics;
+    // Keep only the rows whose effective status (a passed deadline reads CLOSED) was asked for,
+    // and send that status on. The total stays SEDIA's count, which is an upper bound whenever
+    // a row can be dropped (totalIsUpperBound).
+    let processedTopics = filterByEffectiveStatus(result.topics, requestedStatuses, new Date());
+    const totalIsUpper = totalIsUpperBound(requestedStatuses);
     let translated = false;
 
     // If requested language is Turkish, translate titles & descriptions to Turkish,
@@ -208,6 +216,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       totalResults: result.totalResults,
+      totalIsUpperBound: totalIsUpper,
       pageNumber: result.pageNumber,
       pageSize: result.pageSize,
       topics: withTopicTrl(processedTopics, trlByIdentifier),
