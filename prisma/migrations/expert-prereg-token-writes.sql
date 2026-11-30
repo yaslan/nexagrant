@@ -9,25 +9,46 @@
 -- or delete it (live probe: UPDATE 1, DELETE 1). This file moves the authority from the row condition
 -- to the function input and drops the exception:
 --
---   * expert_prereg_verify(p_token, p_now, p_founder_number): verifies the ONE pending, unexpired row
---     whose "verifyTokenHash" is sha256(p_token). The raw token exists only in the expert's mail; the
+--   * expert_prereg_verify(p_token, p_founder_number): verifies the ONE pending, unexpired row
+--     whose "verifyTokenHash" is sha256(p_token). "Unexpired" and the verification time are the
+--     database clock (NG-398 K3-1: no caller clock, so an old p_now cannot revive an expired link).
+--     The raw token exists only in the expert's mail; the
 --     function hashes it itself, so the stored hash (readable to 'public-intake' through SELECT, the
 --     form reads it) is not a key. p_founder_number must be NULL or the number ExpertFounderCounter
 --     holds right now (verify.ts raises the counter first, under EXPERT_PREREG_LOCK_KEY); any other
 --     number is refused with an error, so the caller cannot pick a founder number.
---   * expert_prereg_reissue(p_id, p_email, p_token, p_expires, p_ip_hash, p_now, p_mail_count,
---     p_mail_window_start): the re-issue of a pending registration (register.ts, FO-26/F6). Touches the
---     pending row with that id AND that e-mail only, and only its link columns ("verifyTokenHash" =
---     sha256(p_token), "verifyTokenExpiresAt", "ipHash", "lastSubmittedAt", "verifyMailCount",
---     "verifyMailWindowStart"); the profile, the consents, status and createdAt stay. The e-mail is the
+--   * expert_prereg_reissue(p_id, p_email, p_token, p_expires, p_ip_hash): the re-issue of a pending
+--     registration (register.ts, FO-26/F6). Touches the pending row with that id AND that e-mail only,
+--     and only its link columns ("verifyTokenHash" = sha256(p_token), "verifyTokenExpiresAt",
+--     "ipHash", "lastSubmittedAt", "verifyMailCount", "verifyMailWindowStart"); the profile, the
+--     consents, status and createdAt stay. NG-398 K2-2: the database owns the counters. Under the row
+--     lock: a re-issue within 5 minutes of lastSubmittedAt returns 0 (cooldown); the day window is open
+--     while now() - verifyMailWindowStart < 24 h, then verifyMailCount = count + 1, else the window
+--     restarts at now() with count 1; a count already at 3 (EXPERT_PREREG_DAILY_MAIL_LIMIT, constants.ts)
+--     returns 0. The caller sends no counter, window or clock, so it cannot reset them. p_expires must
+--     lie in (now(), now() + 24 h + 1 min] (VERIFY_TOKEN_TTL_MS; the minute is clock slack, K2-b). The e-mail is the
 --     form's own key: anyone may re-submit an address. The token is the CALLER's choice: the database
 --     does not send the mail, so it cannot tell the link it stores from one the caller keeps.
---   * expert_prereg_rollback(p_id, p_token, p_previous): undoes the write of a request whose mail could
+--     NG-398 K2-1 (sec-gnd 2nd re-verify on PR #482): before it overwrites them, the re-issue copies the
+--     row's current "verifyTokenHash", "verifyTokenExpiresAt" and "ipHash" into "verifyTokenHashPrev",
+--     "verifyTokenExpiresAtPrev" and "ipHashPrev" (same row). Those three columns are the ONLY source a
+--     rollback restores from.
+--   * expert_prereg_rollback(p_id, p_token, p_restore): undoes the write of a request whose mail could
 --     not be sent. Only the pending row with that id whose link is sha256(p_token), i.e. the link the
---     caller wrote last (see "Remaining risk": a re-issue makes that link the caller's). p_previous NULL: the row is new and is
---     deleted. p_previous an object: the re-issue is undone, the six link columns go back to its values
---     (keys verifyTokenHash, verifyTokenExpiresAt, ipHash, lastSubmittedAt, verifyMailCount,
---     verifyMailWindowStart; timestamps as ISO text, read as UTC).
+--     caller wrote last (see "Remaining risk": a re-issue makes that link the caller's).
+--     p_restore false: the row is new and is deleted.
+--     p_restore true: the re-issue's link is undone from the row's own …Prev columns; the caller passes
+--     no hash, expiry or IP hash (NG-398 K2-1: the jsonb p_previous it used to read is gone, so a caller
+--     cannot write a link of its own choosing). Only while the current link is unexpired (an expired link
+--     is not revived) and only when "verifyTokenHashPrev" is set (otherwise 0, nothing written). The
+--     expiry written back is LEAST(current expiry, "verifyTokenExpiresAtPrev"): a rollback cannot
+--     lengthen a link's life. The …Prev columns are cleared in the same UPDATE, so a restore is
+--     single-use (a second rollback finds neither the token nor a Prev and returns 0).
+--     NG-398 K1 (sec-gnd on PR #482): lastSubmittedAt, verifyMailCount and verifyMailWindowStart are
+--     NOT written back: a failed mail uses up its cooldown and its place in the day quota, so a rollback
+--     cannot reset either.
+--   expert_prereg_verify clears the …Prev columns of the row it verifies (no stored former link outlives
+--   the pending state).
 --   Each returns the number of rows it touched (0 or 1); a malformed token touches nothing.
 --   SECURITY DEFINER, search_path fixed to public, pg_temp. ExpertPreRegistration is ENABLE (not FORCE)
 --   RLS, so the owner writes it directly and the RESTRICTIVE policies below do not bind it. No scope
@@ -42,7 +63,7 @@
 -- the application, and the database does not send the mail. Someone who can run SQL inside
 -- 'public-intake' (as fabrika_app) can read a pending row's id and e-mail (the form's SELECT), call
 -- expert_prereg_reissue with a token of their own choosing, then expert_prereg_verify or
--- expert_prereg_rollback(p_previous NULL) with that token, and so verify or delete that pending row.
+-- expert_prereg_rollback(p_restore false) with that token, and so verify or delete that pending row.
 -- That is NG-243 B-2's effect on pending rows, two calls instead of one; it is NOT closed here and
 -- cannot be closed in the database layer while the application sends the mail. What NG-392 closes:
 -- arbitrary column writes in one statement, any change to the profile or the consents, and any reach
@@ -58,12 +79,25 @@
 -- additive; the policy change is what needs the new code: the old code's UPDATE/DELETE under
 -- 'public-intake' would touch 0 rows and Prisma's update/delete would throw (verify answers 500,
 -- re-issue answers 'server'), fail closed, no row written half.
--- Idempotent: CREATE OR REPLACE FUNCTION, REVOKE/GRANT, DROP POLICY IF EXISTS before each CREATE.
--- Touches no rows when applied.
+-- Idempotent: ADD COLUMN IF NOT EXISTS, CREATE OR REPLACE FUNCTION, REVOKE/GRANT, DROP POLICY IF EXISTS
+-- before each CREATE. Touches no rows when applied (the three …Prev columns are added NULL, no default).
 -- Rollback: prisma/migrations/expert-prereg-token-writes.down.sql (code first, then the down file).
 -- ─────────────────────────────────────────────────────────────────────────────
 
-CREATE OR REPLACE FUNCTION public.expert_prereg_verify(p_token text, p_now timestamp(3), p_founder_number integer)
+-- NG-398: the signatures that took a caller clock or caller counters are dropped first, so no old
+-- overload (granted to fabrika_app in the earlier apply) stays callable beside the new ones.
+DROP FUNCTION IF EXISTS public.expert_prereg_verify(text, timestamp, integer);
+DROP FUNCTION IF EXISTS public.expert_prereg_reissue(text, text, text, timestamp, text, timestamp, integer, timestamp);
+-- NG-398 K2-1: the rollback that read a link from the caller's jsonb is dropped; the new one takes a boolean.
+DROP FUNCTION IF EXISTS public.expert_prereg_rollback(text, text, jsonb);
+
+-- NG-398 K2-1: the link a re-issue overwrote, kept on the same row so a failed mail can restore it
+-- without trusting the caller. Same table, so the same RLS policies cover them (prisma/rls.sql).
+ALTER TABLE "ExpertPreRegistration" ADD COLUMN IF NOT EXISTS "verifyTokenHashPrev" TEXT;
+ALTER TABLE "ExpertPreRegistration" ADD COLUMN IF NOT EXISTS "verifyTokenExpiresAtPrev" TIMESTAMP(3);
+ALTER TABLE "ExpertPreRegistration" ADD COLUMN IF NOT EXISTS "ipHashPrev" TEXT;
+
+CREATE OR REPLACE FUNCTION public.expert_prereg_verify(p_token text, p_founder_number integer)
 RETURNS integer
 LANGUAGE plpgsql
 VOLATILE
@@ -72,6 +106,8 @@ SET search_path = public, pg_temp
 AS $fn$
 DECLARE
   n integer;
+  -- The table holds naive UTC (timestamp(3)); now() is timestamptz, so convert before comparing.
+  v_now timestamp(3) := (now() AT TIME ZONE 'utc')::timestamp(3);
 BEGIN
   -- sec-gnd K2-1 (PR #468): only inside an open, sealed 'public-intake' scope (see the file header).
   IF NOT (coalesce(current_setting('app.system_scope', true), '') = 'on'
@@ -79,7 +115,7 @@ BEGIN
           AND public.system_scope_sealed()) THEN
     RETURN 0;
   END IF;
-  IF p_token IS NULL OR p_token !~ '^[0-9a-f]{64}$' OR p_now IS NULL THEN
+  IF p_token IS NULL OR p_token !~ '^[0-9a-f]{64}$' THEN
     RETURN 0;
   END IF;
   IF p_founder_number IS NOT NULL
@@ -88,22 +124,22 @@ BEGIN
       USING ERRCODE = 'invalid_parameter_value';
   END IF;
   UPDATE "ExpertPreRegistration"
-     SET "status" = 'verified', "emailVerifiedAt" = p_now, "founderNumber" = p_founder_number
+     SET "status" = 'verified', "emailVerifiedAt" = v_now, "founderNumber" = p_founder_number,
+         "verifyTokenHashPrev" = NULL, "verifyTokenExpiresAtPrev" = NULL, "ipHashPrev" = NULL
    WHERE "verifyTokenHash" = encode(sha256(convert_to(p_token, 'UTF8')), 'hex')
      AND "status" = 'pending'
      AND "emailVerifiedAt" IS NULL
-     AND "verifyTokenExpiresAt" > p_now;
+     AND "verifyTokenExpiresAt" > v_now;
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n;
 END
 $fn$;
 
-COMMENT ON FUNCTION public.expert_prereg_verify(text, timestamp, integer) IS
-  'NG-392: verifies the one pending, unexpired ExpertPreRegistration row whose verifyTokenHash is sha256(p_token) (raw token, hashed here). p_founder_number NULL or the ExpertFounderCounter value. Returns rows touched (0|1).';
+COMMENT ON FUNCTION public.expert_prereg_verify(text, integer) IS
+  'NG-392/NG-398: verifies the one pending, unexpired ExpertPreRegistration row whose verifyTokenHash is sha256(p_token) (raw token, hashed here); expiry and time are now() (UTC). p_founder_number NULL or the ExpertFounderCounter value. Returns rows touched (0|1).';
 
 CREATE OR REPLACE FUNCTION public.expert_prereg_reissue(
-  p_id text, p_email text, p_token text, p_expires timestamp(3), p_ip_hash text, p_now timestamp(3),
-  p_mail_count integer, p_mail_window_start timestamp(3))
+  p_id text, p_email text, p_token text, p_expires timestamp(3), p_ip_hash text)
 RETURNS integer
 LANGUAGE plpgsql
 VOLATILE
@@ -112,6 +148,12 @@ SET search_path = public, pg_temp
 AS $fn$
 DECLARE
   n integer;
+  v_now timestamp(3) := (now() AT TIME ZONE 'utc')::timestamp(3);
+  last_sent timestamp(3);
+  mail_count integer;
+  window_start timestamp(3);
+  window_open boolean;
+  mails_today integer;
 BEGIN
   -- sec-gnd K2-1 (PR #468): only inside an open, sealed 'public-intake' scope (see the file header).
   IF NOT (coalesce(current_setting('app.system_scope', true), '') = 'on'
@@ -119,17 +161,52 @@ BEGIN
           AND public.system_scope_sealed()) THEN
     RETURN 0;
   END IF;
-  IF p_id IS NULL OR p_email IS NULL OR p_token IS NULL OR p_token !~ '^[0-9a-f]{64}$'
-     OR p_expires IS NULL OR p_now IS NULL OR p_mail_count IS NULL THEN
+  IF p_id IS NULL OR p_email IS NULL OR p_token IS NULL OR p_token !~ '^[0-9a-f]{64}$' OR p_expires IS NULL THEN
     RETURN 0;
   END IF;
+  -- The link lives at most one day (constants.ts VERIFY_TOKEN_TTL_MS); the IP hash is HMAC-SHA256 hex or NULL.
+  -- NG-398 K2-b: the application sets p_expires from its own clock; one minute of slack keeps an app
+  -- clock slightly ahead of the database (or a rounding of now() to ms) from turning every re-issue into 0.
+  IF p_expires <= v_now OR p_expires > v_now + interval '24 hours 1 minute' THEN
+    RETURN 0;
+  END IF;
+  IF p_ip_hash IS NOT NULL AND p_ip_hash !~ '^[0-9a-f]{64}$' THEN
+    RETURN 0;
+  END IF;
+
+  -- NG-398 K2-2: the counters and the cooldown are read and written here, under the row lock, so the
+  -- caller cannot send a count or a window of its own. Same rules as register.ts (constants.ts).
+  SELECT r."lastSubmittedAt", r."verifyMailCount", r."verifyMailWindowStart"
+    INTO last_sent, mail_count, window_start
+    FROM "ExpertPreRegistration" r
+   WHERE r."id" = p_id AND r."email" = p_email AND r."status" = 'pending' AND r."emailVerifiedAt" IS NULL
+     FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN 0;
+  END IF;
+  -- RESEND_COOLDOWN_MS = 5 min
+  IF last_sent IS NOT NULL AND last_sent > v_now - interval '5 minutes' THEN
+    RETURN 0;
+  END IF;
+  -- MAIL_DAY_MS = 24 h; EXPERT_PREREG_DAILY_MAIL_LIMIT = 3 (the first registration counts as one)
+  window_open := window_start IS NOT NULL AND v_now - window_start < interval '24 hours';
+  mails_today := CASE WHEN window_open THEN coalesce(mail_count, 0) ELSE 0 END;
+  IF mails_today >= 3 THEN
+    RETURN 0;
+  END IF;
+
+  -- NG-398 K2-1: the right-hand side reads the row as it was before this UPDATE, so the …Prev columns
+  -- receive the link being replaced. A rollback restores from them only.
   UPDATE "ExpertPreRegistration"
-     SET "verifyTokenHash" = encode(sha256(convert_to(p_token, 'UTF8')), 'hex'),
+     SET "verifyTokenHashPrev" = "verifyTokenHash",
+         "verifyTokenExpiresAtPrev" = "verifyTokenExpiresAt",
+         "ipHashPrev" = "ipHash",
+         "verifyTokenHash" = encode(sha256(convert_to(p_token, 'UTF8')), 'hex'),
          "verifyTokenExpiresAt" = p_expires,
          "ipHash" = p_ip_hash,
-         "lastSubmittedAt" = p_now,
-         "verifyMailCount" = p_mail_count,
-         "verifyMailWindowStart" = p_mail_window_start
+         "lastSubmittedAt" = v_now,
+         "verifyMailCount" = mails_today + 1,
+         "verifyMailWindowStart" = CASE WHEN window_open THEN window_start ELSE v_now END
    WHERE "id" = p_id
      AND "email" = p_email
      AND "status" = 'pending'
@@ -139,10 +216,10 @@ BEGIN
 END
 $fn$;
 
-COMMENT ON FUNCTION public.expert_prereg_reissue(text, text, text, timestamp, text, timestamp, integer, timestamp) IS
-  'NG-392: re-issues the link of the pending ExpertPreRegistration row with this id AND e-mail: only the six link columns move (hash = sha256(p_token)). Returns rows touched (0|1).';
+COMMENT ON FUNCTION public.expert_prereg_reissue(text, text, text, timestamp, text) IS
+  'NG-392/NG-398: re-issues the link of the pending ExpertPreRegistration row with this id AND e-mail: only the six link columns move (hash = sha256(p_token)), and the replaced hash, expiry and IP hash go to the three …Prev columns (NG-398 K2-1). Cooldown, day window and counter are computed here from now(); a refused re-issue returns 0. Returns rows touched (0|1).';
 
-CREATE OR REPLACE FUNCTION public.expert_prereg_rollback(p_id text, p_token text, p_previous jsonb DEFAULT NULL)
+CREATE OR REPLACE FUNCTION public.expert_prereg_rollback(p_id text, p_token text, p_restore boolean)
 RETURNS integer
 LANGUAGE plpgsql
 VOLATILE
@@ -152,6 +229,7 @@ AS $fn$
 DECLARE
   n integer;
   h text;
+  v_now timestamp(3) := (now() AT TIME ZONE 'utc')::timestamp(3);
 BEGIN
   -- sec-gnd K2-1 (PR #468): only inside an open, sealed 'public-intake' scope (see the file header).
   IF NOT (coalesce(current_setting('app.system_scope', true), '') = 'on'
@@ -159,43 +237,53 @@ BEGIN
           AND public.system_scope_sealed()) THEN
     RETURN 0;
   END IF;
-  IF p_id IS NULL OR p_token IS NULL OR p_token !~ '^[0-9a-f]{64}$' THEN
+  IF p_id IS NULL OR p_token IS NULL OR p_token !~ '^[0-9a-f]{64}$' OR p_restore IS NULL THEN
     RETURN 0;
   END IF;
   h := encode(sha256(convert_to(p_token, 'UTF8')), 'hex');
-  IF p_previous IS NULL THEN
+  IF NOT p_restore THEN
     DELETE FROM "ExpertPreRegistration"
      WHERE "id" = p_id AND "verifyTokenHash" = h AND "status" = 'pending' AND "emailVerifiedAt" IS NULL;
   ELSE
-    IF jsonb_typeof(p_previous) <> 'object' OR jsonb_typeof(p_previous -> 'verifyMailCount') IS DISTINCT FROM 'number' THEN
-      RAISE EXCEPTION 'expert_prereg_rollback: p_previous must be an object with a numeric verifyMailCount'
-        USING ERRCODE = 'invalid_parameter_value';
-    END IF;
+    -- NG-398 K2-1 (sec-gnd 2nd re-verify on PR #482): the link comes back from the row's own …Prev
+    -- columns, which expert_prereg_reissue filled with the link it replaced. The caller passes no
+    -- link values, so it cannot write a hash of its own choosing (C11).
+    --   * the current link must still be live: an expired row is not revived (C9);
+    --   * the expiry written back is never later than the current one or the stored one (C10: no
+    --     lengthening). A NULL stored expiry stays NULL (a dead link), LEAST would skip it;
+    --   * no stored link (verifyTokenHashPrev NULL): nothing is written, 0;
+    --   * the …Prev columns are cleared in the same UPDATE: one restore per re-issue.
+    -- NG-398 K1 (sec-gnd on PR #482): lastSubmittedAt, verifyMailCount and verifyMailWindowStart stay
+    -- as expert_prereg_reissue wrote them, so a failed mail keeps its place in the cooldown and the
+    -- day quota.
     UPDATE "ExpertPreRegistration"
-       SET "verifyTokenHash" = p_previous ->> 'verifyTokenHash',
-           "verifyTokenExpiresAt" = (p_previous ->> 'verifyTokenExpiresAt')::timestamptz AT TIME ZONE 'UTC',
-           "ipHash" = p_previous ->> 'ipHash',
-           "lastSubmittedAt" = (p_previous ->> 'lastSubmittedAt')::timestamptz AT TIME ZONE 'UTC',
-           "verifyMailCount" = (p_previous ->> 'verifyMailCount')::integer,
-           "verifyMailWindowStart" = (p_previous ->> 'verifyMailWindowStart')::timestamptz AT TIME ZONE 'UTC'
-     WHERE "id" = p_id AND "verifyTokenHash" = h AND "status" = 'pending' AND "emailVerifiedAt" IS NULL;
+       SET "verifyTokenHash" = "verifyTokenHashPrev",
+           "verifyTokenExpiresAt" = CASE WHEN "verifyTokenExpiresAtPrev" IS NULL THEN NULL
+                                         ELSE LEAST("verifyTokenExpiresAt", "verifyTokenExpiresAtPrev") END,
+           "ipHash" = "ipHashPrev",
+           "verifyTokenHashPrev" = NULL,
+           "verifyTokenExpiresAtPrev" = NULL,
+           "ipHashPrev" = NULL
+     WHERE "id" = p_id AND "verifyTokenHash" = h AND "status" = 'pending' AND "emailVerifiedAt" IS NULL
+       AND "verifyTokenExpiresAt" > v_now
+       AND "verifyTokenHashPrev" IS NOT NULL;
   END IF;
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n;
 END
 $fn$;
 
-COMMENT ON FUNCTION public.expert_prereg_rollback(text, text, jsonb) IS
-  'NG-392: undoes a registration write whose mail failed, on the pending ExpertPreRegistration row with this id whose verifyTokenHash is sha256(p_token) only: p_previous NULL deletes it, an object restores its six link columns. Returns rows touched (0|1).';
+COMMENT ON FUNCTION public.expert_prereg_rollback(text, text, boolean) IS
+  'NG-392/NG-398: undoes a registration write whose mail failed, on the pending ExpertPreRegistration row with this id whose verifyTokenHash is sha256(p_token) only: p_restore false deletes it; p_restore true restores verifyTokenHash, verifyTokenExpiresAt and ipHash from the row''s own …Prev columns (written by expert_prereg_reissue) and clears them, only while the current link is unexpired, never lengthening it, 0 when no Prev is stored (NG-398 K2-1). The cooldown and the mail counters stay (K1). Returns rows touched (0|1).';
 
 DO $$
 DECLARE
   f text;
 BEGIN
   FOREACH f IN ARRAY ARRAY[
-    'public.expert_prereg_verify(text, timestamp, integer)',
-    'public.expert_prereg_reissue(text, text, text, timestamp, text, timestamp, integer, timestamp)',
-    'public.expert_prereg_rollback(text, text, jsonb)'] LOOP
+    'public.expert_prereg_verify(text, integer)',
+    'public.expert_prereg_reissue(text, text, text, timestamp, text)',
+    'public.expert_prereg_rollback(text, text, boolean)'] LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', f);
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_app') THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO fabrika_app', f);
