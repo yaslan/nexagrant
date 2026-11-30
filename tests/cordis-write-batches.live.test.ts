@@ -14,7 +14,7 @@ import type {
   ParsedCordisSciVoc,
   ParsedCordisTopic,
 } from '@/lib/k2-cordis/cordisSchema';
-import { skipOrFailInCi } from './helpers/live-db-role';
+import { isGithubActions, skipOrFailInCi, usedDatabaseName } from './helpers/live-db-role';
 
 /**
  * NG-408 (review NG-406 K2-2). `write-batches.ts` writes every CORDIS table with
@@ -185,7 +185,18 @@ beforeAll(async () => {
   try {
     await prisma.$queryRaw`SELECT 1`;
   } catch (err) {
-    skipOrFailInCi(SUITE, `database unreachable: ${(err as Error).message.split('\n')[0]}`);
+    // Prisma's message can open with blank lines; the reason is the first non-empty line.
+    const reason = (err as Error).message.split('\n').map((l) => l.trim()).find(Boolean) ?? 'unknown error';
+    skipOrFailInCi(SUITE, `database unreachable: ${reason}`);
+    return;
+  }
+  // The fixtures are global CORDIS rows; on the shared local "fabrika" database another
+  // developer's data would sit next to them. Outside GitHub Actions, refuse it (as
+  // tests/expert-prereg-retention.live.test.ts does). GitHub Actions' own DB is "fabrika" too, so CI runs.
+  const dbName = await usedDatabaseName(prisma, prisma, SUITE);
+  if (dbName === undefined) return;
+  if (dbName === 'fabrika' && !isGithubActions()) {
+    skipOrFailInCi(SUITE, 'refusing to write fixtures into the shared "fabrika" database; use an isolated database');
     return;
   }
   await cleanup();

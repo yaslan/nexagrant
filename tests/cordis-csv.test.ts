@@ -314,6 +314,14 @@ describe('runCordisImport — a run swept to FAILED while it was writing', () =>
       'project.csv': [PROJECT_HEADER, ROW_PLAIN, ''].join('\n'),
       'organization.csv': [ORG_HEADER, orgRow('101069359', '900000001'), ''].join('\n'),
     });
+  // What the sweep writes to this run's row, done from "another process".
+  const sweepRunningRows = () => {
+    for (const [runId, row] of writes.runs) {
+      if (row.status === 'RUNNING') {
+        writes.runs.set(runId, { ...row, status: 'FAILED', finishedAt: SWEPT_AT, error: SWEPT_ERROR });
+      }
+    }
+  };
 
   beforeEach(() => {
     writes.projects = 0;
@@ -332,15 +340,10 @@ describe('runCordisImport — a run swept to FAILED while it was writing', () =>
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const zipPath = oneProjectZip();
 
-    // What the sweep writes to this run's row, done from "another process"
-    // after the first batch has started.
+    // The sweep lands after the first batch has started.
     writes.onWrite = () => {
       writes.onWrite = null;
-      for (const [runId, row] of writes.runs) {
-        if (row.status === 'RUNNING') {
-          writes.runs.set(runId, { ...row, status: 'FAILED', finishedAt: SWEPT_AT, error: SWEPT_ERROR });
-        }
-      }
+      sweepRunningRows();
     };
 
     const res = await runCordisImport({ dataset: 'HORIZON', localZipPath: zipPath });
@@ -374,6 +377,62 @@ describe('runCordisImport — a run swept to FAILED while it was writing', () =>
     expect(run.finishedAt).toBeInstanceOf(Date);
     expect(run.fileHash).toBe(res.fileHash);
     expect(run.error).toBeUndefined();
+  });
+
+  test('an unchanged file: the swept run keeps FAILED; no fileHash is written', async () => {
+    const { runCordisImport } = await import('../src/lib/k2-cordis/importer');
+    const { prisma } = await import('../src/lib/db');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const zipPath = oneProjectZip();
+    const first = await runCordisImport({ dataset: 'HORIZON', localZipPath: zipPath });
+
+    // The latest-SUCCESS lookup finds the same file hash, so the import takes the
+    // "unchanged" exit. The sweep lands between that lookup and the finish write.
+    vi.mocked(prisma.cordisImportRun.findFirst).mockImplementationOnce(() => {
+      sweepRunningRows();
+      return Promise.resolve({ fileHash: first.fileHash, status: 'SUCCESS' }) as never;
+    });
+
+    const res = await runCordisImport({ dataset: 'HORIZON', localZipPath: zipPath });
+
+    expect(res.success).toBe(true);
+    expect(writes.runs.get(res.runId)).toMatchObject({
+      status: 'FAILED',
+      finishedAt: SWEPT_AT,
+      error: SWEPT_ERROR,
+    });
+    expect(writes.runs.get(res.runId)).not.toHaveProperty('fileHash');
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('no longer RUNNING at finish'),
+      expect.stringContaining(res.runId)
+    );
+  });
+
+  test('a dry run: the swept run keeps FAILED; no fileHash is written', async () => {
+    const { runCordisImport } = await import('../src/lib/k2-cordis/importer');
+    const { prisma } = await import('../src/lib/db');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    // A dry run writes no batches, so the sweep lands on the latest-SUCCESS lookup.
+    vi.mocked(prisma.cordisImportRun.findFirst).mockImplementationOnce(() => {
+      sweepRunningRows();
+      return Promise.resolve(null) as never;
+    });
+
+    const res = await runCordisImport({ dataset: 'HORIZON', localZipPath: oneProjectZip(), dryRun: true });
+
+    expect(res.success).toBe(true);
+    expect(writes.projects).toBe(0);
+    expect(writes.runs.get(res.runId)).toMatchObject({
+      status: 'FAILED',
+      finishedAt: SWEPT_AT,
+      error: SWEPT_ERROR,
+    });
+    expect(writes.runs.get(res.runId)).not.toHaveProperty('fileHash');
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('no longer RUNNING at finish'),
+      expect.stringContaining(res.runId)
+    );
   });
 });
 
