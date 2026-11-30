@@ -2514,6 +2514,7 @@
     "closed": "Closed",
     "loadingData": "Fetching live data...",
     "resultsCount": "Found {count} calls (Page {page})",
+    "resultsCountUpTo": "At most {count} calls (Page {page}; calls past their deadline are removed)",
     "windowNote": "Showing the first {count, number} results; narrow your search.",
     "colStatus": "Status",
     "colTopic": "Topic & Code",

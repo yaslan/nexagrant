@@ -153,6 +153,9 @@ export default function CallsPage({
 
   const [topics, setTopics] = useState<SediaTopic[]>([]);
   const [totalResults, setTotalResults] = useState(0);
+  // True when `totalResults` is SEDIA's count and some of its rows may be dropped by the deadline
+  // filter, so it is a ceiling, not the number of calls shown (NG-404 K2-2).
+  const [totalIsUpperBound, setTotalIsUpperBound] = useState(false);
   // Set with the rows, after the await: why the list for `loadedQuery` could not be fetched,
   // or null when it was. It also drives the SEDIA badge, so the badge reports the last real
   // request instead of being green by default; no separate health probe is made.
@@ -188,6 +191,14 @@ export default function CallsPage({
     }
   };
 
+  // A passed deadline reads as closed even when the stored status still says OPEN (NG-404).
+  // Defined before `sortedTopics`, which calls it during render.
+  const statusOf = (call: SediaTopic) =>
+    effectiveTopicStatus(
+      { status: call.status, nextDeadlineAt: call.nextDeadlineAt ? new Date(call.nextDeadlineAt) : null },
+      new Date(),
+    );
+
   const sortedTopics = React.useMemo(() => {
     return [...topics].sort((a, b) => {
       let comparison = 0;
@@ -203,7 +214,8 @@ export default function CallsPage({
         comparison = (a.title || '').localeCompare(b.title || '');
       } else if (sortField === 'status') {
         const statusMap: Record<string, number> = { OPEN: 1, FORTHCOMING: 2, CLOSED: 3 };
-        comparison = (statusMap[a.status] || 4) - (statusMap[b.status] || 4);
+        // The status the row shows (a passed deadline is CLOSED), not the stored one (NG-404 K2-2).
+        comparison = (statusMap[statusOf(a)] || 4) - (statusMap[statusOf(b)] || 4);
       } else if (sortField === 'action') {
         comparison = (a.typeOfAction || '').localeCompare(b.typeOfAction || '');
       } else if (sortField === 'budget') {
@@ -297,6 +309,7 @@ export default function CallsPage({
         if (res.ok && data?.success) {
           setTopics(data.topics || []);
           setTotalResults(data.totalResults || 0);
+          setTotalIsUpperBound(data.totalIsUpperBound === true);
           setLoadFailure(null);
           // A page past the last one that has rows (a filter that shrank the list, or a `?page=`
           // that is inside the window but past the total) moves to the last page. The query for
@@ -434,20 +447,6 @@ export default function CallsPage({
   const totalPages = lastReachablePage(totalResults, limit);
   const pastWindow = totalResults > SEDIA_RESULT_WINDOW;
 
-  const formatDate = (dateStr?: string | null) => {
-    if (!dateStr) return t('notSpecified');
-    try {
-      const d = new Date(dateStr);
-      return d.toLocaleDateString(isTr ? 'tr-TR' : 'en-US', {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-      });
-    } catch {
-      return dateStr;
-    }
-  };
-
   const intlLocale = isTr ? 'tr-TR' : 'en-US';
   // A missing or zero budget is "unknown", not "0 EUR" (NG-404; same rule as the public list).
   const formatBudget = (cents?: number) => {
@@ -461,13 +460,6 @@ export default function CallsPage({
     if (!d.known) return t('notSpecified');
     return `${d.local} · ${t('brusselsTime')}: ${d.brussels}`;
   };
-  // A passed deadline reads as closed even when the stored status still says OPEN (NG-404).
-  const statusOf = (call: SediaTopic) =>
-    effectiveTopicStatus(
-      { status: call.status, nextDeadlineAt: call.nextDeadlineAt ? new Date(call.nextDeadlineAt) : null },
-      new Date(),
-    );
-
   return (
     <div className="max-w-7xl mx-auto py-3 sm:p-6 md:p-8 overflow-x-hidden">
       {/* Header section */}
@@ -689,7 +681,9 @@ export default function CallsPage({
               <span>{t('loadFailedShort')}</span>
             ) : (
               <span>
-                {t('resultsCount', { count: totalResults, page })}
+                {totalIsUpperBound
+                  ? t('resultsCountUpTo', { count: totalResults, page })
+                  : t('resultsCount', { count: totalResults, page })}
                 {pastWindow && (
                   <span data-testid="calls-window-note" className="block">
                     {t('windowNote', { count: SEDIA_RESULT_WINDOW })}
@@ -1001,7 +995,7 @@ export default function CallsPage({
                   {selectedTopic.deadlines.map((dl, i) => (
                     <div key={i} className="flex justify-between items-center bg-ground px-3 py-2 rounded-lg text-xs">
                       <span className="font-medium text-ink">{t('stageNumber', { stage: dl.stage })}</span>
-                      <span className="font-mono text-accent font-semibold">{formatDate(dl.at)}</span>
+                      <span className="font-mono text-accent font-semibold">{formatDeadline(dl.at)}</span>
                     </div>
                   ))}
                 </div>

@@ -14,17 +14,21 @@ import en from '../../messages/en.json';
  * 2020 that SEDIA still labels OPEN and no budget, one open until 2099 with a budget.
  */
 
-const SHOTS = shotsDir('TASK-NG-404-screenshots');
+// The evidence folder of this card's second review round. Round 1 (`NG-404-screenshots`, two-row
+// fixture) stays as it was committed: evidence is written once, a new run gets a new folder.
+// Written only with E2E_SHOTS_ROOT=docs/agent-results.
+const SHOTS = shotsDir('NG-404-screenshots-2');
 const EMAIL = 'admin@yasinaslan.com.tr';
 // Same seeded platform-admin seat as calls-sedia-status.spec.ts (minted cookie, see that file).
 const SEAT = { id: 'demo-user-superadmin', email: EMAIL, tenantId: 'demo-tenant', role: 'SUPER_ADMIN' };
 
 const PAST_TITLE = 'E2E NG-404: geçmiş son başvuru, bütçe yok';
 const FUTURE_TITLE = 'E2E NG-404: açık çağrı, bütçeli';
+const NULL_BUDGET_TITLE = 'E2E NG-404: açık çağrı, bütçe hiç yayımlanmamış';
 
 const TOPICS = {
   success: true,
-  totalResults: 2,
+  totalResults: 3,
   pageNumber: 1,
   pageSize: 20,
   topics: [
@@ -60,6 +64,23 @@ const TOPICS = {
       keywords: [],
       sourceUrl: 'https://example.invalid/future',
     },
+    {
+      // No budget published at all: SEDIA sends null, not 0 (K3-5).
+      identifier: 'E2E-NG404-NULL-BUDGET',
+      title: NULL_BUDGET_TITLE,
+      status: 'OPEN',
+      typeOfAction: 'RIA',
+      frameworkProgramme: '43108390',
+      callIdentifier: 'E2E-NG404',
+      callTitle: 'NG-404 fixture',
+      isLumpSum: false,
+      isTwoStage: false,
+      budgetPerProjectCents: null,
+      deadlines: [{ stage: 1, at: '2099-07-15T16:00:00.000Z', tz: 'Europe/Brussels' }],
+      nextDeadlineAt: '2099-07-15T16:00:00.000Z',
+      keywords: [],
+      sourceUrl: 'https://example.invalid/null-budget',
+    },
   ],
 };
 
@@ -86,6 +107,11 @@ test.describe('in-app calls list — NG-404 deadline and budget rules', () => {
     const futureRow = page.getByRole('row').filter({ hasText: FUTURE_TITLE });
     await expect(futureRow.getByText(T.statusOpen, { exact: true })).toBeVisible();
     await expect(futureRow).toContainText(T.brusselsTime);
+
+    // A null budget (not published) reads as unknown, never as "0 €".
+    const nullBudgetRow = page.getByRole('row').filter({ hasText: NULL_BUDGET_TITLE });
+    await expect(nullBudgetRow).toContainText(T.budgetUnknown);
+    await expect(nullBudgetRow).not.toContainText('0 €');
 
     await page.screenshot({ path: `${SHOTS}/01-calls-app-tr.png`, fullPage: true });
   });
