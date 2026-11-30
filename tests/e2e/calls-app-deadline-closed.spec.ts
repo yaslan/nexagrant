@@ -132,8 +132,41 @@ test.describe('in-app calls list — NG-404 deadline and budget rules', () => {
     await page.screenshot({ path: `${SHOTS}/02-calls-app-en.png`, fullPage: true });
   });
 
-  // NG-404 K2-1: SEDIA's page 2 had 20 stored-OPEN rows, all past their deadline. The route
-  // drops them all, so the list is empty while SEDIA still counts rows further on.
+  // NG-404 PR#486-K1: the last page is empty after the deadline filter, and "Next" is disabled.
+  // The hint "check the next pages" must not show there; the plain "no results" message does.
+  test('TR: empty LAST page shows plain "no results", and Next is disabled', async ({ page }) => {
+    // 25 hits at 20 per page = 2 pages. Page 1 has the fixture rows; page 2 is empty after the filter.
+    await page.route('**/api/cagrilar?**', (route: Route) => {
+      const pageParam = new URL(route.request().url()).searchParams.get('page');
+      const onLastPage = pageParam === '2';
+      return route.fulfill({
+        json: {
+          success: true,
+          totalResults: 25,
+          totalIsUpperBound: true,
+          pageNumber: onLastPage ? 2 : 1,
+          pageSize: 20,
+          topics: onLastPage ? [] : TOPICS.topics,
+        },
+      });
+    });
+    await signInAs(page, SEAT);
+    await page.goto('/tr/main/calls');
+    await page.waitForURL('**/tr/main/calls', { timeout: 30_000 });
+    const T = tr.callsPage;
+    await expect(page.getByText(FUTURE_TITLE, { exact: true })).toBeVisible({ timeout: 30_000 });
+
+    await page.getByRole('button', { name: new RegExp(`${T.next}`) }).click();
+    await expect(page.getByText(`2 / 2`, { exact: true })).toBeVisible({ timeout: 30_000 });
+
+    await expect(page.getByText(T.noResults, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('calls-empty-page-more-ahead')).toHaveCount(0);
+    await expect(page.getByText(T.noResultsOnPageMoreAhead, { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: new RegExp(`${T.next}`) })).toBeDisabled();
+    await page.screenshot({ path: `${SHOTS}/04-calls-app-last-page-empty-tr.png`, fullPage: true });
+  });
+
+  // NG-404 PR#486-K1: a middle page, empty after the deadline filter, with rows further on.
   test('TR: empty page with past-deadline rows explains the page, not "no results"', async ({ page }) => {
     await page.route('**/api/cagrilar?**', (route: Route) =>
       route.fulfill({ json: { success: true, totalResults: 500, totalIsUpperBound: true, pageNumber: 2, pageSize: 20, topics: [] } }),

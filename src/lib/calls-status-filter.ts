@@ -60,14 +60,21 @@ export function totalIsUpperBound(requested: readonly TopicStatusCode[]): boolea
 
 /**
  * True when this SEDIA page shows no row only because the deadline filter removed them all, and
- * SEDIA still has rows further on (NG-404 K2-1). Then "no call matches" would be false, so the
- * list says the page is empty and points to the next pages. A real zero total, or an exact count
- * with no visible row, is not this case and keeps the plain "no results" message.
+ * a page further on exists (NG-404 PR#486-K1). The pager's "Next" is the source of truth for that:
+ * `hasNextPage` is `page < totalPages`, and `totalPages` is already capped at SEDIA_RESULT_WINDOW.
+ * On the last reachable page there is nothing to point to, so the plain "no results" message stays.
+ * A real zero total, or an exact count with no visible row, is not this case either.
  */
 export function isEmptyPageWithMoreAhead(input: {
   visibleRows: number;
   totalResults: number;
   totalIsUpperBound: boolean;
+  hasNextPage: boolean;
 }): boolean {
-  return input.visibleRows === 0 && input.totalResults > 0 && input.totalIsUpperBound;
+  return (
+    input.visibleRows === 0 &&
+    input.totalResults > 0 &&
+    input.totalIsUpperBound &&
+    input.hasNextPage
+  );
 }

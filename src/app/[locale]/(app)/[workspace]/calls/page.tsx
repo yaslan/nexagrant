@@ -449,11 +449,13 @@ export default function CallsPage({
   // where the route would start answering 400 page_out_of_window.
   const totalPages = lastReachablePage(totalResults, limit);
   const pastWindow = totalResults > SEDIA_RESULT_WINDOW;
-  // The page had SEDIA rows but the deadline filter removed them all (NG-404 K2-1).
+  // The page had SEDIA rows but the deadline filter removed them all, and "Next" can still go on
+  // (NG-404 PR#486-K1). Same `totalPages` the pager uses, so the hint and the button agree.
   const emptyPageWithMoreAhead = !loading && !loadFailed && isEmptyPageWithMoreAhead({
     visibleRows: topics.length,
     totalResults,
     totalIsUpperBound,
+    hasNextPage: page < totalPages,
   });
 
   const intlLocale = isTr ? 'tr-TR' : 'en-US';
