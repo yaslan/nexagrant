@@ -110,3 +110,4 @@ add-ng-ai-quota-hold.sql
 intake-append-only.sql
 expert-prereg-token-writes.sql
 add-topic-trl.sql
+add-call-change-log.sql

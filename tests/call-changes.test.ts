@@ -1,0 +1,379 @@
+/**
+ * NG-48 (BE-07, spec §17.3): a call change is recorded and every linked opportunity is sent back
+ * to G0 re-approval with a warning.
+ *
+ * The card's test: one warning per changed field, none for an unchanged one. `diffTopic` is the
+ * per-field decision; `planTopicChange` the record (with its `tz`); `propagateInTenant` the flag
+ * and the notification; `carryCallChanges` the sync's failure rule.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('@/lib/db', () => ({ prisma: { tenant: { findMany: vi.fn() } }, withTenant: vi.fn() }));
+vi.mock('@/lib/notifications/preferences', () => ({ dispatchNotification: vi.fn() }));
+vi.mock('@/lib/observability/system-alert', () => ({ recordAlert: vi.fn(async () => ({ status: 'recorded' })) }));
+
+import { prisma } from '@/lib/db';
+import { dispatchNotification } from '@/lib/notifications/preferences';
+import { recordAlert } from '@/lib/observability/system-alert';
+import { NOTIFICATION_TYPE_EVENT } from '@/lib/notifications/events';
+import { renderNotification } from '@/lib/notifications/render';
+import {
+  CALL_CHANGE_LOG_MAX,
+  TRACKED_TOPIC_FIELDS,
+  appendChangeLog,
+  buildChangeEntry,
+  callChangedDedupeKey,
+  carryCallChanges,
+  changeTz,
+  diffTopic,
+  planTopicChange,
+  propagateCallChanges,
+  propagateInTenant,
+  readChangeLog,
+  toCallChangeEntries,
+  type TopicChangeEvent,
+  type TopicChangeRow,
+} from '@/lib/calls/call-changes';
+import type { TenantTx } from '@/lib/db';
+
+const NOW = new Date('2026-11-30T10:00:00.000Z');
+const DEADLINE = { stage: 1, at: '2027-02-17T16:00:00.000Z', tz: 'Europe/Brussels' };
+
+function topic(over: Partial<TopicChangeRow> = {}): TopicChangeRow {
+  return {
+    id: 'topic-1',
+    identifier: 'HORIZON-CL5-2027-D4-01',
+    changeLog: [],
+    title: 'Hydrogen valleys',
+    status: 'OPEN',
+    deadlines: [DEADLINE],
+    budgetPerProjectCents: 500_000_000n,
+    numProjects: 3,
+    typeOfAction: 'HORIZON-IA',
+    isLumpSum: true,
+    isTwoStage: false,
+    eligibility: { countries: ['TR', 'DE'] },
+    ...over,
+  } as TopicChangeRow;
+}
+
+/** What the sync would write for the same call: the stored values, re-shaped as the adapter sends them. */
+function sameAsSync(t: TopicChangeRow) {
+  return {
+    title: t.title,
+    status: t.status,
+    deadlines: [{ ...DEADLINE, at: new Date(DEADLINE.at) }],
+    budgetPerProjectCents: BigInt(t.budgetPerProjectCents ?? 0),
+    numProjects: t.numProjects,
+    typeOfAction: t.typeOfAction,
+    isLumpSum: t.isLumpSum,
+    isTwoStage: t.isTwoStage,
+    eligibility: { countries: ['TR', 'DE'] },
+  };
+}
+
+describe('diffTopic: one warning per changed field, none for an unchanged one', () => {
+  const before = topic();
+
+  it('nothing changed → no field, so no record and no warning', () => {
+    expect(diffTopic(before, sameAsSync(before))).toEqual([]);
+    expect(planTopicChange(before, sameAsSync(before), { actor: 'sync:sedia', now: NOW })).toEqual({ data: {}, event: null });
+  });
+
+  const CHANGES: Record<(typeof TRACKED_TOPIC_FIELDS)[number], unknown> = {
+    title: 'Hydrogen valleys (revised)',
+    status: 'CLOSED',
+    deadlines: [{ ...DEADLINE, at: '2027-03-03T16:00:00.000Z' }],
+    budgetPerProjectCents: 400_000_000n,
+    numProjects: 4,
+    typeOfAction: 'HORIZON-RIA',
+    isLumpSum: false,
+    isTwoStage: true,
+    eligibility: { countries: ['DE'] },
+  };
+
+  it.each(TRACKED_TOPIC_FIELDS)('%s changed alone → exactly that field', (field) => {
+    const after = { ...sameAsSync(before), [field]: CHANGES[field] };
+    const fields = diffTopic(before, after);
+    expect(fields.map((f) => f.field)).toEqual([field]);
+  });
+
+  it('two fields changed → two entries, in the tracked order', () => {
+    const after = { ...sameAsSync(before), status: 'CLOSED', title: 'New title' };
+    expect(diffTopic(before, after).map((f) => f.field)).toEqual(['title', 'status']);
+  });
+
+  it('a field the write does not supply is not a change', () => {
+    expect(diffTopic(before, { title: before.title })).toEqual([]);
+  });
+
+  it('description / keywords are not tracked: a re-worded text is no change', () => {
+    expect(diffTopic(before, { ...sameAsSync(before), description: 'reworded', keywords: ['x'] } as never)).toEqual([]);
+  });
+
+  it('key order, Date vs ISO string and bigint vs string do not count as changes', () => {
+    const shuffled = {
+      ...sameAsSync(before),
+      deadlines: [{ tz: 'Europe/Brussels', at: '2027-02-17T16:00:00Z', stage: 1 }],
+      eligibility: { countries: ['TR', 'DE'] },
+    };
+    expect(diffTopic(before, shuffled)).toEqual([]);
+  });
+
+  it('a moved deadline records from and to', () => {
+    const [change] = diffTopic(before, { deadlines: CHANGES.deadlines });
+    expect(change).toEqual({
+      field: 'deadlines',
+      from: [{ stage: 1, at: '2027-02-17T16:00:00.000Z', tz: 'Europe/Brussels' }],
+      to: [{ stage: 1, at: '2027-03-03T16:00:00.000Z', tz: 'Europe/Brussels' }],
+    });
+  });
+});
+
+describe('the change record carries its time and its time zone', () => {
+  it('tz is the call deadline zone', () => {
+    const plan = planTopicChange(topic(), { status: 'CLOSED' }, { actor: 'sync:sedia', now: NOW });
+    const [entry] = readChangeLog(plan.data.changeLog);
+    expect(entry).toMatchObject({ at: '2026-11-30T10:00:00.000Z', tz: 'Europe/Brussels', actor: 'sync:sedia' });
+    expect(entry?.fields).toEqual([{ field: 'status', from: 'OPEN', to: 'CLOSED' }]);
+    expect(plan.event).toEqual({
+      topicId: 'topic-1',
+      identifier: 'HORIZON-CL5-2027-D4-01',
+      changeId: entry?.id,
+      fields: ['status'],
+    });
+  });
+
+  it('no deadline zone, or an invalid one → UTC, never absent', () => {
+    expect(changeTz([])).toBe('UTC');
+    expect(changeTz([{ at: '2027-01-01T00:00:00Z', tz: 'Mars/Olympus' }])).toBe('UTC');
+    expect(changeTz(null)).toBe('UTC');
+    expect(buildChangeEntry({ fields: [], at: NOW, tz: 'Not/AZone', actor: 'x' }).tz).toBe('UTC');
+  });
+
+  it('a stored entry without tz is read back as UTC', () => {
+    const log = [{ id: 'a', at: NOW.toISOString(), actor: 'sync:x', fields: [{ field: 'status', from: 'OPEN', to: 'CLOSED' }] }];
+    expect(readChangeLog(log)[0]?.tz).toBe('UTC');
+  });
+
+  it('the screen shape (PR #483 CallChangeEntry) is newest first with tz', () => {
+    const a = buildChangeEntry({ id: 'a', fields: [{ field: 'title', from: 'x', to: 'y' }], at: NOW, tz: 'Europe/Brussels', actor: 'sync:sedia' });
+    const b = buildChangeEntry({ id: 'b', fields: [{ field: 'status', from: 'OPEN', to: 'CLOSED' }, { field: 'deadlines', from: [], to: [] }], at: NOW, tz: 'UTC', actor: 'sync:sedia' });
+    expect(toCallChangeEntries([a, b])).toEqual([
+      { id: 'b', at: NOW.toISOString(), tz: 'UTC', actor: 'sync:sedia', change: 'status,deadlines', fields: ['status', 'deadlines'] },
+      { id: 'a', at: NOW.toISOString(), tz: 'Europe/Brussels', actor: 'sync:sedia', change: 'title', fields: ['title'] },
+    ]);
+  });
+});
+
+describe('the log is capped and survives bad rows', () => {
+  it(`keeps the newest ${CALL_CHANGE_LOG_MAX}`, () => {
+    const old = Array.from({ length: CALL_CHANGE_LOG_MAX }, (_, i) =>
+      buildChangeEntry({ id: `e${i}`, fields: [], at: NOW, tz: 'UTC', actor: 'x' }),
+    );
+    const next = buildChangeEntry({ id: 'new', fields: [], at: NOW, tz: 'UTC', actor: 'x' });
+    const log = appendChangeLog(old, next);
+    expect(log).toHaveLength(CALL_CHANGE_LOG_MAX);
+    expect(log[0]?.id).toBe('e1');
+    expect(log.at(-1)?.id).toBe('new');
+  });
+
+  it('a malformed stored log does not throw', () => {
+    expect(readChangeLog('oops')).toEqual([]);
+    expect(readChangeLog([null, 1, { id: 'x' }])).toEqual([]);
+    const plan = planTopicChange(topic({ changeLog: 'oops' as never }), { status: 'CLOSED' }, { actor: 'a', now: NOW });
+    expect(readChangeLog(plan.data.changeLog)).toHaveLength(1);
+  });
+});
+
+/** A tenant transaction over in-memory rows, enough for propagateInTenant. */
+function fakeTx(opts: {
+  opportunities: Array<Record<string, unknown>>;
+  members?: Array<{ userId: string; role: string }>;
+}) {
+  const updates: Array<{ where: unknown; data: unknown }> = [];
+  const tx = {
+    opportunity: {
+      findMany: vi.fn(async ({ where }: { where: { topicId: { in: string[] }; status: { in: string[] } } }) =>
+        opts.opportunities.filter(
+          (o) =>
+            where.topicId.in.includes(String(o.topicId)) &&
+            where.status.in.includes(String(o.status)) &&
+            o.deletedAt == null,
+        ),
+      ),
+      updateMany: vi.fn(async (arg: { where: unknown; data: unknown }) => {
+        updates.push(arg);
+        return { count: 1 };
+      }),
+    },
+    membership: {
+      findMany: vi.fn(async ({ where }: { where: { userId?: { in: string[] }; role?: string } }) =>
+        (opts.members ?? []).filter(
+          (m) => (!where.userId || where.userId.in.includes(m.userId)) && (!where.role || m.role === where.role),
+        ),
+      ),
+    },
+  };
+  return { tx: tx as unknown as TenantTx, updates, raw: tx };
+}
+
+const EVENT: TopicChangeEvent = {
+  topicId: 'topic-1',
+  identifier: 'HORIZON-CL5-2027-D4-01',
+  changeId: 'change-1',
+  fields: ['deadlines', 'status'],
+};
+
+describe('propagateInTenant: linked opportunities go back to G0 and are warned', () => {
+  beforeEach(() => {
+    vi.mocked(dispatchNotification).mockReset();
+    vi.mocked(dispatchNotification).mockResolvedValue({ panel: true, email: false } as never);
+  });
+
+  it('matches by Topic.id and by identifier; skips other calls, archived and closed opportunities', async () => {
+    const { tx, updates } = fakeTx({
+      opportunities: [
+        { id: 'o-by-id', topicId: 'topic-1', status: 'ACTIVE', ownerId: 'u1', workspaceId: 'w1', g0ReapprovalRequiredAt: null },
+        { id: 'o-by-ident', topicId: 'HORIZON-CL5-2027-D4-01', status: 'ABOVE_THRESHOLD', ownerId: 'u1', workspaceId: 'w1', g0ReapprovalRequiredAt: null },
+        { id: 'o-other', topicId: 'topic-9', status: 'ACTIVE', ownerId: 'u1', workspaceId: 'w1', g0ReapprovalRequiredAt: null },
+        { id: 'o-archived', topicId: 'topic-1', status: 'ACTIVE', ownerId: 'u1', workspaceId: 'w1', deletedAt: NOW, g0ReapprovalRequiredAt: null },
+        { id: 'o-withdrawn', topicId: 'topic-1', status: 'WITHDRAWN', ownerId: 'u1', workspaceId: 'w1', g0ReapprovalRequiredAt: null },
+      ],
+      members: [{ userId: 'u1', role: 'MEMBER' }],
+    });
+
+    const counts = await propagateInTenant(tx, 'tenant-1', [EVENT], NOW);
+
+    expect(counts).toEqual({ opportunitiesFlagged: 2, notificationsDispatched: 2, opportunitiesWithoutRecipient: 0 });
+    expect(updates).toEqual([
+      { where: { id: 'o-by-id', tenantId: 'tenant-1' }, data: { g0ReapprovalRequiredAt: NOW, g0ReapprovalChangeId: 'change-1' } },
+      { where: { id: 'o-by-ident', tenantId: 'tenant-1' }, data: { g0ReapprovalRequiredAt: NOW, g0ReapprovalChangeId: 'change-1' } },
+    ]);
+    expect(dispatchNotification).toHaveBeenCalledWith(tx, {
+      tenantId: 'tenant-1',
+      userId: 'u1',
+      type: 'CALL_CHANGED',
+      workspaceId: 'w1',
+      payload: { opportunityId: 'o-by-id', topicIdentifier: 'HORIZON-CL5-2027-D4-01', changeId: 'change-1', fields: 'deadlines,status' },
+      dedupeKey: callChangedDedupeKey('o-by-id', 'change-1'),
+    });
+  });
+
+  it('an already pending opportunity keeps its first time and takes the newest change id', async () => {
+    const first = new Date('2026-11-01T00:00:00.000Z');
+    const { tx, updates } = fakeTx({
+      opportunities: [{ id: 'o1', topicId: 'topic-1', status: 'ACTIVE', ownerId: 'u1', workspaceId: 'w1', g0ReapprovalRequiredAt: first }],
+      members: [{ userId: 'u1', role: 'MEMBER' }],
+    });
+    await propagateInTenant(tx, 'tenant-1', [EVENT], NOW);
+    expect(updates[0]?.data).toEqual({ g0ReapprovalRequiredAt: first, g0ReapprovalChangeId: 'change-1' });
+  });
+
+  it('an owner who left the tenant → every TENANT_OWNER is warned instead', async () => {
+    const { tx } = fakeTx({
+      opportunities: [{ id: 'o1', topicId: 'topic-1', status: 'ACTIVE', ownerId: 'gone', workspaceId: 'w1', g0ReapprovalRequiredAt: null }],
+      members: [
+        { userId: 'boss-a', role: 'TENANT_OWNER' },
+        { userId: 'boss-b', role: 'TENANT_OWNER' },
+      ],
+    });
+    const counts = await propagateInTenant(tx, 'tenant-1', [EVENT], NOW);
+    expect(vi.mocked(dispatchNotification).mock.calls.map(([, n]) => n.userId)).toEqual(['boss-a', 'boss-b']);
+    expect(counts.notificationsDispatched).toBe(2);
+  });
+
+  it('nobody to warn: the opportunity is still flagged and counted as without recipient', async () => {
+    const { tx, updates } = fakeTx({
+      opportunities: [{ id: 'o1', topicId: 'topic-1', status: 'ACTIVE', ownerId: null, workspaceId: 'w1', g0ReapprovalRequiredAt: null }],
+    });
+    const counts = await propagateInTenant(tx, 'tenant-1', [EVENT], NOW);
+    expect(updates).toHaveLength(1);
+    expect(counts).toEqual({ opportunitiesFlagged: 1, notificationsDispatched: 0, opportunitiesWithoutRecipient: 1 });
+    expect(dispatchNotification).not.toHaveBeenCalled();
+  });
+
+  it('a repeat (dedupeKey already used) is not counted as a new warning', async () => {
+    vi.mocked(dispatchNotification).mockResolvedValue({ panel: false, email: false } as never);
+    const { tx } = fakeTx({
+      opportunities: [{ id: 'o1', topicId: 'topic-1', status: 'ACTIVE', ownerId: 'u1', workspaceId: 'w1', g0ReapprovalRequiredAt: null }],
+      members: [{ userId: 'u1', role: 'MEMBER' }],
+    });
+    expect((await propagateInTenant(tx, 'tenant-1', [EVENT], NOW)).notificationsDispatched).toBe(0);
+  });
+
+  it('no events → no read at all', async () => {
+    const { tx, raw } = fakeTx({ opportunities: [] });
+    await propagateInTenant(tx, 'tenant-1', [], NOW);
+    expect(raw.opportunity.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('propagateCallChanges / carryCallChanges: one tenant failing does not stop the rest', () => {
+  beforeEach(() => {
+    vi.mocked(recordAlert).mockClear();
+    vi.mocked(prisma.tenant.findMany).mockReset();
+  });
+
+  it('every live tenant runs in its own scope; a failing one is counted', async () => {
+    vi.mocked(prisma.tenant.findMany).mockResolvedValueOnce([{ id: 't1' }, { id: 't2' }, { id: 't3' }] as never);
+    const seen: string[] = [];
+    const result = await propagateCallChanges([EVENT], {
+      now: NOW,
+      runTenant: async (tenantId, cb) => {
+        seen.push(tenantId);
+        if (tenantId === 't2') throw new Error('boom');
+        return cb(fakeTx({ opportunities: [] }).tx);
+      },
+    });
+    expect(seen).toEqual(['t1', 't2', 't3']);
+    expect(result).toMatchObject({ tenants: 3, tenantsFailed: 1, errors: [{ scope: 'tenant', tenantId: 't2', reason: 'boom' }] });
+    expect(vi.mocked(prisma.tenant.findMany).mock.calls[0]?.[0]).toMatchObject({ where: { deletedAt: null } });
+  });
+
+  it('no events → no tenant read', async () => {
+    await propagateCallChanges([], {});
+    expect(prisma.tenant.findMany).not.toHaveBeenCalled();
+  });
+
+  it('a tenant failure raises one standing alert; the sync still gets its counts', async () => {
+    const summary = await carryCallChanges([EVENT], 'k1_daily_calls', async () => ({
+      tenants: 2,
+      tenantsFailed: 1,
+      opportunitiesFlagged: 3,
+      notificationsDispatched: 3,
+      opportunitiesWithoutRecipient: 0,
+      errors: [],
+    }));
+    expect(summary).toEqual({ topics: 1, opportunitiesFlagged: 3, notificationsDispatched: 3, tenantsFailed: 1, fanoutFailed: false });
+    expect(recordAlert).toHaveBeenCalledWith(expect.objectContaining({ dedupeKey: 'k1_daily_calls:call-change-fanout-failed', level: 'error' }));
+  });
+
+  it('a thrown fan-out does not fail the sync', async () => {
+    const summary = await carryCallChanges([EVENT], 'tr_agency_calls', async () => {
+      throw new Error('db down');
+    });
+    expect(summary).toMatchObject({ fanoutFailed: true, topics: 1 });
+    expect(recordAlert).toHaveBeenCalledWith(expect.objectContaining({ dedupeKey: 'tr_agency_calls:call-change-fanout-failed' }));
+  });
+
+  it('nothing changed → nothing reported', async () => {
+    expect(await carryCallChanges([], 'k1_daily_calls')).toBeNull();
+  });
+});
+
+describe('CALL_CHANGED notification type', () => {
+  it('is the §13 "çağrı değişikliği" event, so the user preference applies', () => {
+    expect(NOTIFICATION_TYPE_EVENT.CALL_CHANGED).toBe('CALL_CHANGED');
+  });
+
+  it('renders from ids only; a payload without the identifier gives the generic text', () => {
+    const t = (key: string, values?: Record<string, string | number>) => `${key}${values ? JSON.stringify(values) : ''}`;
+    expect(renderNotification('CALL_CHANGED', { topicIdentifier: 'HORIZON-X' }, t)).toEqual({
+      title: 'callChangedTitle',
+      description: 'callChangedDesc{"topicIdentifier":"HORIZON-X"}',
+      icon: 'warning',
+    });
+    expect(renderNotification('CALL_CHANGED', {}, t).title).toBe('genericTitle');
+  });
+});
