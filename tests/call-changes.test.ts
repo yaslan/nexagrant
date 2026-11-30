@@ -27,6 +27,7 @@ import {
   changeTz,
   diffTopic,
   planTopicChange,
+  presentCallChanges,
   propagateCallChanges,
   propagateInTenant,
   readChangeLog,
@@ -163,6 +164,35 @@ describe('the change record carries its time and its time zone', () => {
       { id: 'b', at: NOW.toISOString(), tz: 'UTC', actor: 'sync:sedia', change: 'status,deadlines', fields: ['status', 'deadlines'] },
       { id: 'a', at: NOW.toISOString(), tz: 'Europe/Brussels', actor: 'sync:sedia', change: 'title', fields: ['title'] },
     ]);
+  });
+
+  it('the call detail rows carry each record\'s tz and name the actor and fields in the reader\'s labels', () => {
+    const labels = {
+      field: (f: string) => `L:${f}`,
+      syncActor: (source: string) => `Sync(${source})`,
+      join: (l: string[]) => l.join(' + '),
+    };
+    const a = buildChangeEntry({ id: 'a', fields: [{ field: 'deadlines', from: [], to: [] }], at: NOW, tz: 'Europe/Brussels', actor: 'sync:k1' });
+    const b = buildChangeEntry({ id: 'b', fields: [{ field: 'status', from: 'OPEN', to: 'CLOSED' }, { field: 'numProjects', from: 1, to: 2 }], at: NOW, tz: 'Europe/Istanbul', actor: 'sync:tr-agency:tubitak' });
+    // A legacy row without tz, an entry whose only field is no longer tracked, and a person actor.
+    const legacy = { id: 'c', at: NOW.toISOString(), actor: 'Ayşe Demir', fields: [{ field: 'title', from: 'x', to: 'y' }] };
+    const untracked = { id: 'd', at: NOW.toISOString(), tz: 'UTC', actor: 'sync:k1', fields: [{ field: 'description', from: 'x', to: 'y' }] };
+    expect(presentCallChanges([a, b, legacy, untracked], labels)).toEqual([
+      { id: 'c', at: NOW.toISOString(), tz: 'UTC', actor: 'Ayşe Demir', change: 'L:title' },
+      { id: 'b', at: NOW.toISOString(), tz: 'Europe/Istanbul', actor: 'Sync(tr-agency:tubitak)', change: 'L:status + L:numProjects' },
+      { id: 'a', at: NOW.toISOString(), tz: 'Europe/Brussels', actor: 'Sync(k1)', change: 'L:deadlines' },
+    ]);
+    expect(presentCallChanges(null, labels)).toEqual([]);
+    expect(presentCallChanges('not a log', labels)).toEqual([]);
+  });
+
+  it('every tracked field has a label in both locales', async () => {
+    const en = (await import('../messages/en.json')).default as { callDetails: { historyField: Record<string, string> } };
+    const tr = (await import('../messages/tr.json')).default as { callDetails: { historyField: Record<string, string> } };
+    for (const field of TRACKED_TOPIC_FIELDS) {
+      expect(en.callDetails.historyField[field], `en ${field}`).toBeTruthy();
+      expect(tr.callDetails.historyField[field], `tr ${field}`).toBeTruthy();
+    }
   });
 });
 

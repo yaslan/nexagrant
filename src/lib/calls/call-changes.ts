@@ -494,3 +494,32 @@ export function toCallChangeEntries(
     })
     .reverse();
 }
+
+/** Labels the screen supplies (next-intl `t`), so this stays a pure, testable function. */
+export interface CallChangeLabels {
+  field: (field: TrackedTopicField) => string;
+  /** `source` is what follows `sync:` in the actor ('k1', 'tr-agency:tubitak', …). */
+  syncActor: (source: string) => string;
+  /** Joins the field labels of one entry. */
+  join: (labels: string[]) => string;
+}
+
+/**
+ * The stored log as PR #483 `CallChangeEntry` rows: newest first, `tz` carried from the record
+ * (always an IANA zone, 'UTC' when the call names none), the actor and the changed fields in the
+ * reader's language. A field with no change left after the defensive read drops its entry.
+ */
+export function presentCallChanges(
+  log: unknown,
+  labels: CallChangeLabels
+): Array<{ id: string; at: string; tz: string; actor: string; change: string }> {
+  return toCallChangeEntries(log)
+    .filter((e) => e.fields.length > 0)
+    .map((e) => ({
+      id: e.id,
+      at: e.at,
+      tz: e.tz,
+      actor: e.actor.startsWith('sync:') ? labels.syncActor(e.actor.slice('sync:'.length)) : e.actor,
+      change: labels.join(e.fields.map((f) => labels.field(f))),
+    }));
+}
