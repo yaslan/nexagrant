@@ -1637,21 +1637,34 @@ async function probeSealBindsPurpose(m: pg.Client): Promise<{ failures: string[]
  * a wrong e-mail each touch 0 rows; the row's own token verifies it (1). Rolled back.
  */
 const EXPERT_PREREG_TOKEN_FUNCTIONS = [
-  'public.expert_prereg_verify(text, timestamp, integer)',
-  'public.expert_prereg_reissue(text, text, text, timestamp, text, timestamp, integer, timestamp)',
-  'public.expert_prereg_rollback(text, text, jsonb)',
+  'public.expert_prereg_verify(text, integer)',
+  'public.expert_prereg_reissue(text, text, text, timestamp, text)',
+  'public.expert_prereg_rollback(text, text, boolean)',
 ] as const;
 
 async function probeExpertPreregTokenWrites(admin: pg.Client, m: pg.Client): Promise<{ failures: string[]; checks: string[] }> {
   const failures: string[] = [];
   const checks: string[] = [];
   for (const fn of EXPERT_PREREG_TOKEN_FUNCTIONS) {
+    // NG-398 K3-3: a DEFINER function writes the table as its OWNER, so the owner must be the table's owner
+    // (ExpertPreRegistration, which is ENABLE-RLS, so the owner bypasses the policies) and never the app role.
     const cat = (
-      await admin.query<{ present: boolean; definer: boolean | null; config: string[] | null; pub: boolean | null; api: string[] | null; app: boolean | null }>(
+      await admin.query<{
+        present: boolean;
+        definer: boolean | null;
+        config: string[] | null;
+        pub: boolean | null;
+        api: string[] | null;
+        app: boolean | null;
+        owner_is_table_owner: boolean | null;
+        owner_is_app: boolean | null;
+      }>(
         `select p.oid is not null as present, p.prosecdef as definer, p.proconfig as config,
                 exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE') as pub,
                 array(select r.rolname::text from pg_roles r where r.rolname in ('anon', 'authenticated') and has_function_privilege(r.oid, p.oid, 'EXECUTE')) as api,
-                case when exists (select 1 from pg_roles where rolname = 'fabrika_app') then has_function_privilege('fabrika_app', p.oid, 'EXECUTE') end as app
+                case when exists (select 1 from pg_roles where rolname = 'fabrika_app') then has_function_privilege('fabrika_app', p.oid, 'EXECUTE') end as app,
+                p.proowner = (select c.relowner from pg_class c where c.oid = to_regclass('public."ExpertPreRegistration"')) as owner_is_table_owner,
+                p.proowner = (select r.oid from pg_roles r where r.rolname = 'fabrika_app') as owner_is_app
            from (select to_regprocedure($1) as oid) f left join pg_proc p on p.oid = f.oid`,
         [fn]
       )
@@ -1663,6 +1676,8 @@ async function probeExpertPreregTokenWrites(admin: pg.Client, m: pg.Client): Pro
     const bad: string[] = [];
     if (!cat.definer) bad.push('SECURITY DEFINER değil');
     if (!(cat.config ?? []).some((c) => c.startsWith('search_path='))) bad.push('search_path sabit değil');
+    if (cat.owner_is_table_owner !== true) bad.push('DEFINER sahibi ExpertPreRegistration tablosunun sahibi değil (RLS atlamıyor)');
+    if (cat.owner_is_app === true) bad.push('DEFINER sahibi fabrika_app (uygulama rolü tabloyu RLS dışı yazar)');
     if (cat.pub) bad.push('PUBLIC EXECUTE tutuyor');
     if ((cat.api ?? []).length > 0) bad.push(`Supabase API rolleri EXECUTE tutuyor: ${(cat.api ?? []).join(', ')}`);
     if (cat.app === false) bad.push('fabrika_app EXECUTE tutmuyor (doğrulama ve yeniden gönderim çalışmaz)');
@@ -1695,11 +1710,11 @@ async function probeExpertPreregTokenWrites(admin: pg.Client, m: pg.Client): Pro
     );
     await m.query(`select enter_system_scope('public-intake')`);
     const n = async (sql: string, params: unknown[]): Promise<number> => Number((await m.query<{ n: number }>(sql, params)).rows[0]?.n ?? -1);
-    const verifyWrong = await n(`select public.expert_prereg_verify($1, ${at}, null) as n`, [wrong]);
-    const verifyHash = await n(`select public.expert_prereg_verify($1, ${at}, null) as n`, [hash.toUpperCase()]);
-    const rollbackWrong = await n(`select public.expert_prereg_rollback($1, $2, null) as n`, [id, wrong]);
-    const reissueWrong = await n(`select public.expert_prereg_reissue($1, $2, $3, ${at} + interval '1 day', 'x', ${at}, 1, ${at}) as n`, [id, `other-${email}`, wrong]);
-    const verifyOwn = await n(`select public.expert_prereg_verify($1, ${at}, null) as n`, [token]);
+    const verifyWrong = await n(`select public.expert_prereg_verify($1, null) as n`, [wrong]);
+    const verifyHash = await n(`select public.expert_prereg_verify($1, null) as n`, [hash.toUpperCase()]);
+    const rollbackWrong = await n(`select public.expert_prereg_rollback($1, $2, false) as n`, [id, wrong]);
+    const reissueWrong = await n(`select public.expert_prereg_reissue($1, $2, $3, ${at} + interval '1 day', null::text) as n`, [id, `other-${email}`, wrong]);
+    const verifyOwn = await n(`select public.expert_prereg_verify($1, null) as n`, [token]);
     const bad = [
       verifyWrong !== 0 && `yanlış token ile verify ${verifyWrong}`,
       verifyHash !== 0 && `saklı hash ile verify ${verifyHash}`,

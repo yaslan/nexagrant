@@ -1,0 +1,133 @@
+import { test, expect, type Page, type Route } from '@playwright/test';
+import { shotsDir } from './fixtures/shots';
+import { signInAs } from './fixtures/session';
+import tr from '../../messages/tr.json';
+import en from '../../messages/en.json';
+
+/**
+ * NG-404 — the in-app call list (`/{locale}/main/calls`) must not show a call whose deadline
+ * has passed as OPEN, and must say "budget unknown" instead of "0 EUR" when no budget is published.
+ * The public list got the same rule in NG-45 (#481); this page reuses `effectiveTopicStatus`
+ * and `budgetDisplay` from `src/lib/call-display.ts`.
+ *
+ * `/api/cagrilar` is answered by `page.route`, so the two rows are exact: one with a deadline in
+ * 2020 that SEDIA still labels OPEN and no budget, one open until 2099 with a budget.
+ */
+
+// The evidence folder of this card's second review round. Round 1 (`NG-404-screenshots`, two-row
+// fixture) stays as it was committed: evidence is written once, a new run gets a new folder.
+// Written only with E2E_SHOTS_ROOT=docs/agent-results.
+const SHOTS = shotsDir('NG-404-screenshots-2');
+const EMAIL = 'admin@yasinaslan.com.tr';
+// Same seeded platform-admin seat as calls-sedia-status.spec.ts (minted cookie, see that file).
+const SEAT = { id: 'demo-user-superadmin', email: EMAIL, tenantId: 'demo-tenant', role: 'SUPER_ADMIN' };
+
+const PAST_TITLE = 'E2E NG-404: geçmiş son başvuru, bütçe yok';
+const FUTURE_TITLE = 'E2E NG-404: açık çağrı, bütçeli';
+const NULL_BUDGET_TITLE = 'E2E NG-404: açık çağrı, bütçe hiç yayımlanmamış';
+
+const TOPICS = {
+  success: true,
+  totalResults: 3,
+  pageNumber: 1,
+  pageSize: 20,
+  topics: [
+    {
+      identifier: 'E2E-NG404-PAST',
+      title: PAST_TITLE,
+      status: 'OPEN',
+      typeOfAction: 'RIA',
+      frameworkProgramme: '43108390',
+      callIdentifier: 'E2E-NG404',
+      callTitle: 'NG-404 fixture',
+      isLumpSum: false,
+      isTwoStage: false,
+      budgetPerProjectCents: 0,
+      deadlines: [{ stage: 1, at: '2020-01-15T16:00:00.000Z', tz: 'Europe/Brussels' }],
+      nextDeadlineAt: '2020-01-15T16:00:00.000Z',
+      keywords: [],
+      sourceUrl: 'https://example.invalid/past',
+    },
+    {
+      identifier: 'E2E-NG404-FUTURE',
+      title: FUTURE_TITLE,
+      status: 'OPEN',
+      typeOfAction: 'RIA',
+      frameworkProgramme: '43108390',
+      callIdentifier: 'E2E-NG404',
+      callTitle: 'NG-404 fixture',
+      isLumpSum: false,
+      isTwoStage: false,
+      budgetPerProjectCents: 500000000,
+      deadlines: [{ stage: 1, at: '2099-06-15T16:00:00.000Z', tz: 'Europe/Brussels' }],
+      nextDeadlineAt: '2099-06-15T16:00:00.000Z',
+      keywords: [],
+      sourceUrl: 'https://example.invalid/future',
+    },
+    {
+      // No budget published at all: SEDIA sends null, not 0 (K3-5).
+      identifier: 'E2E-NG404-NULL-BUDGET',
+      title: NULL_BUDGET_TITLE,
+      status: 'OPEN',
+      typeOfAction: 'RIA',
+      frameworkProgramme: '43108390',
+      callIdentifier: 'E2E-NG404',
+      callTitle: 'NG-404 fixture',
+      isLumpSum: false,
+      isTwoStage: false,
+      budgetPerProjectCents: null,
+      deadlines: [{ stage: 1, at: '2099-07-15T16:00:00.000Z', tz: 'Europe/Brussels' }],
+      nextDeadlineAt: '2099-07-15T16:00:00.000Z',
+      keywords: [],
+      sourceUrl: 'https://example.invalid/null-budget',
+    },
+  ],
+};
+
+async function openCalls(page: Page, locale: 'tr' | 'en') {
+  await page.route('**/api/cagrilar?**', (route: Route) => route.fulfill({ json: TOPICS }));
+  await signInAs(page, SEAT);
+  await page.goto(`/${locale}/main/calls`);
+  await page.waitForURL(`**/${locale}/main/calls`, { timeout: 30_000 });
+  await expect(page.getByText(FUTURE_TITLE, { exact: true })).toBeVisible({ timeout: 30_000 });
+}
+
+test.describe('in-app calls list — NG-404 deadline and budget rules', () => {
+  test('TR: passed deadline reads KAPANDI, no budget reads "Bütçe bilinmiyor", Brussels time shown', async ({ page }) => {
+    await openCalls(page, 'tr');
+    const T = tr.callsPage;
+
+    const pastRow = page.getByRole('row').filter({ hasText: PAST_TITLE });
+    await expect(pastRow.getByText(T.statusClosed, { exact: true })).toBeVisible();
+    await expect(pastRow.getByText(T.statusOpen, { exact: true })).toHaveCount(0);
+    await expect(pastRow).toContainText(T.budgetUnknown);
+    await expect(pastRow).not.toContainText('0 €');
+    await expect(pastRow).toContainText(T.brusselsTime);
+
+    const futureRow = page.getByRole('row').filter({ hasText: FUTURE_TITLE });
+    await expect(futureRow.getByText(T.statusOpen, { exact: true })).toBeVisible();
+    await expect(futureRow).toContainText(T.brusselsTime);
+
+    // A null budget (not published) reads as unknown, never as "0 €".
+    const nullBudgetRow = page.getByRole('row').filter({ hasText: NULL_BUDGET_TITLE });
+    await expect(nullBudgetRow).toContainText(T.budgetUnknown);
+    await expect(nullBudgetRow).not.toContainText('0 €');
+
+    await page.screenshot({ path: `${SHOTS}/01-calls-app-tr.png`, fullPage: true });
+  });
+
+  test('EN: passed deadline reads CLOSED, budget unknown, Brussels time shown', async ({ page }) => {
+    await openCalls(page, 'en');
+    const T = en.callsPage;
+
+    const pastRow = page.getByRole('row').filter({ hasText: PAST_TITLE });
+    await expect(pastRow.getByText(T.statusClosed, { exact: true })).toBeVisible();
+    await expect(pastRow).toContainText(T.budgetUnknown);
+    await expect(pastRow).toContainText(T.brusselsTime);
+
+    const futureRow = page.getByRole('row').filter({ hasText: FUTURE_TITLE });
+    await expect(futureRow.getByText(T.statusOpen, { exact: true })).toBeVisible();
+
+    await page.screenshot({ path: `${SHOTS}/02-calls-app-en.png`, fullPage: true });
+  });
+});

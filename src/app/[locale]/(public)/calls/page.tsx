@@ -4,6 +4,12 @@ import { prisma } from '@/lib/db';
 import Link from 'next/link';
 import { publicCallDetailHref } from '@/lib/routes';
 import { appUrl } from '@/lib/app-url';
+import {
+  budgetDisplay,
+  effectiveTopicStatus,
+  notPastDeadlineWhere,
+  type TopicStatusCode,
+} from '@/lib/call-display';
 
 export async function generateMetadata({
   params,
@@ -47,9 +53,11 @@ export default async function CallsPage({ params }: PageProps) {
   const { locale } = await params;
   const t = await getTranslations({ locale, namespace: 'callsIndex' });
 
+  const now = new Date();
   const topics = await prisma.topic.findMany({
     where: {
       status: { in: ['OPEN', 'FORTHCOMING'] },
+      ...notPastDeadlineWhere(now),
     },
     include: {
       call: {
@@ -83,7 +91,7 @@ export default async function CallsPage({ params }: PageProps) {
               <h2 className="text-2xl font-bold text-slate-900 mb-6">{country === 'TR' ? t('country_tr') : country}</h2>
               <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {countryTopics.map((topic) => (
-                  <CallCard key={topic.id} call={topic.call} topic={topic} locale={locale} t={t} />
+                  <CallCard key={topic.id} call={topic.call} topic={topic} locale={locale} now={now} t={t} />
                 ))}
               </div>
             </div>
@@ -107,26 +115,32 @@ interface CallCardProps {
     nextDeadlineAt: Date | null;
   };
   locale: string;
-  t: (key: 'budget' | 'deadline' | 'tba' | 'view_details') => string;
+  now: Date;
+  t: (key: 'budget' | 'budgetUnknown' | 'deadline' | 'tba' | 'view_details') => string;
 }
 
-function CallCard({ call, topic, locale, t }: CallCardProps) {
-  const budget = call.budgetCents ? Number(call.budgetCents) / 100 : 0;
+function CallCard({ call, topic, locale, now, t }: CallCardProps) {
+  const intlLocale = locale === 'tr' ? 'tr-TR' : 'en-GB';
+  const budget = budgetDisplay(call.budgetCents, call.currency, intlLocale);
+  const status = effectiveTopicStatus(
+    { status: topic.status as TopicStatusCode, nextDeadlineAt: topic.nextDeadlineAt },
+    now,
+  );
   const deadline = topic.nextDeadlineAt ? new Date(topic.nextDeadlineAt).toLocaleDateString() : t('tba');
-  const statusColor = topic.status === 'OPEN' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800';
+  const statusColor = status === 'OPEN' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800';
 
   return (
     <div className="border border-slate-200 rounded-lg p-6 hover:shadow-lg transition-shadow">
       <div className="flex justify-between items-start mb-3">
         <h3 className="text-lg font-semibold text-slate-900 flex-1">{call.title}</h3>
-        <span className={`px-3 py-1 rounded-full text-sm font-medium ${statusColor}`}>{topic.status}</span>
+        <span className={`px-3 py-1 rounded-full text-sm font-medium ${statusColor}`}>{status}</span>
       </div>
       <p className="text-slate-600 text-sm mb-4">{topic.identifier}</p>
       <div className="grid grid-cols-2 gap-4 mb-4">
         <div>
           <p className="text-xs text-slate-500 mb-1">{t('budget')}</p>
           <p className="text-lg font-bold text-slate-900">
-            {budget.toLocaleString()} {call.currency}
+            {budget.known ? budget.text : t('budgetUnknown')}
           </p>
         </div>
         <div>
