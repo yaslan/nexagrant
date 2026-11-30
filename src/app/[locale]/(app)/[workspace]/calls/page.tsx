@@ -6,7 +6,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { ngRefusalCodeOf, type NgRefusalCode } from '@/lib/billing/nexagrant/codes';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
-import { SEDIA_RESULT_WINDOW, CALLS_SEARCH_MAX_LENGTH, clampSearchText, lastReachablePage } from '@/lib/calls-paging';
+import { SEDIA_RESULT_WINDOW, CALLS_SEARCH_MAX_LENGTH, clampSearchText, hasNextPage, lastReachablePage } from '@/lib/calls-paging';
 import { budgetDisplay, effectiveTopicStatus } from '@/lib/call-display';
 import { isEmptyPageWithMoreAhead } from '@/lib/calls-status-filter';
 import { deadlineDisplay } from '@/lib/deadline-display';
@@ -452,13 +452,14 @@ export default function CallsPage({
   // where the route would start answering 400 page_out_of_window.
   const totalPages = lastReachablePage(totalResults, limit);
   const pastWindow = totalResults > SEDIA_RESULT_WINDOW;
+  const canGoNext = hasNextPage(page, totalResults, limit);
   // The page had SEDIA rows but the deadline filter removed them all, and "Next" can still go on
   // (NG-404 PR#486-K1). Same `totalPages` the pager uses, so the hint and the button agree.
   const emptyPageWithMoreAhead = !loading && !loadFailed && isEmptyPageWithMoreAhead({
     visibleRows: topics.length,
     totalResults,
     totalIsUpperBound,
-    hasNextPage: page < totalPages,
+    hasNextPage: canGoNext,
   });
 
   const intlLocale = isTr ? 'tr-TR' : 'en-US';
@@ -937,7 +938,7 @@ export default function CallsPage({
             </span>
             <button
               onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
-              disabled={page >= totalPages || loading}
+              disabled={!canGoNext || loading}
               className="px-3 py-1.5 border border-border rounded-lg bg-surface text-ink hover:bg-surface-hover disabled:opacity-40 transition font-semibold"
             >
               {t('next')} →

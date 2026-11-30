@@ -103,4 +103,33 @@ describe('GET /api/cagrilar — effective status filter', () => {
     expect(ids(body)).toEqual(['open-no-deadline']);
     expect(body.topics[0].status).toBe('OPEN');
   });
+
+  // NG-414 Ö2: the page SEDIA answered is not empty, but every row fails the effective-status
+  // filter. The route must answer 200 with no topics, the SEDIA total and the upper-bound flag,
+  // which is what the calls page reads as "more ahead" (calls-page emptyPageWithMoreAhead).
+  test('SEDIA page of only past-deadline OPEN rows: 200, topics=[], SEDIA total, totalIsUpperBound=true', async () => {
+    mocks.searchSedia.mockResolvedValue(sedia([topic('open-past-a', 'OPEN', PAST), topic('open-past-b', 'OPEN', PAST)]));
+    const { status, body } = await call('status=OPEN&page=3&limit=20');
+    expect(status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.topics).toEqual([]);
+    expect(body.totalResults).toBe(1234);
+    expect(body.totalIsUpperBound).toBe(true);
+    expect(body.pageNumber).toBe(1);
+    expect(mocks.searchSedia.mock.calls[0]?.[0]).toMatchObject({ startPage: 3, pageSize: 20, maxPages: 1 });
+  });
+
+  // NG-414 Ö2: the window the pager stops at (lastReachablePage, 10 000 hits at size 20 = page
+  // 500) is the same line the route draws: page 500 is asked of SEDIA, page 501 is refused.
+  test('page 500 at size 20 is the last page SEDIA is asked for; page 501 is a 400 before any call', async () => {
+    const last = await call('status=OPEN&page=500&limit=20');
+    expect(last.status).toBe(200);
+    expect(mocks.searchSedia.mock.calls[0]?.[0]).toMatchObject({ startPage: 500 });
+
+    mocks.searchSedia.mockClear();
+    const past = await call('status=OPEN&page=501&limit=20');
+    expect(past.status).toBe(400);
+    expect(past.body).toEqual({ success: false, error: 'page_out_of_window' });
+    expect(mocks.searchSedia).not.toHaveBeenCalled();
+  });
 });
