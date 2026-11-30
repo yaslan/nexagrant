@@ -20,6 +20,8 @@ interface SediaTopic {
   callTitle?: string;
   isLumpSum?: boolean;
   isTwoStage?: boolean;
+  /** NG-46: stored `Topic.trl` (1..9); null/absent = not known. */
+  trl?: number | null;
   budgetPerProjectCents?: number;
   numProjects?: number;
   deadlines?: Array<{ stage: number; at: string; tz: string }>;
@@ -971,6 +973,14 @@ export default function CallsPage({
                 <span className="text-muted block">{t('budgetLabel')}</span>
                 <span className="font-semibold text-ink">
                   {formatBudget(selectedTopic.budgetPerProjectCents)}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted block">{t('topicTrlLabel')}</span>
+                <span className="font-semibold text-ink" data-testid="topic-trl">
+                  {typeof selectedTopic.trl === 'number'
+                    ? t('topicTrlValue', { n: selectedTopic.trl })
+                    : t('topicTrlUnknown')}
                 </span>
               </div>
             </div>

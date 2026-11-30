@@ -11,6 +11,7 @@ import { SEDIA_RESULT_WINDOW, clampSearchText } from '@/lib/calls-paging';
 import { cagrilarCache, searchCacheKey, shareInFlight } from '@/lib/cagrilar-cache';
 import type { TopicStatusCode } from '@/lib/call-display';
 import { filterByEffectiveStatus, sediaStatusCodesFor, totalIsUpperBound } from '@/lib/calls-status-filter';
+import { lookupTopicTrl, withTopicTrl } from '@/lib/calls-topic-trl';
 
 /**
  * The largest page this route asks SEDIA for. Every title on the page is
@@ -203,13 +204,22 @@ export async function GET(request: NextRequest) {
     // nightly k1-daily-calls job's job (src/lib/jobs/tasks/k1-daily-calls.ts,
     // cron 02:00); a live search only reads SEDIA.
 
+    // NG-46: the hand-entered `Topic.trl` beside each SEDIA topic (null = not
+    // known, shown as "unknown" on the calls page). A read, never a write;
+    // bound to the budget (an abort answers "unknown" at once).
+    const trlByIdentifier = await lookupTopicTrl(
+      tenant.scope.tenantId,
+      processedTopics.map((t) => t.identifier),
+      signal
+    );
+
     return NextResponse.json({
       success: true,
       totalResults: result.totalResults,
       totalIsUpperBound: totalIsUpper,
       pageNumber: result.pageNumber,
       pageSize: result.pageSize,
-      topics: processedTopics,
+      topics: withTopicTrl(processedTopics, trlByIdentifier),
       translated,
     });
   } catch (error) {
