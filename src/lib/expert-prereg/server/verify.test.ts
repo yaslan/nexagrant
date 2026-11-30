@@ -33,17 +33,17 @@ function fakeDb(seed: Row[] = [], counter?: number) {
       state.counterWrites += 1;
       return 1;
     }),
-    // NG-392: the row's write is expert_prereg_verify (token-writes.ts). This plays it: the pending,
-    // unexpired row whose hash is sha256(raw), and a founder number that must be the counter's.
+    // NG-392: the row's write is expert_prereg_verify (token-writes.ts). This plays it: the pending row
+    // whose hash is sha256(raw), and a founder number that must be the counter's. NG-398: the expiry and
+    // the time are the database's now(), so this fake does not check them; verify() checks the expiry
+    // before it writes (the 'expired' answer), and the live suite measures the database's check.
     $queryRaw: vi.fn(async (sql: TemplateStringsArray, ...values: unknown[]) => {
       if (!sql.join('?').includes('expert_prereg_verify')) throw new Error('unexpected $queryRaw');
-      const [raw, now, founderNumber] = values as [string, string, number | null];
+      const [raw, founderNumber] = values as [string, number | null];
       if (founderNumber !== null && founderNumber !== state.counter) throw new Error('founder number is not the counter');
-      const at = new Date(`${now.replace(' ', 'T')}Z`);
-      const row = rows.find(
-        (r) => r.verifyTokenHash === hashSecretToken(raw) && r.status === 'pending' && !r.emailVerifiedAt && !!r.verifyTokenExpiresAt && r.verifyTokenExpiresAt > at
-      );
+      const row = rows.find((r) => r.verifyTokenHash === hashSecretToken(raw) && r.status === 'pending' && !r.emailVerifiedAt);
       if (!row) return [{ n: 0 }];
+      const at = new Date();
       Object.assign(row, { status: 'verified', emailVerifiedAt: at, founderNumber });
       return [{ n: 1 }];
     }),
@@ -93,7 +93,8 @@ describe('verifyExpertPreRegistration', () => {
     const { db, rows } = fakeDb([pending('a', TOKEN)]);
     const result = await verifyExpertPreRegistration(TOKEN, { db, now: NOW });
     expect(result).toEqual({ ok: true, founderNumber: 1, locale: 'tr' });
-    expect(rows[0]).toMatchObject({ status: 'verified', founderNumber: 1, emailVerifiedAt: NOW });
+    // NG-398: the verification time is the database's now(); the fake only records that one was set.
+    expect(rows[0]).toMatchObject({ status: 'verified', founderNumber: 1, emailVerifiedAt: expect.any(Date) });
   });
 
   it('numbers the experts in the order they verify, without a gap', async () => {
