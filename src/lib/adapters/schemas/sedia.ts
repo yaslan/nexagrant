@@ -50,7 +50,8 @@ export function mapSediaStatus(code: string | undefined): 'FORTHCOMING' | 'OPEN'
  */
 export const SediaTopicSchema = BaseTopicSchema.extend({
   typeOfAction: z.string().nullable(),
-  frameworkProgramme: z.string().nullable(),
+  // Absent from some upstream payloads; the adapter writes null for it (NG-13 K1-2).
+  frameworkProgramme: z.string().nullish(),
 });
 export type SediaTopic = z.infer<typeof SediaTopicSchema>;
 
