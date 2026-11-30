@@ -61,7 +61,13 @@ vi.mock('../src/lib/db', () => ({
         return record;
       }),
       findMany: vi.fn(async () => []),
-      updateMany: vi.fn(async () => ({ count: 0 })),
+      // Honours the `{ runId, status }` guard the importer's finish uses (NG-408).
+      updateMany: vi.fn().mockImplementation(async ({ where, data }) => {
+        const record = mockImportRuns.get(where.runId);
+        if (!record || (where.status !== undefined && record.status !== where.status)) return { count: 0 };
+        Object.assign(record, data);
+        return { count: 1 };
+      }),
       findFirst: vi.fn().mockImplementation(async ({ where }) => {
         const runs = Array.from(mockImportRuns.values()).filter(
           (r) => r.dataset === where?.dataset && r.status === 'SUCCESS'
