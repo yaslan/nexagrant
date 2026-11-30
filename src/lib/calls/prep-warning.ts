@@ -14,8 +14,8 @@ import type { CallPrepWarning } from '@/core/contracts/call-detail';
  * Below this many calendar days to the next deadline, preparation is flagged as unrealistic.
  *
  * The şartname (§5 l.90, §12 G0 "riskli başlangıç") asks for the warning but gives no number.
- * 60 days is the agent's proposal (NG-47 report, decision for the owner): a Horizon RIA/IA
- * proposal with a consortium is rarely written in under two months. One constant, one place.
+ * 60 days is the value the owner accepted for NG-47 (decision K-588218, option A: 60 days + 1 credit).
+ * A Horizon RIA/IA proposal with a consortium is rarely written in under two months. One constant, one place.
  */
 export const PREP_WARNING_THRESHOLD_DAYS = 60;
 
