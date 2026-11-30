@@ -12,8 +12,9 @@ interface SediaTopic {
   identifier: string;
   title: string;
   status: 'FORTHCOMING' | 'OPEN' | 'CLOSED';
-  typeOfAction?: string;
-  frameworkProgramme?: string;
+  /** null when the source does not publish it: shown as "unknown", never a default (NG-13 K1-2). */
+  typeOfAction?: string | null;
+  frameworkProgramme?: string | null;
   callIdentifier?: string;
   callTitle?: string;
   isLumpSum?: boolean;
@@ -135,6 +136,8 @@ export default function CallsPage({
   const isTr = locale === 'tr';
   const t = useTranslations('callsPage');
   const tNg = useTranslations('ngGate');
+  // The "unknown" label lives with the call detail strings (callDetails.unknownValue).
+  const tDetails = useTranslations('callDetails');
 
   // Initial filters come from the URL once; after that the state is the source and the URL follows it.
   const searchParams = useSearchParams();
@@ -820,7 +823,7 @@ export default function CallsPage({
                     </td>
 
                     <td className="px-6 py-4 text-xs sm:text-sm text-ink-2 font-medium align-top">
-                      {call.typeOfAction || '-'}
+                      {call.typeOfAction || tDetails('unknownValue')}
                     </td>
 
                     <td className="px-6 py-4 text-xs sm:text-sm text-ink font-semibold align-top whitespace-nowrap">
@@ -946,13 +949,13 @@ export default function CallsPage({
               <div>
                 <span className="text-muted block">{t('programmeLabel')}</span>
                 <span className="font-semibold text-ink">
-                  {selectedTopic.frameworkProgramme || 'EU Funding'}
+                  {selectedTopic.frameworkProgramme || tDetails('unknownValue')}
                 </span>
               </div>
               <div>
                 <span className="text-muted block">{t('typeOfActionLabel')}</span>
                 <span className="font-semibold text-ink">
-                  {selectedTopic.typeOfAction || '-'}
+                  {selectedTopic.typeOfAction || tDetails('unknownValue')}
                 </span>
               </div>
               <div>

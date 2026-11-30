@@ -128,6 +128,23 @@ describe('ChangeHistory (filled)', () => {
     expect(within(rows[1]!).getByText('Son başvuru tarihi güncellendi')).toBeTruthy();
     expect(within(rows[2]!).getByText('Mehmet Kaya')).toBeTruthy();
     expect(within(rows[2]!).getByText('Bütçe alanı eklendi')).toBeTruthy();
+    // No zone on the record: labelled UTC, never Brussels (NG-13 K2-1).
+    expect(within(rows[1]!).getByText(/UTC saati:/)).toBeTruthy();
+    expect(within(rows[1]!).queryByText(/Brüksel saati/)).toBeNull();
+  });
+
+  test('a change row shows the zone its record names', async () => {
+    await renderIn(
+      'tr',
+      ChangeHistory({
+        entries: [
+          { id: 'chg-3', at: '2026-12-03T10:00:00Z', actor: 'Ali Veli', change: 'Tarih değişti', tz: 'Europe/Brussels' },
+        ],
+        locale: 'tr',
+      }),
+    );
+
+    const rows = within(screen.getByRole('table')).getAllByRole('row');
     expect(within(rows[1]!).getByText(/Brüksel saati:/)).toBeTruthy();
   });
 

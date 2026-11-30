@@ -87,6 +87,8 @@ export interface CallChangeEntry {
   actor: string;
   /** Plain-language description of what changed. */
   change: string;
+  /** The zone the record names for `at` (IANA). Absent or null: shown in UTC, never guessed as Brussels (NG-13 K2-1). */
+  tz?: string | null;
 }
 
 /** The change history of a call (BE-07 / NG-48), newest first as the server orders it. */
@@ -115,7 +117,7 @@ export async function ChangeHistory({
           {entries.map((entry) => {
             return (
               <tr key={entry.id} className="border-b border-border align-top">
-                <td className="py-2 pr-4"><ZonedDateTime iso={entry.at} zone={CALL_TIME_ZONE} locale={locale} /></td>
+                <td className="py-2 pr-4"><ZonedDateTime iso={entry.at} zone={entry.tz ?? null} locale={locale} /></td>
                 <td className="py-2 pr-4">{entry.actor}</td>
                 <td className="py-2">{entry.change}</td>
               </tr>
