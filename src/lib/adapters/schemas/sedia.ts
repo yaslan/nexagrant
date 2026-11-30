@@ -44,8 +44,15 @@ export function mapSediaStatus(code: string | undefined): 'FORTHCOMING' | 'OPEN'
   return 'OPEN';
 }
 
-/** Normalized SEDIA topic — what the K1 job persists. */
-export const SediaTopicSchema = BaseTopicSchema;
+/**
+ * Normalized SEDIA topic — what the K1 job persists. `typeOfAction` and `frameworkProgramme` are
+ * null when the upstream payload does not publish them: no default is invented (NG-13 K1-2).
+ */
+export const SediaTopicSchema = BaseTopicSchema.extend({
+  typeOfAction: z.string().nullable(),
+  // Absent from some upstream payloads; the adapter writes null for it (NG-13 K1-2).
+  frameworkProgramme: z.string().nullish(),
+});
 export type SediaTopic = z.infer<typeof SediaTopicSchema>;
 
 /** Shape of `metadata.budgetOverview[0]` once JSON-parsed. */

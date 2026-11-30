@@ -207,6 +207,52 @@ describe('Tabs', () => {
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'One' }));
     expect(screen.getByRole('tab', { name: 'One' }).getAttribute('aria-selected')).toBe('true');
   });
+
+  // NG-405 option A. jsdom has no layout, so this pins the classes; the widths are measured in
+  // tests/e2e/ng13-call-detail.spec.ts at 360 px.
+  it('fit: equal columns in a container, two-line labels, a 2x2 grid below 300 px, 44 px targets', () => {
+    const { container } = render(<Tabs label="Sections" items={items} fit />);
+    expect((container.firstElementChild as HTMLElement).className).toBe('@container');
+    const list = screen.getByRole('tablist').className.split(' ');
+    expect(list).toEqual(expect.arrayContaining(['grid', 'grid-cols-4', '@max-[299px]:grid-cols-2', '@min-[40rem]:flex']));
+    expect(list).not.toContain('gap-2');
+    for (const tab of screen.getAllByRole('tab')) {
+      const cls = tab.className.split(' ');
+      expect(cls).toEqual(expect.arrayContaining(['min-h-14', 'text-[13px]/[1.25]', 'text-balance', '@max-[299px]:min-h-12']));
+      expect(cls).not.toContain('min-h-11');
+      expect(cls).not.toContain('px-4');
+    }
+    expect(screen.getByRole('tab', { name: 'One' }).className.split(' ')).toContain('bg-accent-light');
+    expect(screen.getByRole('tab', { name: 'Two' }).className.split(' ')).not.toContain('bg-accent-light');
+  });
+
+  it('fit keeps the keyboard: arrows wrap, Home and End, one tab stop', () => {
+    render(<Tabs label="Sections" items={items} fit />);
+    const key = (k: string) => fireEvent.keyDown(document.activeElement as Element, { key: k });
+    (screen.getByRole('tab', { name: 'One' }) as HTMLElement).focus();
+    key('ArrowLeft');
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Three' }));
+    key('ArrowRight');
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'One' }));
+    key('End');
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Three' }));
+    key('Home');
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'One' }));
+    expect(screen.getAllByRole('tab').map((t) => t.getAttribute('tabindex'))).toEqual(['0', '-1', '-1']);
+  });
+
+  it('without fit the strip is unchanged (design-system page and other users)', () => {
+    const { container } = render(<Tabs label="Sections" items={items} />);
+    expect((container.firstElementChild as HTMLElement).getAttribute('class')).toBeNull();
+    expect(screen.getByRole('tablist').className).toBe('flex flex-wrap gap-2 border-b border-border');
+    const [first, second] = screen.getAllByRole('tab');
+    expect(first?.className).toBe(
+      'min-h-11 cursor-pointer border-b-2 px-4 text-sm transition-colors border-accent-ink font-semibold text-accent-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
+    );
+    expect(second?.className).toBe(
+      'min-h-11 cursor-pointer border-b-2 px-4 text-sm transition-colors border-transparent font-medium text-muted hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
+    );
+  });
 });
 
 describe('Pagination', () => {
