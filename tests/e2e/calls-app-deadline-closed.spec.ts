@@ -14,10 +14,11 @@ import en from '../../messages/en.json';
  * 2020 that SEDIA still labels OPEN and no budget, one open until 2099 with a budget.
  */
 
-// The evidence folder of this card's second review round. Round 1 (`NG-404-screenshots`, two-row
-// fixture) stays as it was committed: evidence is written once, a new run gets a new folder.
+// The evidence folder of this run (the empty-page follow-up, NG-404-de-gnd-4). Round 1
+// (`NG-404-screenshots`) and round 2 (`NG-404-screenshots-2`) stay as they were committed: evidence
+// is written once, a new run gets a new folder.
 // Written only with E2E_SHOTS_ROOT=docs/agent-results.
-const SHOTS = shotsDir('NG-404-screenshots-2');
+const SHOTS = shotsDir('NG-404-screenshots-3');
 const EMAIL = 'admin@yasinaslan.com.tr';
 // Same seeded platform-admin seat as calls-sedia-status.spec.ts (minted cookie, see that file).
 const SEAT = { id: 'demo-user-superadmin', email: EMAIL, tenantId: 'demo-tenant', role: 'SUPER_ADMIN' };
@@ -129,5 +130,35 @@ test.describe('in-app calls list — NG-404 deadline and budget rules', () => {
     await expect(futureRow.getByText(T.statusOpen, { exact: true })).toBeVisible();
 
     await page.screenshot({ path: `${SHOTS}/02-calls-app-en.png`, fullPage: true });
+  });
+
+  // NG-404 K2-1: SEDIA's page 2 had 20 stored-OPEN rows, all past their deadline. The route
+  // drops them all, so the list is empty while SEDIA still counts rows further on.
+  test('TR: empty page with past-deadline rows explains the page, not "no results"', async ({ page }) => {
+    await page.route('**/api/cagrilar?**', (route: Route) =>
+      route.fulfill({ json: { success: true, totalResults: 500, totalIsUpperBound: true, pageNumber: 2, pageSize: 20, topics: [] } }),
+    );
+    await signInAs(page, SEAT);
+    await page.goto('/tr/main/calls');
+    await page.waitForURL('**/tr/main/calls', { timeout: 30_000 });
+    const T = tr.callsPage;
+
+    const cell = page.getByTestId('calls-empty-page-more-ahead');
+    await expect(cell).toHaveText(T.noResultsOnPageMoreAhead, { timeout: 30_000 });
+    await expect(page.getByText(T.noResults, { exact: true })).toHaveCount(0);
+    await page.screenshot({ path: `${SHOTS}/03-calls-app-empty-page-tr.png`, fullPage: true });
+  });
+
+  test('TR: a real zero result keeps the plain "no results" message', async ({ page }) => {
+    await page.route('**/api/cagrilar?**', (route: Route) =>
+      route.fulfill({ json: { success: true, totalResults: 0, totalIsUpperBound: false, pageNumber: 1, pageSize: 20, topics: [] } }),
+    );
+    await signInAs(page, SEAT);
+    await page.goto('/tr/main/calls');
+    await page.waitForURL('**/tr/main/calls', { timeout: 30_000 });
+    const T = tr.callsPage;
+
+    await expect(page.getByText(T.noResults, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('calls-empty-page-more-ahead')).toHaveCount(0);
   });
 });

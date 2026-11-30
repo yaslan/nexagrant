@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   SEDIA_STATUS_CODE,
   filterByEffectiveStatus,
+  isEmptyPageWithMoreAhead,
   sediaStatusCodesFor,
   totalIsUpperBound,
 } from './calls-status-filter';
@@ -82,5 +83,24 @@ describe('totalIsUpperBound', () => {
     expect(totalIsUpperBound(['OPEN'])).toBe(true);
     expect(totalIsUpperBound(['OPEN', 'FORTHCOMING'])).toBe(true);
     expect(totalIsUpperBound(['CLOSED'])).toBe(true);
+  });
+});
+
+describe('isEmptyPageWithMoreAhead', () => {
+  it('is true when the deadline filter emptied a page of a ceiling count (rows further on)', () => {
+    // Default filter (OPEN + FORTHCOMING): page 2 had 20 stored-OPEN rows, all past deadline.
+    expect(isEmptyPageWithMoreAhead({ visibleRows: 0, totalResults: 500, totalIsUpperBound: true })).toBe(true);
+  });
+
+  it('is false when the page still has visible rows', () => {
+    expect(isEmptyPageWithMoreAhead({ visibleRows: 3, totalResults: 500, totalIsUpperBound: true })).toBe(false);
+  });
+
+  it('is false for a real zero total (genuinely no results)', () => {
+    expect(isEmptyPageWithMoreAhead({ visibleRows: 0, totalResults: 0, totalIsUpperBound: true })).toBe(false);
+  });
+
+  it('is false when the count is exact (no row can have been dropped)', () => {
+    expect(isEmptyPageWithMoreAhead({ visibleRows: 0, totalResults: 12, totalIsUpperBound: false })).toBe(false);
   });
 });
