@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'crypto';
 import unzipper from 'unzipper';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import {
   mapProjectRow,
@@ -498,6 +499,35 @@ export async function sweepStaleCordisRuns(now: Date = new Date()): Promise<numb
 }
 
 /**
+ * Writes a run's SUCCESS finish, but only while its row is still RUNNING.
+ *
+ * `sweepStaleCordisRuns` (another import's start) turns a run older than
+ * STALE_RUN_MS into FAILED and alerts for it. Without this guard the slow run,
+ * when it did finish, would write SUCCESS over that FAILED: a closed alert for a
+ * run the table now calls a success (NG-408, review NG-406 K2-3). The swept row
+ * keeps its FAILED status and error; this run's outcome goes to the log instead.
+ * `updateMany` because a guarded `update` that matches nothing throws, and the
+ * catch below would then report an import whose rows did land as failed.
+ */
+async function finishRunningRun(
+  runId: string,
+  data: { fileHash: string; rowCounts: Prisma.InputJsonValue }
+): Promise<void> {
+  // An undefined runId would drop out of the where and finish every RUNNING run.
+  if (!isPresentId(runId)) return;
+  const result = await prisma.cordisImportRun.updateMany({
+    where: { runId, status: 'RUNNING' },
+    data: { status: 'SUCCESS', finishedAt: new Date(), ...data },
+  });
+  if (result.count !== 1) {
+    logger.warn('[k2-cordis] run was no longer RUNNING at finish; its status was left as it was', {
+      runId,
+      fileHash: data.fileHash,
+    });
+  }
+}
+
+/**
  * Main ingestion function for CORDIS bulk ZIP datasets
  */
 export async function runCordisImport(options: CordisImportOptions): Promise<CordisImportResult> {
@@ -568,14 +598,9 @@ export async function runCordisImport(options: CordisImportOptions): Promise<Cor
 
     if (latestSuccessRun && latestSuccessRun.fileHash === fileHash && !options.limit) {
       if (runRecord?.runId) {
-        await prisma.cordisImportRun.update({
-          where: { runId: runRecord.runId },
-          data: {
-            status: 'SUCCESS',
-            finishedAt: new Date(),
-            fileHash,
-            rowCounts: { message: 'Zaten güncel (File hash unchanged)' },
-          },
+        await finishRunningRun(runRecord.runId, {
+          fileHash,
+          rowCounts: { message: 'Zaten güncel (File hash unchanged)' },
         });
       }
 
@@ -631,14 +656,9 @@ export async function runCordisImport(options: CordisImportOptions): Promise<Cor
     if (options.dryRun) {
       try {
         if (runRecord?.runId) {
-          await prisma.cordisImportRun.update({
-            where: { runId: runRecord.runId },
-            data: {
-              status: 'SUCCESS',
-              finishedAt: new Date(),
-              fileHash,
-              rowCounts: { ...rowCounts, skipped: skippedByFile(scan.skips), dryRun: true },
-            },
+          await finishRunningRun(runRecord.runId, {
+            fileHash,
+            rowCounts: { ...rowCounts, skipped: skippedByFile(scan.skips), dryRun: true },
           });
         }
       } catch {
@@ -666,14 +686,9 @@ export async function runCordisImport(options: CordisImportOptions): Promise<Cor
     if (files.scivoc) await writeSciVocs(files.scivoc, scan);
 
     if (runRecord?.runId) {
-      await prisma.cordisImportRun.update({
-        where: { runId: runRecord.runId },
-        data: {
-          status: 'SUCCESS',
-          finishedAt: new Date(),
-          fileHash,
-          rowCounts: { ...rowCounts, skipped: skippedByFile(scan.skips) },
-        },
+      await finishRunningRun(runRecord.runId, {
+        fileHash,
+        rowCounts: { ...rowCounts, skipped: skippedByFile(scan.skips) },
       });
     }
 

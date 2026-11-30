@@ -247,7 +247,8 @@ export async function syncK1Topics(
       const topicData = {
         title: t.title,
         status: t.status,
-        typeOfAction: t.typeOfAction || undefined,
+        // null (not undefined) so a stale value from an earlier sync is cleared, not kept (NG-13 K1-2).
+        typeOfAction: t.typeOfAction ?? null,
         isLumpSum: t.isLumpSum,
         isTwoStage: t.isTwoStage,
         budgetPerProjectCents:
