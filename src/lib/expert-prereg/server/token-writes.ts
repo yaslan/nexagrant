@@ -30,60 +30,54 @@ function touched(rows: Array<{ n: number | bigint | null }>): number {
   return Number(rows[0]?.n ?? 0);
 }
 
-/** Verifies the pending, unexpired row of `rawToken`. `founderNumber` must be null or the value the founder counter holds now. */
+/**
+ * Verifies the pending, unexpired row of `rawToken`. `founderNumber` must be null or the value the founder counter holds now.
+ * NG-398: expiry and the verification time are the database's now(); no clock is passed.
+ */
 export async function verifyByToken(
   tx: Prisma.TransactionClient,
-  args: { rawToken: string; now: Date; founderNumber: number | null }
+  args: { rawToken: string; founderNumber: number | null }
 ): Promise<number> {
   return touched(
     await tx.$queryRaw<Array<{ n: number }>>`
-      SELECT public.expert_prereg_verify(${args.rawToken}, ${utc(args.now)}::timestamp(3), ${args.founderNumber}::integer) AS n`
-  );
-}
-
-/** The link columns a re-issue writes, and the state a failed mail puts back (register.ts ReissueState). */
-export interface LinkState {
-  verifyTokenHash: string | null;
-  verifyTokenExpiresAt: Date | null;
-  ipHash: string | null;
-  lastSubmittedAt: Date | null;
-  verifyMailCount: number;
-  verifyMailWindowStart: Date | null;
-}
-
-/** Re-issues the link of the pending row with this id AND e-mail. Only the link columns move. */
-export async function reissueLink(
-  tx: Prisma.TransactionClient,
-  args: {
-    id: string;
-    email: string;
-    rawToken: string;
-    expires: Date;
-    ipHash: string | null;
-    now: Date;
-    verifyMailCount: number;
-    verifyMailWindowStart: Date;
-  }
-): Promise<number> {
-  return touched(
-    await tx.$queryRaw<Array<{ n: number }>>`
-      SELECT public.expert_prereg_reissue(
-        ${args.id}, ${args.email}, ${args.rawToken}, ${utc(args.expires)}::timestamp(3), ${args.ipHash}::text,
-        ${utc(args.now)}::timestamp(3), ${args.verifyMailCount}::integer, ${utc(args.verifyMailWindowStart)}::timestamp(3)) AS n`
+      SELECT public.expert_prereg_verify(${args.rawToken}, ${args.founderNumber}::integer) AS n`
   );
 }
 
 /**
- * Undoes this request's write after its mail failed: deletes the new row (`previous` null) or puts
- * the re-issued row's link columns back. Only the pending row with this id whose link is `rawToken`.
+ * Re-issues the link of the pending row with this id AND e-mail. Only the link columns move; the link
+ * it replaces (hash, expiry, IP hash) is kept on the same row in the …Prev columns (NG-398 K2-1), the
+ * only thing a rollback can put back.
+ * NG-398 K2-2: the database computes the cooldown, the day window and the mail counter from its own clock;
+ * it returns 0 when it refuses (cooldown, daily limit, or no pending row).
+ */
+export async function reissueLink(
+  tx: Prisma.TransactionClient,
+  args: { id: string; email: string; rawToken: string; expires: Date; ipHash: string | null }
+): Promise<number> {
+  return touched(
+    await tx.$queryRaw<Array<{ n: number }>>`
+      SELECT public.expert_prereg_reissue(
+        ${args.id}, ${args.email}, ${args.rawToken}, ${utc(args.expires)}::timestamp(3), ${args.ipHash}::text) AS n`
+  );
+}
+
+/**
+ * Undoes this request's write after its mail failed. Only the pending row with this id whose link is `rawToken`.
+ * - `restore: false` (a new row): the row is deleted.
+ * - `restore: true` (a re-issue): the database puts back the link the re-issue replaced, from the row's own
+ *   …Prev columns. NG-398 K2-1 (sec-gnd 2nd re-verify on PR #482): no link value travels from here, so a
+ *   caller cannot write a hash or an expiry of its own. The database restores only while the current link
+ *   is unexpired, never to a later expiry than the current one, once per re-issue (it clears the …Prev
+ *   columns), and returns 0 when no former link is stored. lastSubmittedAt and the mail counters stay as
+ *   the re-issue wrote them (K1), so a failed mail uses up its cooldown and its place in the day quota.
  */
 export async function rollbackByToken(
   tx: Prisma.TransactionClient,
-  args: { id: string; rawToken: string; previous: LinkState | null }
+  args: { id: string; rawToken: string; restore: boolean }
 ): Promise<number> {
-  const previous = args.previous === null ? null : JSON.stringify(args.previous);
   return touched(
     await tx.$queryRaw<Array<{ n: number }>>`
-      SELECT public.expert_prereg_rollback(${args.id}, ${args.rawToken}, ${previous}::jsonb) AS n`
+      SELECT public.expert_prereg_rollback(${args.id}, ${args.rawToken}, ${args.restore}::boolean) AS n`
   );
 }

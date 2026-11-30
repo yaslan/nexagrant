@@ -707,6 +707,9 @@ model Topic {
   rawHash        String?
   embedding      Unsupported("vector(1536)")?
   embeddingHash  String?  // sha256 of the text `embedding` was made from (src/lib/scoring/embeddings.ts)
+  // NG-46 (K-587827 = B): the topic's expected TRL, 1..9 (CHECK in prisma/migrations/add-topic-trl.sql).
+  // NULL = not known. SEDIA publishes none, so it is filled by hand; the TRL fit term then stays neutral.
+  trl            Int?
   fetchedAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   call           Call     @relation(fields: [callId], references: [id])
@@ -979,6 +982,12 @@ model ExpertPreRegistration {
   createdAt            DateTime  @default(now())
   /// Last time a registration reached the write (new row or re-issued link). Drives the resend cooldown (FO-26).
   lastSubmittedAt      DateTime?
+  /// NG-398 K2-1: the link a re-issue replaced (hash, expiry, IP hash), written by expert_prereg_reissue
+  /// and read only by expert_prereg_rollback, which puts it back after a failed mail and clears it.
+  /// Never written by the application (prisma/migrations/expert-prereg-token-writes.sql).
+  verifyTokenHashPrev      String?
+  verifyTokenExpiresAtPrev DateTime?
+  ipHashPrev               String?
   @@index([createdAt])
   @@index([ipHash, createdAt])
   @@index([status, createdAt])

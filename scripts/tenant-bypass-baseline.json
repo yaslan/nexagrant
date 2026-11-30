@@ -196,6 +196,15 @@
     },
     {
       "check": "D",
+      "file": "src/app/[locale]/admin/users/page.tsx",
+      "subject": "system-scope:platform-admin",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "The platform user list (NG-10 / FE-1.6). User is a platform table with no RLS, but the row shows a tenant-scoped relation (_count of memberships), which under fabrika_app comes back 0 without a scope. The read is unfiltered on purpose (take 100, newest first) and read-only; the page sits behind the admin layout's notFound() check and requirePlatformAdmin is not repeated here, so the sanctioned escape is only the membership count."
+    },
+    {
+      "check": "D",
       "file": "src/app/[locale]/admin/modules/actions.ts",
       "subject": "system-scope:platform-admin",
       "count": 1,

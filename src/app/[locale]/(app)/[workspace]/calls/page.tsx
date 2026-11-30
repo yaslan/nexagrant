@@ -7,17 +7,23 @@ import { useTranslations } from 'next-intl';
 import { ngRefusalCodeOf, type NgRefusalCode } from '@/lib/billing/nexagrant/codes';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { SEDIA_RESULT_WINDOW, CALLS_SEARCH_MAX_LENGTH, clampSearchText, lastReachablePage } from '@/lib/calls-paging';
+import { budgetDisplay, effectiveTopicStatus } from '@/lib/call-display';
+import { isEmptyPageWithMoreAhead } from '@/lib/calls-status-filter';
+import { deadlineDisplay } from '@/lib/deadline-display';
 
 interface SediaTopic {
   identifier: string;
   title: string;
   status: 'FORTHCOMING' | 'OPEN' | 'CLOSED';
-  typeOfAction?: string;
-  frameworkProgramme?: string;
+  /** null when the source does not publish it: shown as "unknown", never a default (NG-13 K1-2). */
+  typeOfAction?: string | null;
+  frameworkProgramme?: string | null;
   callIdentifier?: string;
   callTitle?: string;
   isLumpSum?: boolean;
   isTwoStage?: boolean;
+  /** NG-46: stored `Topic.trl` (1..9); null/absent = not known. */
+  trl?: number | null;
   budgetPerProjectCents?: number;
   numProjects?: number;
   deadlines?: Array<{ stage: number; at: string; tz: string }>;
@@ -135,6 +141,8 @@ export default function CallsPage({
   const isTr = locale === 'tr';
   const t = useTranslations('callsPage');
   const tNg = useTranslations('ngGate');
+  // The "unknown" label lives with the call detail strings (callDetails.unknownValue).
+  const tDetails = useTranslations('callDetails');
 
   // Initial filters come from the URL once; after that the state is the source and the URL follows it.
   const searchParams = useSearchParams();
@@ -151,6 +159,9 @@ export default function CallsPage({
 
   const [topics, setTopics] = useState<SediaTopic[]>([]);
   const [totalResults, setTotalResults] = useState(0);
+  // True when `totalResults` is SEDIA's count and some of its rows may be dropped by the deadline
+  // filter, so it is a ceiling, not the number of calls shown (NG-404 K2-2).
+  const [totalIsUpperBound, setTotalIsUpperBound] = useState(false);
   // Set with the rows, after the await: why the list for `loadedQuery` could not be fetched,
   // or null when it was. It also drives the SEDIA badge, so the badge reports the last real
   // request instead of being green by default; no separate health probe is made.
@@ -186,6 +197,14 @@ export default function CallsPage({
     }
   };
 
+  // A passed deadline reads as closed even when the stored status still says OPEN (NG-404).
+  // Defined before `sortedTopics`, which calls it during render.
+  const statusOf = (call: SediaTopic) =>
+    effectiveTopicStatus(
+      { status: call.status, nextDeadlineAt: call.nextDeadlineAt ? new Date(call.nextDeadlineAt) : null },
+      new Date(),
+    );
+
   const sortedTopics = React.useMemo(() => {
     return [...topics].sort((a, b) => {
       let comparison = 0;
@@ -201,7 +220,8 @@ export default function CallsPage({
         comparison = (a.title || '').localeCompare(b.title || '');
       } else if (sortField === 'status') {
         const statusMap: Record<string, number> = { OPEN: 1, FORTHCOMING: 2, CLOSED: 3 };
-        comparison = (statusMap[a.status] || 4) - (statusMap[b.status] || 4);
+        // The status the row shows (a passed deadline is CLOSED), not the stored one (NG-404 K2-2).
+        comparison = (statusMap[statusOf(a)] || 4) - (statusMap[statusOf(b)] || 4);
       } else if (sortField === 'action') {
         comparison = (a.typeOfAction || '').localeCompare(b.typeOfAction || '');
       } else if (sortField === 'budget') {
@@ -295,6 +315,7 @@ export default function CallsPage({
         if (res.ok && data?.success) {
           setTopics(data.topics || []);
           setTotalResults(data.totalResults || 0);
+          setTotalIsUpperBound(data.totalIsUpperBound === true);
           setLoadFailure(null);
           // A page past the last one that has rows (a filter that shrank the list, or a `?page=`
           // that is inside the window but past the total) moves to the last page. The query for
@@ -431,31 +452,28 @@ export default function CallsPage({
   // where the route would start answering 400 page_out_of_window.
   const totalPages = lastReachablePage(totalResults, limit);
   const pastWindow = totalResults > SEDIA_RESULT_WINDOW;
+  // The page had SEDIA rows but the deadline filter removed them all, and "Next" can still go on
+  // (NG-404 PR#486-K1). Same `totalPages` the pager uses, so the hint and the button agree.
+  const emptyPageWithMoreAhead = !loading && !loadFailed && isEmptyPageWithMoreAhead({
+    visibleRows: topics.length,
+    totalResults,
+    totalIsUpperBound,
+    hasNextPage: page < totalPages,
+  });
 
-  const formatDate = (dateStr?: string | null) => {
-    if (!dateStr) return t('notSpecified');
-    try {
-      const d = new Date(dateStr);
-      return d.toLocaleDateString(isTr ? 'tr-TR' : 'en-US', {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-      });
-    } catch {
-      return dateStr;
-    }
+  const intlLocale = isTr ? 'tr-TR' : 'en-US';
+  // A missing or zero budget is "unknown", not "0 EUR" (NG-404; same rule as the public list).
+  const formatBudget = (cents?: number) => {
+    if (cents === undefined || cents === null || !Number.isFinite(cents)) return t('budgetUnknown');
+    const budget = budgetDisplay(BigInt(Math.trunc(cents)), 'EUR', intlLocale);
+    return budget.known ? budget.text : t('budgetUnknown');
   };
-
-  const formatCurrency = (cents?: number) => {
-    if (!cents || cents <= 0) return t('seeDetails');
-    const euros = cents / 100;
-    return new Intl.NumberFormat(isTr ? 'tr-TR' : 'en-US', {
-      style: 'currency',
-      currency: 'EUR',
-      maximumFractionDigits: 0,
-    }).format(euros);
+  // Deadline in the reader's own clock and in Brussels time (CLAUDE.md rule 10).
+  const formatDeadline = (dateStr?: string | null) => {
+    const d = deadlineDisplay(dateStr, intlLocale);
+    if (!d.known) return t('notSpecified');
+    return `${d.local} · ${t('brusselsTime')}: ${d.brussels}`;
   };
-
   return (
     <div className="max-w-7xl mx-auto py-3 sm:p-6 md:p-8 overflow-x-hidden">
       {/* Header section */}
@@ -677,7 +695,9 @@ export default function CallsPage({
               <span>{t('loadFailedShort')}</span>
             ) : (
               <span>
-                {t('resultsCount', { count: totalResults, page })}
+                {totalIsUpperBound
+                  ? t('resultsCountUpTo', { count: totalResults, page })
+                  : t('resultsCount', { count: totalResults, page })}
                 {pastWindow && (
                   <span data-testid="calls-window-note" className="block">
                     {t('windowNote', { count: SEDIA_RESULT_WINDOW })}
@@ -779,16 +799,16 @@ export default function CallsPage({
                     <td className="px-6 py-4 align-top">
                       <span
                         className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold border ${
-                          call.status === 'OPEN'
+                          statusOf(call) === 'OPEN'
                             ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20'
-                            : call.status === 'FORTHCOMING'
+                            : statusOf(call) === 'FORTHCOMING'
                             ? 'bg-blue-500/10 text-blue-600 border-blue-500/20'
                             : 'bg-gray-500/10 text-gray-500 border-gray-500/20'
                         }`}
                       >
-                        {call.status === 'OPEN'
+                        {statusOf(call) === 'OPEN'
                           ? t('statusOpen')
-                          : call.status === 'FORTHCOMING'
+                          : statusOf(call) === 'FORTHCOMING'
                           ? t('statusForthcoming')
                           : t('statusClosed')}
                       </span>
@@ -820,15 +840,15 @@ export default function CallsPage({
                     </td>
 
                     <td className="px-6 py-4 text-xs sm:text-sm text-ink-2 font-medium align-top">
-                      {call.typeOfAction || '-'}
+                      {call.typeOfAction || tDetails('unknownValue')}
                     </td>
 
                     <td className="px-6 py-4 text-xs sm:text-sm text-ink font-semibold align-top whitespace-nowrap">
-                      {formatCurrency(call.budgetPerProjectCents)}
+                      {formatBudget(call.budgetPerProjectCents)}
                     </td>
 
-                    <td className="px-6 py-4 text-xs sm:text-sm text-ink font-mono align-top whitespace-nowrap">
-                      {formatDate(call.nextDeadlineAt)}
+                    <td className="px-6 py-4 text-xs sm:text-sm text-ink font-mono align-top min-w-[12rem]">
+                      {formatDeadline(call.nextDeadlineAt)}
                     </td>
 
                     <td className="px-6 py-4 text-right align-top whitespace-nowrap">
@@ -873,8 +893,12 @@ export default function CallsPage({
                 </tr>
               ) : (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-muted text-xs sm:text-sm">
-                    {t('noResults')}
+                  <td
+                    colSpan={6}
+                    data-testid={emptyPageWithMoreAhead ? 'calls-empty-page-more-ahead' : undefined}
+                    className="px-6 py-12 text-center text-muted text-xs sm:text-sm"
+                  >
+                    {emptyPageWithMoreAhead ? t('noResultsOnPageMoreAhead') : t('noResults')}
                   </td>
                 </tr>
               )}
@@ -946,25 +970,33 @@ export default function CallsPage({
               <div>
                 <span className="text-muted block">{t('programmeLabel')}</span>
                 <span className="font-semibold text-ink">
-                  {selectedTopic.frameworkProgramme || 'EU Funding'}
+                  {selectedTopic.frameworkProgramme || tDetails('unknownValue')}
                 </span>
               </div>
               <div>
                 <span className="text-muted block">{t('typeOfActionLabel')}</span>
                 <span className="font-semibold text-ink">
-                  {selectedTopic.typeOfAction || '-'}
+                  {selectedTopic.typeOfAction || tDetails('unknownValue')}
                 </span>
               </div>
               <div>
                 <span className="text-muted block">{t('deadlineLabel')}</span>
                 <span className="font-mono font-semibold text-accent">
-                  {formatDate(selectedTopic.nextDeadlineAt)}
+                  {formatDeadline(selectedTopic.nextDeadlineAt)}
                 </span>
               </div>
               <div>
                 <span className="text-muted block">{t('budgetLabel')}</span>
                 <span className="font-semibold text-ink">
-                  {formatCurrency(selectedTopic.budgetPerProjectCents)}
+                  {formatBudget(selectedTopic.budgetPerProjectCents)}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted block">{t('topicTrlLabel')}</span>
+                <span className="font-semibold text-ink" data-testid="topic-trl">
+                  {typeof selectedTopic.trl === 'number'
+                    ? t('topicTrlValue', { n: selectedTopic.trl })
+                    : t('topicTrlUnknown')}
                 </span>
               </div>
             </div>
@@ -989,7 +1021,7 @@ export default function CallsPage({
                   {selectedTopic.deadlines.map((dl, i) => (
                     <div key={i} className="flex justify-between items-center bg-ground px-3 py-2 rounded-lg text-xs">
                       <span className="font-medium text-ink">{t('stageNumber', { stage: dl.stage })}</span>
-                      <span className="font-mono text-accent font-semibold">{formatDate(dl.at)}</span>
+                      <span className="font-mono text-accent font-semibold">{formatDeadline(dl.at)}</span>
                     </div>
                   ))}
                 </div>
