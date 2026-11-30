@@ -67,9 +67,10 @@ export async function verifyExpertPreRegistration(
 
     // NG-392: the write is the token's, not the row id's. Under 'public-intake' the table takes no
     // UPDATE (prisma/rls.sql); expert_prereg_verify hashes the raw token itself and touches only its row.
-    // The row was read pending and unexpired under the lock, so 0 is a broken invariant: throwing
-    // rolls the founder counter back with it.
-    const verified = await verifyByToken(tx, { rawToken, now, founderNumber });
+    // NG-398: the expiry and the verification time are the database's now(); the expiry check above
+    // only picks the message, the database decides. The row was read pending and unexpired under the
+    // lock, so 0 is a broken invariant: throwing rolls the founder counter back with it.
+    const verified = await verifyByToken(tx, { rawToken, founderNumber });
     if (verified !== 1) throw new Error('expert_prereg_verify touched no row');
     return { ok: true, founderNumber, locale: row.locale };
   });

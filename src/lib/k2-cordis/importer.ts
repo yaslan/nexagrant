@@ -16,11 +16,19 @@ import {
   RawCsvRow,
 } from './cordisSchema';
 import { errorMessage } from '@/lib/errors';
+import { isPresentId } from '@/lib/required-id';
 import { logger } from '@/lib/logger';
 import type { CordisImportFailureCode } from './failure-codes';
 import { recordRawFetch } from './raw-fetch';
 import { parseCordisCsv, type CordisCsvMalformed } from './csv';
 import { recordAlert } from '@/lib/observability/system-alert';
+import {
+  upsertOrganizationRows,
+  upsertParticipationRows,
+  upsertProjectRows,
+  upsertSciVocRows,
+  upsertTopicRows,
+} from './write-batches';
 
 export interface CordisImportOptions {
   dataset: 'HORIZON' | 'H2020';
@@ -257,11 +265,254 @@ function assertSkipBudget(skips: CordisFileSkips[], maxSkippedRatio: number): vo
 }
 
 /**
+ * Rows per write statement. Each batch is one statement (see write-batches.ts), so
+ * it is atomic on its own and no interactive-transaction timeout applies.
+ */
+const WRITE_BATCH_SIZE = 1000;
+
+/** The archive's CSV entries the importer reads. Topics and SciVocs are optional. */
+interface CordisZipFiles {
+  project: unzipper.File;
+  org: unzipper.File;
+  topic: unzipper.File | undefined;
+  scivoc: unzipper.File | undefined;
+}
+
+/** What pass 1 learned about the dump: counts, the skip ledger, and the scope pass 2 reuses. */
+interface CordisScan {
+  /** `--limit`: keep the first N projects. */
+  limit: number | undefined;
+  /** Projects in scope (after `limit`). Rows of other projects are dropped as out of scope. */
+  projectIds: Set<string>;
+  projectCount: number;
+  organizationCount: number;
+  participationCount: number;
+  topicCount: number;
+  scivocCount: number;
+  skips: CordisFileSkips[];
+}
+
+/** Keeps the items that belong to an in-scope project. */
+function scopeItems<T>(
+  items: T[],
+  projectIdOf: (item: T) => string,
+  scope: Pick<CordisScan, 'limit' | 'projectIds'>,
+  skips: CordisFileSkips
+): T[] {
+  // With a limit, rows of projects outside the slice are expected, not skipped.
+  return scope.limit
+    ? items.filter((item) => scope.projectIds.has(projectIdOf(item)))
+    : keepKnownProjects(items, projectIdOf, scope.projectIds, skips);
+}
+
+/** A skip ledger for a pass that only writes: pass 1 already settled the skips. */
+function unrecordedSkips(file: string): CordisFileSkips {
+  return { file, records: 0, skipped: 0, samples: [] };
+}
+
+async function scanProjects(
+  file: unzipper.File,
+  dataset: 'HORIZON' | 'H2020',
+  limit: number | undefined
+): Promise<Pick<CordisScan, 'projectIds' | 'projectCount'> & { skips: CordisFileSkips }> {
+  const read = await readCsvEntry<ParsedCordisProject>(file, 'project.csv', (row) =>
+    mapProjectRow(row, dataset)
+  );
+  const items = limit ? read.items.slice(0, limit) : read.items;
+  return {
+    projectIds: new Set(items.map((p) => p.id)),
+    projectCount: items.length,
+    skips: read.skips,
+  };
+}
+
+async function scanOrganizationsAndParticipations(
+  file: unzipper.File,
+  scope: Pick<CordisScan, 'limit' | 'projectIds'>
+): Promise<{ organizationCount: number; participationCount: number; skips: CordisFileSkips }> {
+  const read = await readCsvEntry<{
+    organization: ParsedCordisOrganization;
+    participation: ParsedCordisParticipation;
+  }>(file, 'organization.csv', mapOrganizationAndParticipationRow);
+  const kept = scopeItems(read.items, (op) => op.participation.projectId, scope, read.skips);
+  return {
+    organizationCount: new Set(kept.map((op) => op.organization.organisationId)).size,
+    participationCount: kept.length,
+    skips: read.skips,
+  };
+}
+
+/**
+ * Pass 1 of runCordisImport: reads every CSV in turn, keeps only the counts, the
+ * skip ledger and the project ids, and drops each file's rows before the next one
+ * is read.
+ */
+async function scanCordisFiles(
+  files: CordisZipFiles,
+  dataset: 'HORIZON' | 'H2020',
+  limit: number | undefined
+): Promise<CordisScan> {
+  const projects = await scanProjects(files.project, dataset, limit);
+  const scope = { limit, projectIds: projects.projectIds };
+  const orgs = await scanOrganizationsAndParticipations(files.org, scope);
+
+  const skips: CordisFileSkips[] = [projects.skips, orgs.skips];
+  let topicCount = 0;
+  if (files.topic) {
+    const read = await readCsvEntry<ParsedCordisTopic>(files.topic, 'topics.csv', mapTopicRow);
+    topicCount = scopeItems(read.items, (t) => t.projectId, scope, read.skips).length;
+    skips.push(read.skips);
+  }
+  let scivocCount = 0;
+  if (files.scivoc) {
+    const read = await readCsvEntry<ParsedCordisSciVoc>(files.scivoc, 'euroSciVoc.csv', mapSciVocRow);
+    scivocCount = scopeItems(read.items, (sv) => sv.projectId, scope, read.skips).length;
+    skips.push(read.skips);
+  }
+
+  return {
+    limit,
+    projectIds: projects.projectIds,
+    projectCount: projects.projectCount,
+    organizationCount: orgs.organizationCount,
+    participationCount: orgs.participationCount,
+    topicCount,
+    scivocCount,
+    skips,
+  };
+}
+
+/** Pass 2: projects first, so the foreign keys of everything after them resolve. */
+async function writeProjects(
+  file: unzipper.File,
+  dataset: 'HORIZON' | 'H2020',
+  limit: number | undefined
+): Promise<void> {
+  const read = await readCsvEntry<ParsedCordisProject>(file, 'project.csv', (row) =>
+    mapProjectRow(row, dataset)
+  );
+  const projects = limit ? read.items.slice(0, limit) : read.items;
+  for (let i = 0; i < projects.length; i += WRITE_BATCH_SIZE) {
+    await upsertProjectRows(projects.slice(i, i + WRITE_BATCH_SIZE));
+  }
+}
+
+/** Pass 2: organizations before participations, both from one read of organization.csv. */
+async function writeOrganizationsAndParticipations(file: unzipper.File, scan: CordisScan): Promise<void> {
+  const read = await readCsvEntry<{
+    organization: ParsedCordisOrganization;
+    participation: ParsedCordisParticipation;
+  }>(file, 'organization.csv', mapOrganizationAndParticipationRow);
+  const kept = scopeItems(
+    read.items,
+    (op) => op.participation.projectId,
+    scan,
+    unrecordedSkips('organization.csv')
+  );
+
+  const orgsMap = new Map<string, ParsedCordisOrganization>();
+  const participations: ParsedCordisParticipation[] = [];
+  for (const item of kept) {
+    orgsMap.set(item.organization.organisationId, item.organization);
+    participations.push(item.participation);
+  }
+  const organizations = Array.from(orgsMap.values());
+
+  // 2. Organizations
+  for (let i = 0; i < organizations.length; i += WRITE_BATCH_SIZE) {
+    await upsertOrganizationRows(organizations.slice(i, i + WRITE_BATCH_SIZE));
+  }
+
+  // 3. Participations
+  for (let i = 0; i < participations.length; i += WRITE_BATCH_SIZE) {
+    await upsertParticipationRows(participations.slice(i, i + WRITE_BATCH_SIZE));
+  }
+}
+
+/** Pass 2: topics. */
+async function writeTopics(file: unzipper.File, scan: CordisScan): Promise<void> {
+  const read = await readCsvEntry<ParsedCordisTopic>(file, 'topics.csv', mapTopicRow);
+  const topics = scopeItems(read.items, (t) => t.projectId, scan, unrecordedSkips('topics.csv'));
+  for (let i = 0; i < topics.length; i += WRITE_BATCH_SIZE) {
+    await upsertTopicRows(topics.slice(i, i + WRITE_BATCH_SIZE));
+  }
+}
+
+/** Pass 2: SciVocs. */
+async function writeSciVocs(file: unzipper.File, scan: CordisScan): Promise<void> {
+  const read = await readCsvEntry<ParsedCordisSciVoc>(file, 'euroSciVoc.csv', mapSciVocRow);
+  const scivocs = scopeItems(read.items, (sv) => sv.projectId, scan, unrecordedSkips('euroSciVoc.csv'));
+  for (let i = 0; i < scivocs.length; i += WRITE_BATCH_SIZE) {
+    await upsertSciVocRows(scivocs.slice(i, i + WRITE_BATCH_SIZE));
+  }
+}
+
+/**
+ * A run still RUNNING this long after it started did not finish. A full HORIZON
+ * import takes about 4 minutes, so two hours is far past any real run.
+ */
+export const STALE_RUN_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * Marks runs stuck in RUNNING as FAILED and raises a SystemAlert for them.
+ *
+ * A process killed mid-import (the 4 GB heap OOM, a host reboot) never reaches the
+ * catch block that writes FAILED, so its row stays RUNNING for ever and nothing
+ * says so (NG-45). Every import calls this first, so the next run after a crash
+ * closes the orphan and reports it.
+ */
+export async function sweepStaleCordisRuns(now: Date = new Date()): Promise<number> {
+  const cutoff = new Date(now.getTime() - STALE_RUN_MS);
+  const stale = await prisma.cordisImportRun.findMany({
+    where: { status: 'RUNNING', startedAt: { lt: cutoff } },
+    select: { runId: true, dataset: true, startedAt: true },
+  });
+  if (stale.length === 0) return 0;
+
+  // One guarded row at a time: a `where` key that is undefined drops out of Prisma's
+  // filter and would rewrite every RUNNING run (the B-1 shape; tests/where-guard-src.test.ts).
+  // The status guard keeps a run that finished between the read and this write intact,
+  // and the alert is raised only for a row this sweep actually closed.
+  let closed = 0;
+  for (const run of stale) {
+    if (!isPresentId(run.runId)) continue;
+    const result = await prisma.cordisImportRun.updateMany({
+      where: { runId: run.runId, status: 'RUNNING' },
+      data: {
+        status: 'FAILED',
+        finishedAt: now,
+        error: 'Stale RUNNING: no finish was recorded (process killed before it could write FAILED).',
+      },
+    });
+    if (result.count !== 1) continue;
+    closed++;
+    await recordAlert({
+      level: 'error',
+      source: 'k2_cordis_import',
+      message: `CORDIS ${run.dataset} import run stayed RUNNING since ${run.startedAt.toISOString()} and was marked FAILED.`,
+      meta: { runId: run.runId, dataset: run.dataset, startedAt: run.startedAt.toISOString() },
+      dedupeKey: `k2:cordis-import-stale:${run.dataset}`,
+    });
+  }
+  return closed;
+}
+
+/**
  * Main ingestion function for CORDIS bulk ZIP datasets
  */
 export async function runCordisImport(options: CordisImportOptions): Promise<CordisImportResult> {
   const startTime = Date.now();
   const dataset = options.dataset;
+
+  // Close RUNNING orphans left by a killed run before this one starts (NG-45).
+  // A sweep failure must not block the import itself.
+  if (!options.dryRun) {
+    try {
+      await sweepStaleCordisRuns();
+    } catch (err) {
+      logger.error('[k2-cordis] stale-run sweep failed', err, { dataset });
+    }
+  }
 
   let runRecord: { runId: string } | null = null;
   try {
@@ -352,59 +603,30 @@ export async function runCordisImport(options: CordisImportOptions): Promise<Cor
       throw new Error('Required CORDIS CSV files (project.csv, organization.csv) not found in archive');
     }
 
-    // Parse CSV datasets. A limit keeps the first N projects (and a bounded
-    // slice of the other files) for smoke runs; it never hides skipped records.
-    const projectRead = await readCsvEntry<ParsedCordisProject>(projectFile, 'project.csv', (row) =>
-      mapProjectRow(row, dataset)
-    );
-    const orgRead = await readCsvEntry<{
-      organization: ParsedCordisOrganization;
-      participation: ParsedCordisParticipation;
-    }>(orgFile, 'organization.csv', mapOrganizationAndParticipationRow);
-    const topicRead = topicFile
-      ? await readCsvEntry<ParsedCordisTopic>(topicFile, 'topics.csv', mapTopicRow)
-      : null;
-    const scivocRead = scivocFile
-      ? await readCsvEntry<ParsedCordisSciVoc>(scivocFile, 'euroSciVoc.csv', mapSciVocRow)
-      : null;
+    const files: CordisZipFiles = {
+      project: projectFile,
+      org: orgFile,
+      topic: topicFile,
+      scivoc: scivocFile,
+    };
 
-    const projects = options.limit
-      ? projectRead.items.slice(0, options.limit)
-      : projectRead.items;
-    const validProjectIds = new Set(projects.map((p) => p.id));
-
-    // With a limit, rows of projects outside the slice are expected, not skipped.
-    const scoped = <T>(items: T[], projectIdOf: (item: T) => string, skips: CordisFileSkips) =>
-      options.limit
-        ? items.filter((item) => validProjectIds.has(projectIdOf(item)))
-        : keepKnownProjects(items, projectIdOf, validProjectIds, skips);
-
-    const filteredOrgAndPart = scoped(
-      orgRead.items,
-      (op) => op.participation.projectId,
-      orgRead.skips
-    );
-
-    const orgsMap = new Map<string, ParsedCordisOrganization>();
-    const participations: ParsedCordisParticipation[] = [];
-
-    for (const item of filteredOrgAndPart) {
-      orgsMap.set(item.organization.organisationId, item.organization);
-      participations.push(item.participation);
-    }
-    const organizations = Array.from(orgsMap.values());
-
-    const topics = topicRead ? scoped(topicRead.items, (t) => t.projectId, topicRead.skips) : [];
-    const scivocs = scivocRead
-      ? scoped(scivocRead.items, (sv) => sv.projectId, scivocRead.skips)
-      : [];
-
-    const skips = [projectRead.skips, orgRead.skips, topicRead?.skips, scivocRead?.skips].filter(
-      (x): x is CordisFileSkips => Boolean(x)
-    );
-    fileSkips = skips;
+    // Pass 1 — read and validate every file; nothing is written yet. A partial
+    // dataset is worse than last month's, so the skip budget is settled on the
+    // whole dump before the first upsert. Each file is released before the next
+    // one is read: only ids and counts survive the pass. Holding all four files'
+    // parsed rows at once is what ran the default 4 GB heap out (NG-45).
+    const scan = await scanCordisFiles(files, dataset, options.limit);
+    fileSkips = scan.skips;
     // Fail before the first write: a partial dataset is worse than last month's.
-    assertSkipBudget(skips, options.maxSkippedRatio ?? MAX_SKIPPED_RATIO);
+    assertSkipBudget(scan.skips, options.maxSkippedRatio ?? MAX_SKIPPED_RATIO);
+
+    const rowCounts = {
+      projects: scan.projectCount,
+      organizations: scan.organizationCount,
+      participations: scan.participationCount,
+      topics: scan.topicCount,
+      scivocs: scan.scivocCount,
+    };
 
     if (options.dryRun) {
       try {
@@ -415,15 +637,7 @@ export async function runCordisImport(options: CordisImportOptions): Promise<Cor
               status: 'SUCCESS',
               finishedAt: new Date(),
               fileHash,
-              rowCounts: {
-                projects: projects.length,
-                organizations: organizations.length,
-                participations: participations.length,
-                topics: topics.length,
-                scivocs: scivocs.length,
-                skipped: skippedByFile(skips),
-                dryRun: true,
-              },
+              rowCounts: { ...rowCounts, skipped: skippedByFile(scan.skips), dryRun: true },
             },
           });
         }
@@ -437,212 +651,19 @@ export async function runCordisImport(options: CordisImportOptions): Promise<Cor
         success: true,
         runId: runRecord?.runId || 'dry-run',
         fileHash,
-        rowCounts: {
-          projects: projects.length,
-          organizations: organizations.length,
-          participations: participations.length,
-          topics: topics.length,
-          scivocs: scivocs.length,
-        },
+        rowCounts,
         durationMs: Date.now() - startTime,
-        skippedRecords: skips,
+        skippedRecords: scan.skips,
       };
     }
 
-    // ──────────────── Batch Ingestion in FK Sequence ────────────────
-    const BATCH_SIZE = 1000;
-    // Prisma's 5 s default is for interactive work, not a 1,000-row upsert
-    // batch: on the real dump one participation batch took 5.7 s under load and
-    // the whole run failed on "expired transaction" (TASK-MUMH7CVD8P2J0).
-    const BATCH_TX = { maxWait: 30_000, timeout: 120_000 };
-
-    // 1. Projects
-    for (let i = 0; i < projects.length; i += BATCH_SIZE) {
-      const batch = projects.slice(i, i + BATCH_SIZE);
-      await prisma.$transaction(
-        batch.map((p) =>
-          prisma.cordisProject.upsert({
-            where: { id: p.id },
-            create: {
-              id: p.id,
-              rcn: p.rcn,
-              acronym: p.acronym,
-              title: p.title,
-              objective: p.objective,
-              status: p.status,
-              framework: p.framework,
-              masterCall: p.masterCall,
-              subCall: p.subCall,
-              fundingScheme: p.fundingScheme,
-              legalBasis: p.legalBasis,
-              startDate: p.startDate,
-              endDate: p.endDate,
-              ecSignatureDate: p.ecSignatureDate,
-              totalCost: p.totalCost,
-              ecMaxContribution: p.ecMaxContribution,
-              grantDoi: p.grantDoi,
-              contentUpdateDate: p.contentUpdateDate,
-              rawJson: p.rawJson || {},
-            },
-            update: {
-              acronym: p.acronym,
-              title: p.title,
-              objective: p.objective,
-              status: p.status,
-              startDate: p.startDate,
-              endDate: p.endDate,
-              totalCost: p.totalCost,
-              ecMaxContribution: p.ecMaxContribution,
-              contentUpdateDate: p.contentUpdateDate,
-              rawJson: p.rawJson || {},
-            },
-          })
-        ),
-        BATCH_TX
-      );
-    }
-
-    // 2. Organizations
-    for (let i = 0; i < organizations.length; i += BATCH_SIZE) {
-      const batch = organizations.slice(i, i + BATCH_SIZE);
-      await prisma.$transaction(
-        batch.map((o) =>
-          prisma.cordisOrganization.upsert({
-            where: { organisationId: o.organisationId },
-            create: {
-              organisationId: o.organisationId,
-              name: o.name,
-              nameNormalized: o.nameNormalized,
-              shortName: o.shortName,
-              vatNumber: o.vatNumber,
-              activityType: o.activityType,
-              sme: o.sme,
-              country: o.country,
-              city: o.city,
-              postCode: o.postCode,
-              nutsCode: o.nutsCode,
-              geolocation: o.geolocation,
-              url: o.url,
-              isTurkish: o.isTurkish,
-              rawJson: o.rawJson || {},
-            },
-            update: {
-              name: o.name,
-              nameNormalized: o.nameNormalized,
-              shortName: o.shortName,
-              vatNumber: o.vatNumber,
-              activityType: o.activityType,
-              sme: o.sme,
-              country: o.country,
-              city: o.city,
-              isTurkish: o.isTurkish,
-              rawJson: o.rawJson || {},
-            },
-          })
-        ),
-        BATCH_TX
-      );
-    }
-
-    // 3. Participations
-    for (let i = 0; i < participations.length; i += BATCH_SIZE) {
-      const batch = participations.slice(i, i + BATCH_SIZE);
-      await prisma.$transaction(
-        batch.map((pt) =>
-          prisma.cordisParticipation.upsert({
-            where: {
-              projectId_organisationId: {
-                projectId: pt.projectId,
-                organisationId: pt.organisationId,
-              },
-            },
-            create: {
-              projectId: pt.projectId,
-              organisationId: pt.organisationId,
-              role: pt.role,
-              order: pt.order,
-              ecContribution: pt.ecContribution,
-              netEcContribution: pt.netEcContribution,
-              totalCost: pt.totalCost,
-              endOfParticipation: pt.endOfParticipation,
-              active: pt.active,
-            },
-            update: {
-              role: pt.role,
-              order: pt.order,
-              ecContribution: pt.ecContribution,
-              netEcContribution: pt.netEcContribution,
-              endOfParticipation: pt.endOfParticipation,
-              active: pt.active,
-            },
-          })
-        ),
-        BATCH_TX
-      );
-    }
-
-    // 4. Topics
-    for (let i = 0; i < topics.length; i += BATCH_SIZE) {
-      const batch = topics.slice(i, i + BATCH_SIZE);
-      await prisma.$transaction(
-        batch.map((t) =>
-          prisma.cordisProjectTopic.upsert({
-            where: {
-              projectId_topicCode: {
-                projectId: t.projectId,
-                topicCode: t.topicCode,
-              },
-            },
-            create: {
-              projectId: t.projectId,
-              topicCode: t.topicCode,
-              topicTitle: t.topicTitle,
-            },
-            update: {
-              topicTitle: t.topicTitle,
-            },
-          })
-        ),
-        BATCH_TX
-      );
-    }
-
-    // 5. SciVocs
-    for (let i = 0; i < scivocs.length; i += BATCH_SIZE) {
-      const batch = scivocs.slice(i, i + BATCH_SIZE);
-      await prisma.$transaction(
-        batch.map((s) =>
-          prisma.cordisProjectSciVoc.upsert({
-            where: {
-              projectId_scivocCode: {
-                projectId: s.projectId,
-                scivocCode: s.scivocCode,
-              },
-            },
-            create: {
-              projectId: s.projectId,
-              scivocCode: s.scivocCode,
-              scivocPath: s.scivocPath,
-              scivocTitle: s.scivocTitle,
-            },
-            update: {
-              scivocPath: s.scivocPath,
-              scivocTitle: s.scivocTitle,
-            },
-          })
-        ),
-        BATCH_TX
-      );
-    }
-
-    // Complete audit log
-    const rowCounts = {
-      projects: projects.length,
-      organizations: organizations.length,
-      participations: participations.length,
-      topics: topics.length,
-      scivocs: scivocs.length,
-    };
+    // Pass 2 — write, file by file, in FK order (projects → organizations and
+    // participations → topics → SciVocs). Each file is read again, so only one
+    // file's parsed rows are in memory at a time.
+    await writeProjects(files.project, dataset, scan.limit);
+    await writeOrganizationsAndParticipations(files.org, scan);
+    if (files.topic) await writeTopics(files.topic, scan);
+    if (files.scivoc) await writeSciVocs(files.scivoc, scan);
 
     if (runRecord?.runId) {
       await prisma.cordisImportRun.update({
@@ -651,18 +672,18 @@ export async function runCordisImport(options: CordisImportOptions): Promise<Cor
           status: 'SUCCESS',
           finishedAt: new Date(),
           fileHash,
-          rowCounts: { ...rowCounts, skipped: skippedByFile(skips) },
+          rowCounts: { ...rowCounts, skipped: skippedByFile(scan.skips) },
         },
       });
     }
 
     // Within budget but not zero: the data landed, an operator still hears of it.
-    if (skips.some((x) => x.skipped > 0)) {
+    if (scan.skips.some((x) => x.skipped > 0)) {
       await recordAlert({
         level: 'warn',
         source: 'k2_cordis_import',
         message: `CORDIS ${dataset} import skipped some records (within the limit).`,
-        meta: { runId: runRecord?.runId, skipped: skips },
+        meta: { runId: runRecord?.runId, skipped: scan.skips },
         dedupeKey: `k2:cordis-import-skipped:${dataset}`,
       });
     }
@@ -675,7 +696,7 @@ export async function runCordisImport(options: CordisImportOptions): Promise<Cor
       fileHash,
       rowCounts,
       durationMs: Date.now() - startTime,
-      skippedRecords: skips,
+      skippedRecords: scan.skips,
     };
   } catch (error) {
     const errorMsg = errorMessage(error, String(error));
