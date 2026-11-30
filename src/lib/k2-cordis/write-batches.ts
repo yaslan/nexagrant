@@ -15,7 +15,12 @@
  *   - a key repeated inside one batch keeps its LAST row (sequential upserts did);
  *   - an optional field the mapper left `undefined` (absent in the CSV) keeps its
  *     stored value on update and takes the column default on insert. The mappers
- *     never emit an explicit null for these, so NULL in the JSON means "absent";
+ *     never emit an explicit null for these, so NULL in the JSON means "absent".
+ *     Exception: `CordisParticipation.endOfParticipation` and `.active` take their
+ *     default (false / true) in the SELECT, so an absent value also resets a stored
+ *     one on update. The mapper always sends both (cordisSchema.ts
+ *     mapOrganizationAndParticipationRow), so the import never hits this;
+ *     tests/cordis-write-batches.live.test.ts pins it (NG-408);
  *   - `CordisOrganization.updatedAt` (Prisma `@updatedAt`) is stamped here.
  *
  * Dates are sent as ISO strings and cast with `::timestamp(3)`, which drops the
