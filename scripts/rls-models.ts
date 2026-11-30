@@ -115,6 +115,26 @@ export const INTAKE_APPEND_ONLY_POLICIES: ReadonlyArray<{ policy: string; cmd: '
 ];
 
 /**
+ * NG-407 (sec-gnd NG-398 K3-d): the SYSTEM_SCOPE_POLICY tables whose read-only purposes may not write.
+ * ExpertPreRegistration is opened to 'platform-admin' and 'platform-aggregate' only to be read (the
+ * /admin list, the founder seat count); prisma/rls.sql adds the RESTRICTIVE policies in
+ * READ_ONLY_PURPOSE_POLICIES so an INSERT under those purposes is refused and an UPDATE or DELETE
+ * touches 0 rows. scripts/check-rls-live.ts allows exactly these names on exactly these tables and
+ * measures the writes; tests/rls-coverage.test.ts pins the set to rls.sql's block and its migration.
+ */
+export const READ_ONLY_PURPOSE_TABLES: ReadonlySet<string> = new Set(['ExpertPreRegistration']);
+
+/** The purposes READ_ONLY_PURPOSE_POLICIES shut for writing. */
+export const READ_ONLY_PURPOSES: ReadonlyArray<string> = ['platform-admin', 'platform-aggregate'];
+
+/** The RESTRICTIVE policies each READ_ONLY_PURPOSE_TABLES table carries, with the one command each covers. */
+export const READ_ONLY_PURPOSE_POLICIES: ReadonlyArray<{ policy: string; cmd: 'INSERT' | 'UPDATE' | 'DELETE' }> = [
+  { policy: 'read_only_no_insert', cmd: 'INSERT' },
+  { policy: 'read_only_no_update', cmd: 'UPDATE' },
+  { policy: 'read_only_no_delete', cmd: 'DELETE' },
+];
+
+/**
  * Tables designed with no RLS at all: SYSTEM_WIDE minus PLATFORM_POLICY and SYSTEM_SCOPE_POLICY.
  *
  * TASK-MUWDA86A7U4LK: the live Supabase project has an `ensure_rls` event

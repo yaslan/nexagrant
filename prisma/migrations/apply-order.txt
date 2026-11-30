@@ -109,4 +109,5 @@ ai-usage-log-ref-id.sql
 add-ng-ai-quota-hold.sql
 intake-append-only.sql
 expert-prereg-token-writes.sql
+expert-prereg-read-only-purposes.sql
 add-topic-trl.sql

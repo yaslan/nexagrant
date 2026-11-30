@@ -129,7 +129,7 @@ async function noHorizontalScroll(page: Page) {
 }
 
 test.afterAll(async () => {
-  await withSystemScope('platform-admin', 'e2e.fo20.cleanup', async (tx) => {
+  await withSystemScope('cross-tenant-job', 'e2e.fo20.cleanup', async (tx) => {
     await tx.expertPreRegistration.deleteMany({ where: { email: { startsWith: 'fo20-e2e-' } } });
   });
 });
