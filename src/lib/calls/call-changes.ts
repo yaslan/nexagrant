@@ -332,7 +332,7 @@ export async function propagateInTenant(
     const event = opp.topicId ? byKey.get(opp.topicId) : undefined;
     if (!event) continue;
     await tx.opportunity.updateMany({
-      where: { id: opp.id, tenantId },
+      where: { id: opp.id, tenantId: tenantId },
       data: {
         g0ReapprovalRequiredAt: opp.g0ReapprovalRequiredAt ?? now,
         g0ReapprovalChangeId: event.changeId,

@@ -133,9 +133,9 @@ describe.skipIf(!HAS_DB)('call change → linked opportunities back to G0 (live,
   });
 
   afterAll(async () => {
-    await admin.notification.deleteMany({ where: { tenantId: { in: tenants() } } });
-    await admin.opportunity.deleteMany({ where: { tenantId: { in: tenants() } } });
-    await admin.workspace.deleteMany({ where: { tenantId: { in: tenants() } } });
+    await admin.notification.deleteMany({ where: { tenantId: { in: presentIds([fx.tenantA, fx.tenantB]) } } });
+    await admin.opportunity.deleteMany({ where: { tenantId: { in: presentIds([fx.tenantA, fx.tenantB]) } } });
+    await admin.workspace.deleteMany({ where: { tenantId: { in: presentIds([fx.tenantA, fx.tenantB]) } } });
     if (fx.topic) await admin.topic.delete({ where: { id: fx.topic } });
     if (fx.call) await admin.call.delete({ where: { id: fx.call } });
     if (fx.programme) await admin.programme.delete({ where: { id: fx.programme } });
