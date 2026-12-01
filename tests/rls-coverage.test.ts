@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';
+import { REISSUE_RESTORE_WINDOW_MS } from '@/lib/expert-prereg/server/constants';
 import {
   canonicalPolicyClauses,
   forwardMigrationFiles,
@@ -14,6 +15,9 @@ import {
   INTAKE_APPEND_ONLY_POLICIES,
   NULLABLE_TENANT,
   PLATFORM_POLICY,
+  READ_ONLY_PURPOSE_POLICIES,
+  READ_ONLY_PURPOSE_TABLES,
+  READ_ONLY_PURPOSES,
   SYSTEM_SCOPE_POLICY,
   SYSTEM_WIDE,
   policylessSystemWide,
@@ -368,7 +372,7 @@ describe('INTAKE_APPEND_ONLY — the anonymous intake tables are append-only for
 
   test('NG-392: the pending row is written only through the three token-bound DEFINER functions', () => {
     const migration = readFileSync(resolve(process.cwd(), 'prisma/migrations/expert-prereg-token-writes.sql'), 'utf8');
-    for (const fn of ['expert_prereg_verify', 'expert_prereg_reissue', 'expert_prereg_rollback']) {
+    for (const fn of ['expert_prereg_verify', 'expert_prereg_reissue', 'expert_prereg_rollback', 'expert_prereg_settle']) {
       const at = migration.indexOf(`CREATE OR REPLACE FUNCTION public.${fn}(`);
       expect(at, fn).toBeGreaterThan(-1);
       const body = migration.slice(at, migration.indexOf('$fn$;', at));
@@ -386,7 +390,24 @@ describe('INTAKE_APPEND_ONLY — the anonymous intake tables are append-only for
     const down = readFileSync(resolve(process.cwd(), 'prisma/migrations/expert-prereg-token-writes.down.sql'), 'utf8');
     expect(down.startsWith('-- Run with scripts/apply-migrations.sh --down')).toBe(true);
     expect(down).toContain('\\ir ../migration-down-guard.sql');
-    for (const fn of ['expert_prereg_verify', 'expert_prereg_reissue', 'expert_prereg_rollback']) expect(down).toContain(`DROP FUNCTION IF EXISTS public.${fn}(`);
+    // NG-407 (K2-1): every signature the up file grants EXECUTE on must be dropped by the down file, by the same signature.
+    // A name-only check passed when the current verify DROP line was replaced by a settle line (same name, other signature).
+    const normalizeSig = (s: string): string => s.replace(/\s+/g, '');
+    const grantedSigs = (() => {
+      const start = migration.indexOf('FOREACH f IN ARRAY ARRAY[');
+      const list = migration.slice(start, migration.indexOf('] LOOP', start));
+      return [...list.matchAll(/'(public\.[^']+)'/g)].map((m) => normalizeSig(m[1]!));
+    })();
+    expect(grantedSigs, 'the GRANT loop lists the four token-bound functions').toHaveLength(4);
+    const droppedSigs = [...down.matchAll(/DROP FUNCTION IF EXISTS (public\.[^;]+);/g)].map((m) => normalizeSig(m[1]!));
+    for (const sig of grantedSigs) expect(droppedSigs, `down file must DROP ${sig}`).toContain(sig);
+    // NG-407 (K3-b): settle is granted like the other three, and a restore is bound to the 10-minute window.
+    // The SQL window and the TS window (REISSUE_RESTORE_WINDOW_MS, which the nightly sweep uses) must be the same value.
+    expect(migration).toContain("'public.expert_prereg_settle(text, text)'] LOOP");
+    const rollbackBody = migration.slice(migration.indexOf('CREATE OR REPLACE FUNCTION public.expert_prereg_rollback('), migration.indexOf('CREATE OR REPLACE FUNCTION public.expert_prereg_settle('));
+    expect(rollbackBody).toContain(`AND "lastSubmittedAt" > v_now - interval '${REISSUE_RESTORE_WINDOW_MS / 60_000} minutes';`);
+    // register.ts settles after a successful mail of a re-issue.
+    expect(readFileSync(resolve(process.cwd(), 'src/lib/expert-prereg/server/register.ts'), 'utf8')).toMatch(/if \(reissued\) \{\s+await withSystemScopeOn\(db, 'public-intake', 'expert-prereg\.settle', \(tx\) => settleByToken\(/);
     // verify.ts and register.ts no longer update or delete the row through Prisma.
     for (const f of ['src/lib/expert-prereg/server/verify.ts', 'src/lib/expert-prereg/server/register.ts']) {
       const src = readFileSync(resolve(process.cwd(), f), 'utf8');
@@ -395,6 +416,7 @@ describe('INTAKE_APPEND_ONLY — the anonymous intake tables are append-only for
   });
 
   test('the NG-183 cleanup keeps exactly these RESTRICTIVE names on exactly these tables', () => {
+    // (the NG-243 clause; the NG-407 read-only clause is pinned in the READ_ONLY_PURPOSE block below)
     const start = rlsSql.indexOf('-- NG-183 (NG-175 review Düşük-1)');
     const doAt = rlsSql.indexOf('DO $$', start);
     const block = rlsSql.slice(doAt, rlsSql.indexOf('END $$;', doAt));
@@ -403,6 +425,70 @@ describe('INTAKE_APPEND_ONLY — the anonymous intake tables are append-only for
     const names = (s: string) => [...s.matchAll(/'(\w+)'/g)].map((m) => m[1]).sort();
     expect(names(keep![1]!)).toEqual(INTAKE_APPEND_ONLY_POLICIES.map((p) => p.policy).sort());
     expect(names(keep![2]!)).toEqual([...INTAKE_APPEND_ONLY].sort());
+  });
+});
+
+describe('READ_ONLY_PURPOSE_TABLES — the read-only purposes may not write ExpertPreRegistration (NG-407, sec-gnd NG-398 K3-d)', () => {
+  const block = (sql: string): string => {
+    const start = sql.indexOf('-- NG-407 (sec-gnd NG-398 K3-d)');
+    expect(start, 'NG-407 block not found').toBeGreaterThan(-1);
+    const doAt = sql.indexOf('DO $$', start);
+    return sql.slice(doAt, sql.indexOf('END $$;', doAt) + 'END $$;'.length);
+  };
+
+  test('the set: ExpertPreRegistration, the two read-only purposes, three RESTRICTIVE policies', () => {
+    expect([...READ_ONLY_PURPOSE_TABLES]).toEqual(['ExpertPreRegistration']);
+    for (const t of READ_ONLY_PURPOSE_TABLES) expect(SYSTEM_SCOPE_POLICY.has(t), t).toBe(true);
+    expect(READ_ONLY_PURPOSES).toEqual(['platform-admin', 'platform-aggregate']);
+    expect(READ_ONLY_PURPOSE_POLICIES.map((p) => `${p.policy} ${p.cmd}`)).toEqual([
+      'read_only_no_insert INSERT',
+      'read_only_no_update UPDATE',
+      'read_only_no_delete DELETE',
+    ]);
+  });
+
+  test('rls.sql creates each policy RESTRICTIVE, for its one command, naming exactly the two purposes', () => {
+    const b = block(rlsSql);
+    const created = [...b.matchAll(/CREATE POLICY (\w+) ON public\."(\w+)" AS (\w+) FOR (\w+)/g)].map((m) => `${m[2]}.${m[1]} ${m[3]} ${m[4]}`);
+    const expected = [...READ_ONLY_PURPOSE_TABLES].flatMap((t) => READ_ONLY_PURPOSE_POLICIES.map(({ policy, cmd }) => `${t}.${policy} RESTRICTIVE ${cmd}`));
+    expect(created.sort()).toEqual(expected.sort());
+    expect([...b.matchAll(/NOT IN \('platform-admin', 'platform-aggregate'\)/g)]).toHaveLength(expected.length);
+    // INSERT carries only WITH CHECK, UPDATE's WITH CHECK is true (its USING already refuses every row).
+    expect(b).toMatch(/FOR INSERT\s+WITH CHECK \(\(SELECT coalesce/);
+    expect([...b.matchAll(/WITH CHECK \(true\)/g)]).toHaveLength(1);
+    // Never a purpose that writes the table: the form, the retention job.
+    expect(b).not.toMatch(/'public-intake'|'cross-tenant-job'/);
+  });
+
+  test('the migration carries the same block, byte for byte, after intake-append-only.sql; its down drops the three', () => {
+    const migration = readFileSync(resolve(process.cwd(), 'prisma/migrations/expert-prereg-read-only-purposes.sql'), 'utf8');
+    expect(migration).toContain(block(rlsSql));
+    const order = readFileSync(resolve(process.cwd(), 'prisma/migrations/apply-order.txt'), 'utf8')
+      .split('\n')
+      .map((l) => l.trim());
+    expect(order.indexOf('expert-prereg-read-only-purposes.sql')).toBeGreaterThan(order.indexOf('intake-append-only.sql'));
+    const down = readFileSync(resolve(process.cwd(), 'prisma/migrations/expert-prereg-read-only-purposes.down.sql'), 'utf8');
+    expect(down.startsWith('-- Run with scripts/apply-migrations.sh --down')).toBe(true);
+    expect(down).toContain('\\ir ../migration-down-guard.sql');
+    for (const { policy } of READ_ONLY_PURPOSE_POLICIES) expect(down).toContain(`DROP POLICY IF EXISTS ${policy} ON public."ExpertPreRegistration";`);
+  });
+
+  test('the NG-183 cleanup keeps exactly these names, RESTRICTIVE, on exactly these tables', () => {
+    const start = rlsSql.indexOf('-- NG-183 (NG-175 review Düşük-1)');
+    const doAt = rlsSql.indexOf('DO $$', start);
+    const b = rlsSql.slice(doAt, rlsSql.indexOf('END $$;', doAt));
+    const keeps = [...b.matchAll(/AND NOT \(p\.permissive = 'RESTRICTIVE'\s+AND p\.policyname IN \(([^)]*)\)\s+AND p\.tablename IN \(([^)]*)\)\)/g)];
+    expect(keeps).toHaveLength(2);
+    const names = (s: string) => [...s.matchAll(/'(\w+)'/g)].map((m) => m[1]).sort();
+    expect(names(keeps[1]![1]!)).toEqual(READ_ONLY_PURPOSE_POLICIES.map((p) => p.policy).sort());
+    expect(names(keeps[1]![2]!)).toEqual([...READ_ONLY_PURPOSE_TABLES].sort());
+  });
+
+  test('no application code writes ExpertPreRegistration under platform-admin or platform-aggregate', () => {
+    for (const f of ['src/lib/expert-prereg/server/admin.ts', 'src/lib/expert-prereg/server/seats.ts']) {
+      const src = readFileSync(resolve(process.cwd(), f), 'utf8');
+      expect(src, f).not.toMatch(/expertPreRegistration\.(create|createMany|update|updateMany|delete|deleteMany|upsert)\(/);
+    }
   });
 });
 
@@ -487,6 +573,8 @@ describe('Supabase ensure_rls — policy-less tables are DISABLEd explicitly (TA
     // A green check that inspects nothing is not a green check.
     expect(tables.map((t) => t.table).sort()).toEqual([
       'BlogPost',
+      // NG-47: prisma/migrations/add-call-document-and-ai-summary.sql (RLS DISABLEd in the same file)
+      'CallDocument',
       'ExpertPreRegistration',
       // FO-58: prisma/migrations/add-partner-search.sql
       'PartnerProfileSnapshot',

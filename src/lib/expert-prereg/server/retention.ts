@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { withSystemScope } from '@/lib/system-scope';
 import { deleteInBatches, purgeClock, tryPurgeLock } from '@/lib/retention/purge-policy';
-import { EXPERT_PREREG_LOCK_KEY, EXPERT_PREREG_RETENTION_DAYS } from './constants';
+import { EXPERT_PREREG_LOCK_KEY, EXPERT_PREREG_RETENTION_DAYS, REISSUE_RESTORE_WINDOW_MS } from './constants';
 import { lastFounderNumberGiven, recordFounderNumberGiven } from './founder-counter';
 
 /** AuditEvent type of one nightly purge. The row carries a count, never a person. */
@@ -76,6 +76,14 @@ export async function purgeOldExpertPreRegistrations(options: { now?: Date } = {
       (take) => tx.expertPreRegistration.findMany({ where: due, select: { id: true }, take }),
       async (ids) => (await tx.expertPreRegistration.deleteMany({ where: { id: { in: ids } } })).count,
     );
+    // NG-407 (sec-gnd NG-398 K3-b): a re-issue whose process died before expert_prereg_settle left the
+    // former link in the …Prev columns. The database no longer restores it after the window; it is not
+    // kept either. Only the three …Prev columns are cleared; the row stays.
+    const prevCutoff = new Date(purgeClock(options.now).getTime() - REISSUE_RESTORE_WINDOW_MS);
+    await tx.expertPreRegistration.updateMany({
+      where: { verifyTokenHashPrev: { not: null }, lastSubmittedAt: { lt: prevCutoff } },
+      data: { verifyTokenHashPrev: null, verifyTokenExpiresAtPrev: null, ipHashPrev: null },
+    });
     if (count > 0) {
       await tx.auditEvent.create({
         data: {

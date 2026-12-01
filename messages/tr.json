@@ -75,6 +75,8 @@
     "creditExhaustedDesc": "{module} için AI kredisi kalmadı",
     "evidenceExpiringTitle": "Belge yakında sona erecek",
     "evidenceExpiringDesc": "Geçerli tarih: {validUntil}",
+    "callChangedTitle": "Bağlı çağrı değişti",
+    "callChangedDesc": "{topicIdentifier} çağrısı güncellendi; G0 kararı yeniden onay bekliyor.",
     "sourceOther": "başka bir kaynak",
     "genericTitle": "Bildirim",
     "genericDesc": "Yeni bir bildiriminiz var.",
@@ -190,6 +192,9 @@
       "gateFailed": "{gate} kapısı geçilmedi; fırsat {stage} aşamasında kaldı.",
       "evaluateNextGate": "{gate} kapısını değerlendir ve ilerlet",
       "finalStage": "Son aşama: {gate}",
+      "g0Reapproval": {
+        "banner": "Bağlı çağrı değişti. G0 kararı yeniden onay bekliyor; G0 yeniden değerlendirilmeden sonraki kapılar geçilemez."
+      },
       "g0Score": "G0 Puanı",
       "g0NotComputed": "Hesaplanamadı",
       "g0NotComputedHint": "Bu fırsat için henüz puanlanacak kanıt yok. Konu eşleşmesi, başarı oranı ve kurum geçmişi girildiğinde puan hesaplanır.",
@@ -495,6 +500,7 @@
     "G0_BASE_RATE_BELOW": "Başarı taban oranı %{value}; asgari eşik %{min}.",
     "G0_COUNTRY_NOT_ELIGIBLE": "Ülke bu çağrı için uygun değil.",
     "G0_NO_HISTORY_NO_FILLED_SEAT": "Geçmişi olmayan ortakta en az bir koltuk dolu olmalı (aday, davetli ya da onaylı).",
+    "G0_REAPPROVAL_REQUIRED": "Bağlı çağrı G0 kararından sonra değişti: önce G0 yeniden onaylanmalı.",
     "G1_G0_NOT_DECIDED": "G0 kapısı henüz geçilmedi: bu fırsat için kayıtlı G0 kararı yok.",
     "G1_G0_LAST_FAILED": "G0 kapısı geçilmiş sayılmıyor: son kararı olumsuz. G0 kapısını yeniden çalıştırın.",
     "G1_NO_CRITICAL_SEAT": "Konsorsiyum denetimi geçilemedi: bu fırsat için tanımlı kritik rol yok.",
@@ -2489,10 +2495,22 @@
     "aiEmpty": "Bu çağrı için henüz YZ özeti üretilmedi.",
     "prepWarningTitle": "Hazırlık süresi uyarısı",
     "documentsEmpty": "Belge arşivi henüz bu ekrana bağlı değil; bağlandığında bu çağrıya ait belgeler burada listelenecek.",
-    "historyEmpty": "Değişiklik kaydı henüz bu ekrana bağlı değil; bağlandığında bu çağrıdaki değişiklikler burada listelenecek.",
+    "historyEmpty": "Bu çağrı için henüz kayıtlı bir değişiklik yok.",
     "historyWhen": "Tarih",
     "historyWho": "Kim",
     "historyWhat": "Ne değişti",
+    "historyActorSync": "Otomatik eşitleme ({source})",
+    "historyField": {
+      "title": "Başlık",
+      "status": "Durum",
+      "deadlines": "Son başvuru tarihleri",
+      "budgetPerProjectCents": "Proje başına bütçe",
+      "numProjects": "Beklenen proje sayısı",
+      "typeOfAction": "Eylem türü",
+      "isLumpSum": "Götürü bütçe",
+      "isTwoStage": "İki aşamalı",
+      "eligibility": "Uygunluk"
+    },
     "timeLocalLabel": "Sizin saatiniz",
     "timeBrusselsLabel": "Brüksel saati",
     "timeIstanbulLabel": "İstanbul saati",
@@ -6263,5 +6281,10 @@
     "NG_MODULE_CLOSED": "Bu özelliğin bağlı olduğu modül kurumunuzda kapalı. Kurum yöneticiniz açabilir.",
     "NG_PLAN_LIMIT_REACHED": "Planınızın bu dönemlik kullanım sınırına ulaşıldı. Sınırı artırmak için planınızı yükseltin.",
     "pageTitle": "Bu özellik şu anda kullanılamıyor"
+  },
+  "callPrep": {
+    "shortPreparation": "Hazırlık süresi kısa: {days, plural, =0 {{stage}. aşamanın son tarihi bugün} other {{stage}. aşama son tarihine # gün kaldı}}. Platformun hazırlık eşiği {threshold} gün.",
+    "summaryLabel": "Taslak / iç ön değerlendirme",
+    "summaryStale": "Bu özet, çağrı metni ya da belge listesi değişmeden önce üretildi."
   }
 }

@@ -154,7 +154,7 @@ describe('ChangeHistory (filled)', () => {
     expect(screen.queryByRole('table')).toBeNull();
     expect(
       screen.getByText(
-        'Değişiklik kaydı henüz bu ekrana bağlı değil; bağlandığında bu çağrıdaki değişiklikler burada listelenecek.',
+        'Bu çağrı için henüz kayıtlı bir değişiklik yok.',
       ),
     ).toBeTruthy();
   });

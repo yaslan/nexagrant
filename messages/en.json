@@ -75,6 +75,8 @@
     "creditExhaustedDesc": "No AI credits left for {module}",
     "evidenceExpiringTitle": "Document expiring soon",
     "evidenceExpiringDesc": "Valid until {validUntil}",
+    "callChangedTitle": "Linked call changed",
+    "callChangedDesc": "Call {topicIdentifier} was updated; the G0 decision needs re-approval.",
     "sourceOther": "another source",
     "genericTitle": "Notification",
     "genericDesc": "You have a new notification.",
@@ -190,6 +192,9 @@
       "gateFailed": "Gate {gate} did not pass; the opportunity stays at stage {stage}.",
       "evaluateNextGate": "Evaluate gate {gate} and advance",
       "finalStage": "Final stage: {gate}",
+      "g0Reapproval": {
+        "banner": "The linked call changed. The G0 decision needs re-approval; later gates cannot pass until G0 is evaluated again."
+      },
       "g0Score": "G0 Score",
       "g0NotComputed": "Not computed",
       "g0NotComputedHint": "There is no evidence to score this opportunity on yet. The score is computed once a topic match, a success rate or organisation history is on file.",
@@ -495,6 +500,7 @@
     "G0_BASE_RATE_BELOW": "Base success rate is {value}%; the minimum is {min}%.",
     "G0_COUNTRY_NOT_ELIGIBLE": "The country is not eligible for this call.",
     "G0_NO_HISTORY_NO_FILLED_SEAT": "A partner with no history needs at least one filled seat (candidate, invited or confirmed).",
+    "G0_REAPPROVAL_REQUIRED": "The linked call changed after the G0 decision: G0 must be re-approved first.",
     "G1_G0_NOT_DECIDED": "G0 has not been passed: no G0 decision is on file for this opportunity.",
     "G1_G0_LAST_FAILED": "G0 does not count as passed: its latest decision is a refusal. Run the G0 gate again.",
     "G1_NO_CRITICAL_SEAT": "Consortium check failed: no critical role is defined for this opportunity.",
@@ -2489,10 +2495,22 @@
     "aiEmpty": "No AI summary has been generated for this call yet.",
     "prepWarningTitle": "Preparation time warning",
     "documentsEmpty": "The document archive is not connected to this screen yet; once it is, the documents for this call will be listed here.",
-    "historyEmpty": "The change log is not connected to this screen yet; once it is, the changes to this call will be listed here.",
+    "historyEmpty": "No change has been recorded for this call yet.",
     "historyWhen": "Date",
     "historyWho": "Who",
     "historyWhat": "What changed",
+    "historyActorSync": "Automatic sync ({source})",
+    "historyField": {
+      "title": "Title",
+      "status": "Status",
+      "deadlines": "Deadlines",
+      "budgetPerProjectCents": "Budget per project",
+      "numProjects": "Expected projects",
+      "typeOfAction": "Type of action",
+      "isLumpSum": "Lump sum",
+      "isTwoStage": "Two-stage",
+      "eligibility": "Eligibility"
+    },
     "timeLocalLabel": "Your time",
     "timeBrusselsLabel": "Brussels time",
     "timeIstanbulLabel": "Istanbul time",
@@ -6263,5 +6281,10 @@
     "NG_MODULE_CLOSED": "The module behind this feature is switched off for your organisation. Your administrator can switch it on.",
     "NG_PLAN_LIMIT_REACHED": "Your plan's usage limit for this period is reached. Upgrade your plan to raise it.",
     "pageTitle": "This feature is not available"
+  },
+  "callPrep": {
+    "shortPreparation": "Short preparation time: {days, plural, =0 {the stage {stage} deadline is today} one {# day left to the stage {stage} deadline} other {# days left to the stage {stage} deadline}}. The platform's preparation threshold is {threshold} days.",
+    "summaryLabel": "Draft / internal pre-assessment",
+    "summaryStale": "This summary was generated before the call text or its document list changed."
   }
 }

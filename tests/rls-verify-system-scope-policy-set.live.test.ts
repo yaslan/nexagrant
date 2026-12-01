@@ -8,7 +8,7 @@ import { withDdlRestoreGuard } from './helpers/ddl-restore-guard';
 import { envValue } from './helpers/dotenv';
 import { isGithubActions, isLocalDbUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { EXPERT_DIRECTORY_POLICY_LOCK, holdTestDbLock, INTAKE_DDL_LOCKS, PUBLIC_LEAD_TABLE_LOCK, withTestDbLock, withTestDbLocks } from './helpers/test-db-lock';
-import { INTAKE_APPEND_ONLY, INTAKE_APPEND_ONLY_POLICIES } from '../scripts/rls-models';
+import { INTAKE_APPEND_ONLY, INTAKE_APPEND_ONLY_POLICIES, READ_ONLY_PURPOSE_POLICIES, READ_ONLY_PURPOSE_TABLES } from '../scripts/rls-models';
 
 /**
  * NG-183 (NG-175 review Düşük-1) — on a system_scope table (system_scope policy, no tenant
@@ -56,14 +56,20 @@ const SYSTEM_SCOPE_TABLES = ['CookieConsentRecord', 'ExpertFounderCounter', 'Exp
 /**
  * No permissive exception since NG-188: NG-52's expert_directory policy on ExpertPreRegistration was
  * replaced by the view "ExpertDirectoryEntry". NG-243: the four intake tables also carry the
- * RESTRICTIVE intake_no_update / intake_no_delete (INTAKE_APPEND_ONLY), which only shut rows.
+ * RESTRICTIVE intake_no_update / intake_no_delete (INTAKE_APPEND_ONLY), which only shut rows. NG-407:
+ * ExpertPreRegistration also carries RESTRICTIVE read_only_no_insert / _update / _delete
+ * (READ_ONLY_PURPOSE_TABLES), which shut the read-only purposes' writes.
  */
 const INTAKE_EXTRA = [...INTAKE_APPEND_ONLY_POLICIES.map((p) => p.policy)].sort();
-const expectedSet = (t: string) => (INTAKE_APPEND_ONLY.has(t) ? [...INTAKE_EXTRA, 'system_scope'] : ['system_scope']);
-/** The suffix rls:verify prints after "beklenen tam {system_scope}" on an intake table. */
+const READ_ONLY_EXTRA = READ_ONLY_PURPOSE_POLICIES.map((p) => p.policy);
+const expectedSet = (t: string) =>
+  [...(INTAKE_APPEND_ONLY.has(t) ? INTAKE_EXTRA : []), ...(READ_ONLY_PURPOSE_TABLES.has(t) ? READ_ONLY_EXTRA : []), 'system_scope'].sort();
+/** The suffix rls:verify prints after "beklenen tam {system_scope}" on an intake table (not ExpertPreRegistration). */
 const INTAKE_SUFFIX = ` (+ ${INTAKE_APPEND_ONLY_POLICIES.map((p) => `${p.policy} (${p.cmd})`).join(', ')})`;
+/** The same on ExpertPreRegistration: the intake policies, then the NG-407 read-only ones. */
+const EXPERT_SUFFIX = ` (+ ${[...INTAKE_APPEND_ONLY_POLICIES, ...READ_ONLY_PURPOSE_POLICIES].map((p) => `${p.policy} (${p.cmd})`).join(', ')})`;
 const TENANT_TABLE = 'AddOn';
-const EXPERT_DIRECTORY_BACK = `ExpertPreRegistration: politika kümesi {expert_directory, intake_no_delete, intake_no_update, system_scope}, beklenen tam {system_scope}${INTAKE_SUFFIX} — fazla: expert_directory (SELECT)`;
+const EXPERT_DIRECTORY_BACK = `ExpertPreRegistration: politika kümesi {expert_directory, intake_no_delete, intake_no_update, read_only_no_delete, read_only_no_insert, read_only_no_update, system_scope}, beklenen tam {system_scope}${EXPERT_SUFFIX} — fazla: expert_directory (SELECT)`;
 
 const admin = new pg.Client({ connectionString: OWNER_URL ?? 'postgresql://localhost:5432/unset', connectionTimeoutMillis: 3000 });
 const REACHABLE = Boolean(OWNER_URL && RLS_URL) && (await admin.connect().then(() => true).catch(() => false));
