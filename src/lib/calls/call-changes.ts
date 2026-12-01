@@ -249,7 +249,8 @@ export const CALL_CHANGE_REPLAY_HOURS = 72;
 
 /** The opportunity side of a topic match: Topic.id or portal identifier, compared case-insensitively (K3-4). */
 export function topicMatchKey(value: string): string {
-  return value.trim().toLowerCase();
+  // Dotted capital I goes first: JS toLowerCase() turns it into two code points (i + U+0307), while PostgreSQL lower() gives plain i.
+  return value.trim().replace(/İ/g, 'i').toLowerCase();
 }
 
 /**
@@ -450,12 +451,14 @@ export async function propagateInTenant(
       else byKey.set(key, [e]);
     }
   }
+  // The DB gets the trimmed raw values, not the JS-folded keys: mode 'insensitive' folds both sides in PostgreSQL.
+  const rawTopicRefs = [...new Set(events.flatMap((e) => [e.topicId.trim(), e.identifier.trim()]))];
   const opps = await tx.opportunity.findMany({
     where: {
       tenantId,
       deletedAt: null,
       status: { in: [...REAPPROVAL_STATUSES] },
-      topicId: { in: [...byKey.keys()], mode: 'insensitive' },
+      topicId: { in: rawTopicRefs, mode: 'insensitive' },
     },
     select: { id: true, topicId: true, ownerId: true, workspaceId: true, g0ReapprovalRequiredAt: true, createdAt: true },
     orderBy: { id: 'asc' },

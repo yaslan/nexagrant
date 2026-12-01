@@ -6281,5 +6281,10 @@
     "NG_MODULE_CLOSED": "The module behind this feature is switched off for your organisation. Your administrator can switch it on.",
     "NG_PLAN_LIMIT_REACHED": "Your plan's usage limit for this period is reached. Upgrade your plan to raise it.",
     "pageTitle": "This feature is not available"
+  },
+  "callPrep": {
+    "shortPreparation": "Short preparation time: {days, plural, =0 {the stage {stage} deadline is today} one {# day left to the stage {stage} deadline} other {# days left to the stage {stage} deadline}}. The platform's preparation threshold is {threshold} days.",
+    "summaryLabel": "Draft / internal pre-assessment",
+    "summaryStale": "This summary was generated before the call text or its document list changed."
   }
 }

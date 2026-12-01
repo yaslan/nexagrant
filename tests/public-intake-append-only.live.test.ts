@@ -28,11 +28,15 @@ import {
  * through expert_prereg_reissue / _verify / _rollback (SECURITY DEFINER, one row, keyed by the
  * raw token or by id + e-mail), measured below with a wrong token and the right one.
  * The other purposes (platform-admin, cross-tenant-job: admin lists, forwarder, retention
- * purge) keep UPDATE and DELETE, measured here too.
+ * purge) keep UPDATE and DELETE, measured here too; except that NG-407 (sec-gnd NG-398 K3-d)
+ * makes ExpertPreRegistration read-only for 'platform-admin' and 'platform-aggregate' (they only
+ * read it: the /admin list and the founder seat count).
  *
  * Measured over DATABASE_URL_RLS_TEST (fabrika_app, NOBYPASSRLS). Every case runs in one
- * transaction that is rolled back: its fixture rows are inserted under 'platform-admin' in
- * the same transaction, so nothing is committed and the suite is safe on a shared database.
+ * transaction that is rolled back: its fixture rows are inserted under FIXTURE_PURPOSE
+ * ('cross-tenant-job', the retention jobs; NG-407: 'platform-admin' no longer writes
+ * ExpertPreRegistration) in the same transaction, so nothing is committed and the suite is safe on
+ * a shared database.
  */
 const SUITE = 'public-intake append-only live test';
 const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
@@ -92,6 +96,10 @@ afterAll(async () => {
 
 const id = () => `ng243-${randomBytes(6).toString('hex')}`;
 const scope = (purpose: string) => client.query('select enter_system_scope($1)', [purpose]);
+/** The purpose fixtures and backdated states are written under: opens every table here and may write it. */
+const FIXTURE_PURPOSE = 'cross-tenant-job';
+/** NG-407: the tables the read-only purposes may not write (rls-models.ts READ_ONLY_PURPOSE_TABLES). */
+const READ_ONLY_FOR_ADMIN = new Set(['ExpertPreRegistration']);
 
 /** Runs `body` in a transaction that is always rolled back. */
 async function rolledBack(body: () => Promise<void>): Promise<void> {
@@ -168,7 +176,7 @@ describe.each(TABLES)('$table', (t) => {
     if (!ready) return ctx.skip(skipReason);
     await rolledBack(async () => {
       const rowId = id();
-      await scope('platform-admin');
+      await scope(FIXTURE_PURPOSE);
       await client.query(...t.insert(rowId));
 
       await scope(t.intakePurpose);
@@ -181,13 +189,14 @@ describe.each(TABLES)('$table', (t) => {
     });
   });
 
-  it('platform-admin may UPDATE, cross-tenant-job may UPDATE and DELETE (admin console, retention purge)', async (ctx) => {
+  it('platform-admin may UPDATE (not ExpertPreRegistration, NG-407), cross-tenant-job may UPDATE and DELETE (admin console, retention purge)', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     await rolledBack(async () => {
       const rowId = id();
-      await scope('platform-admin');
+      await scope(FIXTURE_PURPOSE);
       await client.query(...t.insert(rowId));
-      expect(await affected(t.update, [rowId]), 'UPDATE under platform-admin').toBe(1);
+      await scope('platform-admin');
+      expect(await affected(t.update, [rowId]), 'UPDATE under platform-admin').toBe(READ_ONLY_FOR_ADMIN.has(t.table) ? 0 : 1);
 
       await scope('cross-tenant-job');
       expect(await affected(t.update, [rowId]), 'UPDATE under cross-tenant-job').toBe(1);
@@ -395,9 +404,9 @@ describe('NG-392: ExpertPreRegistration has no pending exception; its writes go 
           [rowId]
         )
       ).rows[0];
-    /** The intake cannot UPDATE the row; 'platform-admin' sets the state a run of requests would leave. */
+    /** The intake cannot UPDATE the row; FIXTURE_PURPOSE sets the state a run of requests would leave. */
     const setState = async (rowId: string, sql: string) => {
-      await scope('platform-admin');
+      await scope(FIXTURE_PURPOSE);
       await client.query(`update "ExpertPreRegistration" set ${sql} where id = $1`, [rowId]);
       await scope('public-intake');
     };
@@ -548,9 +557,9 @@ describe('NG-392: ExpertPreRegistration has no pending exception; its writes go 
       await scope('public-intake');
       await insertPending(pending, token());
       const email = `${pending}@ng392.invalid`;
-      // The intake cannot UPDATE a pending row; the platform-admin purpose sets the state a day-long run would leave.
+      // The intake cannot UPDATE a pending row; FIXTURE_PURPOSE sets the state a day-long run would leave.
       const setState = async (sql: string) => {
-        await scope('platform-admin');
+        await scope(FIXTURE_PURPOSE);
         await client.query(`update "ExpertPreRegistration" set ${sql} where id = $1`, [pending]);
         await scope('public-intake');
       };
@@ -642,31 +651,136 @@ describe('NG-392: ExpertPreRegistration has no pending exception; its writes go 
     });
   });
 
-  it('(f) platform-admin may still set a pending row to disabled (admin console)', async (ctx) => {
+  it('(f, NG-407 K3-d) platform-admin and platform-aggregate read ExpertPreRegistration and write nothing; cross-tenant-job still does', async (ctx) => {
+    // sec-gnd NG-398 K3-d: both purposes only read the table (admin.ts list, seats.ts count), yet a sealed
+    // scope of either could UPDATE any column, DELETE and INSERT (measured 1 each before NG-407).
     if (!ready) return ctx.skip(skipReason);
     await rolledBack(async () => {
       const pending = id();
       await scope('public-intake');
       await insertPending(pending, token());
-      await scope('platform-admin');
-      expect(await affected(`update "ExpertPreRegistration" set status = 'disabled' where id = $1`, [pending])).toBe(1);
+      const before = await row(pending);
+      const verifiedInsert = (rowId: string): [string, unknown[]] => [
+        `insert into "ExpertPreRegistration" (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages,
+                                              "kvkkAcceptedAt", "visibilityConsentAt", locale, status, "emailVerifiedAt")
+         values ($1, 'probe', $1 || '@ng407.invalid', '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr', 'verified', now())`,
+        [rowId],
+      ];
+      for (const purpose of ['platform-admin', 'platform-aggregate']) {
+        await scope(purpose);
+        expect((await client.query(`select 1 from "ExpertPreRegistration" where id = $1`, [pending])).rowCount, `${purpose}: SELECT`).toBe(1);
+        expect(await affected(`update "ExpertPreRegistration" set status = 'disabled' where id = $1`, [pending]), `${purpose}: UPDATE status`).toBe(0);
+        expect(await affected(`update "ExpertPreRegistration" set "verifyTokenHash" = $2 where id = $1`, [pending, sha256(token())]), `${purpose}: UPDATE link hash`).toBe(0);
+        expect(
+          await affected(`update "ExpertPreRegistration" set "verifyTokenHashPrev" = $2, "verifyTokenExpiresAtPrev" = now() + interval '30 days' where id = $1`, [pending, sha256(token())]),
+          `${purpose}: UPDATE …Prev`
+        ).toBe(0);
+        expect(await affected(`delete from "ExpertPreRegistration" where id = $1`, [pending]), `${purpose}: DELETE`).toBe(0);
+        await expect(affected(...verifiedInsert(id())), `${purpose}: INSERT`).rejects.toThrow(/row-level security/);
+      }
+      await scope('public-intake');
+      expect(await row(pending), 'row unchanged').toEqual(before);
+      // The writers keep their writes: the retention job updates and deletes, the form inserts.
+      await scope('cross-tenant-job');
+      expect(await affected(`update "ExpertPreRegistration" set status = 'disabled' where id = $1`, [pending]), 'cross-tenant-job: UPDATE').toBe(1);
+      expect(await affected(`delete from "ExpertPreRegistration" where id = $1`, [pending]), 'cross-tenant-job: DELETE').toBe(1);
+      await scope('public-intake');
+      expect(await affected(`insert into "ExpertPreRegistration" (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages, "kvkkAcceptedAt", "visibilityConsentAt", locale)
+                              values ($1, 'probe', $1 || '@ng407.invalid', '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr')`, [id()]), 'public-intake: INSERT').toBe(1);
     });
   });
 
-  it('(g) the three functions are SECURITY DEFINER with a fixed search_path; PUBLIC may not call them', async (ctx) => {
+  describe('(h, NG-407 K3-b) the former link a re-issue keeps is cleared once the mail went out, and restorable only briefly', () => {
+    // sec-gnd NG-398 K3-b: after a successful mail the …Prev columns stayed filled until verification, so the
+    // holder of the current raw token could bring the former link back with a rollback at any time.
+    const settle = async (rowId: string, raw: string): Promise<number> =>
+      Number((await client.query<{ n: number }>(`select public.expert_prereg_settle($1, $2) as n`, [rowId, raw])).rows[0]?.n);
+    const prev = async (rowId: string) =>
+      (await client.query<{ hashPrev: string | null; expiresPrev: Date | null; ipHashPrev: string | null }>(
+        `select "verifyTokenHashPrev" as "hashPrev", "verifyTokenExpiresAtPrev" as "expiresPrev", "ipHashPrev" from "ExpertPreRegistration" where id = $1`,
+        [rowId]
+      )).rows[0];
+    const backdate = async (rowId: string, minutes: number) => {
+      await scope(FIXTURE_PURPOSE);
+      await client.query(`update "ExpertPreRegistration" set "lastSubmittedAt" = now() at time zone 'utc' - make_interval(mins => $2::int) where id = $1`, [rowId, minutes]);
+      await scope('public-intake');
+    };
+
+    it('B1: settle after the mail clears the …Prev columns; a later restore touches nothing (was 1)', async (ctx) => {
+      if (!ready) return ctx.skip(skipReason);
+      await rolledBack(async () => {
+        const pending = id();
+        const oldRaw = token();
+        await scope('public-intake');
+        await insertPending(pending, oldRaw);
+        const mine = token();
+        expect(await reissue(pending, `${pending}@ng392.invalid`, mine), 're-issue').toBe(1);
+        expect((await prev(pending))?.hashPrev, 'Prev = old link').toBe(sha256(oldRaw));
+        expect(await settle(pending, token()), 'settle with a wrong token').toBe(0);
+        expect(await settle(pending, sha256(mine)), 'settle with the stored hash as token').toBe(0);
+        expect(await settle(pending, mine), 'settle with the current token').toBe(1);
+        expect(await prev(pending)).toEqual({ hashPrev: null, expiresPrev: null, ipHashPrev: null });
+        expect(await settle(pending, mine), 'second settle: nothing stored').toBe(0);
+        expect(await rollback(pending, mine, true), 'restore after settle').toBe(0);
+        expect(await verify(oldRaw), 'old link').toBe(0);
+        expect((await row(pending))?.verifyTokenHash, 'current link kept').toBe(sha256(mine));
+      });
+    });
+
+    it('B2: without settle (the process died), a restore works within 10 minutes of the re-issue and not after', async (ctx) => {
+      if (!ready) return ctx.skip(skipReason);
+      await rolledBack(async () => {
+        const pending = id();
+        const oldRaw = token();
+        await scope('public-intake');
+        await insertPending(pending, oldRaw);
+        const mine = token();
+        expect(await reissue(pending, `${pending}@ng392.invalid`, mine), 're-issue').toBe(1);
+        await backdate(pending, 11);
+        expect(await rollback(pending, mine, true), 'restore 11 minutes after the re-issue').toBe(0);
+        expect((await row(pending))?.verifyTokenHash, 'current link kept').toBe(sha256(mine));
+        // Positive control: the same restore 9 minutes after the re-issue (a failed mail) still works.
+        await backdate(pending, 9);
+        expect(await rollback(pending, mine, true), 'restore 9 minutes after the re-issue').toBe(1);
+        expect((await row(pending))?.verifyTokenHash, 'old link back').toBe(sha256(oldRaw));
+      });
+    });
+
+    it('B3: settle outside a sealed public-intake scope touches nothing', async (ctx) => {
+      if (!ready) return ctx.skip(skipReason);
+      await rolledBack(async () => {
+        const pending = id();
+        await scope('public-intake');
+        await insertPending(pending, token());
+        const mine = token();
+        expect(await reissue(pending, `${pending}@ng392.invalid`, mine), 're-issue').toBe(1);
+        for (const purpose of ['platform-admin', 'cross-tenant-job']) {
+          await scope(purpose);
+          expect(await settle(pending, mine), `${purpose}: settle`).toBe(0);
+        }
+        await client.query(`select set_config('app.system_scope_purpose', 'public-intake', true)`);
+        expect(await settle(pending, mine), 'forged purpose: settle').toBe(0);
+        await scope('public-intake');
+        expect((await prev(pending))?.hashPrev, 'Prev still stored').not.toBeNull();
+      });
+    });
+  });
+
+  it('(g) the four functions are SECURITY DEFINER with a fixed search_path; PUBLIC may not call them', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     const facts = await client.query<{ fn: string; definer: boolean; config: string[] | null; pub: boolean; me: boolean }>(
       `select p.oid::regprocedure::text as fn, p.prosecdef as definer, p.proconfig as config,
               exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE') as pub,
               has_function_privilege(current_user, p.oid, 'EXECUTE') as me
          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-        where n.nspname = 'public' and p.proname in ('expert_prereg_verify', 'expert_prereg_reissue', 'expert_prereg_rollback')
+        where n.nspname = 'public' and p.proname in ('expert_prereg_verify', 'expert_prereg_reissue', 'expert_prereg_rollback', 'expert_prereg_settle')
         order by 1`
     );
     // NG-398: no caller clock and no caller counters in any signature (K2-2, K3-1): the only overloads are these.
     expect(facts.rows.map((r) => r.fn)).toEqual([
       'expert_prereg_reissue(text,text,text,timestamp without time zone,text)',
       'expert_prereg_rollback(text,text,boolean)',
+      'expert_prereg_settle(text,text)',
       'expert_prereg_verify(text,integer)',
     ]);
     for (const r of facts.rows) {
