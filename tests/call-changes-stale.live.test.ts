@@ -90,10 +90,14 @@ const staleAlerts = (key: string) =>
 
 describe.skipIf(!HAS_DB)('NG-418 K3-a: a fan-out failing for over 48 h raises one standing alert (live)', () => {
   afterAll(async () => {
+    // Literal source, and a skipped empty key: a teardown filter that cannot drop out (tests/teardown-where-guard.test.ts).
+    const source = 'call-changes';
+    expect(source).toBe(FANOUT_HEARTBEAT_SOURCE);
     for (const key of keys) {
-      await admin.systemAlert.deleteMany({ where: { source: FANOUT_HEARTBEAT_SOURCE, meta: { path: ['heartbeat'], equals: key } } });
+      if (!key) continue;
+      await admin.systemAlert.deleteMany({ where: { source, meta: { path: ['heartbeat'], equals: key } } });
       await admin.systemAlert.deleteMany({
-        where: { source: FANOUT_HEARTBEAT_SOURCE, meta: { path: [ALERT_DEDUPE_KEY_KEY], equals: `${FANOUT_HEARTBEAT_SOURCE}:${key}-stale` } },
+        where: { source, meta: { path: [ALERT_DEDUPE_KEY_KEY], equals: `${source}:${key}-stale` } },
       });
     }
     await admin.systemAlert.deleteMany({ where: { source: SYNC } });

@@ -632,6 +632,8 @@ type HeartbeatDb = { systemAlert: Pick<PrismaClient['systemAlert'], 'findFirst' 
  * and the app role may write it. Any sync's success counts, because each one replays every topic.
  */
 export function systemAlertHeartbeat(db: HeartbeatDb = prisma, key: string = FANOUT_HEARTBEAT_KEY): FanoutHeartbeat {
+  // An empty key would drop out of the JSON filter and the update below would stamp every call-changes row.
+  if (!key) throw new RangeError('systemAlertHeartbeat: key is required');
   const where = { source: FANOUT_HEARTBEAT_SOURCE, meta: { path: ['heartbeat'], equals: key } };
   return {
     key,
@@ -644,8 +646,12 @@ export function systemAlertHeartbeat(db: HeartbeatDb = prisma, key: string = FAN
       return row?.resolvedAt ?? null;
     },
     async markOk(at) {
+      if (!at || Number.isNaN(at.getTime())) throw new RangeError('markOk: a valid Date is required');
       // Only forward: a slower sync finishing later with an older `now` does not move it back.
-      const moved = await db.systemAlert.updateMany({ where: { ...where, resolvedAt: { lt: at } }, data: { resolvedAt: at } });
+      const moved = await db.systemAlert.updateMany({
+        where: { source: FANOUT_HEARTBEAT_SOURCE, meta: { path: ['heartbeat'], equals: key }, resolvedAt: { lt: at } },
+        data: { resolvedAt: at },
+      });
       if (moved.count > 0 || (await db.systemAlert.count({ where })) > 0) return;
       await db.systemAlert.create({
         data: {
