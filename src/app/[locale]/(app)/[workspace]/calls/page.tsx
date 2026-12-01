@@ -8,14 +8,16 @@ import { ngRefusalCodeOf, type NgRefusalCode } from '@/lib/billing/nexagrant/cod
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { SEDIA_RESULT_WINDOW, CALLS_SEARCH_MAX_LENGTH, clampSearchText, lastReachablePage } from '@/lib/calls-paging';
 import { budgetDisplay, effectiveTopicStatus } from '@/lib/call-display';
+import { isEmptyPageWithMoreAhead } from '@/lib/calls-status-filter';
 import { deadlineDisplay } from '@/lib/deadline-display';
 
 interface SediaTopic {
   identifier: string;
   title: string;
   status: 'FORTHCOMING' | 'OPEN' | 'CLOSED';
-  typeOfAction?: string;
-  frameworkProgramme?: string;
+  /** null when the source does not publish it: shown as "unknown", never a default (NG-13 K1-2). */
+  typeOfAction?: string | null;
+  frameworkProgramme?: string | null;
   callIdentifier?: string;
   callTitle?: string;
   isLumpSum?: boolean;
@@ -139,6 +141,8 @@ export default function CallsPage({
   const isTr = locale === 'tr';
   const t = useTranslations('callsPage');
   const tNg = useTranslations('ngGate');
+  // The "unknown" label lives with the call detail strings (callDetails.unknownValue).
+  const tDetails = useTranslations('callDetails');
 
   // Initial filters come from the URL once; after that the state is the source and the URL follows it.
   const searchParams = useSearchParams();
@@ -448,6 +452,14 @@ export default function CallsPage({
   // where the route would start answering 400 page_out_of_window.
   const totalPages = lastReachablePage(totalResults, limit);
   const pastWindow = totalResults > SEDIA_RESULT_WINDOW;
+  // The page had SEDIA rows but the deadline filter removed them all, and "Next" can still go on
+  // (NG-404 PR#486-K1). Same `totalPages` the pager uses, so the hint and the button agree.
+  const emptyPageWithMoreAhead = !loading && !loadFailed && isEmptyPageWithMoreAhead({
+    visibleRows: topics.length,
+    totalResults,
+    totalIsUpperBound,
+    hasNextPage: page < totalPages,
+  });
 
   const intlLocale = isTr ? 'tr-TR' : 'en-US';
   // A missing or zero budget is "unknown", not "0 EUR" (NG-404; same rule as the public list).
@@ -828,7 +840,7 @@ export default function CallsPage({
                     </td>
 
                     <td className="px-6 py-4 text-xs sm:text-sm text-ink-2 font-medium align-top">
-                      {call.typeOfAction || '-'}
+                      {call.typeOfAction || tDetails('unknownValue')}
                     </td>
 
                     <td className="px-6 py-4 text-xs sm:text-sm text-ink font-semibold align-top whitespace-nowrap">
@@ -881,8 +893,12 @@ export default function CallsPage({
                 </tr>
               ) : (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-muted text-xs sm:text-sm">
-                    {t('noResults')}
+                  <td
+                    colSpan={6}
+                    data-testid={emptyPageWithMoreAhead ? 'calls-empty-page-more-ahead' : undefined}
+                    className="px-6 py-12 text-center text-muted text-xs sm:text-sm"
+                  >
+                    {emptyPageWithMoreAhead ? t('noResultsOnPageMoreAhead') : t('noResults')}
                   </td>
                 </tr>
               )}
@@ -954,13 +970,13 @@ export default function CallsPage({
               <div>
                 <span className="text-muted block">{t('programmeLabel')}</span>
                 <span className="font-semibold text-ink">
-                  {selectedTopic.frameworkProgramme || 'EU Funding'}
+                  {selectedTopic.frameworkProgramme || tDetails('unknownValue')}
                 </span>
               </div>
               <div>
                 <span className="text-muted block">{t('typeOfActionLabel')}</span>
                 <span className="font-semibold text-ink">
-                  {selectedTopic.typeOfAction || '-'}
+                  {selectedTopic.typeOfAction || tDetails('unknownValue')}
                 </span>
               </div>
               <div>

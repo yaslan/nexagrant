@@ -9,6 +9,12 @@ import type { AdapterResult, BaseTopic } from '@/lib/adapters/schemas/common';
 import { recordAlert } from '@/lib/observability/system-alert';
 import { enqueueJob } from '../enqueue';
 import {
+  TOPIC_CHANGE_SELECT,
+  carryCallChanges,
+  planTopicChange,
+  type TopicChangeEvent,
+} from '@/lib/calls/call-changes';
+import {
   K1DailyCallsOutputSchema,
   type K1DailyCallsOutput,
   type K1SourceResult,
@@ -171,6 +177,8 @@ export async function syncK1Topics(
   let updatedCount = 0;
   // FO-60: the topics this run created, handed to the partner-search incremental run.
   const insertedIdentifiers: string[] = [];
+  // NG-48: the existing topics whose tracked fields changed, carried to linked opportunities.
+  const changeEvents: TopicChangeEvent[] = [];
 
   // A source that came back `error` is an operational alert, not a data error.
   for (const s of sources.filter((s) => s.status === 'error')) {
@@ -247,7 +255,8 @@ export async function syncK1Topics(
       const topicData = {
         title: t.title,
         status: t.status,
-        typeOfAction: t.typeOfAction || undefined,
+        // null (not undefined) so a stale value from an earlier sync is cleared, not kept (NG-13 K1-2).
+        typeOfAction: t.typeOfAction ?? null,
         isLumpSum: t.isLumpSum,
         isTwoStage: t.isTwoStage,
         budgetPerProjectCents:
@@ -265,11 +274,14 @@ export async function syncK1Topics(
 
       const existing = await prisma.topic.findUnique({
         where: { identifier: t.identifier },
-        select: { id: true },
+        select: TOPIC_CHANGE_SELECT,
       });
 
       if (existing) {
-        await prisma.topic.update({ where: { id: existing.id }, data: topicData });
+        // NG-48: a tracked field that changes is logged in the same write (spec §17.3).
+        const change = planTopicChange(existing, topicData, { actor: `sync:${source}` });
+        await prisma.topic.update({ where: { id: existing.id }, data: { ...topicData, ...change.data } });
+        if (change.event) changeEvents.push(change.event);
         updatedCount++;
       } else {
         await prisma.topic.create({ data: { identifier: t.identifier, ...topicData } });
@@ -284,6 +296,7 @@ export async function syncK1Topics(
   }
 
   await queuePartnerSearchIncremental(insertedIdentifiers);
+  const callChanges = await carryCallChanges(changeEvents, 'k1_daily_calls');
 
   const drift = sources.flatMap((s) => s.schemaDrift);
   if (drift.length > 0) {
@@ -309,6 +322,7 @@ export async function syncK1Topics(
     tubitakCount: countFor(sources, 'tubitak'),
     sources: sources.map(toSourceResult),
     schemaChangeDetected: drift.length > 0,
+    ...(callChanges ? { callChanges } : {}),
   };
 
   if (errors.length > 0) {

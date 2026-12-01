@@ -25,6 +25,9 @@ export const SYSTEM_WIDE: ReadonlySet<string> = new Set([
   'Tenant', 'User', 'Account', 'Session', 'VerificationToken',
   'ModuleCatalog', 'Plan', 'AddOnCatalog',
   'Call', 'Topic', 'TopicStat', 'RawFetch',
+  // NG-47: the public documents of a topic (call text, work programme, FAQ). Shared like Topic;
+  // written only by the platform. See prisma/migrations/add-call-document-and-ai-summary.sql.
+  'CallDocument',
   'CordisProject', 'CordisOrganization', 'CordisParticipation',
   'CordisProjectTopic', 'CordisProjectSciVoc', 'CordisImportRun',
   'CordisPartnerProfile', 'CordisCoParticipation',

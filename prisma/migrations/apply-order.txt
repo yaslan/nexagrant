@@ -111,3 +111,5 @@ intake-append-only.sql
 expert-prereg-token-writes.sql
 expert-prereg-read-only-purposes.sql
 add-topic-trl.sql
+add-call-change-log.sql
+add-call-document-and-ai-summary.sql

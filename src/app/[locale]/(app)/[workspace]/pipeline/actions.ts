@@ -520,10 +520,10 @@ export async function moveOpportunityStage(opportunityId: string, newStage: Gate
 }
 
 function findOwnedStage(tenantId: string, opportunityId: string) {
-  return withTenant<{ stage: Gate } | null>(tenantId, (tx) =>
+  return withTenant<{ stage: Gate; g0ReapprovalRequiredAt: Date | null } | null>(tenantId, (tx) =>
     tx.opportunity.findFirst({
       where: { id: opportunityId, tenantId, deletedAt: null },
-      select: { stage: true },
+      select: { stage: true, g0ReapprovalRequiredAt: true },
     }),
   );
 }
@@ -585,7 +585,10 @@ export async function evaluateOpportunityGate({
     if (!owned) return { success: false, error: 'OPPORTUNITY_NOT_FOUND' };
 
     const move = classifyStageMove(owned.stage, gate);
-    if (move !== 'next' && move !== 'same') return { success: false, error: 'GATE_OUT_OF_ORDER' };
+    // NG-48: a changed call sends the opportunity back to G0 re-approval; G0 is then the one
+    // earlier gate that may run, and the engine keeps the stage where it is on a pass.
+    const reapproval = gate === 'G0' && owned.g0ReapprovalRequiredAt !== null;
+    if (move !== 'next' && move !== 'same' && !reapproval) return { success: false, error: 'GATE_OUT_OF_ORDER' };
 
     const result = await evaluateGate(opportunityId, gate, tenantId, userId || 'system');
 
