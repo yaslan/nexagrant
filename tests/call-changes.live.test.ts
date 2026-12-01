@@ -39,6 +39,7 @@ import {
   propagateCallChanges,
   readChangeLog,
   toCallChangeEntries,
+  writeTopicWithChange,
   type TopicChangeEvent,
 } from '@/lib/calls/call-changes';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
@@ -152,14 +153,19 @@ describe.skipIf(!HAS_DB)('call change → linked opportunities back to G0 (live,
       deadlines: [DEADLINE],
       budgetPerProjectCents: 500_000_000n,
     }, { actor: 'sync:sedia', now: NOW });
-    expect(plan).toEqual({ data: {}, event: null });
+    expect(plan).toEqual({ entry: null, event: null });
   });
 
   test('a moved deadline is stored in Topic.changeLog with at + tz', async () => {
     const existing = await admin.topic.findUniqueOrThrow({ where: { identifier: IDENT }, select: TOPIC_CHANGE_SELECT });
     const moved = [{ ...DEADLINE, at: '2027-03-03T16:00:00.000Z' }];
     const plan = planTopicChange(existing, { deadlines: moved, status: 'OPEN' }, { actor: 'sync:sedia', now: NOW });
-    await admin.topic.update({ where: { id: existing.id }, data: { deadlines: moved, ...plan.data } });
+    await writeTopicWithChange(
+      admin,
+      admin.topic.update({ where: { id: existing.id }, data: { deadlines: moved } }),
+      existing.id,
+      plan.entry
+    );
     fx.event = plan.event ?? undefined;
 
     const stored = await admin.topic.findUniqueOrThrow({ where: { id: existing.id }, select: { changeLog: true } });

@@ -19,6 +19,7 @@ import { NOTIFICATION_TYPE_EVENT } from '@/lib/notifications/events';
 import { renderNotification } from '@/lib/notifications/render';
 import {
   CALL_CHANGE_LOG_MAX,
+  CALL_CHANGE_REPLAY_HOURS,
   TRACKED_TOPIC_FIELDS,
   appendChangeLog,
   buildChangeEntry,
@@ -32,6 +33,7 @@ import {
   propagateInTenant,
   readChangeLog,
   toCallChangeEntries,
+  topicMatchKey,
   type TopicChangeEvent,
   type TopicChangeRow,
 } from '@/lib/calls/call-changes';
@@ -78,7 +80,7 @@ describe('diffTopic: one warning per changed field, none for an unchanged one', 
 
   it('nothing changed → no field, so no record and no warning', () => {
     expect(diffTopic(before, sameAsSync(before))).toEqual([]);
-    expect(planTopicChange(before, sameAsSync(before), { actor: 'sync:sedia', now: NOW })).toEqual({ data: {}, event: null });
+    expect(planTopicChange(before, sameAsSync(before), { actor: 'sync:sedia', now: NOW })).toEqual({ entry: null, event: null });
   });
 
   const CHANGES: Record<(typeof TRACKED_TOPIC_FIELDS)[number], unknown> = {
@@ -134,7 +136,7 @@ describe('diffTopic: one warning per changed field, none for an unchanged one', 
 describe('the change record carries its time and its time zone', () => {
   it('tz is the call deadline zone', () => {
     const plan = planTopicChange(topic(), { status: 'CLOSED' }, { actor: 'sync:sedia', now: NOW });
-    const [entry] = readChangeLog(plan.data.changeLog);
+    const entry = plan.entry;
     expect(entry).toMatchObject({ at: '2026-11-30T10:00:00.000Z', tz: 'Europe/Brussels', actor: 'sync:sedia' });
     expect(entry?.fields).toEqual([{ field: 'status', from: 'OPEN', to: 'CLOSED' }]);
     expect(plan.event).toEqual({
@@ -212,7 +214,7 @@ describe('the log is capped and survives bad rows', () => {
     expect(readChangeLog('oops')).toEqual([]);
     expect(readChangeLog([null, 1, { id: 'x' }])).toEqual([]);
     const plan = planTopicChange(topic({ changeLog: 'oops' as never }), { status: 'CLOSED' }, { actor: 'a', now: NOW });
-    expect(readChangeLog(plan.data.changeLog)).toHaveLength(1);
+    expect(plan.entry?.fields).toEqual([{ field: 'status', from: 'OPEN', to: 'CLOSED' }]);
   });
 });
 
@@ -220,14 +222,18 @@ describe('the log is capped and survives bad rows', () => {
 function fakeTx(opts: {
   opportunities: Array<Record<string, unknown>>;
   members?: Array<{ userId: string; role: string }>;
+  /** Passed G0 decisions, for the replay guard (NG-417 K3-3). */
+  g0Passes?: Array<{ opportunityId: string; decidedAt: Date }>;
 }) {
   const updates: Array<{ where: unknown; data: unknown }> = [];
   const tx = {
     opportunity: {
-      findMany: vi.fn(async ({ where }: { where: { topicId: { in: string[] }; status: { in: string[] } } }) =>
+      findMany: vi.fn(async ({ where }: { where: { topicId: { in: string[]; mode?: string }; status: { in: string[] } } }) =>
         opts.opportunities.filter(
           (o) =>
-            where.topicId.in.includes(String(o.topicId)) &&
+            (where.topicId.mode === 'insensitive'
+              ? where.topicId.in.some((k) => k.toLowerCase() === String(o.topicId).toLowerCase())
+              : where.topicId.in.includes(String(o.topicId))) &&
             where.status.in.includes(String(o.status)) &&
             o.deletedAt == null,
         ),
@@ -236,6 +242,13 @@ function fakeTx(opts: {
         updates.push(arg);
         return { count: 1 };
       }),
+    },
+    gateDecision: {
+      findMany: vi.fn(async ({ where }: { where: { opportunityId: { in: string[] }; decidedAt: { gte: Date } } }) =>
+        (opts.g0Passes ?? []).filter(
+          (d) => where.opportunityId.in.includes(d.opportunityId) && d.decidedAt.getTime() >= where.decidedAt.gte.getTime(),
+        ),
+      ),
     },
     membership: {
       findMany: vi.fn(async ({ where }: { where: { userId?: { in: string[] }; role?: string } }) =>
@@ -389,21 +402,117 @@ describe('propagateCallChanges / carryCallChanges: one tenant failing does not s
       notificationsDispatched: 3,
       opportunitiesWithoutRecipient: 0,
       errors: [],
-    }));
-    expect(summary).toEqual({ topics: 1, opportunitiesFlagged: 3, notificationsDispatched: 3, tenantsFailed: 1, fanoutFailed: false });
+    }), { loadReplay: async () => [] });
+    expect(summary).toEqual({ topics: 1, opportunitiesFlagged: 3, notificationsDispatched: 3, tenantsFailed: 1, fanoutFailed: false, replayed: 0 });
     expect(recordAlert).toHaveBeenCalledWith(expect.objectContaining({ dedupeKey: 'k1_daily_calls:call-change-fanout-failed', level: 'error' }));
   });
 
   it('a thrown fan-out does not fail the sync', async () => {
     const summary = await carryCallChanges([EVENT], 'tr_agency_calls', async () => {
       throw new Error('db down');
-    });
+    }, { loadReplay: async () => [] });
     expect(summary).toMatchObject({ fanoutFailed: true, topics: 1 });
     expect(recordAlert).toHaveBeenCalledWith(expect.objectContaining({ dedupeKey: 'tr_agency_calls:call-change-fanout-failed' }));
   });
 
   it('nothing changed → nothing reported', async () => {
-    expect(await carryCallChanges([], 'k1_daily_calls')).toBeNull();
+    expect(await carryCallChanges([], 'k1_daily_calls', undefined, { loadReplay: async () => [] })).toBeNull();
+  });
+
+  // NG-417 K3-3: a change whose fan-out was lost is carried by the next sync, even when that sync
+  // sees no new difference; a change of this run is carried once, not again as a replay.
+  it('the stored log of the replay window is carried again; this run wins on the same changeId', async () => {
+    const replayed: TopicChangeEvent = { ...EVENT, changeId: 'lost', at: '2026-11-29T03:00:00.000Z' };
+    const seen: TopicChangeEvent[][] = [];
+    const sinceSeen: Date[] = [];
+    const propagate = async (events: readonly TopicChangeEvent[]) => {
+      seen.push([...events]);
+      return { tenants: 1, tenantsFailed: 0, opportunitiesFlagged: 1, notificationsDispatched: 1, opportunitiesWithoutRecipient: 0, errors: [] };
+    };
+    const loadReplay = async (since: Date) => {
+      sinceSeen.push(since);
+      return [replayed, { ...EVENT, at: NOW.toISOString() }];
+    };
+
+    const quiet = await carryCallChanges([], 'k1_daily_calls', propagate, { now: NOW, loadReplay });
+    expect(seen[0]?.map((e) => e.changeId)).toEqual(['lost', 'change-1']);
+    expect(quiet).toMatchObject({ topics: 0, replayed: 2, fanoutFailed: false });
+    expect(sinceSeen[0]?.toISOString()).toBe(new Date(NOW.getTime() - CALL_CHANGE_REPLAY_HOURS * 3_600_000).toISOString());
+
+    const busy = await carryCallChanges([EVENT], 'k1_daily_calls', propagate, { now: NOW, loadReplay });
+    expect(seen[1]).toEqual([replayed, EVENT]);
+    expect(busy).toMatchObject({ topics: 1, replayed: 1 });
+  });
+
+  it('a failing replay read does not stop this run\'s changes', async () => {
+    const seen: string[] = [];
+    const summary = await carryCallChanges([EVENT], 'k1_daily_calls', async (events) => {
+      seen.push(...events.map((e) => e.changeId));
+      return { tenants: 1, tenantsFailed: 0, opportunitiesFlagged: 0, notificationsDispatched: 0, opportunitiesWithoutRecipient: 0, errors: [] };
+    }, { loadReplay: async () => { throw new Error('read failed'); } });
+    expect(seen).toEqual(['change-1']);
+    expect(summary).toMatchObject({ topics: 1, replayed: 0 });
+  });
+});
+
+describe('NG-417 K3-3: a replayed change does not undo a re-approval', () => {
+  beforeEach(() => {
+    vi.mocked(dispatchNotification).mockReset();
+    vi.mocked(dispatchNotification).mockResolvedValue({ panel: true, email: null } as never);
+  });
+  const AT = '2026-11-29T03:00:00.000Z';
+  const REPLAYED: TopicChangeEvent = { ...EVENT, at: AT };
+  const opp = (id: string, createdAt: string) => ({
+    id, topicId: 'topic-1', status: 'ACTIVE', ownerId: 'u1', workspaceId: 'w1', g0ReapprovalRequiredAt: null, createdAt: new Date(createdAt),
+  });
+
+  it('skips an opportunity whose G0 passed after the change, or that was created after it', async () => {
+    const { tx, updates } = fakeTx({
+      opportunities: [opp('o-pending', '2026-11-01T00:00:00Z'), opp('o-reapproved', '2026-11-01T00:00:00Z'), opp('o-new', '2026-11-29T09:00:00Z')],
+      members: [{ userId: 'u1', role: 'MEMBER' }],
+      g0Passes: [
+        { opportunityId: 'o-reapproved', decidedAt: new Date('2026-11-29T12:00:00Z') },
+        // An old pass, before the change, does not count.
+        { opportunityId: 'o-pending', decidedAt: new Date('2026-11-20T12:00:00Z') },
+      ],
+    });
+    const counts = await propagateInTenant(tx, 'tenant-1', [REPLAYED], NOW);
+    expect(updates.map((u) => (u.where as { id: string }).id)).toEqual(['o-pending']);
+    expect(counts.opportunitiesFlagged).toBe(1);
+  });
+
+  it("this run's own change (no `at`) is not guarded", async () => {
+    const { tx, updates } = fakeTx({
+      opportunities: [opp('o-reapproved', '2026-11-01T00:00:00Z')],
+      members: [{ userId: 'u1', role: 'MEMBER' }],
+      g0Passes: [{ opportunityId: 'o-reapproved', decidedAt: new Date('2026-11-29T12:00:00Z') }],
+    });
+    await propagateInTenant(tx, 'tenant-1', [EVENT], NOW);
+    expect(updates).toHaveLength(1);
+  });
+});
+
+describe('NG-417 K3-4: the topic reference is matched in any case', () => {
+  beforeEach(() => {
+    vi.mocked(dispatchNotification).mockReset();
+    vi.mocked(dispatchNotification).mockResolvedValue({ panel: true, email: null } as never);
+  });
+
+  it('an identifier typed in lower case, with spaces, still reaches the opportunity', async () => {
+    const { tx, updates, raw } = fakeTx({
+      opportunities: [
+        { id: 'o-lower', topicId: 'horizon-cl5-2027-d4-01', status: 'ACTIVE', ownerId: 'u1', workspaceId: 'w1', g0ReapprovalRequiredAt: null },
+      ],
+      members: [{ userId: 'u1', role: 'MEMBER' }],
+    });
+    const counts = await propagateInTenant(tx, 'tenant-1', [EVENT], NOW);
+    expect(counts.opportunitiesFlagged).toBe(1);
+    expect(updates[0]?.where).toEqual({ id: 'o-lower', tenantId: 'tenant-1' });
+    expect(raw.opportunity.findMany.mock.calls[0]?.[0]).toMatchObject({ where: { topicId: { mode: 'insensitive' } } });
+  });
+
+  it('topicMatchKey trims and folds case', () => {
+    expect(topicMatchKey('  HORIZON-CL5-2027-D4-01 ')).toBe(topicMatchKey('horizon-cl5-2027-d4-01'));
   });
 });
 

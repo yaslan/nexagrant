@@ -2,7 +2,7 @@
  * NG-48 K2-1 (TR ajans yolu): `persistAgencyRun` logs a tracked topic change in the same topic
  * write and carries it once to the linked opportunities; an unchanged topic logs nothing.
  *
- * Mutants this file must turn red: M16 (no `changeLog` in the topic write), M17 (no
+ * Mutants this file must turn red: M16 (no change entry appended with the topic write), M17 (no
  * `carryCallChanges` call). The store is in memory; only the write shape and the hand-off are
  * observed.
  */
@@ -18,6 +18,18 @@ const store = vi.hoisted(() => ({
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    // NG-417 K3-5: the change entry is appended in SQL inside a transaction with the topic write.
+    $executeRaw: vi.fn(async (_sql: TemplateStringsArray, json: string, max: number, topicId: string) => {
+      for (const [identifier, row] of store.topics) {
+        if (row.id === topicId) {
+          const log = Array.isArray(row.changeLog) ? (row.changeLog as unknown[]) : [];
+          store.topics.set(identifier, { ...row, changeLog: [...log, JSON.parse(json)].slice(-max) });
+          return 1;
+        }
+      }
+      return 0;
+    }),
+    $transaction: vi.fn(async (ops: Array<Promise<unknown>>) => Promise.all(ops)),
     rawFetch: {
       findFirst: vi.fn(async () => null),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => data),

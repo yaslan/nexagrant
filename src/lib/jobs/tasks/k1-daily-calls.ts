@@ -12,6 +12,7 @@ import {
   TOPIC_CHANGE_SELECT,
   carryCallChanges,
   planTopicChange,
+  writeTopicWithChange,
   type TopicChangeEvent,
 } from '@/lib/calls/call-changes';
 import {
@@ -278,9 +279,15 @@ export async function syncK1Topics(
       });
 
       if (existing) {
-        // NG-48: a tracked field that changes is logged in the same write (spec §17.3).
+        // NG-48: a tracked field that changes is logged in the same transaction (spec §17.3),
+        // appended atomically so a concurrent TR agency write keeps its entry (NG-417 K3-5).
         const change = planTopicChange(existing, topicData, { actor: `sync:${source}` });
-        await prisma.topic.update({ where: { id: existing.id }, data: { ...topicData, ...change.data } });
+        await writeTopicWithChange(
+          prisma,
+          prisma.topic.update({ where: { id: existing.id }, data: topicData }),
+          existing.id,
+          change.entry
+        );
         if (change.event) changeEvents.push(change.event);
         updatedCount++;
       } else {

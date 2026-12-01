@@ -18,6 +18,7 @@ import {
 import { errorMessage } from '@/lib/errors';
 import { isPresentId } from '@/lib/required-id';
 import { rescoreOpportunityG0 } from '@/lib/scoring/g0-compute';
+import { canonicalTopicRef, normalizeTopicRef } from '@/lib/calls/topic-ref';
 import { withTenant } from '@/lib/db';
 import { findScopedWorkspace, isWorkspaceSlug } from '@/lib/workspaces';
 import { isDatabaseUnavailable } from '@/lib/db-unavailable';
@@ -215,7 +216,7 @@ export async function createOpportunity(input: {
     id: `opp-${Date.now()}`,
     workspaceId: workspaceSlug,
     title,
-    topicId: topicId ? topicId.trim() : null,
+    topicId: normalizeTopicRef(topicId),
     intendedRole,
     ownerId: ownerId || resolvedOwner?.id || userId,
     ownerName: ownerName || resolvedOwner?.name || null,
@@ -276,7 +277,8 @@ export async function createOpportunity(input: {
           tenantId,
           workspaceId: workspace.id,
           title,
-          topicId: topicId ? topicId.trim() : null,
+          // NG-417 K3-4: the topic's own spelling, so the G0 score and call changes find it.
+          topicId: await canonicalTopicRef(tx, topicId),
           intendedRole,
           ownerId: ownerId || userId || null,
           stage: 'G0',
