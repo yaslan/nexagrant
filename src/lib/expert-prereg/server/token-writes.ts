@@ -1,14 +1,15 @@
 import type { Prisma } from '@prisma/client';
 
 /**
- * NG-392 (sec-gnd B-2 on PR #465) — the three writes the public expert forms make on a pending
+ * NG-392 (sec-gnd B-2 on PR #465) — the writes the public expert forms make on a pending
  * ExpertPreRegistration row. Under 'public-intake' the table is append-only (prisma/rls.sql, NG-243
  * block): no UPDATE or DELETE reaches a row there. These go through SECURITY DEFINER functions
  * (prisma/migrations/expert-prereg-token-writes.sql) that touch at most one pending row:
  *
  * - verify and rollback take the RAW token and hash it in the database: the row's
  *   verifyTokenHash, which the intake can read, is not enough;
- * - re-issue takes the row's id AND its e-mail, and moves only the link columns.
+ * - re-issue takes the row's id AND its e-mail, and moves only the link columns;
+ * - settle (NG-407) takes the RAW token and clears the former link a re-issue kept, once its mail went out.
  *
  * Remaining risk (sec-gnd K1-1 on PR #468, accepted by the owner 2026-11-28): this code, not the
  * database, makes the token and sends the mail. Someone who can run SQL inside 'public-intake' can
@@ -79,5 +80,19 @@ export async function rollbackByToken(
   return touched(
     await tx.$queryRaw<Array<{ n: number }>>`
       SELECT public.expert_prereg_rollback(${args.id}, ${args.rawToken}, ${args.restore}::boolean) AS n`
+  );
+}
+
+/**
+ * NG-407 (sec-gnd NG-398 K3-b): the re-issue's mail went out, so the former link it kept in the …Prev
+ * columns is no longer needed. Clears them on the pending row with this id whose link is `rawToken`;
+ * writes nothing else. Without this, the current link's holder could bring the former link back with a
+ * rollback; the database also limits a restore to 10 minutes after the re-issue, for a process that dies
+ * before it gets here. Returns 0 when nothing was stored.
+ */
+export async function settleByToken(tx: Prisma.TransactionClient, args: { id: string; rawToken: string }): Promise<number> {
+  return touched(
+    await tx.$queryRaw<Array<{ n: number }>>`
+      SELECT public.expert_prereg_settle(${args.id}, ${args.rawToken}) AS n`
   );
 }
