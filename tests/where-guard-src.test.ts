@@ -42,6 +42,12 @@ const KNOWN: Record<string, string> = {
   'src/lib/k5-pipeline/withdrawal.ts ...ownedByScope(scope)':
     "NG-241 (inceleme Ö-2): `ownedByScope` returns `{}` for ARCHIVE_ROLES or `{ ownerId: scope.userId }` (session user id) — it only narrows; `id` beside it is checked by isPresentId at the top and `tenantId` is the scope's, so the where never covers more than that one row",
   'src/lib/billing/plan-repository.ts planId: draft.planId': DB_ROW,
+  'src/lib/calls/call-changes.ts id: opp.id':
+    'NG-48: the id of an opportunity row read by findMany on `{ tenantId, deletedAt, status, topicId }` in the same transaction just above (primary key, never undefined); `tenantId` beside it is the run\'s tenant scope',
+  'src/lib/calls/call-changes.ts tenantId: tenantId':
+    'NG-48: the tenant scope of this run, the `tenantId` parameter of propagateInTenant (the caller opens the tenant transaction for it); it is the scope itself, never client input, and `id` beside it is the opportunity read on the same tenant above',
+  'src/lib/gates/evaluate.ts g0ReapprovalChangeId: opp.g0ReapprovalChangeId':
+    'NG-48: the nullable flag read back by the findFirst on `{ id, tenantId }` above (no select, so the scalar is always present: null or a changeId, never undefined); `null` is an IS NULL match, a value narrows; id and tenantId are in the same where',
   'src/modules/m8/server/member-stage.ts status: seat.status': 'NG-364: optimistic lock. The `seat` row `findFirst` read in the same transaction on `{ id, tenantId, opportunityId }` (ids checked by isPresentId at the top); a nullable column read back is `null`, a value Prisma keeps, never undefined, never client input',
   'src/modules/m8/server/member-stage.ts organizationId: seat.organizationId': 'same `seat` row as above (NG-364)',
   'src/modules/m8/server/member-stage.ts partnerOrgId: seat.partnerOrgId': 'same `seat` row as above (NG-364)',

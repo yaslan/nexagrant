@@ -1047,3 +1047,88 @@ describe('clearStoredG0 — TopicMatch branch (NG-59)', () => {
     });
   });
 });
+
+/**
+ * NG-48 (BE-07, spec §17.3): a call change sends a linked opportunity back to G0 re-approval.
+ * While `g0ReapprovalRequiredAt` is set no later gate passes; a G0 pass clears it and leaves a
+ * later stage where it is; a G0 refusal leaves it set.
+ */
+describe('G0 re-approval after a call change (NG-48)', () => {
+  const FLAGGED_AT = new Date('2026-11-20T09:00:00.000Z');
+  const flag = { g0ReapprovalRequiredAt: FLAGGED_AT, g0ReapprovalChangeId: 'change-1' };
+  Object.assign(OPPORTUNITIES, {
+    'opp-reapp-g2': { ...OPPORTUNITIES['opp-pass'], id: 'opp-reapp-g2', stage: 'G2', ...flag },
+    'opp-reapp-g0': { ...OPPORTUNITIES['opp-pass'], id: 'opp-reapp-g0', stage: 'G0', ...flag },
+    'opp-reapp-fail': { ...OPPORTUNITIES['opp-fail'], id: 'opp-reapp-fail', stage: 'G1', ...flag },
+    'opp-reapp-g1-ready': { ...OPPORTUNITIES['opp-g1-ready'], id: 'opp-reapp-g1-ready', ...flag },
+    'opp-reapp-cleared': { ...OPPORTUNITIES['opp-pass'], id: 'opp-reapp-cleared', stage: 'G2', g0ReapprovalRequiredAt: null, g0ReapprovalChangeId: null },
+  });
+  G0_DECISIONS.push(g0Row('opp-reapp-g1-ready', true));
+  withLetterOfIntentRule(false);
+  beforeEach(() => vi.clearAllMocks());
+  /** The opportunity writes that are not the G0 score (`persistG0` writes `g0Score` on every scored G0). */
+  const stateWrites = () =>
+    vi.mocked(prisma.opportunity.updateMany).mock.calls
+      .map(([arg]) => arg)
+      .filter((arg) => !('g0Score' in (arg.data as Record<string, unknown>)));
+
+  test.each(['G1', 'G2', 'G3', 'G4'] as const)('%s is refused while re-approval is pending; nothing is written but the decision', async (gate) => {
+    const result = await evaluateGate(gate === 'G1' ? 'opp-reapp-g1-ready' : 'opp-reapp-g2', gate, 'tenant-1');
+
+    expect(result.passed).toBe(false);
+    expect(result.reasonDetails?.[0]).toEqual({ code: 'G0_REAPPROVAL_REQUIRED' });
+    expect(prisma.opportunity.updateMany).not.toHaveBeenCalled();
+    expect(prisma.gateDecision.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          passed: false,
+          inputs: expect.objectContaining({ g0ReapprovalRequiredAt: FLAGGED_AT.toISOString(), g0ReapprovalChangeId: 'change-1' }),
+        }),
+      }),
+    );
+  });
+
+  test('the same G1 opportunity without the flag passes: the flag is the only fault above', async () => {
+    expect(await evaluateGate('opp-g1-ready', 'G1', 'tenant-1')).toEqual({ passed: true, reasons: [] });
+  });
+
+  test('a G0 pass past G0 clears the flag (for the change it saw) and keeps the stage', async () => {
+    const result = await evaluateGate('opp-reapp-g2', 'G0', 'tenant-1');
+
+    expect(result.passed).toBe(true);
+    expect(stateWrites()).toEqual([
+      {
+        where: { id: 'opp-reapp-g2', tenantId: 'tenant-1', g0ReapprovalChangeId: 'change-1' },
+        data: { g0ReapprovalRequiredAt: null, g0ReapprovalChangeId: null },
+      },
+    ]);
+  });
+
+  test('a G0 pass at G0 clears the flag and writes the stage as before', async () => {
+    await evaluateGate('opp-reapp-g0', 'G0', 'tenant-1');
+
+    expect(prisma.opportunity.updateMany).toHaveBeenCalledWith({
+      where: { id: 'opp-reapp-g0', tenantId: 'tenant-1', g0ReapprovalChangeId: 'change-1' },
+      data: { g0ReapprovalRequiredAt: null, g0ReapprovalChangeId: null },
+    });
+    expect(prisma.opportunity.updateMany).toHaveBeenCalledWith({
+      where: { id: 'opp-reapp-g0', tenantId: 'tenant-1' },
+      data: { stage: 'G0' },
+    });
+  });
+
+  test('a G0 refusal leaves the flag set and the stage alone', async () => {
+    const result = await evaluateGate('opp-reapp-fail', 'G0', 'tenant-1');
+
+    expect(result.passed).toBe(false);
+    expect(result.reasonDetails?.map((r) => r.code)).not.toContain('G0_REAPPROVAL_REQUIRED');
+    expect(stateWrites()).toEqual([]);
+  });
+
+  test('without the flag a G0 pass does not touch the re-approval columns', async () => {
+    await evaluateGate('opp-reapp-cleared', 'G0', 'tenant-1');
+    for (const [arg] of vi.mocked(prisma.opportunity.updateMany).mock.calls) {
+      expect(JSON.stringify(arg)).not.toContain('g0Reapproval');
+    }
+  });
+});

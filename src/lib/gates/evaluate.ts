@@ -108,6 +108,19 @@ async function runGate(
     evaluationsCount: opp.evaluations.length,
   };
 
+  // NG-48 (spec §17.3): the linked call changed after G0 was decided. Until G0 is passed again on
+  // the new call, no later gate may pass: its grounds include a G0 decision that no longer holds.
+  // `instanceof`, not `!== null`: a row read without the column must not count as pending.
+  const reapprovalSince = opp.g0ReapprovalRequiredAt instanceof Date ? opp.g0ReapprovalRequiredAt : null;
+  const reapprovalPending = reapprovalSince !== null;
+  if (reapprovalSince !== null) {
+    inputs.g0ReapprovalRequiredAt = reapprovalSince.toISOString();
+    inputs.g0ReapprovalChangeId = opp.g0ReapprovalChangeId;
+    if (gateId !== 'G0') {
+      refuse('G0 must be re-approved: the linked call changed after G0 was decided', { code: 'G0_REAPPROVAL_REQUIRED' });
+    }
+  }
+
   switch (gateId) {
     case 'G0': {
       const rules = DEFAULT_GATE_RULES.G0;
@@ -334,10 +347,25 @@ async function runGate(
     // advance the stage of an opportunity belonging to another tenant if the id ever reached here
     // unchecked. The read above already refuses that id, so this is the second lock on the same
     // door — the write that actually mutates another tenant's row is the one worth double-locking.
-    await tx.opportunity.updateMany({
-      where: { id: opportunityId, tenantId },
-      data: { stage: gateId }
-    });
+    //
+    // NG-48: a G0 pass is also the re-approval. It clears the flag, and on an opportunity already
+    // past G0 it leaves the stage alone: re-approving G0 confirms the later stages, it does not undo
+    // them. The flag is cleared only if it still names the change this run saw, so a call change
+    // that lands during the run stays pending.
+    const reapproved = gateId === 'G0' && reapprovalPending;
+    const keepStage = reapproved && opp.stage !== 'G0';
+    if (reapproved) {
+      await tx.opportunity.updateMany({
+        where: { id: opportunityId, tenantId, g0ReapprovalChangeId: opp.g0ReapprovalChangeId },
+        data: { g0ReapprovalRequiredAt: null, g0ReapprovalChangeId: null },
+      });
+    }
+    if (!keepStage) {
+      await tx.opportunity.updateMany({
+        where: { id: opportunityId, tenantId },
+        data: { stage: gateId }
+      });
+    }
   }
 
   return reasonDetails.length > 0 ? { passed, reasons, reasonDetails } : { passed, reasons };
