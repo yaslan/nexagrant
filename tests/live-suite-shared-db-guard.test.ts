@@ -25,6 +25,7 @@ const USED_CONNECTION = [
   'tests/ai-reservation-orphans-race.live.test.ts',
   'tests/ai-reservation-orphans.live.test.ts',
   'tests/cookie-consent-retention.live.test.ts',
+  'tests/cordis-import-catch-guard.live.test.ts',
   'tests/cordis-write-batches.live.test.ts',
   'tests/expert-prereg-retention.live.test.ts',
   'tests/invitation-retention.live.test.ts',

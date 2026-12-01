@@ -23,6 +23,13 @@ import path from 'node:path';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { recordAlert } from '@/lib/observability/system-alert';
+import {
+  TOPIC_CHANGE_SELECT,
+  carryCallChanges,
+  planTopicChange,
+  type CallChangeSummary,
+  type TopicChangeEvent,
+} from '@/lib/calls/call-changes';
 
 const execFileAsync = promisify(execFile);
 
@@ -218,6 +225,8 @@ export interface PersistResult {
   topicsCreated: number;
   topicsUpdated: number;
   alertsRecorded: number;
+  /** NG-48: present when an existing topic's tracked fields changed in this run. */
+  callChanges?: CallChangeSummary;
 }
 
 /** Planı DB'ye uygular. Her adım tekrar koşmaya güvenlidir. */
@@ -231,6 +240,7 @@ export async function persistAgencyRun(run: AgencyRunSummary): Promise<PersistRe
     topicsUpdated: 0,
     alertsRecorded: 0,
   };
+  const changeEvents: TopicChangeEvent[] = [];
 
   if (plan.rawFetch) {
     // Aynı (kaynak, URL, içerik hash) daha önce yazıldıysa yeni satır yazılmaz. "Son satırla
@@ -288,7 +298,7 @@ export async function persistAgencyRun(run: AgencyRunSummary): Promise<PersistRe
     if (!t) continue;
     const topicExisted = await prisma.topic.findUnique({
       where: { identifier: t.identifier },
-      select: { id: true },
+      select: TOPIC_CHANGE_SELECT,
     });
     const topicFields = {
       title: t.title,
@@ -298,11 +308,16 @@ export async function persistAgencyRun(run: AgencyRunSummary): Promise<PersistRe
       budgetPerProjectCents: t.budgetPerProjectCents === null ? null : BigInt(t.budgetPerProjectCents),
       sourceUrl: t.sourceUrl,
     };
+    // NG-48: a tracked field that changes is logged in the same write (spec §17.3).
+    const change = topicExisted
+      ? planTopicChange(topicExisted, topicFields, { actor: `sync:${run.source}` })
+      : { data: {}, event: null };
     await prisma.topic.upsert({
       where: { identifier: t.identifier },
-      update: topicFields,
+      update: { ...topicFields, ...change.data },
       create: { identifier: t.identifier, callId: call.id, ...topicFields },
     });
+    if (change.event) changeEvents.push(change.event);
     if (topicExisted) result.topicsUpdated += 1;
     else result.topicsCreated += 1;
   }
@@ -317,6 +332,10 @@ export async function persistAgencyRun(run: AgencyRunSummary): Promise<PersistRe
     });
     if (rec.status === 'recorded') result.alertsRecorded += 1;
   }
+
+  // NG-48: linked opportunities go back to G0 re-approval. Same fan-out and failure rule as K1.
+  const callChanges = await carryCallChanges(changeEvents, ALERT_SOURCE);
+  if (callChanges) result.callChanges = callChanges;
 
   return result;
 }

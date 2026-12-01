@@ -14,13 +14,14 @@ import { ZonedDateTime } from '@/components/calls/ZonedDateTime';
 import AddToPipelineButton from './add-button';
 import { PartnerSignalBox } from '@/modules/m1/ui/partner-search/PartnerSignalBox';
 import { createRelationship } from '../../relationships/actions';
+import { presentCallChanges } from '@/lib/calls/call-changes';
 
-// BE-06 (NG-47) and BE-07 (NG-48) are not merged yet: until they are, the AI summary, the
-// preparation-time warning and the change history have no server source, so the page passes
-// the empty values and the sections show their honest empty states. Nothing here is invented.
+// BE-06 (NG-47) is not merged yet: until it is, the AI summary and the preparation-time warning
+// have no server source, so the page passes the empty values and the sections show their honest
+// empty states. Nothing here is invented. The change history comes from BE-07 (NG-48):
+// Topic.changeLog, each entry with its own `tz`.
 const AI_SUMMARY: CallAiSummary | null = null;
 const PREP_WARNING: string | null = null;
-const CHANGE_HISTORY: CallChangeEntry[] = [];
 
 export default async function CallDetailsPage({
   params,
@@ -70,6 +71,8 @@ export default async function CallDetailsPage({
     description: string | null;
     keywords: string[];
   } | null = null;
+  // Only a stored topic has a change log; a live SEDIA hit has none recorded yet.
+  let changeHistory: CallChangeEntry[] = [];
 
   try {
     const dbTopic = await prisma.topic.findFirst({
@@ -99,6 +102,11 @@ export default async function CallDetailsPage({
         description: dbTopic.description?.trim() ? dbTopic.description : null,
         keywords: dbTopic.keywords,
       };
+      changeHistory = presentCallChanges(dbTopic.changeLog, {
+        field: (f) => t(`historyField.${f}`),
+        syncActor: (source) => t('historyActorSync', { source }),
+        join: (labels) => labels.join(', '),
+      });
     } else {
       // Try live SEDIA fetch for valid topic identifier
       const adapter = new SediaAdapter();
@@ -215,7 +223,7 @@ export default async function CallDetailsPage({
     {
       id: 'history',
       label: t('tabHistory'),
-      content: <ChangeHistory entries={CHANGE_HISTORY} locale={locale} />,
+      content: <ChangeHistory entries={changeHistory} locale={locale} />,
     },
   ];
 

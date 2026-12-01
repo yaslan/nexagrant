@@ -360,7 +360,7 @@ describe('runCordisImport — a run swept to FAILED while it was writing', () =>
     });
     expect(writes.runs.get(res.runId)).not.toHaveProperty('fileHash');
     expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('no longer RUNNING at finish'),
+      expect.stringContaining('no longer RUNNING at close'),
       expect.stringContaining(res.runId)
     );
   });
@@ -403,7 +403,7 @@ describe('runCordisImport — a run swept to FAILED while it was writing', () =>
     });
     expect(writes.runs.get(res.runId)).not.toHaveProperty('fileHash');
     expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('no longer RUNNING at finish'),
+      expect.stringContaining('no longer RUNNING at close'),
       expect.stringContaining(res.runId)
     );
   });
@@ -430,7 +430,7 @@ describe('runCordisImport — a run swept to FAILED while it was writing', () =>
     });
     expect(writes.runs.get(res.runId)).not.toHaveProperty('fileHash');
     expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('no longer RUNNING at finish'),
+      expect.stringContaining('no longer RUNNING at close'),
       expect.stringContaining(res.runId)
     );
   });

@@ -12,8 +12,9 @@ import { expectHydrated } from './fixtures/hydration';
  * shown in Brussels time and in the viewer's own zone. In a real browser against a real DB.
  *
  * The tenant, workspace, call and topic are fixture rows with their own ids, removed afterwards.
- * The AI summary and the change history are empty here on purpose: their sources (BE-06, BE-07)
- * are not merged, so the screen must show the honest empty states.
+ * The AI summary is empty here on purpose: its source (BE-06) is not merged, so the screen must
+ * show the honest empty state. The change history is BE-07 (NG-48): the fixture topic carries one
+ * Topic.changeLog entry as the sync writes it, and the tab must show it in the zone it names.
  */
 
 const SHOTS = shotsDir('NG-13-screenshots');
@@ -65,6 +66,20 @@ async function seed() {
       deadlines: [{ stage: 1, at: '2027-01-15T14:00:00Z', tz: 'Europe/Brussels' }],
       keywords: ['e2e'],
       description: 'NG-13 fixture description.',
+      // One BE-07 record as the K1 sync writes it (src/lib/calls/call-changes.ts): 09:00 UTC is
+      // 10:00 in Brussels, the zone the record names.
+      changeLog: [
+        {
+          id: 'ng13-e2e-change-1',
+          at: '2026-11-30T09:00:00.000Z',
+          tz: 'Europe/Brussels',
+          actor: 'sync:k1',
+          fields: [
+            { field: 'deadlines', from: [], to: [{ stage: 1, at: '2027-01-15T14:00:00.000Z', tz: 'Europe/Brussels' }] },
+            { field: 'status', from: 'FORTHCOMING', to: 'OPEN' },
+          ],
+        },
+      ],
     },
   });
   await prisma.tenant.create({
@@ -147,9 +162,14 @@ test.describe('NG-13 call detail tabs', () => {
     ).toBeVisible();
     await page.keyboard.press('End');
     await expect(page.getByRole('tab', { name: 'Değişiklik geçmişi' })).toHaveAttribute('aria-selected', 'true');
-    await expect(
-      page.getByRole('tabpanel').getByText('Değişiklik kaydı henüz bu ekrana bağlı değil; bağlandığında bu çağrıdaki değişiklikler burada listelenecek.'),
-    ).toBeVisible();
+    // The stored BE-07 record: who (the sync, in the reader's words), what (field labels), and
+    // when in the zone the record names (Brussels), never an empty state.
+    const historyRows = page.getByRole('tabpanel').getByRole('table').getByRole('row');
+    await expect(historyRows).toHaveCount(2);
+    await expect(historyRows.nth(1)).toContainText('Otomatik eşitleme (k1)');
+    await expect(historyRows.nth(1)).toContainText('Son başvuru tarihleri, Durum');
+    await expect(historyRows.nth(1).getByText(/Brüksel saati: 30 Kas 2026 10:00/)).toBeVisible();
+    await expect(page.getByRole('tabpanel').getByText('Bu çağrı için henüz kayıtlı bir değişiklik yok.')).toHaveCount(0);
 
     // Visual evidence of the history tab, at a phone and a desktop width.
     await page.setViewportSize({ width: 390, height: 844 });

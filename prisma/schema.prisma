@@ -710,6 +710,10 @@ model Topic {
   // NG-46 (K-587827 = B): the topic's expected TRL, 1..9 (CHECK in prisma/migrations/add-topic-trl.sql).
   // NULL = not known. SEDIA publishes none, so it is filled by hand; the TRL fit term then stays neutral.
   trl            Int?
+  // NG-48 (BE-07, spec §17.3): what the call sync changed, newest last, at most CALL_CHANGE_LOG_MAX
+  // entries: [{ id, at (UTC ISO), tz (IANA), actor, fields: [{ field, from, to }] }]. Written only
+  // by src/lib/calls/call-changes.ts from the K1 / TR agency sync. Migration: add-call-change-log.sql.
+  changeLog      Json     @default("[]")
   fetchedAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   call           Call     @relation(fields: [callId], references: [id])
@@ -1400,6 +1404,14 @@ model Opportunity {
   intendedRole String?  // coordinator | partner
   ownerId      String?
   g0Score      Float?
+  // NG-48 (BE-07, spec §17.3): the linked call changed after this opportunity was opened, so its G0
+  // decision waits for re-approval. NULL = nothing pending. Set by src/lib/calls/call-changes.ts
+  // (first change kept), cleared by a passing G0 run (src/lib/gates/evaluate.ts). While set, G1–G4
+  // refuse with G0_REAPPROVAL_REQUIRED. `g0ReapprovalChangeId` = the latest Topic.changeLog entry id.
+  // No `topic` relation: `topicId` holds a Topic.id OR a portal identifier (src/lib/scoring/g0-compute.ts),
+  // so a foreign key would reject the form-created rows.
+  g0ReapprovalRequiredAt DateTime?
+  g0ReapprovalChangeId   String?
   notes        String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
@@ -1412,6 +1424,7 @@ model Opportunity {
   efforts      Effort[]
   topicMatches TopicMatch[]
   @@index([tenantId, workspaceId, stage])
+  @@index([tenantId, topicId])
   followupDocs FollowupDoc[]
   applicationParts ApplicationPart[]
   evaluations Evaluation[]
@@ -1997,6 +2010,7 @@ enum NotificationType {
   CREDIT_GRANTED       // payload: { amount, period?, source } (no producer yet)
   CREDIT_EXHAUSTED     // payload: { module } (no producer yet)
   EVIDENCE_EXPIRING    // payload: { evidenceId, validUntil } (evidence-expiring job)
+  CALL_CHANGED         // payload: { opportunityId, topicIdentifier, changeId, fields } (NG-48, call-changes.ts)
 }
 
 // NG-43 — spec §13 notification centre: per-user channel and frequency choice.

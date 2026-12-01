@@ -61,6 +61,8 @@ export interface OpportunityView {
   stage: Gate;
   status: string;
   intendedRole: string | null;
+  /** NG-48: UTC ISO of the first call change still waiting for G0 re-approval; null = none. */
+  g0ReapprovalRequiredAt: string | null;
 }
 
 type GateOutcome = { gate: Gate; stageBefore: Gate; passed: boolean; reasons: string[] };
@@ -309,7 +311,8 @@ export function OpportunityDetailClient({
             </button>
 
             {/* G0 is the one gate no move leads to, and its score is read from this decision. */}
-            {opportunity.stage === 'G0' && (
+            {/* NG-48: past G0 too, while a call change waits for re-approval. */}
+            {(opportunity.stage === 'G0' || opportunity.g0ReapprovalRequiredAt !== null) && (
               <button
                 onClick={() => handleEvaluateGate('G0')}
                 disabled={isPending}
@@ -376,6 +379,17 @@ export function OpportunityDetailClient({
                 {t('detail.archive.confirmNo')}
               </button>
             </div>
+          </div>
+        )}
+
+        {opportunity.g0ReapprovalRequiredAt !== null && (
+          <div
+            role="alert"
+            data-testid="pipeline-g0-reapproval"
+            className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 mb-4 text-sm text-amber-900 flex items-start gap-2"
+          >
+            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+            <span>{t('detail.g0Reapproval.banner')}</span>
           </div>
         )}
 
