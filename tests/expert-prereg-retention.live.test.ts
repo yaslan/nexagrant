@@ -53,6 +53,7 @@ import {
 } from '@/lib/expert-prereg/server/retention';
 import { assertRlsSubjectRole, isGithubActions, requireRlsTestUrl, skipOrFailInCi, usedDatabaseName } from './helpers/live-db-role';
 import { acquireExpertPreRegLiveLock, holdFounderCounter } from './helpers/expert-prereg-live-lock';
+import { requireId } from './helpers/teardown-guard';
 
 const admin = createDbClient(OWNER_URL ?? 'postgresql://fabrika:fabrika@localhost:5432/fabrika');
 const SUITE = 'expert pre-registration retention test';
@@ -318,11 +319,11 @@ describe.skipIf(!HAS_DB)('expert pre-registration retention (live database, fabr
       ipHashPrev: 'b'.repeat(64),
     };
     await admin.expertPreRegistration.updateMany({
-      where: { email: mail('prev-old') },
+      where: { email: requireId(mail('prev-old'), 'email') },
       data: { ...formerLink, lastSubmittedAt: new Date(NOW.getTime() - 11 * 60 * 1000) },
     });
     await admin.expertPreRegistration.updateMany({
-      where: { email: mail('prev-new') },
+      where: { email: requireId(mail('prev-new'), 'email') },
       data: { ...formerLink, lastSubmittedAt: new Date(NOW.getTime() - 5 * 60 * 1000) },
     });
 
