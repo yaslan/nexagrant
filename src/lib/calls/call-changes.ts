@@ -411,18 +411,32 @@ async function tenantOwnerIds(tx: TenantTx, tenantId: string): Promise<string[]>
  * (`ABC`, `abc`) and both change in one run; they share a case-folded key. A topic whose id or
  * identifier equals the reference as written wins; only without one is the case-folded match used,
  * and then the topic with the lowest identifier (code-point order), so the pick is stable and one
- * topic's changeId never travels under another topic's name. Of the chosen topic's events the last
- * one (the newest change, {@link mergeChangeEvents} order) is applied.
+ * topic's changeId never travels under another topic's name. Of the chosen topic's events the newest
+ * one is applied (K3-1): by its `at` instant; this run's change, which has no `at`, is the newest.
+ * The list order is not relied on, so an out-of-order list gives the same answer.
  */
+function changeRank(e: TopicChangeEvent): number {
+  if (!e.at) return Number.POSITIVE_INFINITY;
+  const t = Date.parse(e.at);
+  return Number.isNaN(t) ? Number.NEGATIVE_INFINITY : t;
+}
+
+function newestChange(events: readonly TopicChangeEvent[]): TopicChangeEvent | undefined {
+  let best: TopicChangeEvent | undefined;
+  for (const e of events) {
+    if (!best || changeRank(e) >= changeRank(best)) best = e;
+  }
+  return best;
+}
+
 function eventForRef(byKey: ReadonlyMap<string, readonly TopicChangeEvent[]>, rawRef: string): TopicChangeEvent | undefined {
   const candidates = byKey.get(topicMatchKey(rawRef));
   if (!candidates || candidates.length === 0) return undefined;
   const ref = rawRef.trim();
   const exact = candidates.filter((e) => e.topicId === ref || e.identifier === ref);
-  if (exact.length > 0) return exact[exact.length - 1];
+  if (exact.length > 0) return newestChange(exact);
   const lowest = [...candidates].sort((a, b) => (a.identifier < b.identifier ? -1 : a.identifier > b.identifier ? 1 : 0))[0]!;
-  const ofLowest = candidates.filter((e) => e.topicId === lowest.topicId);
-  return ofLowest[ofLowest.length - 1];
+  return newestChange(candidates.filter((e) => e.topicId === lowest.topicId));
 }
 
 /**
@@ -625,44 +639,63 @@ export interface FanoutHeartbeat {
   markOk(at: Date): Promise<void>;
 }
 
-type HeartbeatDb = { systemAlert: Pick<PrismaClient['systemAlert'], 'findFirst' | 'updateMany' | 'count' | 'create'> };
+type HeartbeatDb = { systemAlert: Pick<PrismaClient['systemAlert'], 'findMany' | 'updateMany' | 'create'> };
+
+/**
+ * NG-418 K2-1 — the instant of the last successful fan-out, read from `meta.lastOkAt` (ISO). It is
+ * kept in `meta`, not in `resolvedAt`: an admin "reopen" or "resolve" writes `resolvedAt` and must
+ * not be able to make a failing streak look like a recent success. A row written before this rule
+ * has no `meta.lastOkAt`; its `resolvedAt` is taken once as the instant (the next success rewrites it).
+ */
+function heartbeatInstant(meta: unknown, resolvedAt: Date | null): Date | null {
+  const raw = meta && typeof meta === 'object' ? (meta as Record<string, unknown>).lastOkAt : undefined;
+  if (typeof raw === 'string') {
+    const t = new Date(raw);
+    if (!Number.isNaN(t.getTime())) return t;
+  }
+  return resolvedAt;
+}
 
 /**
  * The heartbeat as one `SystemAlert` row (level `info`, source {@link FANOUT_HEARTBEAT_SOURCE},
- * `meta.heartbeat = key`), born resolved: `resolvedAt` is the time of the last successful fan-out.
- * Resolved, it is never an open alert, never a dedupe candidate of `recordAlert` and not counted by
- * `pnpm alerts:check` (no `meta.tenantId`). No new table: `SystemAlert` is system-wide, has no RLS
- * and the app role may write it. Any sync's success counts, because each one replays every topic.
+ * `meta.heartbeat = key`, `meta.lastOkAt` = time of the last successful fan-out). `resolvedAt` is
+ * set to the same instant on every success so the row reads as resolved, but it is no longer the
+ * source of the time: see {@link heartbeatInstant}. Resolved, it is never an open alert, never a
+ * dedupe candidate of `recordAlert` and not counted by `pnpm alerts:check` (no `meta.tenantId`). No
+ * new table: `SystemAlert` is system-wide, has no RLS and the app role may write it. Any sync's
+ * success counts, because each one replays every topic.
  */
 export function systemAlertHeartbeat(db: HeartbeatDb = prisma, key: string = FANOUT_HEARTBEAT_KEY): FanoutHeartbeat {
   // An empty key would drop out of the JSON filter and the update below would stamp every call-changes row.
   if (!key) throw new RangeError('systemAlertHeartbeat: key is required');
   const where = { source: FANOUT_HEARTBEAT_SOURCE, meta: { path: ['heartbeat'], equals: key } };
+  async function newest(): Promise<Date | null> {
+    const rows = await db.systemAlert.findMany({ where, select: { meta: true, resolvedAt: true } });
+    let last: Date | null = null;
+    for (const row of rows) {
+      const t = heartbeatInstant(row.meta, row.resolvedAt);
+      if (t && (!last || t.getTime() > last.getTime())) last = t;
+    }
+    return last;
+  }
   return {
     key,
-    async lastOk() {
-      const row = await db.systemAlert.findFirst({
-        where: { ...where, resolvedAt: { not: null } },
-        orderBy: { resolvedAt: 'desc' },
-        select: { resolvedAt: true },
-      });
-      return row?.resolvedAt ?? null;
-    },
+    lastOk: newest,
     async markOk(at) {
       if (!at || Number.isNaN(at.getTime())) throw new RangeError('markOk: a valid Date is required');
-      // Only forward: a slower sync finishing later with an older `now` does not move it back.
-      const moved = await db.systemAlert.updateMany({
-        where: { source: FANOUT_HEARTBEAT_SOURCE, meta: { path: ['heartbeat'], equals: key }, resolvedAt: { lt: at } },
-        data: { resolvedAt: at },
-      });
-      if (moved.count > 0 || (await db.systemAlert.count({ where })) > 0) return;
+      // Only forward: a slower sync finishing later with an older `now` does not move the instant back.
+      // resolvedAt is rewritten on every success, so a reopened row is closed again by the next one.
+      const last = await newest();
+      const target = last && last.getTime() > at.getTime() ? last : at;
+      const data = { resolvedAt: target, meta: { heartbeat: key, lastOkAt: target.toISOString() } };
+      const moved = await db.systemAlert.updateMany({ where, data });
+      if (moved.count > 0) return;
       await db.systemAlert.create({
         data: {
           level: 'info',
           source: FANOUT_HEARTBEAT_SOURCE,
-          message: 'Call change fan-out heartbeat: resolvedAt is the last successful fan-out.',
-          meta: { heartbeat: key },
-          resolvedAt: at,
+          message: 'Call change fan-out heartbeat: meta.lastOkAt is the last successful fan-out.',
+          ...data,
         },
       });
     },

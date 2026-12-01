@@ -210,6 +210,16 @@ describe('NG-418 K3-b: topics differing only in case each keep their own change'
     }
   });
 
+  it('K3-1: an exact match with two changes in the window applies the newest one, in either order', async () => {
+    const OLD: TopicChangeEvent = { ...UPPER, changeId: 'change-ABC-old', at: '2026-11-30T03:00:00.000Z' };
+    const NEW: TopicChangeEvent = { ...UPPER, changeId: 'change-ABC-new', at: '2026-11-30T05:00:00.000Z' };
+    for (const events of [[OLD, NEW], [NEW, OLD]]) {
+      const { tx, updates } = fakeTx([{ id: 'O-exact', topicId: 'ABC' }]);
+      await propagateInTenant(tx, 'tenant-1', events, NOW);
+      expect(updates).toEqual([{ id: 'O-exact', changeId: 'change-ABC-new' }]);
+    }
+  });
+
   it('a single topic is still matched in any case (NG-417 K3-4 unchanged)', async () => {
     const { tx, updates } = fakeTx([{ id: 'O-lower', topicId: 'horizon-x' }]);
     await propagateInTenant(tx, 'tenant-1', [EVENT], NOW);

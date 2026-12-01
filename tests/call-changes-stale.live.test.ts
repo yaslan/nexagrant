@@ -151,4 +151,40 @@ describe.skipIf(!HAS_DB)('NG-418 K3-a: a fan-out failing for over 48 h raises on
     });
     expect(rows).toEqual([{ level: 'info', resolvedAt: NOW }]);
   });
+
+  test('NG-418 K2-1 (a): a reopened heartbeat row still raises the stale alert, and the next success closes it again', async () => {
+    const hb = heartbeatFor('reopen');
+    await hb.markOk(new Date(NOW.getTime() - 49 * HOUR));
+    // Admin "reopen": resolvedAt goes back to null (by id: the row is found first, then updated).
+    const reopened = await admin.systemAlert.findFirstOrThrow({
+      where: { source: 'call-changes', meta: { path: ['heartbeat'], equals: hb.key } },
+      select: { id: true },
+    });
+    await admin.systemAlert.update({ where: { id: reopened.id }, data: { resolvedAt: null } });
+    await carryCallChanges([EVENT], SYNC, failing, { now: NOW, loadReplay: noReplay, heartbeat: hb });
+    expect(await staleAlerts(hb.key)).toHaveLength(1);
+
+    // A successful run moves the instant and resolves the row again.
+    await carryCallChanges([EVENT], SYNC, reaching, { now: NOW, loadReplay: noReplay, heartbeat: hb });
+    expect((await hb.lastOk())?.toISOString()).toBe(NOW.toISOString());
+    const row = await admin.systemAlert.findFirstOrThrow({
+      where: { source: FANOUT_HEARTBEAT_SOURCE, meta: { path: ['heartbeat'], equals: hb.key } },
+      select: { resolvedAt: true },
+    });
+    expect(row.resolvedAt?.toISOString()).toBe(NOW.toISOString());
+  });
+
+  test('NG-418 K2-1 (b): an admin "resolve" (resolvedAt = now) does not mask a 60 h failing streak', async () => {
+    const hb = heartbeatFor('resolved-by-admin');
+    await hb.markOk(new Date(NOW.getTime() - 60 * HOUR));
+    const resolvedByAdmin = await admin.systemAlert.findFirstOrThrow({
+      where: { source: 'call-changes', meta: { path: ['heartbeat'], equals: hb.key } },
+      select: { id: true },
+    });
+    await admin.systemAlert.update({ where: { id: resolvedByAdmin.id }, data: { resolvedAt: NOW } });
+    // The instant is still the 60 h old success, not the admin's timestamp.
+    expect((await hb.lastOk())?.toISOString()).toBe(new Date(NOW.getTime() - 60 * HOUR).toISOString());
+    await carryCallChanges([EVENT], SYNC, failing, { now: NOW, loadReplay: noReplay, heartbeat: hb });
+    expect(await staleAlerts(hb.key)).toHaveLength(1);
+  });
 });
