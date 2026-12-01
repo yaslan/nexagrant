@@ -6281,5 +6281,10 @@
     "NG_MODULE_CLOSED": "Bu özelliğin bağlı olduğu modül kurumunuzda kapalı. Kurum yöneticiniz açabilir.",
     "NG_PLAN_LIMIT_REACHED": "Planınızın bu dönemlik kullanım sınırına ulaşıldı. Sınırı artırmak için planınızı yükseltin.",
     "pageTitle": "Bu özellik şu anda kullanılamıyor"
+  },
+  "callPrep": {
+    "shortPreparation": "Hazırlık süresi kısa: {days, plural, =0 {{stage}. aşamanın son tarihi bugün} other {{stage}. aşama son tarihine # gün kaldı}}. Platformun hazırlık eşiği {threshold} gün.",
+    "summaryLabel": "Taslak / iç ön değerlendirme",
+    "summaryStale": "Bu özet, çağrı metni ya da belge listesi değişmeden önce üretildi."
   }
 }

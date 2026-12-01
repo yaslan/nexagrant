@@ -19,7 +19,7 @@ BEGIN
     'NotificationPreference','NotificationEmailItem',
     'LeadOrganization','LeadContact','LeadMatch','Deal','DealActivity','DealTask',
     'ServicePackage','ServiceQuote','FunderRule','LeadEligibilityReport',
-    'NgSubscription','NgAiQuotaHold'
+    'NgSubscription','NgAiQuotaHold','CallAiSummary'
   ] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
@@ -132,7 +132,7 @@ DO $$
 DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY[
-    'Account','AddOnCatalog','BlogPost','Call','CordisCoParticipation','CordisImportRun',
+    'Account','AddOnCatalog','BlogPost','Call','CallDocument','CordisCoParticipation','CordisImportRun',
     'CordisOrganization','CordisParticipation','CordisPartnerProfile','CordisProject',
     'CordisProjectSciVoc','CordisProjectTopic','ModuleCatalog','PartnerProfileSnapshot',
     'PartnerSearchAnnouncement','PartnerSearchIngestionRun','PartnerSearchTopicStat','PicLookupBudget','PlatformSetting','Programme',
@@ -700,6 +700,31 @@ BEGIN
   END IF;
 END $$;
 
+-- NG-407 (sec-gnd NG-398 K3-d): the read-only purposes on ExpertPreRegistration. system_scope opens
+-- the table FOR ALL under 'platform-admin' (the /admin list, admin.ts) and 'platform-aggregate' (the
+-- founder seat count, seats.ts), and both only read it; until NG-407 a sealed scope of either purpose
+-- could also INSERT a row, UPDATE any column (link hash, …Prev columns, status, consents) or DELETE it,
+-- which no code path does. These three RESTRICTIVE policies AND with system_scope and refuse every
+-- write under those two purposes; reads are untouched. The writers keep their purposes:
+-- 'public-intake' inserts (register.ts; its UPDATE/DELETE go through the DEFINER functions of
+-- expert-prereg-token-writes.sql, which do not bind to policies) and 'cross-tenant-job' deletes and
+-- clears (retention.ts). Mirrored byte for byte in prisma/migrations/expert-prereg-read-only-purposes.sql.
+DO $$
+BEGIN
+  IF to_regclass('public."ExpertPreRegistration"') IS NOT NULL THEN
+    DROP POLICY IF EXISTS read_only_no_insert ON public."ExpertPreRegistration";
+    CREATE POLICY read_only_no_insert ON public."ExpertPreRegistration" AS RESTRICTIVE FOR INSERT
+      WITH CHECK ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('platform-admin', 'platform-aggregate')));
+    DROP POLICY IF EXISTS read_only_no_update ON public."ExpertPreRegistration";
+    CREATE POLICY read_only_no_update ON public."ExpertPreRegistration" AS RESTRICTIVE FOR UPDATE
+      USING ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('platform-admin', 'platform-aggregate')))
+      WITH CHECK (true);
+    DROP POLICY IF EXISTS read_only_no_delete ON public."ExpertPreRegistration";
+    CREATE POLICY read_only_no_delete ON public."ExpertPreRegistration" AS RESTRICTIVE FOR DELETE
+      USING ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('platform-admin', 'platform-aggregate')));
+  END IF;
+END $$;
+
 -- NG-183 (NG-175 review Düşük-1): on the system_scope tables above (system_scope policy,
 -- no tenant policy) system_scope is the ONLY policy. Policies are permissive and OR
 -- together, so a stray one — even FOR SELECT USING (true) — would open the personal data
@@ -713,6 +738,8 @@ END $$;
 -- policies on the four intake tables (block above, which has just re-created them). Restrictive
 -- policies AND with system_scope, so they can only shut rows, never open them; a PERMISSIVE policy
 -- of the same name, or the same name on another table, is still dropped as stray.
+-- NG-407: the second named exception is the RESTRICTIVE read_only_no_insert / _update / _delete trio
+-- on ExpertPreRegistration (block above), under the same rule.
 DO $$
 DECLARE r record;
 BEGIN
@@ -724,6 +751,9 @@ BEGIN
        AND NOT (p.permissive = 'RESTRICTIVE'
                 AND p.policyname IN ('intake_no_update', 'intake_no_delete')
                 AND p.tablename IN ('CookieConsentRecord', 'PublicLead', 'ExpertPreRegAttempt', 'ExpertPreRegistration'))
+       AND NOT (p.permissive = 'RESTRICTIVE'
+                AND p.policyname IN ('read_only_no_insert', 'read_only_no_update', 'read_only_no_delete')
+                AND p.tablename IN ('ExpertPreRegistration'))
        AND p.tablename IN (
              SELECT tablename FROM pg_policies WHERE schemaname = 'public' AND policyname = 'system_scope'
              EXCEPT

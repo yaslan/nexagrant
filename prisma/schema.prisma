@@ -44,6 +44,7 @@ model Tenant {
   subscription  Subscription?
   ngSubscription NgSubscription? // NG-57
   ngAiQuotaHolds NgAiQuotaHold[] // NG-271
+  callAiSummaries CallAiSummary[] // NG-47
   moduleStates  ModuleState[]
   provinceLeadRoutes ProvinceLeadRoute[]
   creditLedger  CreditLedger[]
@@ -720,6 +721,8 @@ model Topic {
   stats          TopicStat[]
   partnerAnnouncements PartnerSearchAnnouncement[]
   partnerSearchStat    PartnerSearchTopicStat?
+  documents            CallDocument[]   // NG-47: call document archive (shared)
+  aiSummaries          CallAiSummary[]  // NG-47: per-tenant draft AI summary
   @@index([nextDeadlineAt])
   @@index([status])
 }
@@ -728,6 +731,52 @@ enum TopicStatus {
   FORTHCOMING
   OPEN
   CLOSED
+}
+
+/// NG-47 (BE-06): the public documents of a call topic (call text, work programme, FAQ, templates).
+/// Shared with every tenant like Topic: no tenantId, no policy (SYSTEM_WIDE in scripts/rls-models.ts).
+/// Written only by the platform (K1 ingest or a platform admin through POST
+/// /api/topics/[identifier]/documents); a tenant never writes here. See
+/// prisma/migrations/add-call-document-and-ai-summary.sql.
+model CallDocument {
+  id          String   @id @default(cuid())
+  topicId     String
+  name        String
+  kind        String   // CALL_TEXT | WORK_PROGRAMME | FAQ | TEMPLATE | ANNEX | GUIDE | OTHER (src/core/contracts/call-detail.ts)
+  sourceUrl   String   // where the document was taken from (https only)
+  storageUrl  String?  // archived copy (R2), when one was made
+  contentHash String?  // sha256 of the archived bytes, when known
+  retrievedAt DateTime // when the platform took the document from sourceUrl (UTC)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  topic       Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
+
+  @@unique([topicId, sourceUrl])
+  @@index([topicId, retrievedAt])
+}
+
+/// NG-47 (BE-06): a tenant's AI summary of one call topic. ALWAYS a draft (ADR-005 / CLAUDE.md
+/// "Yapma"): `label` is fixed to 'DRAFT' by a CHECK constraint, so no row can claim to be a verdict.
+/// Keeps where the text came from (`source`, `sourceVersion`), which model wrote it and when.
+/// Tenant-scoped (the tenant's credits paid for it): tenant_isolation RLS.
+model CallAiSummary {
+  id            String   @id @default(cuid())
+  tenantId      String
+  topicId       String
+  locale        String   // tr | en: the language the summary was written in
+  label         String   @default("DRAFT") // CHECK (label = 'DRAFT')
+  text          String
+  source        String   // human-readable source: topic source URL, or "SEDIA <identifier>"
+  sourceVersion String   // "sha256:<16 hex>" of the exact source data sent to the model
+  provider      String
+  model         String   // model id as the provider reported it
+  generatedAt   DateTime // UTC
+  generatedBy   String?  // User.id; no FK (SavedSearch.userId pattern)
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  topic         Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, topicId, locale])
+  @@index([tenantId, generatedAt])
 }
 
 model TopicStat {                 // K3 — Horizon Dashboard imports (shared)

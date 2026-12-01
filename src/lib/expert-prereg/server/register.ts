@@ -22,7 +22,7 @@ import {
   VERIFY_TOKEN_TTL_MS,
 } from './constants';
 import { renderExpertVerificationEmail } from './email';
-import { reissueLink, rollbackByToken } from './token-writes';
+import { reissueLink, rollbackByToken, settleByToken } from './token-writes';
 
 /**
  * FO-19 (TASK-MVBIXPP33UK1B) — one public expert pre-registration, from the POST
@@ -300,6 +300,16 @@ export async function registerExpertPreRegistration(
     });
     logger.error('expert pre-registration mail failed', { code: mailFailureCode(error) ?? 'unknown' });
     return { kind: 'unavailable', error: 'mail_failed' };
+  }
+
+  // NG-407 (sec-gnd NG-398 K3-b): the re-issued link's mail went out, so the former link kept for a
+  // rollback is cleared; from here no rollback can bring it back. A failure here is logged and the answer
+  // stays 'created': the mail is sent, and the database refuses a restore 10 minutes after the re-issue
+  // anyway (expert_prereg_rollback), the nightly purge clears what is left (retention.ts).
+  if (reissued) {
+    await withSystemScopeOn(db, 'public-intake', 'expert-prereg.settle', (tx) => settleByToken(tx, { id, rawToken: token })).catch(() => {
+      logger.error('expert pre-registration former link was not cleared after the mail');
+    });
   }
 
   return { kind: 'created' };
