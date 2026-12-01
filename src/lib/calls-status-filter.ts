@@ -57,3 +57,24 @@ export function filterByEffectiveStatus<T extends { status: TopicStatusCode; nex
 export function totalIsUpperBound(requested: readonly TopicStatusCode[]): boolean {
   return !ALL_STATUSES.every((s) => requested.includes(s));
 }
+
+/**
+ * True when this SEDIA page shows no row only because the deadline filter removed them all, and
+ * a page further on exists (NG-404 PR#486-K1). The pager's "Next" is the source of truth for that:
+ * `hasNextPage` is `page < totalPages`, and `totalPages` is already capped at SEDIA_RESULT_WINDOW.
+ * On the last reachable page there is nothing to point to, so the plain "no results" message stays.
+ * A real zero total, or an exact count with no visible row, is not this case either.
+ */
+export function isEmptyPageWithMoreAhead(input: {
+  visibleRows: number;
+  totalResults: number;
+  totalIsUpperBound: boolean;
+  hasNextPage: boolean;
+}): boolean {
+  return (
+    input.visibleRows === 0 &&
+    input.totalResults > 0 &&
+    input.totalIsUpperBound &&
+    input.hasNextPage
+  );
+}

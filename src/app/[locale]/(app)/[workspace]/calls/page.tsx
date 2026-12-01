@@ -8,6 +8,7 @@ import { ngRefusalCodeOf, type NgRefusalCode } from '@/lib/billing/nexagrant/cod
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { SEDIA_RESULT_WINDOW, CALLS_SEARCH_MAX_LENGTH, clampSearchText, lastReachablePage } from '@/lib/calls-paging';
 import { budgetDisplay, effectiveTopicStatus } from '@/lib/call-display';
+import { isEmptyPageWithMoreAhead } from '@/lib/calls-status-filter';
 import { deadlineDisplay } from '@/lib/deadline-display';
 
 interface SediaTopic {
@@ -451,6 +452,14 @@ export default function CallsPage({
   // where the route would start answering 400 page_out_of_window.
   const totalPages = lastReachablePage(totalResults, limit);
   const pastWindow = totalResults > SEDIA_RESULT_WINDOW;
+  // The page had SEDIA rows but the deadline filter removed them all, and "Next" can still go on
+  // (NG-404 PR#486-K1). Same `totalPages` the pager uses, so the hint and the button agree.
+  const emptyPageWithMoreAhead = !loading && !loadFailed && isEmptyPageWithMoreAhead({
+    visibleRows: topics.length,
+    totalResults,
+    totalIsUpperBound,
+    hasNextPage: page < totalPages,
+  });
 
   const intlLocale = isTr ? 'tr-TR' : 'en-US';
   // A missing or zero budget is "unknown", not "0 EUR" (NG-404; same rule as the public list).
@@ -884,8 +893,12 @@ export default function CallsPage({
                 </tr>
               ) : (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-muted text-xs sm:text-sm">
-                    {t('noResults')}
+                  <td
+                    colSpan={6}
+                    data-testid={emptyPageWithMoreAhead ? 'calls-empty-page-more-ahead' : undefined}
+                    className="px-6 py-12 text-center text-muted text-xs sm:text-sm"
+                  >
+                    {emptyPageWithMoreAhead ? t('noResultsOnPageMoreAhead') : t('noResults')}
                   </td>
                 </tr>
               )}

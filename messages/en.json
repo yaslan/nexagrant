@@ -2566,6 +2566,7 @@
     "detailsButton": "Details",
     "openInSedia": "Open in SEDIA Portal",
     "noResults": "No funding calls found matching your filter parameters.",
+    "noResultsOnPageMoreAhead": "No open calls on this page; calls past their deadline were removed from the list. Check the next pages.",
     "loadErrors": {
       "sediaUnavailable": "The EU funding portal (SEDIA) did not answer in time. The list of calls could not be loaded; please try again in a few minutes.",
       "rateLimited": "You have searched too often in a short time. Please wait {seconds} seconds and try again.",
