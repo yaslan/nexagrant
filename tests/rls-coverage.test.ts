@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';
+import { REISSUE_RESTORE_WINDOW_MS } from '@/lib/expert-prereg/server/constants';
 import {
   canonicalPolicyClauses,
   forwardMigrationFiles,
@@ -389,11 +390,22 @@ describe('INTAKE_APPEND_ONLY — the anonymous intake tables are append-only for
     const down = readFileSync(resolve(process.cwd(), 'prisma/migrations/expert-prereg-token-writes.down.sql'), 'utf8');
     expect(down.startsWith('-- Run with scripts/apply-migrations.sh --down')).toBe(true);
     expect(down).toContain('\\ir ../migration-down-guard.sql');
-    for (const fn of ['expert_prereg_verify', 'expert_prereg_reissue', 'expert_prereg_rollback', 'expert_prereg_settle']) expect(down).toContain(`DROP FUNCTION IF EXISTS public.${fn}(`);
+    // NG-407 (K2-1): every signature the up file grants EXECUTE on must be dropped by the down file, by the same signature.
+    // A name-only check passed when the current verify DROP line was replaced by a settle line (same name, other signature).
+    const normalizeSig = (s: string): string => s.replace(/\s+/g, '');
+    const grantedSigs = (() => {
+      const start = migration.indexOf('FOREACH f IN ARRAY ARRAY[');
+      const list = migration.slice(start, migration.indexOf('] LOOP', start));
+      return [...list.matchAll(/'(public\.[^']+)'/g)].map((m) => normalizeSig(m[1]!));
+    })();
+    expect(grantedSigs, 'the GRANT loop lists the four token-bound functions').toHaveLength(4);
+    const droppedSigs = [...down.matchAll(/DROP FUNCTION IF EXISTS (public\.[^;]+);/g)].map((m) => normalizeSig(m[1]!));
+    for (const sig of grantedSigs) expect(droppedSigs, `down file must DROP ${sig}`).toContain(sig);
     // NG-407 (K3-b): settle is granted like the other three, and a restore is bound to the 10-minute window.
+    // The SQL window and the TS window (REISSUE_RESTORE_WINDOW_MS, which the nightly sweep uses) must be the same value.
     expect(migration).toContain("'public.expert_prereg_settle(text, text)'] LOOP");
     const rollbackBody = migration.slice(migration.indexOf('CREATE OR REPLACE FUNCTION public.expert_prereg_rollback('), migration.indexOf('CREATE OR REPLACE FUNCTION public.expert_prereg_settle('));
-    expect(rollbackBody).toContain(`AND "lastSubmittedAt" > v_now - interval '10 minutes';`);
+    expect(rollbackBody).toContain(`AND "lastSubmittedAt" > v_now - interval '${REISSUE_RESTORE_WINDOW_MS / 60_000} minutes';`);
     // register.ts settles after a successful mail of a re-issue.
     expect(readFileSync(resolve(process.cwd(), 'src/lib/expert-prereg/server/register.ts'), 'utf8')).toMatch(/if \(reissued\) \{\s+await withSystemScopeOn\(db, 'public-intake', 'expert-prereg\.settle', \(tx\) => settleByToken\(/);
     // verify.ts and register.ts no longer update or delete the row through Prisma.

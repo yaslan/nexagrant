@@ -308,4 +308,30 @@ describe.skipIf(!HAS_DB)('expert pre-registration retention (live database, fabr
     expect(await labelsLeft()).toEqual(['locked-old']);
     expect(await purgeAudits()).toHaveLength(0);
   });
+
+  test('NG-407 (K3-b): the nightly sweep clears the former link of a re-issue older than the 10-minute window; a newer one stays', async () => {
+    await seed('prev-old', ago(0), null, { tokenHash: hashSecretToken(randomBytes(32).toString('hex')) });
+    await seed('prev-new', ago(0), null, { tokenHash: hashSecretToken(randomBytes(32).toString('hex')) });
+    const formerLink = {
+      verifyTokenHashPrev: 'a'.repeat(64),
+      verifyTokenExpiresAtPrev: new Date(NOW.getTime() + DAY),
+      ipHashPrev: 'b'.repeat(64),
+    };
+    await admin.expertPreRegistration.updateMany({
+      where: { email: mail('prev-old') },
+      data: { ...formerLink, lastSubmittedAt: new Date(NOW.getTime() - 11 * 60 * 1000) },
+    });
+    await admin.expertPreRegistration.updateMany({
+      where: { email: mail('prev-new') },
+      data: { ...formerLink, lastSubmittedAt: new Date(NOW.getTime() - 5 * 60 * 1000) },
+    });
+
+    const result = await purgeOldExpertPreRegistrations({ now: NOW });
+
+    expect(result.deletedCount).toBe(0);
+    const old = await admin.expertPreRegistration.findFirstOrThrow({ where: { email: mail('prev-old') } });
+    expect(old).toMatchObject({ verifyTokenHashPrev: null, verifyTokenExpiresAtPrev: null, ipHashPrev: null });
+    const fresh = await admin.expertPreRegistration.findFirstOrThrow({ where: { email: mail('prev-new') } });
+    expect(fresh).toMatchObject(formerLink);
+  });
 });

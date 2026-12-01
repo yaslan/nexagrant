@@ -36,6 +36,7 @@ END $$;
 -- NG-398 K2-1 (sec-gnd 2nd re-verify on PR #482); both are dropped.
 DROP FUNCTION IF EXISTS public.expert_prereg_settle(text, text);
 DROP FUNCTION IF EXISTS public.expert_prereg_reissue(text, text, text, timestamp, text);
+DROP FUNCTION IF EXISTS public.expert_prereg_verify(text, integer);
 DROP FUNCTION IF EXISTS public.expert_prereg_verify(text, timestamp, integer);
 DROP FUNCTION IF EXISTS public.expert_prereg_reissue(text, text, text, timestamp, text, timestamp, integer, timestamp);
 DROP FUNCTION IF EXISTS public.expert_prereg_rollback(text, text, boolean);
