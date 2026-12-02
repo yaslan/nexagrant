@@ -30,3 +30,12 @@ export function lastReachablePage(totalResults: number, pageSize: number): numbe
   const windowPages = Math.floor(SEDIA_RESULT_WINDOW / pageSize);
   return Math.max(1, Math.min(pages, windowPages));
 }
+
+/**
+ * Whether "Next" can open a page after `page`. It reads the same window-capped last page as the
+ * pager, so a page past SEDIA's window never offers "Next": the route answers that page with
+ * 400 `page_out_of_window`, and `ceil(totalResults / pageSize)` alone would still say "more".
+ */
+export function hasNextPage(page: number, totalResults: number, pageSize: number): boolean {
+  return page < lastReachablePage(totalResults, pageSize);
+}

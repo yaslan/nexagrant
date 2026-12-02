@@ -101,3 +101,16 @@ add-public-lead-transfer-recipient.sql
 add-close-own-province-routes.sql
 add-nexagrant-plan-catalog.sql
 add-evidence-scan-status.sql
+add-ng-subscription-trialing-check.sql
+add-decision-log-reactivate.sql
+add-consortium-seat-member-stage.sql
+add-cookie-consent-record.sql
+ai-usage-log-ref-id.sql
+add-ng-ai-quota-hold.sql
+intake-append-only.sql
+expert-prereg-token-writes.sql
+expert-prereg-read-only-purposes.sql
+add-topic-trl.sql
+add-call-change-log.sql
+add-call-document-and-ai-summary.sql
+add-outreach-step.sql

@@ -1,6 +1,18 @@
 import { Role } from "@prisma/client";
 
-export type Action = 
+/**
+ * NG-272: the server acting for a call with no member behind it (an API key). Not a
+ * membership role and not stored anywhere: `can` skips the role table for it, so the
+ * decision left is the plan and module the caller passes as the resource.
+ *
+ * A symbol, not a string (NG-272 review B-1): session roles are plain strings cast to
+ * `Role`, and a string "SYSTEM" in that path would skip the role table too. No string can
+ * equal a symbol, so only code that holds this constant can act as the system.
+ */
+export const SYSTEM_ROLE: unique symbol = Symbol("SYSTEM_ROLE");
+export type ActingRole = Role | typeof SYSTEM_ROLE;
+
+export type Action =
   | "manage_billing"
   | "manage_modules"
   | "manage_users"
@@ -19,7 +31,13 @@ export type Action =
   | "client_pipeline_write"
   | "client_pipeline_admin"
   /** NG-248 (K-584216): the agency co-brand (name + logo) in the app shell and its logo route. Not for guest partners. */
-  | "view_tenant_branding";
+  | "view_tenant_branding"
+  /**
+   * NG-250: the call search (`/api/cagrilar`). Every role keeps it, a guest partner too, so the
+   * list keeps the audience it had before the NexaGrant plan gate; the plan narrows it
+   * (`call_search`, src/lib/billing/nexagrant/bindings.ts), never the role.
+   */
+  | "search_calls";
 
 const rolePermissions: Record<Role, Action[]> = {
   TENANT_OWNER: [
@@ -39,6 +57,7 @@ const rolePermissions: Record<Role, Action[]> = {
     "client_pipeline_write",
     "client_pipeline_admin",
     "view_tenant_branding",
+    "search_calls",
   ],
   TENANT_ADMIN: [
     "manage_users",
@@ -55,6 +74,7 @@ const rolePermissions: Record<Role, Action[]> = {
     "client_pipeline_write",
     "client_pipeline_admin",
     "view_tenant_branding",
+    "search_calls",
   ],
   PIPELINE_MANAGER: [
     "manage_workspaces",
@@ -68,6 +88,7 @@ const rolePermissions: Record<Role, Action[]> = {
     "client_pipeline_read",
     "client_pipeline_write",
     "view_tenant_branding",
+    "search_calls",
   ],
   WRITER: [
     "edit_proposal",
@@ -78,6 +99,7 @@ const rolePermissions: Record<Role, Action[]> = {
     "client_pipeline_read",
     "client_pipeline_write",
     "view_tenant_branding",
+    "search_calls",
   ],
   MEMBER: [
     "view_proposal",
@@ -86,9 +108,11 @@ const rolePermissions: Record<Role, Action[]> = {
     "view_partner_search",
     "client_pipeline_read",
     "view_tenant_branding",
+    "search_calls",
   ],
   GUEST_PARTNER: [
     "contribute_assigned",
+    "search_calls",
   ],
 };
 
@@ -120,15 +144,24 @@ export interface PlanFeatureResource {
  * @returns boolean
  */
 export function can(
-  role: Role | undefined | null,
+  role: ActingRole | undefined | null,
   action: Action,
   resource?: PlanFeatureResource
 ): boolean {
-  // Own-property check: a bare lookup would hand back Object.prototype members
-  // ('constructor', 'toString', ...) and `.includes` would then throw (NG-259).
-  if (!role || !Object.hasOwn(rolePermissions, role)) return false;
-  if (!rolePermissions[role].includes(action)) return false;
-  if (!resource) return true;
+  if (!role) return false;
+  // NG-272: the server acting for an API key. A key has no member, so no role table applies;
+  // the plan and the module the resource names still decide (see the caller's resource).
+  if (role !== SYSTEM_ROLE) {
+    // Own-property check: a bare lookup would hand back Object.prototype members
+    // ('constructor', 'toString', ...) and `.includes` would then throw (NG-259).
+    if (!Object.hasOwn(rolePermissions, role)) return false;
+    const permissions = rolePermissions[role];
+    if (!permissions || !permissions.includes(action)) return false;
+  }
+  // Only an absent resource is "no plan question" (NG-250 Ö1): a null one, which only a cast can
+  // pass, refuses instead of skipping the plan check.
+  if (resource === undefined) return true;
+  if (!resource) return false;
   if (resource.moduleOpen === false) return false;
   return resource.grantedFeatures.has(resource.feature);
 }
