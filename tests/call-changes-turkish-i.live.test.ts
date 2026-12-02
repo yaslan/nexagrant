@@ -109,4 +109,31 @@ describe.skipIf(!HAS_DB)('call change → opportunity with a dotted İ topic id 
     expect(rows).toHaveLength(2);
     for (const row of rows) expect(row.g0ReapprovalChangeId).toBe(changeId);
   });
+
+  // NG-419 K3-3: the case the fold exists for. The opportunity holds the dotted İ spelling, the change
+  // arrives with the ASCII identifier: only lower(replace(...)) under "C" makes them meet (the exact
+  // match cannot, the spellings differ). Without the replace() this opportunity is not flagged.
+  test('an opportunity stored with the dotted İ is matched by an ASCII change identifier', async () => {
+    const changeId = `crwp-i-ascii-${RUN}`;
+    const event: TopicChangeEvent = { topicId: IDENT_LOWER, identifier: IDENT_LOWER, changeId, fields: ['deadlines'] };
+    const r = await propagateCallChanges([event], { now: NOW, tenantIds: tenants() });
+    expect(r).toMatchObject({ tenantsFailed: 0, errors: [] });
+
+    const row = await admin.opportunity.findUniqueOrThrow({
+      where: { id: requireId(fx.opps.exact, 'exact') },
+      select: { g0ReapprovalChangeId: true },
+    });
+    expect(row.g0ReapprovalChangeId).toBe(changeId);
+  });
+
+  // NG-419 K3-3: the reason for the replace() in the fold. Under "C" lower() folds ASCII only, so the
+  // İ survives it; the match therefore relies on replace(), not on the collation.
+  test('under COLLATE "C" lower() keeps İ, and lower(replace(...)) folds it to the lowercase key', async () => {
+    const [row] = await admin.$queryRaw<Array<{ plain: string; folded: string }>>`
+      SELECT lower(${IDENT_UPPER}::text COLLATE "C") AS "plain",
+             lower(replace(${IDENT_UPPER}::text COLLATE "C", 'İ', 'i')) AS "folded"`;
+    // ASCII letters fold, the İ does not: "ISTANBUL" becomes "istanbul" but "İ" stays as it is.
+    expect(row?.plain).toBe(`${RUN}-İstanbul`);
+    expect(row?.folded).toBe(IDENT_LOWER);
+  });
 });

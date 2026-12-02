@@ -1,10 +1,10 @@
 import { randomUUID } from 'crypto';
-import type { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma, withTenant, type TenantTx } from '@/lib/db';
 import { errorMessage } from '@/lib/errors';
 import { logger } from '@/lib/logger';
 import { dispatchNotification } from '@/lib/notifications/preferences';
-import { recordAlert } from '@/lib/observability/system-alert';
+import { ALERT_DEDUPE_KEY_KEY, recordAlert, resolveAlerts } from '@/lib/observability/system-alert';
 
 /**
  * NG-48 (BE-07, spec §17.3) — a call changed: record it, and send every linked opportunity's G0
@@ -465,14 +465,23 @@ export async function propagateInTenant(
       else byKey.set(key, [e]);
     }
   }
-  // The DB gets the trimmed raw values, not the JS-folded keys: mode 'insensitive' folds both sides in PostgreSQL.
   const rawTopicRefs = [...new Set(events.flatMap((e) => [e.topicId.trim(), e.identifier.trim()]))];
+  // NG-419 K3-3: `mode: 'insensitive'` is PostgreSQL lower(), which depends on the column collation:
+  // under "C" lower('İ') stays 'İ', so an opportunity written with a dotted İ never matched. The
+  // match is therefore done in SQL with the collation pinned to "C" and İ folded first, the same
+  // fold as {@link topicMatchKey}. Exact spellings are still matched by equality, so no collation
+  // is needed for them.
+  const foldKeys = [...new Set(rawTopicRefs.map(topicMatchKey))];
+  const folded = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT "id" FROM "Opportunity"
+    WHERE "tenantId" = ${tenantId} AND "deletedAt" IS NULL
+      AND lower(replace("topicId" COLLATE "C", 'İ', 'i')) IN (${Prisma.join(foldKeys)})`);
   const opps = await tx.opportunity.findMany({
     where: {
       tenantId,
       deletedAt: null,
       status: { in: [...REAPPROVAL_STATUSES] },
-      topicId: { in: rawTopicRefs, mode: 'insensitive' },
+      OR: [{ topicId: { in: rawTopicRefs } }, { id: { in: folded.map((r) => r.id) } }],
     },
     select: { id: true, topicId: true, ownerId: true, workspaceId: true, g0ReapprovalRequiredAt: true, createdAt: true },
     orderBy: { id: 'asc' },
@@ -623,8 +632,11 @@ export interface CallChangeSummary {
  * NG-418 K3-a — a sync alerts when no fan-out has succeeded for this long. Below
  * {@link CALL_CHANGE_REPLAY_HOURS} on purpose: a change written at the start of a failing streak is
  * still inside the replay window when the alert goes up, so fixing the cause still carries it.
+ * NG-419 — 36 h, not 48: the sync runs daily at 02:00 UTC, so with 48 the check at T0+48 (exactly
+ * on the threshold, `<=`) stayed silent and the first alert came at T0+72. At 36 it fires on the
+ * T0+48 run.
  */
-export const CALL_CHANGE_STALE_HOURS = 48;
+export const CALL_CHANGE_STALE_HOURS = 36;
 
 /** `SystemAlert.source` of the heartbeat row and of the stale alert. */
 export const FANOUT_HEARTBEAT_SOURCE = 'call-changes';
@@ -702,21 +714,42 @@ export function systemAlertHeartbeat(db: HeartbeatDb = prisma, key: string = FAN
   };
 }
 
-/** Never throws: the heartbeat is a guard, not part of the sync's work. */
+/** The dedupeKey of the standing stale alert (one row while the fan-out stays stale). */
+function staleDedupeKey(heartbeat: FanoutHeartbeat): string {
+  return `${FANOUT_HEARTBEAT_SOURCE}:${heartbeat.key}-stale`;
+}
+
+/**
+ * Never throws: the heartbeat is a guard, not part of the sync's work. A success also closes the
+ * standing stale alert (NG-419 K3-2): once a fan-out succeeds the stale state is over, and leaving
+ * the alert open would keep paging for a condition that no longer holds.
+ */
 async function markFanoutOk(heartbeat: FanoutHeartbeat, now: Date, alertSource: string): Promise<void> {
   try {
     await heartbeat.markOk(now);
   } catch (error) {
     logger.error(`[${alertSource}] call change fan-out heartbeat write failed:`, error);
+    return;
   }
+  await resolveAlerts({
+    source: FANOUT_HEARTBEAT_SOURCE,
+    meta: { [ALERT_DEDUPE_KEY_KEY]: staleDedupeKey(heartbeat) },
+  });
 }
 
 /**
  * NG-418 K3-a — one standing error alert while the last successful fan-out is older than
  * {@link CALL_CHANGE_STALE_HOURS}; a later run folds into it (fixed dedupeKey) instead of adding
  * rows. No heartbeat yet (first run after deploy) is not an alert: nothing is known to be lost.
+ *
+ * Called from the sync AND from the daily alerts-sweep (NG-419 K4): a job that never runs never
+ * reaches the sync's own check, so the sweep is the one that still raises the alert then.
  */
-async function alertIfFanoutStale(heartbeat: FanoutHeartbeat, now: Date, alertSource: string): Promise<void> {
+export async function alertIfFanoutStale(
+  heartbeat: FanoutHeartbeat,
+  now: Date,
+  alertSource: string
+): Promise<void> {
   let last: Date | null;
   try {
     last = await heartbeat.lastOk();
@@ -739,7 +772,7 @@ async function alertIfFanoutStale(heartbeat: FanoutHeartbeat, now: Date, alertSo
       replayWindowHours: CALL_CHANGE_REPLAY_HOURS,
       seenBy: alertSource,
     },
-    dedupeKey: `${FANOUT_HEARTBEAT_SOURCE}:${heartbeat.key}-stale`,
+    dedupeKey: staleDedupeKey(heartbeat),
   });
 }
 

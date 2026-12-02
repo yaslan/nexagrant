@@ -226,14 +226,20 @@ function fakeTx(opts: {
   g0Passes?: Array<{ opportunityId: string; decidedAt: Date }>;
 }) {
   const updates: Array<{ where: unknown; data: unknown }> = [];
+  // Mirrors the SQL fold: lower(replace(topicId COLLATE "C", 'İ', 'i')). Under "C" lower() is ASCII-only.
+  const foldC = (s: string) => s.replace(/İ/g, 'i').replace(/[A-Z]/g, (c) => c.toLowerCase());
   const tx = {
+    $queryRaw: vi.fn(async (q: { values: unknown[] }) => {
+      const keys = q.values.slice(1) as string[];
+      return opts.opportunities
+        .filter((o) => o.deletedAt == null && keys.includes(foldC(String(o.topicId))))
+        .map((o) => ({ id: String(o.id) }));
+    }),
     opportunity: {
-      findMany: vi.fn(async ({ where }: { where: { topicId: { in: string[]; mode?: string }; status: { in: string[] } } }) =>
+      findMany: vi.fn(async ({ where }: { where: { OR: [{ topicId: { in: string[] } }, { id: { in: string[] } }]; status: { in: string[] } } }) =>
         opts.opportunities.filter(
           (o) =>
-            (where.topicId.mode === 'insensitive'
-              ? where.topicId.in.some((k) => k.toLowerCase() === String(o.topicId).toLowerCase())
-              : where.topicId.in.includes(String(o.topicId))) &&
+            (where.OR[0].topicId.in.includes(String(o.topicId)) || where.OR[1].id.in.includes(String(o.id))) &&
             where.status.in.includes(String(o.status)) &&
             o.deletedAt == null,
         ),
@@ -508,7 +514,9 @@ describe('NG-417 K3-4: the topic reference is matched in any case', () => {
     const counts = await propagateInTenant(tx, 'tenant-1', [EVENT], NOW);
     expect(counts.opportunitiesFlagged).toBe(1);
     expect(updates[0]?.where).toEqual({ id: 'o-lower', tenantId: 'tenant-1' });
-    expect(raw.opportunity.findMany.mock.calls[0]?.[0]).toMatchObject({ where: { topicId: { mode: 'insensitive' } } });
+    // NG-419: the lowercase identifier reaches the opportunity through the folded id list (OR[1]).
+    expect(raw.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(raw.opportunity.findMany.mock.calls[0]?.[0]).toMatchObject({ where: { OR: expect.any(Array) } });
   });
 
   it('topicMatchKey trims and folds case', () => {
