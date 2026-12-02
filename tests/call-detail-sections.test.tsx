@@ -153,6 +153,9 @@ describe('CallDocumentsList (NG-13 second stage)', () => {
     expect(within(items[1]!).getByRole('link', { name: 'Kaynağa git' }).getAttribute('href')).toBe(
       'https://example.invalid/call-text.pdf',
     );
+    // Archived copy only when stored: the work programme has a storageUrl, the call text has none.
+    expect(items[0]!.textContent).toContain('Arşiv kopyası');
+    expect(within(items[1]!).queryByText('Arşiv kopyası')).toBeNull();
   });
 
   test('shows the honest empty state and no list when no document is archived', async () => {

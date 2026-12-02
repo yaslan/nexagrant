@@ -23,6 +23,23 @@ import { expectHydrated } from './fixtures/hydration';
 
 const SHOTS = shotsDir('NG-13-screenshots-2');
 
+// The deadline is 30 days after this run, at 14:00 UTC: inside the 60-day preparation threshold on
+// any date, so the warning shows on every run (no calendar bomb). The expected zone texts are built
+// from the same instant with Intl, so they hold across DST too (14:00 UTC is 15:00 Brussels in
+// winter and 16:00 in summer).
+const DEADLINE = (() => {
+  const d = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  d.setUTCHours(14, 0, 0, 0);
+  return d;
+})();
+const zoned = (timeZone: string, locale: string) =>
+  new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(DEADLINE);
+const BRUSSELS_TR = zoned('Europe/Brussels', 'tr-TR');
+const VIEWER_TR = zoned('America/New_York', 'tr-TR');
+const BRUSSELS_EN = zoned('Europe/Brussels', 'en-GB');
+const VIEWER_EN = zoned('America/New_York', 'en-GB');
+const literal = (s: string) => new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+
 const DOCS: Array<{ name: string; kind: CallDocumentKind; sourceUrl: string; storageUrl: string | null; retrievedAt: Date }> = [
   {
     name: 'Call text (NG-13 e2e)',
@@ -83,8 +100,8 @@ async function seed() {
       status: 'OPEN',
       budgetPerProjectCents: BigInt(300000000),
       numProjects: 4,
-      // 15 January 2027 14:00 UTC: 15:00 in Brussels, a different wall clock for the viewer.
-      deadlines: [{ stage: 1, at: '2027-01-15T14:00:00Z', tz: 'Europe/Brussels' }],
+      // 30 days after the run, 14:00 UTC (see DEADLINE): a different wall clock for the viewer.
+      deadlines: [{ stage: 1, at: DEADLINE.toISOString(), tz: 'Europe/Brussels' }],
       keywords: ['e2e'],
       description: 'NG-13 fixture description.',
       // One BE-07 record as the K1 sync writes it (src/lib/calls/call-changes.ts): 09:00 UTC is
@@ -96,7 +113,7 @@ async function seed() {
           tz: 'Europe/Brussels',
           actor: 'sync:k1',
           fields: [
-            { field: 'deadlines', from: [], to: [{ stage: 1, at: '2027-01-15T14:00:00.000Z', tz: 'Europe/Brussels' }] },
+            { field: 'deadlines', from: [], to: [{ stage: 1, at: DEADLINE.toISOString(), tz: 'Europe/Brussels' }] },
             { field: 'status', from: 'FORTHCOMING', to: 'OPEN' },
           ],
         },
@@ -188,10 +205,10 @@ test.describe('NG-13 call detail tabs', () => {
     const summaryPanel = page.getByRole('tabpanel');
     await expect(summaryPanel.getByText('NG-13 fixture description.')).toBeVisible();
     await expect(summaryPanel.getByText('e2e', { exact: true })).toBeVisible();
-    await expect(summaryPanel.getByText(/Brüksel saati: 15 Oca 2027 15:00/).first()).toBeVisible();
-    await expect(summaryPanel.getByText(/Sizin saatiniz: 15 Oca 2027 09:00/).first()).toBeVisible({ timeout: 15_000 });
-    // The fixture deadline is inside the 60-day preparation threshold (fixed date, see the seed), so
-    // the server's warning is on the summary tab, with the threshold the platform applies.
+    await expect(summaryPanel.getByText(literal(`Brüksel saati: ${BRUSSELS_TR}`)).first()).toBeVisible();
+    await expect(summaryPanel.getByText(literal(`Sizin saatiniz: ${VIEWER_TR}`)).first()).toBeVisible({ timeout: 15_000 });
+    // The fixture deadline is inside the 60-day preparation threshold (30 days after the run, see
+    // DEADLINE), so the server's warning is on the summary tab, with the threshold the platform applies.
     await expect(page.getByRole('alert').getByText('Hazırlık süresi uyarısı')).toBeVisible();
     await expect(page.getByRole('alert').getByText(/Hazırlık süresi kısa: 1\. aşama son tarihine \d+ gün kaldı/)).toBeVisible();
     await expect(page.getByRole('alert').getByText('Platformun hazırlık eşiği 60 gün.')).toBeVisible();
@@ -216,7 +233,9 @@ test.describe('NG-13 call detail tabs', () => {
     await expect(docsPanel.getByText('Çağrı metni', { exact: true })).toBeVisible();
     await expect(docsPanel.getByText('Çalışma programı', { exact: true })).toBeVisible();
     await expect(docsPanel.getByRole('link', { name: 'Kaynağa git' })).toHaveCount(2);
-    await expect(docsPanel.getByRole('link', { name: 'Arşiv kopyası' })).toHaveCount(1);
+    // Exactly one archived copy (the work programme has a storageUrl; the call text has none). Counted
+    // as text, not as a link: an <a> without href has no link role, so a role query would miss it.
+    await expect(docsPanel.getByText('Arşiv kopyası', { exact: true })).toHaveCount(1);
     await expect(docsPanel.getByText(/Alınma zamanı:.*Brüksel saati: 30 Kas 2026 09:00/).first()).toBeVisible();
     await expect(docsPanel.getByText('Bu çağrı için arşivlenmiş belge yok.')).toHaveCount(0);
     await page.keyboard.press('End');
@@ -295,8 +314,8 @@ test.describe('NG-13 call detail tabs', () => {
     await expect(ai.getByText('e2e-model-v1', { exact: true })).toBeVisible();
     await expect(page.getByRole('alert').getByText(/Short preparation time/)).toBeVisible();
     await expect(page.getByRole('tab', { name: 'Financial rules' })).toBeVisible();
-    await expect(page.getByText(/Brussels time: 15 Jan 2027, 15:00/).first()).toBeVisible();
-    await expect(page.getByText(/Your time: 15 Jan 2027, 09:00/).first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(literal(`Brussels time: ${BRUSSELS_EN}`)).first()).toBeVisible();
+    await expect(page.getByText(literal(`Your time: ${VIEWER_EN}`)).first()).toBeVisible({ timeout: 15_000 });
     await page.screenshot({ path: `${SHOTS}/03-call-detail-summary-en.png`, fullPage: true });
     await page.getByRole('tab', { name: 'Documents' }).click();
     await expect(page.getByRole('tabpanel').getByText('Call text', { exact: true })).toBeVisible();
