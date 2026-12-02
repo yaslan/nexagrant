@@ -407,6 +407,39 @@ async function tenantOwnerIds(tx: TenantTx, tenantId: string): Promise<string[]>
 }
 
 /**
+ * NG-418 K3-b — the event an opportunity's reference names. Two topics may differ only in case
+ * (`ABC`, `abc`) and both change in one run; they share a case-folded key. A topic whose id or
+ * identifier equals the reference as written wins; only without one is the case-folded match used,
+ * and then the topic with the lowest identifier (code-point order), so the pick is stable and one
+ * topic's changeId never travels under another topic's name. Of the chosen topic's events the newest
+ * one is applied (K3-1): by its `at` instant; this run's change, which has no `at`, is the newest.
+ * The list order is not relied on, so an out-of-order list gives the same answer.
+ */
+function changeRank(e: TopicChangeEvent): number {
+  if (!e.at) return Number.POSITIVE_INFINITY;
+  const t = Date.parse(e.at);
+  return Number.isNaN(t) ? Number.NEGATIVE_INFINITY : t;
+}
+
+function newestChange(events: readonly TopicChangeEvent[]): TopicChangeEvent | undefined {
+  let best: TopicChangeEvent | undefined;
+  for (const e of events) {
+    if (!best || changeRank(e) >= changeRank(best)) best = e;
+  }
+  return best;
+}
+
+function eventForRef(byKey: ReadonlyMap<string, readonly TopicChangeEvent[]>, rawRef: string): TopicChangeEvent | undefined {
+  const candidates = byKey.get(topicMatchKey(rawRef));
+  if (!candidates || candidates.length === 0) return undefined;
+  const ref = rawRef.trim();
+  const exact = candidates.filter((e) => e.topicId === ref || e.identifier === ref);
+  if (exact.length > 0) return newestChange(exact);
+  const lowest = [...candidates].sort((a, b) => (a.identifier < b.identifier ? -1 : a.identifier > b.identifier ? 1 : 0))[0]!;
+  return newestChange(candidates.filter((e) => e.topicId === lowest.topicId));
+}
+
+/**
  * One tenant: flag its linked opportunities and notify. Exported for a test that drives it on a
  * real tenant transaction.
  *
@@ -424,10 +457,13 @@ export async function propagateInTenant(
   const counts = { opportunitiesFlagged: 0, notificationsDispatched: 0, opportunitiesWithoutRecipient: 0 };
   if (events.length === 0) return counts;
   // K3-4: a portal identifier typed in another case still names the topic.
-  const byKey = new Map<string, TopicChangeEvent>();
+  const byKey = new Map<string, TopicChangeEvent[]>();
   for (const e of events) {
-    byKey.set(topicMatchKey(e.topicId), e);
-    byKey.set(topicMatchKey(e.identifier), e);
+    for (const key of new Set([topicMatchKey(e.topicId), topicMatchKey(e.identifier)])) {
+      const list = byKey.get(key);
+      if (list) list.push(e);
+      else byKey.set(key, [e]);
+    }
   }
   // The DB gets the trimmed raw values, not the JS-folded keys: mode 'insensitive' folds both sides in PostgreSQL.
   const rawTopicRefs = [...new Set(events.flatMap((e) => [e.topicId.trim(), e.identifier.trim()]))];
@@ -470,7 +506,7 @@ export async function propagateInTenant(
   let owners: string[] | null = null;
 
   for (const opp of opps) {
-    const event = opp.topicId ? byKey.get(topicMatchKey(opp.topicId)) : undefined;
+    const event = opp.topicId ? eventForRef(byKey, opp.topicId) : undefined;
     if (!event) continue;
     if (event.at) {
       const at = Date.parse(event.at);
@@ -584,35 +620,183 @@ export interface CallChangeSummary {
 }
 
 /**
+ * NG-418 K3-a — a sync alerts when no fan-out has succeeded for this long. Below
+ * {@link CALL_CHANGE_REPLAY_HOURS} on purpose: a change written at the start of a failing streak is
+ * still inside the replay window when the alert goes up, so fixing the cause still carries it.
+ */
+export const CALL_CHANGE_STALE_HOURS = 48;
+
+/** `SystemAlert.source` of the heartbeat row and of the stale alert. */
+export const FANOUT_HEARTBEAT_SOURCE = 'call-changes';
+/** `meta.heartbeat` of the heartbeat row; one row for all syncs (the replay covers every topic). */
+export const FANOUT_HEARTBEAT_KEY = 'call-change-fanout';
+
+/** Where the time of the last successful fan-out is kept. */
+export interface FanoutHeartbeat {
+  /** Names the row; the stale alert's dedupeKey is derived from it. */
+  key: string;
+  lastOk(): Promise<Date | null>;
+  markOk(at: Date): Promise<void>;
+}
+
+type HeartbeatDb = { systemAlert: Pick<PrismaClient['systemAlert'], 'findMany' | 'updateMany' | 'create'> };
+
+/**
+ * NG-418 K2-1 — the instant of the last successful fan-out, read from `meta.lastOkAt` (ISO). It is
+ * kept in `meta`, not in `resolvedAt`: an admin "reopen" or "resolve" writes `resolvedAt` and must
+ * not be able to make a failing streak look like a recent success. A row written before this rule
+ * has no `meta.lastOkAt`; its `resolvedAt` is taken once as the instant (the next success rewrites it).
+ */
+function heartbeatInstant(meta: unknown, resolvedAt: Date | null): Date | null {
+  const raw = meta && typeof meta === 'object' ? (meta as Record<string, unknown>).lastOkAt : undefined;
+  if (typeof raw === 'string') {
+    const t = new Date(raw);
+    if (!Number.isNaN(t.getTime())) return t;
+  }
+  return resolvedAt;
+}
+
+/**
+ * The heartbeat as one `SystemAlert` row (level `info`, source {@link FANOUT_HEARTBEAT_SOURCE},
+ * `meta.heartbeat = key`, `meta.lastOkAt` = time of the last successful fan-out). `resolvedAt` is
+ * set to the same instant on every success so the row reads as resolved, but it is no longer the
+ * source of the time: see {@link heartbeatInstant}. Resolved, it is never an open alert, never a
+ * dedupe candidate of `recordAlert` and not counted by `pnpm alerts:check` (no `meta.tenantId`). No
+ * new table: `SystemAlert` is system-wide, has no RLS and the app role may write it. Any sync's
+ * success counts, because each one replays every topic.
+ */
+export function systemAlertHeartbeat(db: HeartbeatDb = prisma, key: string = FANOUT_HEARTBEAT_KEY): FanoutHeartbeat {
+  // An empty key would drop out of the JSON filter and the update below would stamp every call-changes row.
+  if (!key) throw new RangeError('systemAlertHeartbeat: key is required');
+  const where = { source: FANOUT_HEARTBEAT_SOURCE, meta: { path: ['heartbeat'], equals: key } };
+  async function newest(): Promise<Date | null> {
+    const rows = await db.systemAlert.findMany({ where, select: { meta: true, resolvedAt: true } });
+    let last: Date | null = null;
+    for (const row of rows) {
+      const t = heartbeatInstant(row.meta, row.resolvedAt);
+      if (t && (!last || t.getTime() > last.getTime())) last = t;
+    }
+    return last;
+  }
+  return {
+    key,
+    lastOk: newest,
+    async markOk(at) {
+      if (!at || Number.isNaN(at.getTime())) throw new RangeError('markOk: a valid Date is required');
+      // Only forward: a slower sync finishing later with an older `now` does not move the instant back.
+      // resolvedAt is rewritten on every success, so a reopened row is closed again by the next one.
+      const last = await newest();
+      const target = last && last.getTime() > at.getTime() ? last : at;
+      const data = { resolvedAt: target, meta: { heartbeat: key, lastOkAt: target.toISOString() } };
+      const moved = await db.systemAlert.updateMany({ where, data });
+      if (moved.count > 0) return;
+      await db.systemAlert.create({
+        data: {
+          level: 'info',
+          source: FANOUT_HEARTBEAT_SOURCE,
+          message: 'Call change fan-out heartbeat: meta.lastOkAt is the last successful fan-out.',
+          ...data,
+        },
+      });
+    },
+  };
+}
+
+/** Never throws: the heartbeat is a guard, not part of the sync's work. */
+async function markFanoutOk(heartbeat: FanoutHeartbeat, now: Date, alertSource: string): Promise<void> {
+  try {
+    await heartbeat.markOk(now);
+  } catch (error) {
+    logger.error(`[${alertSource}] call change fan-out heartbeat write failed:`, error);
+  }
+}
+
+/**
+ * NG-418 K3-a — one standing error alert while the last successful fan-out is older than
+ * {@link CALL_CHANGE_STALE_HOURS}; a later run folds into it (fixed dedupeKey) instead of adding
+ * rows. No heartbeat yet (first run after deploy) is not an alert: nothing is known to be lost.
+ */
+async function alertIfFanoutStale(heartbeat: FanoutHeartbeat, now: Date, alertSource: string): Promise<void> {
+  let last: Date | null;
+  try {
+    last = await heartbeat.lastOk();
+  } catch (error) {
+    logger.error(`[${alertSource}] call change fan-out heartbeat read failed:`, error);
+    return;
+  }
+  if (!last) return;
+  const hours = (now.getTime() - last.getTime()) / 3_600_000;
+  if (hours <= CALL_CHANGE_STALE_HOURS) return;
+  await recordAlert({
+    level: 'error',
+    source: FANOUT_HEARTBEAT_SOURCE,
+    message:
+      `No call change fan-out has succeeded for ${Math.floor(hours)} h. A change older than ` +
+      `${CALL_CHANGE_REPLAY_HOURS} h is no longer retried: its opportunities are not sent back to G0.`,
+    meta: {
+      lastOkAt: last.toISOString(),
+      hoursSince: Math.floor(hours),
+      replayWindowHours: CALL_CHANGE_REPLAY_HOURS,
+      seenBy: alertSource,
+    },
+    dedupeKey: `${FANOUT_HEARTBEAT_SOURCE}:${heartbeat.key}-stale`,
+  });
+}
+
+/**
  * The sync's last step: carry this run's changes, and every change the stored logs hold from the
  * last {@link CALL_CHANGE_REPLAY_HOURS} (K3-3), to the linked opportunities. The topics are already
  * written with their change log, so the replay is read after this run's writes and a change of this
  * run shows up once (by changeId). A fan-out failure must not fail the sync, so it is logged and
  * raised as one standing SystemAlert (fixed dedupeKey, not one per run) and the counts say so; a
- * replay read that fails only drops the replay. `null` when there is nothing to carry.
+ * replay read that fails raises its own standing alert (NG-418 K3-c) and this run's changes are
+ * still carried. A run that read the replay and reached every tenant moves the fan-out heartbeat;
+ * a heartbeat older than {@link CALL_CHANGE_STALE_HOURS} raises an alert first (K3-a). `null` when
+ * there is nothing to carry.
  */
 export async function carryCallChanges(
   current: readonly TopicChangeEvent[],
   alertSource: string,
   propagate: (events: readonly TopicChangeEvent[]) => Promise<PropagationResult> = (events) =>
     propagateCallChanges(events),
-  options: { now?: Date; loadReplay?: (since: Date) => Promise<TopicChangeEvent[]> } = {}
+  options: { now?: Date; loadReplay?: (since: Date) => Promise<TopicChangeEvent[]>; heartbeat?: FanoutHeartbeat } = {}
 ): Promise<CallChangeSummary | null> {
   const dedupeKey = `${alertSource}:call-change-fanout-failed`;
+  const now = options.now ?? new Date();
+  const heartbeat = options.heartbeat ?? systemAlertHeartbeat();
+  // NG-418 K3-a: warn while the replay window still holds what a failing streak left behind.
+  await alertIfFanoutStale(heartbeat, now, alertSource);
   // NG-417 K3-3: the last CALL_CHANGE_REPLAY_HOURS of every topic's log are carried again, so a
   // fan-out that failed or never ran is not lost when this run sees no new difference.
-  const since = new Date((options.now ?? new Date()).getTime() - CALL_CHANGE_REPLAY_HOURS * 3_600_000);
+  const since = new Date(now.getTime() - CALL_CHANGE_REPLAY_HOURS * 3_600_000);
   let replayed: TopicChangeEvent[] = [];
+  let replayOk = true;
   try {
     replayed = await (options.loadReplay ?? ((s: Date) => loadReplayEvents(prisma, s)))(since);
   } catch (error) {
+    replayOk = false;
     logger.error(`[${alertSource}] call change replay read failed:`, error);
+    // NG-418 K3-c: a replay that cannot be read carries nothing old; it must not stay a log line.
+    // The error text is not stored (it may name the connection), only that the read failed.
+    await recordAlert({
+      level: 'error',
+      source: alertSource,
+      message:
+        'Call change replay read failed; earlier changes were not carried again this run. ' +
+        `A change older than ${CALL_CHANGE_REPLAY_HOURS} h is no longer retried.`,
+      meta: { replayWindowHours: CALL_CHANGE_REPLAY_HOURS },
+      dedupeKey: `${alertSource}:call-change-replay-failed`,
+    });
   }
   const events = mergeChangeEvents(replayed, current);
-  if (events.length === 0) return null;
+  if (events.length === 0) {
+    if (replayOk) await markFanoutOk(heartbeat, now, alertSource);
+    return null;
+  }
   const changeIds = events.slice(-20).map((e) => e.changeId);
   try {
     const r = await propagate(events);
+    if (replayOk && r.tenantsFailed === 0) await markFanoutOk(heartbeat, now, alertSource);
     if (r.tenantsFailed > 0) {
       await recordAlert({
         level: 'error',
