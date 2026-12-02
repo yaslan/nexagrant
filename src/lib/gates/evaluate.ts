@@ -60,16 +60,37 @@ export async function evaluateGate(
   tenantId: string,
   decidedBy: string = 'system'
 ): Promise<GateEvaluationResult> {
-  return withTenant(tenantId, (tx) => runGate(tx, opportunityId, gateId, tenantId, decidedBy));
+  return withTenant(tenantId, (tx) => runGate(tx, opportunityId, gateId, tenantId, decidedBy, true));
 }
 
-/** The gate itself, on a client that already carries the tenant's RLS context. */
+/**
+ * NG-21: what the gate would answer now, without filing anything.
+ *
+ * The gate screens list what stands between an opportunity and a pass, and keep the approve button
+ * off while anything does. They must not keep their own copy of the rules, so they run these same
+ * rules here with every write left out: no `GateDecision`, no stage move, no stored G0 score and no
+ * re-approval flag cleared. A page view is not a decision. Approving is still `evaluateGate`, which
+ * reads everything again in its own transaction, so a preview that went stale cannot pass a gate.
+ */
+export async function previewGate(
+  opportunityId: string,
+  gateId: 'G0' | 'G1' | 'G2' | 'G3' | 'G4',
+  tenantId: string,
+): Promise<GateEvaluationResult> {
+  return withTenant(tenantId, (tx) => runGate(tx, opportunityId, gateId, tenantId, 'preview', false));
+}
+
+/**
+ * The gate itself, on a client that already carries the tenant's RLS context. `persist: false` is
+ * the preview: the same reads and the same rules, and nothing written.
+ */
 async function runGate(
   tx: TenantTx,
   opportunityId: string,
   gateId: 'G0' | 'G1' | 'G2' | 'G3' | 'G4',
   tenantId: string,
-  decidedBy: string
+  decidedBy: string,
+  persist: boolean,
 ): Promise<GateEvaluationResult> {
   // Prisma drops an `undefined` key from `where`: the read below would find the tenant's first
   // opportunity and the stage write would advance all of them (TASK-MUN2KUHP1BP18).
@@ -135,7 +156,7 @@ async function runGate(
       // drawn from the `computation.decision` which was already calculated in the canonical scorer.
       const computation = await computeG0ForOpportunity(tx, tenantId, opportunityId);
 
-      if (computation) {
+      if (computation && persist) {
         inputs.g0Evidence = g0EvidencePayload(computation);
         if (computation.score !== null) {
           await persistG0(tx, computation);
@@ -328,6 +349,9 @@ async function runGate(
       break;
     }
   }
+
+  // NG-21: the preview stops here, before the first write.
+  if (!persist) return reasonDetails.length > 0 ? { passed, reasons, reasonDetails } : { passed, reasons };
 
   await tx.gateDecision.create({
     data: {

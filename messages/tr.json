@@ -354,7 +354,8 @@
         "documents": "Takip Belgeleri",
         "application": "Başvuru (Part A & B)"
       },
-      "personDaysReport": "Adam-gün raporu"
+      "personDaysReport": "Adam-gün raporu",
+      "gateScreens": "Kapı ekranları (G0 · G1)"
     }
   },
   "pipeline": {
@@ -6298,5 +6299,77 @@
     "shortPreparation": "Hazırlık süresi kısa: {days, plural, =0 {{stage}. aşamanın son tarihi bugün} other {{stage}. aşama son tarihine # gün kaldı}}. Platformun hazırlık eşiği {threshold} gün.",
     "summaryLabel": "Taslak / iç ön değerlendirme",
     "summaryStale": "Bu özet, çağrı metni ya da belge listesi değişmeden önce üretildi."
+  },
+  "GateScreen": {
+    "back": "Fırsat ayrıntısına dön",
+    "internalLabel": "İç ön değerlendirme — resmî karar değildir",
+    "title": "{gate} kapısı",
+    "tab": "{gate} kapısı",
+    "tabsLabel": "Kapı ekranları",
+    "stageNow": "Şu anki aşama: {stage}",
+    "latestPassed": "Son karar: geçti ({date})",
+    "latestFailed": "Son karar: geçmedi ({date})",
+    "latestNone": "Bu kapı için kayıtlı karar yok",
+    "missingHeading": "Eksikler",
+    "missingNone": "Kapı motoru bu kapı için eksik bulmadı.",
+    "infoHeading": "Kapıyı henüz durdurmayan kayıtlar",
+    "rulePending": "kural beklemede",
+    "ruleOff": "kural kapalı — patron kararı",
+    "checklistHeading": "Kapı koşulları",
+    "stateOk": "Tamam",
+    "stateMissing": "Eksik",
+    "none": "yok",
+    "complete": "Tamam",
+    "approve": "{gate} kapısını onayla",
+    "approving": "Onaylanıyor…",
+    "approveDisabledHint": "Eksikler giderilmeden onay verilemez.",
+    "resultPassed": "{gate} kapısı onaylandı ve karar kaydedildi.",
+    "resultFailed": "{gate} kapısı geçilmedi; karar kaydedildi.",
+    "answer": {
+      "yes": "Hazır",
+      "no": "Hazır değil",
+      "unknown": "Bilinmiyor"
+    },
+    "pic": {
+      "present": "Kayıtlı",
+      "missing": "Kayıtlı değil"
+    },
+    "risk": {
+      "reapproval": "Riskli başlangıç: bağlı çağrı G0 kararından sonra değişti ve fırsat G0'ın ilerisinde. G0 yeniden onaylanmadan sonraki aşamalarda yapılan iş geçerli bir karara dayanmıyor.",
+      "work_before_pass": "Riskli başlangıç: {gate} kapısı geçilmeden sonraki aşamanın işine başlandı (onaylı ortak koltuğu var)."
+    },
+    "g0": {
+      "score": "G0 puanı",
+      "scoreValue": "{score} / 100 (eşik {min})",
+      "scoreNone": "Hesaplanamadı (eşik {min})",
+      "pic": "PIC",
+      "euLogin": "EU Login",
+      "lear": "LEAR",
+      "participation": "Katılım kararı",
+      "participationYes": "Alındı ({date})",
+      "participationNo": "Alınmadı"
+    },
+    "g1": {
+      "partners": "Ortak sayısı",
+      "partnersValue": "{filled} / {total} koltuk dolu",
+      "critical": "Kritik roller",
+      "criticalNone": "Tanımlı kritik rol yok",
+      "criticalValue": "{count} kritik rol; dolmayan: {unfilled}",
+      "backup": "Yedek adaylar",
+      "loi": "Niyet mektupları",
+      "budgetShare": "Bütçe payı (onaylı)",
+      "missingFor": "Eksik: {roles}"
+    },
+    "pendingRule": {
+      "nda": "NDA durumu",
+      "budgetThreshold": "Bütçe eşiği",
+      "partnerWithdrawal": "Ortak çekilmesi"
+    },
+    "error": {
+      "TENANT_SCOPE_REQUIRED": "Oturum bulunamadı; yeniden giriş yapın.",
+      "OPPORTUNITY_NOT_FOUND": "Fırsat bulunamadı.",
+      "GATE_OUT_OF_ORDER": "Bu kapı fırsatın şu anki aşamasında çalıştırılamaz.",
+      "GATE_EVALUATION_FAILED": "Kapı değerlendirilemedi; daha sonra yeniden deneyin."
+    }
   }
 }
