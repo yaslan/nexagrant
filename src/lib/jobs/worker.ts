@@ -3,19 +3,15 @@ import { env, jobsCronEnabled } from '@/lib/env';
 import { recordAlert } from '@/lib/observability/system-alert';
 import { crontab } from './schedule';
 import { taskList } from './tasks';
+import { jobsConnectionString } from './connection';
+
+export { jobsConnectionString };
 
 export interface StartJobsWorkerOptions {
   /** Overrides JOBS_CRON_ENABLED (tests, one-off runs). */
   cron?: boolean;
   concurrency?: number;
   connectionString?: string;
-}
-
-/** The worker's own connection (its `graphile_worker` schema), see JOBS_DATABASE_URL. */
-export function jobsConnectionString(): string {
-  const url = env.JOBS_DATABASE_URL ?? env.DATABASE_URL;
-  if (!url) throw new Error('JOBS_DATABASE_URL / DATABASE_URL is not set: the job worker has no database.');
-  return url;
 }
 
 /**

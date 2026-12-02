@@ -46,9 +46,14 @@ import { lastFounderNumberGiven, recordFounderNumberGiven } from '@/lib/expert-p
 import { withSystemScope } from '@/lib/system-scope';
 import { verifyExpertPreRegistration } from '@/lib/expert-prereg/server/verify';
 import { getRemainingFounderSeats } from '@/lib/expert-prereg/server/seats';
-import { EXPERT_PREREG_PURGED, purgeOldExpertPreRegistrations } from '@/lib/expert-prereg/server/retention';
+import {
+  EXPERT_PREREG_PURGE_LOCK_KEY,
+  EXPERT_PREREG_PURGED,
+  purgeOldExpertPreRegistrations,
+} from '@/lib/expert-prereg/server/retention';
 import { assertRlsSubjectRole, isGithubActions, requireRlsTestUrl, skipOrFailInCi, usedDatabaseName } from './helpers/live-db-role';
 import { acquireExpertPreRegLiveLock, holdFounderCounter } from './helpers/expert-prereg-live-lock';
+import { requireId } from './helpers/teardown-guard';
 
 const admin = createDbClient(OWNER_URL ?? 'postgresql://fabrika:fabrika@localhost:5432/fabrika');
 const SUITE = 'expert pre-registration retention test';
@@ -291,5 +296,43 @@ describe.skipIf(!HAS_DB)('expert pre-registration retention (live database, fabr
     expect(await counterRow()).toEqual(counterAfterFirst);
     expect(await purgeAudits()).toHaveLength(1);
     expect(await labelsLeft()).toEqual(['keep']);
+  });
+
+  test('a purge that finds its own lock held deletes nothing and writes no audit (NG-375 B-2)', async () => {
+    await seed('locked-old', ago(370));
+    // Another purge run holds the lock on its own connection: this run must not wait behind it.
+    const result = await admin.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${EXPERT_PREREG_PURGE_LOCK_KEY})`;
+      return purgeOldExpertPreRegistrations({ now: NOW });
+    });
+    expect(result).toMatchObject({ deletedCount: 0, skipped: 'locked' });
+    expect(await labelsLeft()).toEqual(['locked-old']);
+    expect(await purgeAudits()).toHaveLength(0);
+  });
+
+  test('NG-407 (K3-b): the nightly sweep clears the former link of a re-issue older than the 10-minute window; a newer one stays', async () => {
+    await seed('prev-old', ago(0), null, { tokenHash: hashSecretToken(randomBytes(32).toString('hex')) });
+    await seed('prev-new', ago(0), null, { tokenHash: hashSecretToken(randomBytes(32).toString('hex')) });
+    const formerLink = {
+      verifyTokenHashPrev: 'a'.repeat(64),
+      verifyTokenExpiresAtPrev: new Date(NOW.getTime() + DAY),
+      ipHashPrev: 'b'.repeat(64),
+    };
+    await admin.expertPreRegistration.updateMany({
+      where: { email: requireId(mail('prev-old'), 'email') },
+      data: { ...formerLink, lastSubmittedAt: new Date(NOW.getTime() - 11 * 60 * 1000) },
+    });
+    await admin.expertPreRegistration.updateMany({
+      where: { email: requireId(mail('prev-new'), 'email') },
+      data: { ...formerLink, lastSubmittedAt: new Date(NOW.getTime() - 5 * 60 * 1000) },
+    });
+
+    const result = await purgeOldExpertPreRegistrations({ now: NOW });
+
+    expect(result.deletedCount).toBe(0);
+    const old = await admin.expertPreRegistration.findFirstOrThrow({ where: { email: mail('prev-old') } });
+    expect(old).toMatchObject({ verifyTokenHashPrev: null, verifyTokenExpiresAtPrev: null, ipHashPrev: null });
+    const fresh = await admin.expertPreRegistration.findFirstOrThrow({ where: { email: mail('prev-new') } });
+    expect(fresh).toMatchObject(formerLink);
   });
 });

@@ -27,6 +27,8 @@ export const NOTIFICATION_EVENTS = [
  * - EVIDENCE_EXPIRING: a verified document of the institution is about to run
  *   out → "yükümlülük hatırlatması" (keeping eligibility documents valid is an
  *   obligation of the applicant).
+ * - CALL_CHANGED: a call linked to an opportunity changed and the opportunity
+ *   is back at G0 re-approval (NG-48, spec §17.3) → "çağrı değişikliği".
  *
  * `satisfies Record<NotificationType, …>`: a new NotificationType does not
  * compile until it is placed here.
@@ -36,6 +38,7 @@ export const NOTIFICATION_TYPE_EVENT = {
   CREDIT_GRANTED: null,
   CREDIT_EXHAUSTED: null,
   EVIDENCE_EXPIRING: 'OBLIGATION_REMINDER',
+  CALL_CHANGED: 'CALL_CHANGED',
 } as const satisfies Record<NotificationType, NotificationEvent | null>;
 
 export function eventOfType(type: NotificationType): NotificationEvent | null {

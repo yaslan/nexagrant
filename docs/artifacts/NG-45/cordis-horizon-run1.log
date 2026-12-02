@@ -1,0 +1,12 @@
+🚀 Starting CORDIS Import Job...
+   Dataset: HORIZON
+   Limit: Unlimited
+   Dry Run: false
+✅ [CORDIS Import] Completed successfully in 41712ms
+   Projects: 24419
+   Organizations: 36164
+   Participations: 151382
+   Topics: 24419
+   SciVocs: 53445
+⚙️ Generating M1 Partner Profiles & Network Graph...
+✅ [M1 Partner Profile Job] Generated 36164 org profiles and 1103989 co-participations in 19877ms.
