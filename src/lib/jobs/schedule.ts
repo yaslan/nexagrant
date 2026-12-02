@@ -53,6 +53,7 @@ export const JOB_IDS = [
   // NG-239: queued by an evidence upload (and by a failed scan, and by the sweep), never on a cron.
   'evidence-scan',
   'evidence-scan-sweep',
+  'm8-outreach-steps',
 ] as const;
 
 export type JobId = (typeof JOB_IDS)[number];
@@ -214,6 +215,16 @@ export const SCHEDULE: readonly ScheduledJob[] = [
     cron: '*/15 * * * *',
     maxAttempts: 3,
     queue: 'evidence-scan-sweep',
+    missedTickAlert: false,
+  },
+  // NG-53 (spec §6): hourly at :25, the due steps of seat-invitation follow-up calendars become
+  // drafts (src/modules/m8/server/outreach-schedule.ts). Own queue. No missed-tick alert and no
+  // backfill: the next tick works every step still due, so a missed tick loses nothing.
+  {
+    id: 'm8-outreach-steps',
+    cron: '25 * * * *',
+    maxAttempts: 3,
+    queue: 'm8-outreach-steps',
     missedTickAlert: false,
   },
   {

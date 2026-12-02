@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { generateSeatCandidates } from './matching';
 import { MEMBER_STAGE_ORDER, setMemberStage, type MemberStageRefusal, type MemberStageValue } from './member-stage';
 import { CONFIRM_SEAT_PERMISSION, canConfirmSeat, inviteSeatCandidate } from './seat-transitions';
+import { stopOutreachForSeat } from './outreach-schedule';
 import {
   SeatConfirmConflictError,
   SeatNotConfirmableError,
@@ -164,6 +165,10 @@ export async function confirmSeatAssignment(seatId: string, opportunityId: strin
       // touched: confirming does not invent one, and G1 still asks for it.
       data: { status: 'CONFIRMED', memberStage: 'CONFIRMED', memberStageAt: new Date() }
     });
+    // NG-53: an accepted invitation stops its follow-up calendar (outreach-schedule.ts).
+    if (result.count > 0) {
+      await stopOutreachForSeat(tx, { tenantId, seatId, outcome: 'ACCEPTED', now: new Date() });
+    }
     return result.count;
   });
 
