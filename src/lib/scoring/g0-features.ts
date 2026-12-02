@@ -238,6 +238,9 @@ const EU_EEA_CH = new Set([
   'CH',
 ]);
 
+/** NG-46: the same list, read by the calls API country filter (src/lib/calls-filters.ts). */
+export const EU_EEA_CH_COUNTRIES: ReadonlySet<string> = EU_EEA_CH;
+
 export function isCountryEligible(
   country: string | null | undefined,
   eligibility: G0TopicSnapshot['eligibility'],

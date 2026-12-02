@@ -1,7 +1,7 @@
 import { makeWorkerUtils, type Job } from 'graphile-worker';
 import { requestedReportPeriod } from '@/lib/agency/report';
 import { JOB_IDS, queueFor, SCHEDULE, type JobId } from './schedule';
-import { jobsConnectionString } from './worker';
+import { jobsConnectionString } from './connection';
 import { isPresentId } from '@/lib/required-id';
 
 export function isJobId(value: string): value is JobId {

@@ -47,11 +47,18 @@
  * turns the skip into exit 1: a go-live gate where an unreachable database (a
  * TLS failure, TASK-MUOG51GJ3PUOG R-S7) must not read as exit 0.
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import pg from 'pg';
-import { tenantScopedModels } from './rls-models';
+import {
+  INTAKE_APPEND_ONLY,
+  INTAKE_APPEND_ONLY_POLICIES,
+  READ_ONLY_PURPOSE_POLICIES,
+  READ_ONLY_PURPOSE_TABLES,
+  READ_ONLY_PURPOSES,
+  tenantScopedModels,
+} from './rls-models';
 
 /** Fixed name so a crashed run leaves one droppable object, never a pile. */
 const PROBE_ROLE = 'rls_verify_probe';
@@ -604,6 +611,9 @@ const EXPERT_TABLE = 'ExpertPreRegistration';
 /** NG-175: the smallest row the readiness contact form writes (src/lib/leads/public-lead.ts). */
 const PUBLIC_LEAD_INSERT = `insert into ${quoteIdent('PublicLead')} (id, name, email, organisation, "consentVersion", "consentAt", source, locale)
        values ($1, 'probe', $1 || '@rls-verify.invalid', 'probe', 'probe', now(), 'fon-hazirlik', 'tr')`;
+/** NG-9: the smallest row the cookie banner writes (src/lib/cookie-consent-record.ts). */
+const COOKIE_CONSENT_INSERT = `insert into ${quoteIdent('CookieConsentRecord')} (id, "visitorId", choice, analytics, marketing, "policyVersion", locale)
+       values ($1, 'rls-verify-probe', 'reject_all', false, false, 'probe', 'tr')`;
 
 /**
  * FO-45 (TASK-MVC6CTSCLO6LI): ExpertPreRegistration is personal data with no tenant,
@@ -663,6 +673,14 @@ const SYSTEM_SCOPE_TABLES: ReadonlyArray<{
     insert: (id) => [`insert into "ExpertPreRegAttempt" (id, "ipHash") values ($1, 'rls-verify-probe')`, [id]],
   },
   {
+    // NG-9: the cookie banner's consent record (anonymous visitor id); its own purpose
+    // since NG-367 Ö-3.
+    table: 'CookieConsentRecord',
+    migration: 'add-cookie-consent-record.sql',
+    purpose: 'cookie-consent',
+    insert: (id) => [COOKIE_CONSENT_INSERT, [id]],
+  },
+  {
     // NG-167: province -> consultancy map; closed to public-intake (NG-175 D-1).
     // active = false keeps the probe clear of the one-active-route-per-province index.
     table: 'ProvinceLeadRoute',
@@ -695,12 +713,20 @@ const SYSTEM_SCOPE_TABLES: ReadonlyArray<{
  * The expected policy is compiled by the same server, so the comparison does not depend on
  * how a Postgres version prints an expression.
  */
-const SYSTEM_SCOPE_ALLOWED_EXTRA: ReadonlyArray<{ table: string; policy: string; cmd: string }> = [];
+const SYSTEM_SCOPE_ALLOWED_EXTRA: ReadonlyArray<{ table: string; policy: string; cmd: string }> = [
+  // NG-243: the intake tables' RESTRICTIVE intake_no_update / intake_no_delete (rls-models.ts
+  // INTAKE_APPEND_ONLY). Restrictive, so they only shut rows; still compared with rls.sql field by
+  // field (a PERMISSIVE copy, another command or another expression is drift).
+  ...[...INTAKE_APPEND_ONLY].sort().flatMap((table) => INTAKE_APPEND_ONLY_POLICIES.map(({ policy, cmd }) => ({ table, policy, cmd }))),
+  // NG-407 (sec-gnd NG-398 K3-d): ExpertPreRegistration's RESTRICTIVE read_only_no_insert / _update /
+  // _delete (rls-models.ts READ_ONLY_PURPOSE_TABLES), compared the same way.
+  ...[...READ_ONLY_PURPOSE_TABLES].sort().flatMap((table) => READ_ONLY_PURPOSE_POLICIES.map(({ policy, cmd }) => ({ table, policy, cmd }))),
+];
 
 /**
  * Everything after `CREATE POLICY <policy> ON public."<table>"` in prisma/rls.sql up to its `;`,
  * verbatim (AS / FOR / TO / USING / WITH CHECK clauses). null when the statement or its USING
- * clause is missing.
+ * clause is missing (NG-407: a FOR INSERT policy has no USING; its WITH CHECK is required instead).
  */
 function rlsSqlPolicyClauses(sql: string, table: string, policy: string): string | null {
   const head = `CREATE POLICY ${policy} ON public."${table}"`;
@@ -709,16 +735,16 @@ function rlsSqlPolicyClauses(sql: string, table: string, policy: string): string
   const end = sql.indexOf(';', start);
   if (end < 0) return null;
   const stmt = sql.slice(start + head.length, end).trim();
-  if (!/\bUSING\b/i.test(stmt)) return null;
+  if (/\bFOR\s+INSERT\b/i.test(stmt) ? !/\bWITH\s+CHECK\b/i.test(stmt) : !/\bUSING\b/i.test(stmt)) return null;
   return stmt;
 }
 
 /** The fields of a policy the expert_directory exception is compared on (as pg_policies prints them). */
-type PolicyShape = { cmd: string; qual: string; roles: string[]; permissive: string };
+type PolicyShape = { cmd: string; qual: string | null; roles: string[]; permissive: string; with_check: string | null };
 
 /** Field-by-field difference of a live policy from the one rls.sql compiles to; [] when equal. */
 function policyShapeDrift(
-  live: { cmd: string; qual: string | null; roles: string[] | null; permissive: string },
+  live: { cmd: string; qual: string | null; roles: string[] | null; permissive: string; with_check: string | null },
   expected: PolicyShape
 ): string[] {
   const set = (r: readonly string[] | null) => `{${[...(r ?? [])].sort().join(', ')}}`;
@@ -726,7 +752,10 @@ function policyShapeDrift(
   if (live.cmd !== expected.cmd) out.push(`komut ${live.cmd}, beklenen ${expected.cmd}`);
   if (live.permissive !== expected.permissive) out.push(`permissive ${live.permissive}, beklenen ${expected.permissive}`);
   if (set(live.roles) !== set(expected.roles)) out.push(`roller ${set(live.roles)}, beklenen ${set(expected.roles)}`);
-  if (live.qual === null || live.qual !== expected.qual) out.push('qual rls.sql\'deki ifadeden farklı');
+  // NG-407: only a FOR INSERT policy has no qual (rls.sql has none either); every other must carry rls.sql's.
+  if (expected.qual === null ? live.qual !== null || expected.cmd !== 'INSERT' : live.qual !== expected.qual) out.push('qual rls.sql\'deki ifadeden farklı');
+  // NG-243: an UPDATE policy's WITH CHECK is part of "as written" too.
+  if ((live.with_check ?? null) !== (expected.with_check ?? null)) out.push('with_check rls.sql\'deki ifadeden farklı');
   return out;
 }
 
@@ -744,23 +773,23 @@ async function expectedPolicy(
   cmd: string
 ): Promise<PolicyShape | { error: string }> {
   const clauses = rlsSqlPolicyClauses(readFileSync(resolve(process.cwd(), 'prisma/rls.sql'), 'utf8'), table, policy);
-  if (!clauses) return { error: `prisma/rls.sql içinde ${table}.${policy} USING ifadesi bulunamadı` };
+  if (!clauses) return { error: `prisma/rls.sql içinde ${table}.${policy} USING (INSERT için WITH CHECK) ifadesi bulunamadı` };
   const tmp = `rls_verify_expected_${table.toLowerCase()}`;
   await client.query('begin');
   try {
     await client.query(`create temp table ${tmp} (like public."${table}") on commit drop`);
     await client.query(`create policy ${policy} on pg_temp.${tmp} ${clauses}`);
-    const r = await client.query<{ cmd: string; qual: string | null; roles: string[] | null; permissive: string }>(
-      `select cmd, qual, roles::text[] as roles, permissive
+    const r = await client.query<{ cmd: string; qual: string | null; roles: string[] | null; permissive: string; with_check: string | null }>(
+      `select cmd, qual, roles::text[] as roles, permissive, with_check
          from pg_policies
         where schemaname = (select nspname from pg_namespace where oid = pg_my_temp_schema())
           and tablename = $1 and policyname = $2`,
       [tmp, policy]
     );
     const row = r.rows[0];
-    if (!row?.qual || !row.roles) return { error: `${table}.${policy}: beklenen politika derlenemedi` };
+    if (!row?.roles || (row.cmd === 'INSERT' ? !row.with_check : !row.qual)) return { error: `${table}.${policy}: beklenen politika derlenemedi` };
     if (row.cmd !== cmd) return { error: `${table}.${policy}: prisma/rls.sql komutu ${row.cmd}, istisna yalnız ${cmd}` };
-    return { cmd: row.cmd, qual: row.qual, roles: row.roles, permissive: row.permissive };
+    return { cmd: row.cmd, qual: row.qual, roles: row.roles, permissive: row.permissive, with_check: row.with_check };
   } catch (e) {
     return { error: `${table}.${policy}: beklenen politika derlenemedi (${e instanceof Error ? e.message.split('\n')[0] : String(e)})` };
   } finally {
@@ -768,8 +797,12 @@ async function expectedPolicy(
   }
 }
 
-/** The purpose the read probe writes its row under: opens every SYSTEM_SCOPE_TABLES table (rls.sql system_scope_open). */
-const PROBE_ROW_PURPOSE = 'platform-admin';
+/**
+ * The purpose the read probe writes its row under: opens every SYSTEM_SCOPE_TABLES table (rls.sql
+ * system_scope_open). NG-407: 'cross-tenant-job' (the retention jobs), not 'platform-admin', which may
+ * no longer write ExpertPreRegistration (read_only_no_insert, probeReadOnlyPurposes).
+ */
+const PROBE_ROW_PURPOSE = 'cross-tenant-job';
 
 /**
  * NG-183 (NG-175 review Düşük-2): on an empty table "0 rows outside the scope" measured
@@ -918,6 +951,13 @@ async function probeSystemScopeTable(
 const PUBLIC_INTAKE_TABLES = new Set([EXPERT_TABLE, 'ExpertFounderCounter', 'ExpertPreRegAttempt', 'PublicLead']);
 
 /**
+ * NG-367 Ö-3 (SEC NG-363): the cookie banner's purpose. It opens this one table; the table is
+ * shut to 'public-intake' (the expert and readiness forms), which opened it until NG-367.
+ */
+const COOKIE_CONSENT_PURPOSE = 'cookie-consent';
+const COOKIE_CONSENT_TABLE = 'CookieConsentRecord';
+
+/**
  * FO-98: one write per PUBLIC_INTAKE_TABLES table, the smallest the form itself
  * makes. A row count cannot tell an open empty table from a closed one (0 = 0):
  * with ExpertPreRegAttempt dropped from system_scope_open the counts still
@@ -968,8 +1008,157 @@ const PURPOSE_NARROWED = new Map<string, ReadonlySet<string>>([
   [EXPERT_TABLE, EXPERT_DATA_PURPOSES],
   ['ExpertPreRegAttempt', EXPERT_DATA_PURPOSES],
   ['PublicLead', new Set(['public-intake', 'platform-admin', 'cross-tenant-job'])],
+  [COOKIE_CONSENT_TABLE, new Set([COOKIE_CONSENT_PURPOSE, 'platform-admin', 'cross-tenant-job'])],
   ['ProvinceLeadRoute', new Set(['platform-admin', 'cross-tenant-job'])],
 ]);
+
+/**
+ * NG-243 (NG-9 review Ö-1): the intake tables are append-only for the intake purposes. On one
+ * probe row per INTAKE_APPEND_ONLY table (written under PROBE_ROW_PURPOSE inside this
+ * transaction; ExpertPreRegistration's is a PENDING row, the state NG-243 left open and NG-392
+ * closed: its writes go through token-bound functions, see probeExpertPreregTokenWrites), an UPDATE
+ * and a DELETE under the table's intake purpose must touch 0 rows, and the
+ * same DELETE under 'cross-tenant-job' (the retention purges) must still touch 1. The catalogue
+ * check alone cannot tell a restrictive policy that shuts from one whose expression is `true`.
+ * Rolled back, nothing is kept.
+ */
+const INTAKE_APPEND_ONLY_PROBES = new Map<string, { purpose: string; insert: [string, (id: string) => unknown[]]; update: string }>([
+  [
+    'CookieConsentRecord',
+    { purpose: COOKIE_CONSENT_PURPOSE, insert: [COOKIE_CONSENT_INSERT, (id) => [id]], update: `update "CookieConsentRecord" set choice = 'accept_all' where id = $1` },
+  ],
+  ['PublicLead', { purpose: 'public-intake', insert: [PUBLIC_LEAD_INSERT, (id) => [id]], update: `update "PublicLead" set email = 'changed@rls-verify.invalid' where id = $1` }],
+  [
+    'ExpertPreRegAttempt',
+    {
+      purpose: 'public-intake',
+      insert: [`insert into "ExpertPreRegAttempt" (id, "ipHash") values ($1, 'rls-verify-probe')`, (id) => [id]],
+      update: `update "ExpertPreRegAttempt" set "ipHash" = 'changed' where id = $1`,
+    },
+  ],
+  [
+    EXPERT_TABLE,
+    {
+      purpose: 'public-intake',
+      insert: [
+        `insert into ${quoteIdent(EXPERT_TABLE)} (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages, "kvkkAcceptedAt", "visibilityConsentAt", locale, status, "emailVerifiedAt")
+         values ($1, 'probe', $2, '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr', 'pending', null)`,
+        (id) => [id, `${id}@rls-verify.invalid`],
+      ],
+      // NG-392: what the B-2 gap allowed: someone else's pending row verified by id.
+      update: `update ${quoteIdent(EXPERT_TABLE)} set status = 'verified', "emailVerifiedAt" = now() where id = $1`,
+    },
+  ],
+]);
+
+async function probeIntakeAppendOnly(m: pg.Client, existing: ReadonlySet<string>): Promise<{ failures: string[]; checks: string[] }> {
+  const failures: string[] = [];
+  const checks: string[] = [];
+  const touched = async (sql: string, params: unknown[]): Promise<number | string> => {
+    await m.query('savepoint probe_append_only');
+    try {
+      return (await m.query(sql, params)).rowCount ?? -1;
+    } catch (e) {
+      return e instanceof Error ? e.message.split('\n')[0]! : String(e);
+    } finally {
+      await m.query('rollback to savepoint probe_append_only');
+    }
+  };
+  for (const t of [...INTAKE_APPEND_ONLY].sort()) {
+    if (!existing.has(t)) {
+      checks.push(`append-only: ${t} bu veritabanında yok, ölçülmedi`);
+      continue;
+    }
+    const probe = INTAKE_APPEND_ONLY_PROBES.get(t);
+    if (!probe) {
+      failures.push(`append-only: ${t} için prob yok (INTAKE_APPEND_ONLY_PROBES)`);
+      continue;
+    }
+    const id = `rls-verify-${randomBytes(6).toString('hex')}`;
+    await m.query('begin');
+    try {
+      await m.query('select enter_system_scope($1)', [PROBE_ROW_PURPOSE]);
+      const [sql, params] = probe.insert;
+      await m.query(sql, params(id));
+      await m.query('select enter_system_scope($1)', [probe.purpose]);
+      const upd = await touched(probe.update, [id]);
+      const del = await touched(`delete from ${quoteIdent(t)} where id = $1`, [id]);
+      if (upd === 0 && del === 0) checks.push(`append-only: ${t} ${probe.purpose} ile UPDATE 0, DELETE 0 satır`);
+      else failures.push(`append-only: ${t} ${probe.purpose} ile UPDATE ${upd}, DELETE ${del} satır (0 beklenir)`);
+      await m.query(`select enter_system_scope('cross-tenant-job')`);
+      const purge = await touched(`delete from ${quoteIdent(t)} where id = $1`, [id]);
+      if (purge === 1) checks.push(`append-only: ${t} cross-tenant-job ile DELETE 1 satır (saklama silmesi çalışıyor)`);
+      else failures.push(`append-only: ${t} cross-tenant-job ile DELETE ${purge} (1 beklenir — saklama silmesi bozuldu)`);
+    } catch (e) {
+      failures.push(`append-only: ${t} prob satırı yazılamadı — ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`);
+    } finally {
+      await m.query('rollback');
+    }
+  }
+  return { failures, checks };
+}
+
+/**
+ * NG-407 (sec-gnd NG-398 K3-d): the read-only purposes write nothing. On one probe row per
+ * READ_ONLY_PURPOSE_TABLES table (written under PROBE_ROW_PURPOSE in this transaction), for each of
+ * READ_ONLY_PURPOSES: the row is visible (1, positive control: the purpose still reads), an UPDATE and a
+ * DELETE touch 0 rows and an INSERT is refused by RLS. Then 'cross-tenant-job' must still UPDATE (1) and
+ * DELETE (1) it (the retention purge). Rolled back, nothing is kept.
+ */
+async function probeReadOnlyPurposes(m: pg.Client, existing: ReadonlySet<string>): Promise<{ failures: string[]; checks: string[] }> {
+  const failures: string[] = [];
+  const checks: string[] = [];
+  const attempt = async (sql: string, params: unknown[]): Promise<number | 'rls' | string> => {
+    await m.query('savepoint probe_read_only');
+    try {
+      return (await m.query(sql, params)).rowCount ?? -1;
+    } catch (e) {
+      return isRlsViolation(e) ? 'rls' : e instanceof Error ? e.message.split('\n')[0]! : String(e);
+    } finally {
+      await m.query('rollback to savepoint probe_read_only');
+    }
+  };
+  for (const t of [...READ_ONLY_PURPOSE_TABLES].sort()) {
+    if (!existing.has(t)) {
+      checks.push(`salt-okur-amaç: ${t} bu veritabanında yok, ölçülmedi`);
+      continue;
+    }
+    const probe = INTAKE_APPEND_ONLY_PROBES.get(t);
+    if (!probe) {
+      failures.push(`salt-okur-amaç: ${t} için prob yok (INTAKE_APPEND_ONLY_PROBES)`);
+      continue;
+    }
+    const [insertSql, insertParams] = probe.insert;
+    const id = `rls-verify-${randomBytes(6).toString('hex')}`;
+    await m.query('begin');
+    try {
+      await m.query('select enter_system_scope($1)', [PROBE_ROW_PURPOSE]);
+      await m.query(insertSql, insertParams(id));
+      for (const purpose of READ_ONLY_PURPOSES) {
+        await m.query('select enter_system_scope($1)', [purpose]);
+        const seen = Number((await m.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(t)} where id = $1`, [id])).rows[0]?.n ?? -1);
+        const upd = await attempt(probe.update, [id]);
+        const del = await attempt(`delete from ${quoteIdent(t)} where id = $1`, [id]);
+        const ins = await attempt(insertSql, insertParams(`rls-verify-${randomBytes(6).toString('hex')}`));
+        if (seen === 1 && upd === 0 && del === 0 && ins === 'rls') {
+          checks.push(`salt-okur-amaç: ${t} ${purpose} ile SELECT 1, UPDATE 0, DELETE 0, INSERT RLS reddi`);
+        } else {
+          failures.push(`salt-okur-amaç: ${t} ${purpose} ile SELECT ${seen} (1), UPDATE ${upd} (0), DELETE ${del} (0), INSERT ${ins} (rls beklenir)`);
+        }
+      }
+      await m.query(`select enter_system_scope('cross-tenant-job')`);
+      const jobUpd = await attempt(probe.update, [id]);
+      const jobDel = await attempt(`delete from ${quoteIdent(t)} where id = $1`, [id]);
+      if (jobUpd === 1 && jobDel === 1) checks.push(`salt-okur-amaç: ${t} cross-tenant-job ile UPDATE 1, DELETE 1 (saklama işi çalışıyor)`);
+      else failures.push(`salt-okur-amaç: ${t} cross-tenant-job ile UPDATE ${jobUpd}, DELETE ${jobDel} (1 beklenir — saklama işi bozuldu)`);
+    } catch (e) {
+      failures.push(`salt-okur-amaç: ${t} prob satırı yazılamadı — ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`);
+    } finally {
+      await m.query('rollback');
+    }
+  }
+  return { failures, checks };
+}
 
 async function probePurposeTables(
   m: pg.Client,
@@ -1074,6 +1263,40 @@ async function probePurposeTables(
       else failures.push(`public-intake: ${t} INSERT reddedildi — form yazamaz: ${r === 'rls' ? 'RLS' : r}`);
     }
 
+    // NG-367 Ö-3: the consent record is shut to public-intake and open to cookie-consent only.
+    if (!tables.includes(COOKIE_CONSENT_TABLE)) {
+      checks.push(`${COOKIE_CONSENT_PURPOSE}: ${COOKIE_CONSENT_TABLE} bu veritabanında yok (system_scope politikası yok), ölçülmedi`);
+    } else {
+      const consentId = () => `rls-verify-${randomBytes(6).toString('hex')}`;
+      const outsideWrite = await tryInsert(COOKIE_CONSENT_INSERT, [consentId()]);
+      if (outsideWrite === 'rls') checks.push(`public-intake: ${COOKIE_CONSENT_TABLE} INSERT reddedildi (NG-367: ayrı amaç)`);
+      else failures.push(`public-intake: ${COOKIE_CONSENT_TABLE} INSERT ${outsideWrite === 'ok' ? 'KABUL EDİLDİ — çerez rızası hâlâ public-intake ile yazılabiliyor' : `beklenmeyen hatayla düştü — ${outsideWrite}`}`);
+
+      await m.query('select enter_system_scope($1)', [COOKIE_CONSENT_PURPOSE]);
+      const consent = await countAll(m);
+      const extra = opened(consent).filter((t) => t !== COOKIE_CONSENT_TABLE);
+      if (extra.length > 0) {
+        failures.push(`${COOKIE_CONSENT_PURPOSE}: ${extra.length} tablo kapsam dışından fazlasını gösteriyor (yalnız ${COOKIE_CONSENT_TABLE} açılmalı): ${extra.map((t) => `${t}=${consent.get(t)}>${outside.get(t)}`).join(', ')}`);
+      } else {
+        checks.push(`${COOKIE_CONSENT_PURPOSE}: ${tables.length - 1} system_scope tablosunda kapsam dışıyla aynı satır sayısı (yalnız ${COOKIE_CONSENT_TABLE} açık)`);
+      }
+      if (truth && consent.get(COOKIE_CONSENT_TABLE) !== truth.get(COOKIE_CONSENT_TABLE)) {
+        failures.push(`${COOKIE_CONSENT_PURPOSE}: kendi tablosunu tam göremiyor: ${COOKIE_CONSENT_TABLE}=${consent.get(COOKIE_CONSENT_TABLE)}/${truth.get(COOKIE_CONSENT_TABLE)}`);
+      }
+      const shutWrites: [string, () => Promise<string>][] = [
+        ['AuditEvent', () => auditInsert(tenantId)],
+        ...(tables.includes('PublicLead') ? [['PublicLead', () => tryInsert(PUBLIC_LEAD_INSERT, [consentId()])] as [string, () => Promise<string>]] : []),
+      ];
+      for (const [t, write] of shutWrites) {
+        const r = await write();
+        if (r === 'rls') checks.push(`${COOKIE_CONSENT_PURPOSE}: ${t} INSERT reddedildi`);
+        else failures.push(`${COOKIE_CONSENT_PURPOSE}: ${t} INSERT ${r === 'ok' ? 'KABUL EDİLDİ' : `beklenmeyen hatayla düştü — ${r}`}`);
+      }
+      const own = await tryInsert(COOKIE_CONSENT_INSERT, [consentId()]);
+      if (own === 'ok') checks.push(`${COOKIE_CONSENT_PURPOSE}: ${COOKIE_CONSENT_TABLE} INSERT kabul edildi (pozitif kontrol, geri alındı)`);
+      else failures.push(`${COOKIE_CONSENT_PURPOSE}: ${COOKIE_CONSENT_TABLE} INSERT reddedildi — bant rızayı yazamaz: ${own === 'rls' ? 'RLS' : own}`);
+    }
+
     // The other purposes are not narrowed by public-intake's list: each still
     // opens every row, except the expert data the purpose does not handle (FO-92).
     for (const purpose of ['tenant-discovery', 'subject-scoped', 'platform-admin', 'platform-aggregate', 'cross-tenant-job']) {
@@ -1100,6 +1323,7 @@ async function probePurposeTables(
           ]);
         }
         if (shut.includes('PublicLead')) writes.push(['PublicLead', [PUBLIC_LEAD_INSERT, [probeId()]]]);
+        if (shut.includes(COOKIE_CONSENT_TABLE)) writes.push([COOKIE_CONSENT_TABLE, [COOKIE_CONSENT_INSERT, [probeId()]]]);
         if (shut.includes('ProvinceLeadRoute') && tenantId) {
           writes.push([
             'ProvinceLeadRoute',
@@ -1481,6 +1705,146 @@ async function probeSealBindsPurpose(m: pg.Client): Promise<{ failures: string[]
 }
 
 /**
+ * NG-392 (sec-gnd B-2 on PR #465): ExpertPreRegistration takes no UPDATE or DELETE under
+ * 'public-intake'; verify.ts and register.ts write a pending row through three SECURITY DEFINER
+ * functions bound to the request's key (prisma/migrations/expert-prereg-token-writes.sql).
+ * Catalogue (DATABASE_URL connection): each exists, DEFINER, search_path fixed, EXECUTE not held by
+ * PUBLIC / anon / authenticated, held by fabrika_app. Behaviour (measuring role, when it may
+ * EXECUTE them): on a pending probe row, a wrong raw token, the stored hash passed as the token and
+ * a wrong e-mail each touch 0 rows; the row's own token verifies it (1). Rolled back.
+ * NG-407 (sec-gnd NG-398 K3-b): the former link a re-issue keeps (…Prev) is cleared by settle (a wrong
+ * token settles 0, the right one 1) and then no restore brings it back (0); a restore 15 minutes after the
+ * re-issue is refused (0) and one within the window still works (1, positive control).
+ */
+const EXPERT_PREREG_TOKEN_FUNCTIONS = [
+  'public.expert_prereg_verify(text, integer)',
+  'public.expert_prereg_reissue(text, text, text, timestamp, text)',
+  'public.expert_prereg_rollback(text, text, boolean)',
+  'public.expert_prereg_settle(text, text)',
+] as const;
+
+async function probeExpertPreregTokenWrites(admin: pg.Client, m: pg.Client): Promise<{ failures: string[]; checks: string[] }> {
+  const failures: string[] = [];
+  const checks: string[] = [];
+  for (const fn of EXPERT_PREREG_TOKEN_FUNCTIONS) {
+    // NG-398 K3-3: a DEFINER function writes the table as its OWNER, so the owner must be the table's owner
+    // (ExpertPreRegistration, which is ENABLE-RLS, so the owner bypasses the policies) and never the app role.
+    const cat = (
+      await admin.query<{
+        present: boolean;
+        definer: boolean | null;
+        config: string[] | null;
+        pub: boolean | null;
+        api: string[] | null;
+        app: boolean | null;
+        owner_is_table_owner: boolean | null;
+        owner_is_app: boolean | null;
+      }>(
+        `select p.oid is not null as present, p.prosecdef as definer, p.proconfig as config,
+                exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE') as pub,
+                array(select r.rolname::text from pg_roles r where r.rolname in ('anon', 'authenticated') and has_function_privilege(r.oid, p.oid, 'EXECUTE')) as api,
+                case when exists (select 1 from pg_roles where rolname = 'fabrika_app') then has_function_privilege('fabrika_app', p.oid, 'EXECUTE') end as app,
+                p.proowner = (select c.relowner from pg_class c where c.oid = to_regclass('public."ExpertPreRegistration"')) as owner_is_table_owner,
+                p.proowner = (select r.oid from pg_roles r where r.rolname = 'fabrika_app') as owner_is_app
+           from (select to_regprocedure($1) as oid) f left join pg_proc p on p.oid = f.oid`,
+        [fn]
+      )
+    ).rows[0];
+    if (!cat?.present) {
+      failures.push(`uzman-token-yazımı: ${fn} yok (prisma/migrations/expert-prereg-token-writes.sql uygulanmamış, NG-392)`);
+      continue;
+    }
+    const bad: string[] = [];
+    if (!cat.definer) bad.push('SECURITY DEFINER değil');
+    if (!(cat.config ?? []).some((c) => c.startsWith('search_path='))) bad.push('search_path sabit değil');
+    if (cat.owner_is_table_owner !== true) bad.push('DEFINER sahibi ExpertPreRegistration tablosunun sahibi değil (RLS atlamıyor)');
+    if (cat.owner_is_app === true) bad.push('DEFINER sahibi fabrika_app (uygulama rolü tabloyu RLS dışı yazar)');
+    if (cat.pub) bad.push('PUBLIC EXECUTE tutuyor');
+    if ((cat.api ?? []).length > 0) bad.push(`Supabase API rolleri EXECUTE tutuyor: ${(cat.api ?? []).join(', ')}`);
+    if (cat.app === false) bad.push('fabrika_app EXECUTE tutmuyor (doğrulama ve yeniden gönderim çalışmaz)');
+    if (bad.length > 0) failures.push(`uzman-token-yazımı: ${fn}: ${bad.join('; ')}`);
+  }
+  if (failures.length > 0) return { failures, checks };
+
+  const mayCall = (
+    await m.query<{ ok: boolean }>(`select bool_and(has_function_privilege(current_user, f::regprocedure, 'EXECUTE')) as ok from unnest($1::text[]) f`, [
+      [...EXPERT_PREREG_TOKEN_FUNCTIONS],
+    ])
+  ).rows[0]?.ok === true;
+  if (!mayCall) {
+    checks.push('uzman-token-yazımı: katalog doğru (4 fonksiyon: DEFINER, search_path, yalnız fabrika_app); ölçüm rolü EXECUTE tutmuyor — davranış sondası atlandı');
+    return { failures, checks };
+  }
+  const id = `rls-verify-${randomBytes(6).toString('hex')}`;
+  const email = `${id}@rls-verify.invalid`;
+  const token = randomBytes(32).toString('hex');
+  const hash = createHash('sha256').update(token, 'utf8').digest('hex');
+  const wrong = randomBytes(32).toString('hex');
+  const at = `(now() at time zone 'utc')::timestamp(3)`;
+  await m.query('begin');
+  try {
+    await m.query('select enter_system_scope($1)', [PROBE_ROW_PURPOSE]);
+    await m.query(
+      `insert into ${quoteIdent(EXPERT_TABLE)} (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages, "kvkkAcceptedAt", "visibilityConsentAt", locale, status, "verifyTokenHash", "verifyTokenExpiresAt")
+       values ($1, 'probe', $2, '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr', 'pending', $3, ${at} + interval '1 day')`,
+      [id, email, hash]
+    );
+    await m.query(`select enter_system_scope('public-intake')`);
+    const n = async (sql: string, params: unknown[]): Promise<number> => Number((await m.query<{ n: number }>(sql, params)).rows[0]?.n ?? -1);
+    const verifyWrong = await n(`select public.expert_prereg_verify($1, null) as n`, [wrong]);
+    const verifyHash = await n(`select public.expert_prereg_verify($1, null) as n`, [hash.toUpperCase()]);
+    const rollbackWrong = await n(`select public.expert_prereg_rollback($1, $2, false) as n`, [id, wrong]);
+    const reissueWrong = await n(`select public.expert_prereg_reissue($1, $2, $3, ${at} + interval '1 day', null::text) as n`, [id, `other-${email}`, wrong]);
+    // NG-407 (K3-b): re-issue a second link, settle it (the mail went out), then try to restore the first.
+    const token2 = randomBytes(32).toString('hex');
+    const reissue2 = await n(`select public.expert_prereg_reissue($1, $2, $3, ${at} + interval '1 day', null::text) as n`, [id, email, token2]);
+    const settleWrong = await n(`select public.expert_prereg_settle($1, $2) as n`, [id, wrong]);
+    const settleOwn = await n(`select public.expert_prereg_settle($1, $2) as n`, [id, token2]);
+    const restoreSettled = await n(`select public.expert_prereg_rollback($1, $2, true) as n`, [id, token2]);
+    // The window: the former link is put back as a re-issue would have kept it (as the retention job, which may
+    // write), the re-issue backdated 15 minutes: no restore. Then 1 minute: the restore works.
+    const keepPrev = async (minutes: number): Promise<void> => {
+      await m.query(`select enter_system_scope('cross-tenant-job')`);
+      await m.query(
+        `update ${quoteIdent(EXPERT_TABLE)} set "verifyTokenHashPrev" = $2, "verifyTokenExpiresAtPrev" = ${at} + interval '1 day',
+                "lastSubmittedAt" = ${at} - make_interval(mins => $3::int) where id = $1`,
+        [id, hash, minutes]
+      );
+      await m.query(`select enter_system_scope('public-intake')`);
+    };
+    await keepPrev(15);
+    const restoreLate = await n(`select public.expert_prereg_rollback($1, $2, true) as n`, [id, token2]);
+    await keepPrev(1);
+    const restoreInWindow = await n(`select public.expert_prereg_rollback($1, $2, true) as n`, [id, token2]);
+    // The restore put the first link back: it verifies.
+    const verifyOwn = await n(`select public.expert_prereg_verify($1, null) as n`, [token]);
+    const bad = [
+      verifyWrong !== 0 && `yanlış token ile verify ${verifyWrong}`,
+      verifyHash !== 0 && `saklı hash ile verify ${verifyHash}`,
+      rollbackWrong !== 0 && `yanlış token ile rollback ${rollbackWrong}`,
+      reissueWrong !== 0 && `başka e-posta ile reissue ${reissueWrong}`,
+      reissue2 !== 1 && `ikinci bağlantı reissue ${reissue2} (1 beklenir)`,
+      settleWrong !== 0 && `yanlış token ile settle ${settleWrong}`,
+      settleOwn !== 1 && `kendi token'ı ile settle ${settleOwn} (1 beklenir)`,
+      restoreSettled !== 0 && `settle sonrası restore ${restoreSettled} (eski bağlantı geri geldi)`,
+      restoreLate !== 0 && `reissue+15 dk restore ${restoreLate} (pencere dışı)`,
+      restoreInWindow !== 1 && `reissue+1 dk restore ${restoreInWindow} (1 beklenir)`,
+      verifyOwn !== 1 && `kendi token'ı ile verify ${verifyOwn} (1 beklenir)`,
+    ].filter((x): x is string => typeof x === 'string');
+    if (bad.length > 0) failures.push(`uzman-token-yazımı: ${bad.join('; ')} (0 beklenir)`);
+    else
+      checks.push(
+        'uzman-token-yazımı: 4 fonksiyon DEFINER + search_path + yalnız fabrika_app; yanlış token / saklı hash / başka e-posta 0 satır, kendi token 1; settle sonrası restore 0, pencere dışı restore 0, pencere içi 1 (NG-407)'
+      );
+  } catch (e) {
+    failures.push(`uzman-token-yazımı: sonda hata verdi: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`);
+  } finally {
+    await m.query('rollback');
+  }
+  return { failures, checks };
+}
+
+/**
  * NG-222 (K-583842): `close_own_province_routes` is the tenant scope's only write door to
  * ProvinceLeadRoute. Catalogue (on the DATABASE_URL connection): it exists, SECURITY DEFINER,
  * search_path fixed, EXECUTE not held by PUBLIC / anon / authenticated, held by fabrika_app.
@@ -1624,9 +1988,9 @@ async function main() {
     // above could not see it on an empty table. The set must be exactly {system_scope}.
     // The class is SYSTEM_SCOPE_TABLES plus any catalogue table carrying system_scope
     // without a tenant policy (a new one must be added to the list to be probed).
-    type LivePolicy = { tablename: string; policyname: string; cmd: string; qual: string | null; roles: string[] | null; permissive: string };
+    type LivePolicy = { tablename: string; policyname: string; cmd: string; qual: string | null; roles: string[] | null; permissive: string; with_check: string | null };
     const allPolicies = await client.query<LivePolicy>(
-      `select tablename, policyname, cmd, qual, roles::text[] as roles, permissive
+      `select tablename, policyname, cmd, qual, roles::text[] as roles, permissive, with_check
          from pg_policies where schemaname = 'public' order by tablename, policyname`
     );
     const policiesOf = new Map<string, LivePolicy[]>();
@@ -1831,10 +2195,25 @@ async function main() {
       failures.push(...directory.failures);
       checks.push(...directory.checks);
     }
+    if ([...INTAKE_APPEND_ONLY].some((t) => existing.has(t))) {
+      const appendOnly = await probeIntakeAppendOnly(measurer.client, existing);
+      failures.push(...appendOnly.failures);
+      checks.push(...appendOnly.checks);
+    }
+    if ([...READ_ONLY_PURPOSE_TABLES].some((t) => existing.has(t))) {
+      const readOnly = await probeReadOnlyPurposes(measurer.client, existing);
+      failures.push(...readOnly.failures);
+      checks.push(...readOnly.checks);
+    }
     if (existing.has('AuditEvent') || existing.has(EXPERT_TABLE)) {
       const seal = await probeSealBindsPurpose(measurer.client);
       failures.push(...seal.failures);
       checks.push(...seal.checks);
+    }
+    if (existing.has(EXPERT_TABLE)) {
+      const tokenWrites = await probeExpertPreregTokenWrites(client, measurer.client);
+      failures.push(...tokenWrites.failures);
+      checks.push(...tokenWrites.checks);
     }
     if (existing.has('ProvinceLeadRoute')) {
       const ownRoute = await probeOwnRouteClose(client, measurer.client);

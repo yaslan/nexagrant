@@ -24,6 +24,11 @@ vi.mock('@/lib/adapters/sedia', () => ({
   },
 }));
 vi.mock('@/lib/translation', () => ({ translateTopicsBatch: mocks.translate }));
+// NG-46: no database here; the Topic.trl read has its own suite (tests/calls-topic-trl.test.ts).
+vi.mock('@/lib/calls-topic-trl', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/calls-topic-trl')>()),
+  lookupTopicTrl: async () => new Map<string, number | null>(),
+}));
 
 import { GET } from '@/app/api/cagrilar/route';
 import { cagrilarCache } from '@/lib/cagrilar-cache';
