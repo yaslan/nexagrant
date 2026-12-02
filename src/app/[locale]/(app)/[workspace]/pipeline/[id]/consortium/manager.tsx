@@ -2,7 +2,7 @@
 
 import React, { useState, useTransition } from 'react';
 import { useFormatter, useLocale, useTranslations } from 'next-intl';
-import { addSeat, findCandidates, assignSeat, confirmSeat, getConflicts } from './actions';
+import { addSeat, findCandidates, assignSeat, confirmSeat, declineSeat, getConflicts } from './actions';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { useGateReasonText } from '@/lib/hooks/use-gate-reason-text';
 import { seatBreakdownWriter, seatScoreDimensionScale } from '@/lib/scoring/seat-dimension-scale';
@@ -460,6 +460,26 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
     });
   };
 
+  // NG-420 (NG-53 K2-1): the organisation refused. The server decides (`declineSeat`); the seat turns
+  // DECLINED on screen only on its ok.
+  const handleDecline = (seatId: string, orgId: string) => {
+    setActionError(null);
+    startTransition(async () => {
+      let answer: Awaited<ReturnType<typeof declineSeat>>;
+      try {
+        answer = await declineSeat(seatId, opportunityId, orgId);
+      } catch (err) {
+        refuse(err);
+        return;
+      }
+      if (!answer.ok) {
+        setActionError(t(answer.code));
+        return;
+      }
+      setSeats(prev => prev.map(s => (s.id === seatId ? { ...s, status: 'DECLINED' } : s)));
+    });
+  };
+
   return (
     <div>
       {actionError && (
@@ -578,6 +598,16 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                       className="text-xs bg-ok text-white font-semibold px-3 py-1.5 rounded-lg hover:opacity-90 disabled:opacity-50 transition shadow-2xs"
                     >
                       {t('confirmParticipation')}
+                    </button>
+                  )}
+                  {canConfirm && seat.status === 'INVITED' && seat.organizationId && (
+                    <button
+                      data-testid="m8-builder-seat-decline"
+                      onClick={() => handleDecline(seat.id, seat.organizationId as string)}
+                      disabled={isPending}
+                      className="text-xs border border-bad/30 text-bad font-semibold px-3 py-1.5 rounded-lg hover:bg-bad/10 disabled:opacity-50 transition"
+                    >
+                      {t('declineInvitation')}
                     </button>
                   )}
                 </div>

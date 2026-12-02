@@ -2,7 +2,7 @@ import type { TenantTx } from '@/lib/db';
 import { asRole, can } from '@/lib/rbac';
 import { isPresentId } from '@/lib/required-id';
 import { visibleSeatCandidates } from '@/lib/scoring/seat-candidate-view';
-import { startOutreachSeries } from './outreach-schedule';
+import { startOutreachSeries, stopOutreachForSeat } from './outreach-schedule';
 
 /**
  * Which consortium-seat writes the server allows, and to whom.
@@ -31,6 +31,59 @@ export const CONFIRM_SEAT_PERMISSION = 'manage_approvals' as const;
 
 export function canConfirmSeat(role: string | null | undefined): boolean {
   return can(asRole(role), CONFIRM_SEAT_PERMISSION);
+}
+
+/**
+ * NG-420 (NG-53 K2-1): the invited organisation refused. Only the role that may confirm may record
+ * it (`manage_approvals`): the confirmation and the refusal are the same decision, so they share a role.
+ */
+export function canDeclineSeat(role: string | null | undefined): boolean {
+  return canConfirmSeat(role);
+}
+
+/**
+ * Outcomes of `declineInvitedSeat`:
+ * - `declined`: the seat was INVITED and is now DECLINED.
+ * - `already`: the seat is DECLINED already. Nothing is written, so a second click has no effect.
+ * - `not_invited`: the seat is in another state (OPEN, CANDIDATE, CONFIRMED). Nothing is written.
+ * - `changed`: the caller named another organisation, or the seat moved between the read and the
+ *   write. Nothing is written.
+ * - `not_found`: no such seat in this tenant and opportunity.
+ */
+export type DeclineSeatOutcome = 'declined' | 'already' | 'not_invited' | 'changed' | 'not_found';
+
+/**
+ * Moves an `INVITED` seat to `DECLINED` and cancels the seat's pending follow-up steps in the same
+ * transaction (`stopOutreachForSeat`, outcome `DECLINED`). The seat keeps its organisation: who
+ * refused stays on the row, and a later invite replaces it (`INVITABLE_SEAT_STATUSES`).
+ */
+export async function declineInvitedSeat(
+  tx: TenantTx,
+  args: { tenantId: string; seatId: string; opportunityId: string; expectedOrganizationId?: string; now: Date }
+): Promise<DeclineSeatOutcome> {
+  const { tenantId, seatId, opportunityId, expectedOrganizationId, now } = args;
+  if (!isPresentId(tenantId) || !isPresentId(seatId) || !isPresentId(opportunityId)) return 'not_found';
+
+  const seat = await tx.consortiumSeat.findFirst({
+    where: { id: seatId, opportunityId, tenantId },
+    select: { status: true, organizationId: true },
+  });
+  if (!seat) return 'not_found';
+  if (seat.status === 'DECLINED') return 'already';
+  if (seat.status !== 'INVITED') return 'not_invited';
+  if (expectedOrganizationId !== undefined && expectedOrganizationId !== seat.organizationId) return 'changed';
+
+  // The status and organisation read above stay in the WHERE clause: a re-invite or a confirmation
+  // between the read and this write declines nothing.
+  const result = await tx.consortiumSeat.updateMany({
+    where: { id: seatId, opportunityId, tenantId, status: 'INVITED', organizationId: seat.organizationId },
+    data: { status: 'DECLINED' },
+  });
+  if (result.count === 0) return 'changed';
+
+  // Same transaction as the seat write: the follow-up calendar stops with the refusal, not a run later.
+  await stopOutreachForSeat(tx, { tenantId, seatId, outcome: 'DECLINED', now });
+  return 'declined';
 }
 
 /**
