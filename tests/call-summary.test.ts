@@ -1,5 +1,9 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import type { LlmCompletion, LlmGenerateOptions } from '@/lib/llm';
+
+// NG-415: the llm-refund SystemAlert branch of releaseCallSummaryCredit is observed through this mock.
+const recordAlert = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('@/lib/observability/system-alert', () => ({ recordAlert }));
 import type { TenantTx } from '@/lib/db';
 import {
   CALL_SUMMARY_ATTEMPT_PURPOSE,
@@ -219,6 +223,45 @@ describe('reservation helpers (M18 pattern, llm.ts ledger rows)', () => {
     await releaseCallSummaryCredit('ten1', refId, h.deps.inTenant);
     expect(h.balance()).toBe(5);
     expect(h.reasons()).toEqual(['purchase', 'usage:M0', 'refund:M0']);
+  });
+});
+
+describe('releaseCallSummaryCredit: llm-refund SystemAlert (NG-415)', () => {
+  test('three failed refund attempts open one error alert with source, level and dedupeKey', async () => {
+    recordAlert.mockClear();
+    const refId = 'M0:call-summary:ng415-ref';
+    let attempts = 0;
+    const failingInTenant: GenerateCallSummaryDeps['inTenant'] = async () => {
+      attempts++;
+      throw new Error('db down');
+    };
+    await expect(releaseCallSummaryCredit('ten1', refId, failingInTenant)).resolves.toBeUndefined();
+    expect(attempts).toBe(3);
+    expect(recordAlert).toHaveBeenCalledTimes(1);
+    expect(recordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'error',
+        source: 'llm-refund',
+        dedupeKey: `llm-refund:${refId}`,
+        meta: expect.objectContaining({ reservation: refId }),
+      }),
+    );
+  });
+
+  test('a refund that succeeds on a retry opens no alert', async () => {
+    recordAlert.mockClear();
+    const h = harness('x');
+    let attempts = 0;
+    const flakyInTenant: GenerateCallSummaryDeps['inTenant'] = async (tenantId, fn) => {
+      attempts++;
+      if (attempts < 2) throw new Error('transient');
+      return h.deps.inTenant(tenantId, fn);
+    };
+    const refId = await reserveCallSummaryCredit('ten1', h.deps.inTenant);
+    await releaseCallSummaryCredit('ten1', refId, flakyInTenant);
+    expect(attempts).toBe(2);
+    expect(recordAlert).not.toHaveBeenCalled();
+    expect(h.balance()).toBe(5);
   });
 });
 
