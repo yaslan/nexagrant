@@ -6,7 +6,7 @@ import { NextIntlClientProvider } from 'next-intl';
 
 import trMessages from '../messages/tr.json';
 import enMessages from '../messages/en.json';
-import { AiSummaryBox, ChangeHistory, PrepWarning } from '@/components/calls/CallDetailSections';
+import { AiSummaryBox, CallDocumentsList, ChangeHistory, PrepWarning } from '@/components/calls/CallDetailSections';
 import { ZonedDateTime } from '@/components/calls/ZonedDateTime';
 
 /**
@@ -29,8 +29,12 @@ vi.mock('next-intl/server', async () => {
       // The catalogue is read at each lookup, not here: the test sets the locale after the
       // component has already started, and the lookups happen during its render.
       return (key: string, values?: Record<string, string | number>) => {
-        const messages = catalogues[i18n.locale] as unknown as Record<string, Record<string, string>>;
-        const template = messages[namespace]?.[key] ?? key;
+        const messages = catalogues[i18n.locale] as unknown as Record<string, unknown>;
+        // Dotted keys (`documentKind.FAQ`) resolve through the nested catalogue, as next-intl does.
+        const found = key
+          .split('.')
+          .reduce<unknown>((node, part) => (node && typeof node === 'object' ? (node as Record<string, unknown>)[part] : undefined), messages[namespace]);
+        const template = typeof found === 'string' ? found : key;
         return Object.entries(values ?? {}).reduce(
           (text, [name, value]) => text.replaceAll(`{${name}}`, String(value)),
           template,
@@ -93,6 +97,71 @@ describe('AiSummaryBox (filled)', () => {
     const region = screen.getByRole('region', { name: 'AI summary' });
     expect(within(region).getByText('Draft', { exact: true })).toBeTruthy();
     expect(within(region).getByText(/Model version:/)).toBeTruthy();
+  });
+});
+
+describe('AiSummaryBox stale note (NG-13 second stage)', () => {
+  const summary = {
+    text: 'Taslak metin.',
+    source: 'SEDIA NG13-E2E-TOPIC-01',
+    modelVersion: 'e2e-model-v1',
+    generatedAt: '2026-11-30T10:00:00Z',
+  };
+
+  test('shows the older-version note when the source changed after the summary was written', async () => {
+    await renderIn('tr', AiSummaryBox({ summary: { ...summary, stale: true }, locale: 'tr' }));
+    const region = screen.getByRole('region', { name: 'YZ özeti' });
+    expect(within(region).getByRole('note').textContent).toContain('önce üretildi');
+  });
+
+  test('shows no note for a current summary', async () => {
+    await renderIn('tr', AiSummaryBox({ summary: { ...summary, stale: false }, locale: 'tr' }));
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+});
+
+describe('CallDocumentsList (NG-13 second stage)', () => {
+  const documents = [
+    {
+      id: 'doc-2',
+      name: 'Çalışma programı 2027',
+      kind: 'WORK_PROGRAMME' as const,
+      sourceUrl: 'https://example.invalid/work-programme.pdf',
+      storageUrl: 'https://example.invalid/archive/work-programme.pdf',
+      retrievedAt: '2026-11-30T08:00:00.000Z',
+    },
+    {
+      id: 'doc-1',
+      name: 'Çağrı metni',
+      kind: 'CALL_TEXT' as const,
+      sourceUrl: 'https://example.invalid/call-text.pdf',
+      storageUrl: null,
+      retrievedAt: '2026-11-29T08:00:00.000Z',
+    },
+  ];
+
+  test('lists each document with its kind, retrieval time and source link; archived copy only when stored', async () => {
+    await renderIn('tr', CallDocumentsList({ documents, locale: 'tr' }));
+
+    const items = within(screen.getByRole('list')).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(within(items[0]!).getByText('Çalışma programı')).toBeTruthy();
+    // The retrieval instant is in Brussels time (08:00 UTC is 09:00 in Brussels).
+    expect(items[0]!.textContent).toContain('Brüksel saati: 30 Kas 2026 09:00');
+    expect(within(items[0]!).getAllByRole('link')).toHaveLength(2);
+    expect(within(items[1]!).getAllByRole('link')).toHaveLength(1);
+    expect(within(items[1]!).getByRole('link', { name: 'Kaynağa git' }).getAttribute('href')).toBe(
+      'https://example.invalid/call-text.pdf',
+    );
+    // Archived copy only when stored: the work programme has a storageUrl, the call text has none.
+    expect(items[0]!.textContent).toContain('Arşiv kopyası');
+    expect(within(items[1]!).queryByText('Arşiv kopyası')).toBeNull();
+  });
+
+  test('shows the honest empty state and no list when no document is archived', async () => {
+    await renderIn('tr', CallDocumentsList({ documents: [], locale: 'tr' }));
+    expect(screen.queryByRole('list')).toBeNull();
+    expect(screen.getByText('Bu çağrı için arşivlenmiş belge yok.')).toBeTruthy();
   });
 });
 

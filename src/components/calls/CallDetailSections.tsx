@@ -1,4 +1,5 @@
 import { getTranslations } from 'next-intl/server';
+import type { CallDocumentView } from '@/core/contracts/call-detail';
 import { ZonedDateTime } from './ZonedDateTime';
 import { CALL_TIME_ZONE } from './zoned-time';
 
@@ -12,6 +13,8 @@ export interface CallAiSummary {
   modelVersion: string;
   /** UTC ISO instant of generation. */
   generatedAt: string;
+  /** True when the topic's source data changed after this summary was written (shown as a note). */
+  stale?: boolean;
 }
 
 export async function AiSummaryBox({
@@ -22,6 +25,7 @@ export async function AiSummaryBox({
   locale: string;
 }) {
   const t = await getTranslations('callDetails');
+  const tPrep = await getTranslations('callPrep');
 
   return (
     <section
@@ -40,6 +44,11 @@ export async function AiSummaryBox({
       {summary ? (
         <>
           <div className="whitespace-pre-wrap text-sm leading-relaxed text-ink-2">{summary.text}</div>
+          {summary.stale ? (
+            <p role="note" className="mt-3 text-xs font-semibold text-amber-ink">
+              {tPrep('summaryStale')}
+            </p>
+          ) : null}
           <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-1 text-xs text-muted sm:grid-cols-3">
             <div>
               <dt className="inline font-semibold text-ink-2">{t('aiSource')}: </dt>
@@ -76,6 +85,58 @@ export async function PrepWarning({ message }: { message: string | null }) {
       <p className="text-sm font-semibold text-amber-ink">{t('prepWarningTitle')}</p>
       <p className="mt-1 text-sm text-ink-2">{message}</p>
     </div>
+  );
+}
+
+/** The archived documents of a call (BE-06 / NG-47), newest retrieval first as the server orders them. */
+export async function CallDocumentsList({
+  documents,
+  locale,
+}: {
+  documents: CallDocumentView[];
+  locale: string;
+}) {
+  const t = await getTranslations('callDetails');
+  if (documents.length === 0) {
+    return <p className="text-sm text-ink-2">{t('documentsEmpty')}</p>;
+  }
+  return (
+    <ul className="space-y-3 text-xs sm:text-sm text-ink-2">
+      {documents.map((doc) => (
+        <li key={doc.id} className="rounded-lg border border-border bg-ground p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-ink">{doc.name}</span>
+            <span className="rounded-full border border-border px-2 py-0.5 text-xs text-muted">
+              {t(`documentKind.${doc.kind}`)}
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-muted">
+            {t('documentRetrieved')}:{' '}
+            <ZonedDateTime iso={doc.retrievedAt} zone={CALL_TIME_ZONE} locale={locale} />
+          </p>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+            <a
+              href={doc.sourceUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-accent hover:underline"
+            >
+              {t('documentSource')}
+            </a>
+            {doc.storageUrl ? (
+              <a
+                href={doc.storageUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-accent hover:underline"
+              >
+                {t('documentArchived')}
+              </a>
+            ) : null}
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 

@@ -2,26 +2,30 @@ import React from 'react';
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
-import { prisma } from '@/lib/db';
+import { prisma, withTenant } from '@/lib/db';
 import { SediaAdapter } from '@/lib/adapters/sedia';
 import { formatMinorWhole } from '@/lib/money';
 import { requireTenantPage } from '@/lib/tenant';
 import { normalizeWorkspaceSlug, resolveScopedWorkspace } from '@/lib/workspaces';
 import { getWorkspaceRoute, publicCallDetailHref } from '@/lib/routes';
 import { Tabs } from '@/components/ui/Tabs';
-import { AiSummaryBox, ChangeHistory, PrepWarning, type CallAiSummary, type CallChangeEntry } from '@/components/calls/CallDetailSections';
+import {
+  AiSummaryBox,
+  CallDocumentsList,
+  ChangeHistory,
+  PrepWarning,
+  type CallChangeEntry,
+} from '@/components/calls/CallDetailSections';
 import { ZonedDateTime } from '@/components/calls/ZonedDateTime';
 import AddToPipelineButton from './add-button';
 import { PartnerSignalBox } from '@/modules/m1/ui/partner-search/PartnerSignalBox';
 import { createRelationship } from '../../relationships/actions';
 import { presentCallChanges } from '@/lib/calls/call-changes';
-
-// BE-06 (NG-47) is not merged yet: until it is, the AI summary and the preparation-time warning
-// have no server source, so the page passes the empty values and the sections show their honest
-// empty states. Nothing here is invented. The change history comes from BE-07 (NG-48):
-// Topic.changeLog, each entry with its own `tz`.
-const AI_SUMMARY: CallAiSummary | null = null;
-const PREP_WARNING: string | null = null;
+import { listCallDocuments } from '@/lib/calls/call-documents';
+import { getCallSummary, type CallSummarySource } from '@/lib/calls/call-summary';
+import { computePrepWarning, prepWarningMessage } from '@/lib/calls/prep-warning';
+import type { PromptLocale } from '@/lib/ai/prompts';
+import type { CallAiSummaryView, CallDocumentView, CallPrepWarning } from '@/core/contracts/call-detail';
 
 export default async function CallDetailsPage({
   params,
@@ -73,6 +77,11 @@ export default async function CallDetailsPage({
   } | null = null;
   // Only a stored topic has a change log; a live SEDIA hit has none recorded yet.
   let changeHistory: CallChangeEntry[] = [];
+  // Only a stored topic has an archive and a tenant AI summary (both keyed on its row).
+  let summarySource: CallSummarySource | null = null;
+  // The preparation-time warning is decided by the server (BE-06), from the stored or the live deadlines.
+  let prepWarning: CallPrepWarning | null = null;
+  const now = new Date();
 
   try {
     const dbTopic = await prisma.topic.findFirst({
@@ -107,6 +116,18 @@ export default async function CallDetailsPage({
         syncActor: (source) => t('historyActorSync', { source }),
         join: (labels) => labels.join(', '),
       });
+      summarySource = {
+        id: dbTopic.id,
+        identifier: dbTopic.identifier,
+        title: dbTopic.title,
+        description: dbTopic.description,
+        sourceUrl: dbTopic.sourceUrl,
+      };
+      prepWarning = computePrepWarning({
+        deadlines: dbTopic.deadlines,
+        nextDeadlineAt: dbTopic.nextDeadlineAt,
+        now,
+      });
     } else {
       // Try live SEDIA fetch for valid topic identifier
       const adapter = new SediaAdapter();
@@ -129,6 +150,7 @@ export default async function CallDetailsPage({
           description: matched.description?.trim() ? matched.description : null,
           keywords: matched.keywords ?? [],
         };
+        prepWarning = computePrepWarning({ deadlines: matched.deadlines, nextDeadlineAt: null, now });
       }
     }
   } catch (e) {
@@ -138,6 +160,21 @@ export default async function CallDetailsPage({
   if (!call) {
     notFound();
   }
+
+  // Outside the try: a failed archive or summary read must fail the page, not show "no documents".
+  let documents: CallDocumentView[] = [];
+  let aiSummary: CallAiSummaryView | null = null;
+  if (summarySource) {
+    const topic = summarySource;
+    const tenantId = scope.tenantId;
+    const promptLocale: PromptLocale = locale === 'en' ? 'en' : 'tr';
+    documents = await listCallDocuments(prisma, topic.id);
+    aiSummary = await withTenant(tenantId, (tx) =>
+      getCallSummary(tx, { tenantId, topic, documents, locale: promptLocale }),
+    );
+  }
+  const tPrep = await getTranslations('callPrep');
+  const prepMessage = prepWarningMessage(prepWarning, (key, values) => tPrep(key, values));
 
   const tabs = [
     {
@@ -218,7 +255,7 @@ export default async function CallDetailsPage({
     {
       id: 'documents',
       label: t('tabDocuments'),
-      content: <p className="text-sm text-ink-2">{t('documentsEmpty')}</p>,
+      content: <CallDocumentsList documents={documents} locale={locale} />,
     },
     {
       id: 'history',
@@ -267,8 +304,8 @@ export default async function CallDetailsPage({
           />
         </div>
 
-        <PrepWarning message={PREP_WARNING} />
-        <AiSummaryBox summary={AI_SUMMARY} locale={locale} />
+        <PrepWarning message={prepMessage} />
+        <AiSummaryBox summary={aiSummary} locale={locale} />
 
         <Tabs label={t('tabsLabel')} items={tabs} fit />
       </div>
