@@ -496,7 +496,10 @@ describe('AI credit catalogue — docs/BILLING.md and the code say one number', 
     // M17 (FO-188): the Interreg pre-assessment, its two free model calls, until the owner approves.
     // M18 (NG-136): the two free model calls (K-582507 = A, the M17 reservation pattern) stay as
     // their M17 counterparts do; the two prices themselves are published.
+    // M0 (NG-47): the draft call summary, proposed 1 by parity with M3, until the owner approves.
     expect(pending).toEqual([
+      'M0:call-summary',
+      'M0:call-summary-attempt',
       'M17:evaluate',
       'M17:evaluate-attempt',
       'M17:evaluate-retry',

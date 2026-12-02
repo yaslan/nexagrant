@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SEDIA_RESULT_WINDOW, CALLS_SEARCH_MAX_LENGTH, clampSearchText, lastReachablePage } from '@/lib/calls-paging';
+import { SEDIA_RESULT_WINDOW, CALLS_SEARCH_MAX_LENGTH, clampSearchText, hasNextPage, lastReachablePage } from '@/lib/calls-paging';
 
 /** NG-12 (PR #322 bulgu 4): one cap for the search text, read by the page and by the route. */
 describe('clampSearchText', () => {
@@ -64,6 +64,37 @@ describe('lastReachablePage', () => {
       const last = lastReachablePage(1_000_000, size);
       expect(last * size).toBeLessThanOrEqual(SEDIA_RESULT_WINDOW);
       expect((last + 1) * size).toBeGreaterThan(SEDIA_RESULT_WINDOW);
+    }
+  });
+});
+
+/**
+ * NG-414 Ö1: "Next" is decided by `hasNextPage`, not by `page < ceil(totalResults / size)`. The
+ * naive line says "more" for every page of the 16 651-hit list, and page 501 is a 400 on the route.
+ * Mutant M3 (`page < Math.ceil(totalResults / limit)`) must fail the window rows below.
+ */
+describe('hasNextPage', () => {
+  it.each([
+    // [page, totalResults, size, has next]
+    [1, 16_651, 20, true],
+    [499, 16_651, 20, true],
+    [500, 16_651, 20, false], // M3 says true here: ceil(16 651 / 20) = 833
+    [501, 16_651, 20, false], // the route would answer 400 page_out_of_window
+    [833, 16_651, 20, false],
+    [200, 16_651, 50, false], // size 50: the window ends at page 200
+    [199, 16_651, 50, true],
+    [51, 1_010, 20, false],   // a list that fits in the window: the last page is its own last page
+    [50, 1_010, 20, true],
+    [1, 0, 20, false],        // an empty list: no next page
+  ])('page %i of %i hits at size %i: next is %s', (page, total, size, expected) => {
+    expect(hasNextPage(page, total, size)).toBe(expected);
+  });
+
+  it('never offers a next page past the window, for any page', () => {
+    for (const size of [10, 20, 50]) {
+      const last = Math.floor(SEDIA_RESULT_WINDOW / size);
+      expect(hasNextPage(last, 1_000_000, size)).toBe(false);
+      expect(hasNextPage(last - 1, 1_000_000, size)).toBe(true);
     }
   });
 });
