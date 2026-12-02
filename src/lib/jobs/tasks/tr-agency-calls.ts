@@ -27,6 +27,7 @@ import {
   TOPIC_CHANGE_SELECT,
   carryCallChanges,
   planTopicChange,
+  writeTopicWithChange,
   type CallChangeSummary,
   type TopicChangeEvent,
 } from '@/lib/calls/call-changes';
@@ -308,15 +309,21 @@ export async function persistAgencyRun(run: AgencyRunSummary): Promise<PersistRe
       budgetPerProjectCents: t.budgetPerProjectCents === null ? null : BigInt(t.budgetPerProjectCents),
       sourceUrl: t.sourceUrl,
     };
-    // NG-48: a tracked field that changes is logged in the same write (spec §17.3).
+    // NG-48: a tracked field that changes is logged in the same transaction (spec §17.3),
+    // appended atomically so a concurrent K1 write keeps its entry (NG-417 K3-5).
     const change = topicExisted
       ? planTopicChange(topicExisted, topicFields, { actor: `sync:${run.source}` })
-      : { data: {}, event: null };
-    await prisma.topic.upsert({
-      where: { identifier: t.identifier },
-      update: { ...topicFields, ...change.data },
-      create: { identifier: t.identifier, callId: call.id, ...topicFields },
-    });
+      : { entry: null, event: null };
+    await writeTopicWithChange(
+      prisma,
+      prisma.topic.upsert({
+        where: { identifier: t.identifier },
+        update: topicFields,
+        create: { identifier: t.identifier, callId: call.id, ...topicFields },
+      }),
+      topicExisted?.id ?? '',
+      change.entry,
+    );
     if (change.event) changeEvents.push(change.event);
     if (topicExisted) result.topicsUpdated += 1;
     else result.topicsCreated += 1;
