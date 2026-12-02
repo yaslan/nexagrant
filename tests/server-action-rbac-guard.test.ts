@@ -168,6 +168,8 @@ const BOOLEAN_CHECKS = new Set([
   'canArchiveOpportunity',
   // manage_approvals rule for confirming a seat, src/modules/m8/server/seat-transitions.ts.
   'canConfirmSeat',
+  // NG-420: the same manage_approvals rule, for refusing an invitation (seat-transitions.ts).
+  'canDeclineSeat',
 ]);
 
 /**
@@ -183,6 +185,7 @@ const CHECK_SOURCES: Record<string, string> = {
   isPlatformAdminSession: 'lib/tenant',
   canArchiveOpportunity: 'lib/pipeline/archive',
   canConfirmSeat: 'modules/m8/server/seat-transitions',
+  canDeclineSeat: 'modules/m8/server/seat-transitions',
 };
 
 /**
