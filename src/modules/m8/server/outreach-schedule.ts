@@ -197,7 +197,7 @@ export interface OutreachRunCounts {
   cancelled: number;
 }
 
-/** Page of due steps read per tenant per run; the next run takes the rest. */
+/** Series per tenant per run (all their due steps are read with them); the next run takes the rest. */
 export const OUTREACH_STEPS_PAGE = 500;
 
 /**
@@ -207,20 +207,31 @@ export const OUTREACH_STEPS_PAGE = 500;
  */
 export async function runTenantOutreachSteps(
   tx: TenantTx,
-  args: { tenantId: string; now: Date; autoSend: boolean; send?: OutreachSender },
+  args: { tenantId: string; now: Date; autoSend: boolean; send?: OutreachSender; pageSize?: number },
 ): Promise<OutreachRunCounts> {
   const { tenantId, now, send } = args;
+  const pageSize = args.pageSize ?? OUTREACH_STEPS_PAGE;
   if (!isPresentId(tenantId)) throw new Error('runTenantOutreachSteps: tenantId is required');
   const autoSend = args.autoSend && send !== undefined;
   const counts: OutreachRunCounts = { drafted: 0, sent: 0, closed: 0, cancelled: 0 };
 
-  const due = await tx.outreachStep.findMany({
+  // The page is cut by SERIES, not by step: a `take` over steps could end between two due steps
+  // of one series and the run would plan (and draft) them in two different runs.
+  const dueSeries = await tx.outreachStep.findMany({
     where: { tenantId, status: 'PENDING', dueAt: { lte: now } },
+    select: { seriesId: true },
+    distinct: ['seriesId'],
+    orderBy: { dueAt: 'asc' },
+    take: pageSize,
+  });
+  if (dueSeries.length === 0) return counts;
+  const pageSeriesIds = dueSeries.map((s) => s.seriesId);
+
+  const due = await tx.outreachStep.findMany({
+    where: { tenantId, status: 'PENDING', dueAt: { lte: now }, seriesId: { in: pageSeriesIds } },
     select: { id: true, seriesId: true, seatId: true, organizationId: true, day: true },
     orderBy: { dueAt: 'asc' },
-    take: OUTREACH_STEPS_PAGE,
   });
-  if (due.length === 0) return counts;
 
   const seriesIds = [...new Set(due.map((s) => s.seriesId))];
   const seatIds = [...new Set(due.map((s) => s.seatId))];

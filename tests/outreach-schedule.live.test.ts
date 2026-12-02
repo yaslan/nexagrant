@@ -305,3 +305,66 @@ describe('seat invitation → follow-up calendar (NG-53, live, fabrika_app)', ()
     ]);
   });
 });
+
+/**
+ * NG-422 (K3-1, NG-53 finding): a due page cut at `take` used to split one series across two
+ * runs. Three series, day 1 and day 5 of each due now, read in pages of two: the old page took
+ * day 1 of two series, then day 1 of the third with day 5 of the first, so one series got two
+ * reminders on two runs. A run must draft at most one step per series, and the series must end
+ * with one draft in total (the latest due step), whatever the page size.
+ */
+describe('seri bazlı sayfalama: bir seriden en fazla bir taslak (NG-422, K3-1, live)', () => {
+  test('page boundary never splits a series: one draft per series across consecutive runs', async () => {
+    const tenant = await admin!.tenant.create({
+      data: { name: `${RUN} page`, slug: `${RUN}-page`, country: 'TR', kind: 'ORGANIZATION' },
+      select: { id: true },
+    });
+    tenants.push(tenant.id);
+    const ws = await admin!.workspace.create({ data: { tenantId: tenant.id, name: `${RUN}-page`, slug: `${RUN}-page` } });
+    const opp = await admin!.opportunity.create({
+      data: { tenantId: tenant.id, workspaceId: ws.id, title: `${RUN} page`, stage: 'G0' },
+    });
+    const now = Date.now();
+    const seriesIds: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const organizationId = org('page', i);
+      const seat = await admin!.consortiumSeat.create({
+        data: { tenantId: tenant.id, opportunityId: opp.id, roleKey: 'research', status: 'INVITED', organizationId },
+        select: { id: true },
+      });
+      const seriesId = `${RUN}-page-series-${i}`;
+      seriesIds.push(seriesId);
+      const row = (day: number, dueAt: Date) => ({ tenantId: tenant.id, seatId: seat.id, organizationId, seriesId, day, dueAt });
+      // Day 1 and day 5 are due now. Each series starts one second after the previous one, so the
+      // due order interleaves the series across the page boundary; day 10 and 14 are in the future.
+      await admin!.outreachStep.createMany({
+        data: [
+          row(1, new Date(now - 4 * DAY + i * 1000)),
+          row(5, new Date(now - 60_000 + i * 1000)),
+          row(10, new Date(now + 5 * DAY)),
+          row(14, new Date(now + 9 * DAY)),
+        ],
+      });
+    }
+
+    let drafted = 0;
+    for (let k = 0; k < 5; k++) {
+      const counts = await runTenant(tenant.id, (tx) =>
+        runTenantOutreachSteps(tx, { tenantId: tenant.id, now: new Date(now), autoSend: false, pageSize: 2 }),
+      );
+      drafted += counts.drafted;
+      if (counts.drafted + counts.cancelled + counts.closed + counts.sent === 0) break;
+    }
+
+    const rows = await admin!.outreachStep.findMany({
+      where: { tenantId: tenant.id },
+      select: { seriesId: true, day: true, status: true, outcome: true },
+    });
+    for (const seriesId of seriesIds) {
+      const mine = rows.filter((r) => r.seriesId === seriesId);
+      expect(mine.filter((r) => r.status === 'DRAFTED').map((r) => r.day)).toEqual([5]);
+      expect(mine.find((r) => r.day === 1)).toMatchObject({ status: 'CANCELLED', outcome: 'MISSED' });
+    }
+    expect(drafted).toBe(3);
+  });
+});
