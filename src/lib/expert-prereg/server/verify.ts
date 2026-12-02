@@ -4,6 +4,7 @@ import { withSystemScopeOn } from '@/lib/system-scope';
 import { hashSecretToken } from '@/lib/secret-token';
 import { EXPERT_PREREG_LOCK_KEY, FOUNDER_SEAT_LIMIT } from './constants';
 import { lastFounderNumberGiven, recordFounderNumberGiven } from './founder-counter';
+import { verifyByToken } from './token-writes';
 
 /**
  * FO-19 (TASK-MVBIXPP33UK1B) — the link in the verification mail. Verifies the
@@ -35,7 +36,8 @@ export async function verifyExpertPreRegistration(
   const db = options.db ?? prisma;
   const tokenHash = hashSecretToken(rawToken);
 
-  // FO-45: the table is RLS-on with the system_scope policy only, so the lookup and the write run in the 'public-intake' scope.
+  // FO-45: the table is RLS-on with the system_scope policy only, so the lookup runs in the 'public-intake' scope
+  // (and the founder counter is written there). The row's own write goes through expert_prereg_verify (NG-392).
   return withSystemScopeOn(db, 'public-intake', 'expert-prereg.verify', async (tx): Promise<VerifyResult> => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(${EXPERT_PREREG_LOCK_KEY})`;
 
@@ -63,10 +65,13 @@ export async function verifyExpertPreRegistration(
     const founderNumber = next <= FOUNDER_SEAT_LIMIT ? next : null;
     if (founderNumber !== null) await recordFounderNumberGiven(tx, founderNumber);
 
-    await tx.expertPreRegistration.update({
-      where: { id: row.id },
-      data: { emailVerifiedAt: now, status: 'verified', founderNumber },
-    });
+    // NG-392: the write is the token's, not the row id's. Under 'public-intake' the table takes no
+    // UPDATE (prisma/rls.sql); expert_prereg_verify hashes the raw token itself and touches only its row.
+    // NG-398: the expiry and the verification time are the database's now(); the expiry check above
+    // only picks the message, the database decides. The row was read pending and unexpired under the
+    // lock, so 0 is a broken invariant: throwing rolls the founder counter back with it.
+    const verified = await verifyByToken(tx, { rawToken, founderNumber });
+    if (verified !== 1) throw new Error('expert_prereg_verify touched no row');
     return { ok: true, founderNumber, locale: row.locale };
   });
 }

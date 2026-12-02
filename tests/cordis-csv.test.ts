@@ -98,14 +98,11 @@ const writes = {
   participations: 0,
   runs: new Map<string, Record<string, unknown>>(),
   alerts: [] as Array<Record<string, unknown>>,
+  /** Runs before each batched write; a test uses it to act while the import is mid-way. */
+  onWrite: null as null | (() => void),
 };
 
 vi.mock('../src/lib/db', () => {
-  const upsertCounter = (key: 'projects' | 'participations' | null) =>
-    vi.fn(async (args: { create: unknown }) => {
-      if (key) writes[key]++;
-      return args.create;
-    });
   return {
     prisma: {
       rawFetch: {
@@ -126,13 +123,38 @@ vi.mock('../src/lib/db', () => {
           }
         ),
         findFirst: vi.fn(async () => null),
+        findMany: vi.fn(async () => []),
+        // Honours the `{ runId, status }` guard, as the database does: a row whose
+        // status no longer matches is left alone and the count is 0.
+        updateMany: vi.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { runId: string; status?: string };
+            data: Record<string, unknown>;
+          }) => {
+            const row = writes.runs.get(where.runId);
+            if (!row || (where.status !== undefined && row.status !== where.status)) return { count: 0 };
+            writes.runs.set(where.runId, { ...row, ...data });
+            return { count: 1 };
+          }
+        ),
       },
-      cordisProject: { upsert: upsertCounter('projects'), count: vi.fn(async () => 0) },
-      cordisOrganization: { upsert: upsertCounter(null), count: vi.fn(async () => 0) },
-      cordisParticipation: { upsert: upsertCounter('participations'), count: vi.fn(async () => 0) },
+      cordisProject: { count: vi.fn(async () => 0) },
+      cordisOrganization: { count: vi.fn(async () => 0) },
+      cordisParticipation: { count: vi.fn(async () => 0) },
       cordisPartnerProfile: { count: vi.fn(async () => 0) },
-      cordisProjectTopic: { upsert: upsertCounter(null) },
-      cordisProjectSciVoc: { upsert: upsertCounter(null) },
+      // The importer's batched writes (write-batches.ts) arrive as one JSON array per
+      // statement; the table is named in the SQL text.
+      $executeRaw: vi.fn(async (strings: TemplateStringsArray, payload?: string) => {
+        writes.onWrite?.();
+        const sql = strings.join('?');
+        const rows = typeof payload === 'string' ? (JSON.parse(payload) as unknown[]) : [];
+        if (sql.includes('INSERT INTO "CordisProject"')) writes.projects += rows.length;
+        if (sql.includes('INSERT INTO "CordisParticipation"')) writes.participations += rows.length;
+        return rows.length;
+      }),
       systemAlert: {
         findMany: vi.fn(async () => []),
         create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
@@ -275,6 +297,142 @@ describe('runCordisImport — skipped records', () => {
     });
     expect(writes.alerts).toHaveLength(1);
     expect(writes.alerts[0]).toMatchObject({ level: 'warn', source: 'k2_cordis_import' });
+  });
+});
+
+/**
+ * NG-408 (review NG-406 K2-3). Another import's start runs sweepStaleCordisRuns,
+ * which turns a RUNNING row older than two hours into FAILED and raises an alert.
+ * A slow import swept like that must not write SUCCESS over the FAILED when it
+ * does finish: the alert would point at a run the table calls a success.
+ */
+describe('runCordisImport — a run swept to FAILED while it was writing', () => {
+  const SWEPT_AT = new Date('2026-11-30T10:00:00.000Z');
+  const SWEPT_ERROR = 'Stale RUNNING: no finish was recorded (process killed before it could write FAILED).';
+  const oneProjectZip = () =>
+    writeZip({
+      'project.csv': [PROJECT_HEADER, ROW_PLAIN, ''].join('\n'),
+      'organization.csv': [ORG_HEADER, orgRow('101069359', '900000001'), ''].join('\n'),
+    });
+  // What the sweep writes to this run's row, done from "another process".
+  const sweepRunningRows = () => {
+    for (const [runId, row] of writes.runs) {
+      if (row.status === 'RUNNING') {
+        writes.runs.set(runId, { ...row, status: 'FAILED', finishedAt: SWEPT_AT, error: SWEPT_ERROR });
+      }
+    }
+  };
+
+  beforeEach(() => {
+    writes.projects = 0;
+    writes.participations = 0;
+    writes.runs.clear();
+    writes.alerts.length = 0;
+  });
+
+  afterEach(() => {
+    writes.onWrite = null;
+    vi.restoreAllMocks();
+  });
+
+  test('keeps the swept FAILED status and error; the finish only goes to the log', async () => {
+    const { runCordisImport } = await import('../src/lib/k2-cordis/importer');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const zipPath = oneProjectZip();
+
+    // The sweep lands after the first batch has started.
+    writes.onWrite = () => {
+      writes.onWrite = null;
+      sweepRunningRows();
+    };
+
+    const res = await runCordisImport({ dataset: 'HORIZON', localZipPath: zipPath });
+
+    // The rows did land, so the import itself still reports success...
+    expect(res.success).toBe(true);
+    expect(writes.projects).toBe(1);
+    expect(writes.participations).toBe(1);
+    // ...but the row the sweep closed stays as the sweep left it.
+    expect(writes.runs.get(res.runId)).toMatchObject({
+      status: 'FAILED',
+      finishedAt: SWEPT_AT,
+      error: SWEPT_ERROR,
+    });
+    expect(writes.runs.get(res.runId)).not.toHaveProperty('fileHash');
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('no longer RUNNING at close'),
+      expect.stringContaining(res.runId)
+    );
+  });
+
+  test('a run nobody swept still finishes as SUCCESS', async () => {
+    const { runCordisImport } = await import('../src/lib/k2-cordis/importer');
+    const zipPath = oneProjectZip();
+
+    const res = await runCordisImport({ dataset: 'HORIZON', localZipPath: zipPath });
+
+    expect(res.success).toBe(true);
+    const run = writes.runs.get(res.runId)!;
+    expect(run.status).toBe('SUCCESS');
+    expect(run.finishedAt).toBeInstanceOf(Date);
+    expect(run.fileHash).toBe(res.fileHash);
+    expect(run.error).toBeUndefined();
+  });
+
+  test('an unchanged file: the swept run keeps FAILED; no fileHash is written', async () => {
+    const { runCordisImport } = await import('../src/lib/k2-cordis/importer');
+    const { prisma } = await import('../src/lib/db');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const zipPath = oneProjectZip();
+    const first = await runCordisImport({ dataset: 'HORIZON', localZipPath: zipPath });
+
+    // The latest-SUCCESS lookup finds the same file hash, so the import takes the
+    // "unchanged" exit. The sweep lands between that lookup and the finish write.
+    vi.mocked(prisma.cordisImportRun.findFirst).mockImplementationOnce(() => {
+      sweepRunningRows();
+      return Promise.resolve({ fileHash: first.fileHash, status: 'SUCCESS' }) as never;
+    });
+
+    const res = await runCordisImport({ dataset: 'HORIZON', localZipPath: zipPath });
+
+    expect(res.success).toBe(true);
+    expect(writes.runs.get(res.runId)).toMatchObject({
+      status: 'FAILED',
+      finishedAt: SWEPT_AT,
+      error: SWEPT_ERROR,
+    });
+    expect(writes.runs.get(res.runId)).not.toHaveProperty('fileHash');
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('no longer RUNNING at close'),
+      expect.stringContaining(res.runId)
+    );
+  });
+
+  test('a dry run: the swept run keeps FAILED; no fileHash is written', async () => {
+    const { runCordisImport } = await import('../src/lib/k2-cordis/importer');
+    const { prisma } = await import('../src/lib/db');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    // A dry run writes no batches, so the sweep lands on the latest-SUCCESS lookup.
+    vi.mocked(prisma.cordisImportRun.findFirst).mockImplementationOnce(() => {
+      sweepRunningRows();
+      return Promise.resolve(null) as never;
+    });
+
+    const res = await runCordisImport({ dataset: 'HORIZON', localZipPath: oneProjectZip(), dryRun: true });
+
+    expect(res.success).toBe(true);
+    expect(writes.projects).toBe(0);
+    expect(writes.runs.get(res.runId)).toMatchObject({
+      status: 'FAILED',
+      finishedAt: SWEPT_AT,
+      error: SWEPT_ERROR,
+    });
+    expect(writes.runs.get(res.runId)).not.toHaveProperty('fileHash');
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('no longer RUNNING at close'),
+      expect.stringContaining(res.runId)
+    );
   });
 });
 

@@ -44,6 +44,7 @@ describe('§13 event list', () => {
   test('every stored type maps onto a §13 event or is explicitly outside it', () => {
     expect(NOTIFICATION_TYPE_EVENT).toEqual({
       SAVED_SEARCH_MATCH: 'NEW_MATCHING_CALL',
+      CALL_CHANGED: 'CALL_CHANGED',
       CREDIT_GRANTED: null,
       CREDIT_EXHAUSTED: null,
       EVIDENCE_EXPIRING: 'OBLIGATION_REMINDER',
