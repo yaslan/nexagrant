@@ -6,6 +6,7 @@ import { prisma } from '../../src/lib/db';
 import { expectHydrated } from './fixtures/hydration';
 import { shotsDir } from './fixtures/shots';
 import { signInAs } from './fixtures/session';
+import { presentIds } from '../helpers/teardown-guard';
 
 /**
  * NG-27: one opportunity, from the "Yeni Fırsat" form through G0 to G1, by real clicks.
@@ -519,7 +520,12 @@ test.describe('NG-27 the chain on one opportunity', () => {
     dump('G0 sonrası fırsat', afterG0);
     expect(afterG0).toEqual({ stage: 'G0', g0Score: 75 });
 
-    // ── 8. G1 by the detail button.
+    // ── 8. G1 by the detail button. NG-364: G1 also wants a letter of intent from every critical
+    // member; the screen that records it is fe-gnd's, so the fixture writes it here.
+    await prisma.consortiumSeat.updateMany({
+      where: { id: { in: presentIds([research.id, endUser.id]) }, tenantId: PRO, status: 'CONFIRMED' },
+      data: { memberStage: 'CONFIRMED',loiReceivedAt: new Date('2026-11-01T00:00:00Z') },
+    });
     main = await openDetail(page, PRO_SLUG, opp.id);
     await main.getByTestId('pipeline-evaluate-gate').click();
     await expect(main.getByTestId('pipeline-gate-result')).toContainText('G1 kapısı geçildi', { timeout: 30_000 });
@@ -653,6 +659,47 @@ test.describe('NG-28 what the seat confirmation refuses', () => {
     await expect(page.getByTestId('m8-builder-seat-industry').getByText('DAVET EDİLDİ')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('m8-builder-seat-confirm')).toHaveCount(0);
     await shot(page, '24-member-dugme-yok');
+
+    await context.close();
+  });
+});
+
+test.describe('NG-420 the organisation refuses the invitation', () => {
+  test('the button marks the seat DECLINED and the follow-up calendar stops, no job run needed', async ({ browser }) => {
+    test.setTimeout(300_000);
+    const context = await browser.newContext({ viewport: { width: 1440, height: 2400 } });
+    const page = await context.newPage();
+    await signInAs(page, { id: PRO_USER, email: PRO_EMAIL, role: 'TENANT_OWNER', tenantId: PRO });
+
+    const opp = await createFromForm(page, PRO_SLUG, PRO, 'NG-420 ret', PLAIN_TOPIC.identifier);
+    await openConsortium(page, PRO_SLUG, opp.id);
+    const research = await addSeat(page, opp.id, 'research');
+    await findAndInvite(page, research.id, 'research');
+    await page.reload();
+
+    const card = page.getByTestId('m8-builder-seat-research');
+    const decline = card.getByTestId('m8-builder-seat-decline');
+    await expectHydrated(decline);
+    await expect(decline).toHaveText('Reddetti olarak işaretle');
+    await decline.click();
+    await expect(card.getByTestId('m8-builder-seat-decline')).toHaveCount(0, { timeout: 30_000 });
+    await shot(page, '01-ret-sonrasi');
+
+    const row = await seatRow(research.id);
+    dump('koltuk reddedildi research', row);
+    expect(row.status).toBe('DECLINED');
+    const steps = await prisma.outreachStep.findMany({
+      where: { seatId: research.id },
+      select: { day: true, status: true, outcome: true },
+      orderBy: { day: 'asc' },
+    });
+    dump('takvim adımları ret sonrası', steps);
+    expect(steps.map((s) => [s.day, s.status, s.outcome])).toEqual([
+      [1, 'CANCELLED', 'DECLINED'],
+      [5, 'CANCELLED', 'DECLINED'],
+      [10, 'CANCELLED', 'DECLINED'],
+      [14, 'CANCELLED', 'DECLINED'],
+    ]);
 
     await context.close();
   });

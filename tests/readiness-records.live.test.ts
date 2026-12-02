@@ -271,7 +271,8 @@ describe('internal_approval', () => {
 });
 
 describe('partner_budget_share', () => {
-  const share = { minCents: 10_000_000, maxCents: 15_000_000, currency: 'EUR', agreed: false };
+  // NG-391: each write names the seat's member as the screen showed it (the seat fixture's organisation).
+  const share = { minCents: 10_000_000, maxCents: 15_000_000, currency: 'EUR', agreed: false, expectedOrganizationId: `${RUN}-pic-a` };
 
   test('written and read back, with the agreement apart from the range', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
@@ -294,7 +295,12 @@ describe('partner_budget_share', () => {
 
   test('an amount past 32 bits survives', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
-    const big = await records.saveBudgetShare(a, a.partnerSeatId, { ...share, minCents: 3_000_000_000, maxCents: 4_000_000_000 });
+    const big = await records.saveBudgetShare(a, a.partnerSeatId, {
+      ...share,
+      minCents: 3_000_000_000,
+      maxCents: 4_000_000_000,
+      expectedOrganizationId: null,
+    });
     expect(big).toMatchObject({ minCents: 3_000_000_000, maxCents: 4_000_000_000 });
   });
 
@@ -345,9 +351,9 @@ describe('an empty PIC and the G0 score (NG-27)', () => {
 
 describe('input rules', () => {
   test('a range with min above max is refused; the spec sets no numeric bound', () => {
-    expect(records.BudgetShareInputSchema.safeParse({ seatId: 's', minCents: 2, maxCents: 1, agreed: false }).success).toBe(false);
-    expect(records.BudgetShareInputSchema.safeParse({ seatId: 's', minCents: 1, maxCents: 1, agreed: false }).success).toBe(true);
-    expect(records.BudgetShareInputSchema.safeParse({ seatId: 's', minCents: -1, maxCents: 1, agreed: false }).success).toBe(false);
+    expect(records.BudgetShareInputSchema.safeParse({ seatId: 's', minCents: 2, maxCents: 1, agreed: false, expectedOrganizationId: null }).success).toBe(false);
+    expect(records.BudgetShareInputSchema.safeParse({ seatId: 's', minCents: 1, maxCents: 1, agreed: false, expectedOrganizationId: null }).success).toBe(true);
+    expect(records.BudgetShareInputSchema.safeParse({ seatId: 's', minCents: -1, maxCents: 1, agreed: false, expectedOrganizationId: null }).success).toBe(false);
   });
   test('an approval needs a whole, non-negative amount or none', () => {
     const base = { approved: true, decisionRef: null, decisionAt: null };

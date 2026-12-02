@@ -1,0 +1,166 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { NextIntlClientProvider } from 'next-intl';
+
+import trMessages from '../messages/tr.json';
+import enMessages from '../messages/en.json';
+
+/**
+ * NG-13 (K1-2): the SEDIA branch of the call detail page. A live SEDIA topic that does not publish
+ * `typesOfAction` or `frameworkProgramme` must show "Bilinmiyor" / "Unknown" in the header badges,
+ * never the invented 'Grant' or 'EU Funding' defaults the adapter used to write.
+ */
+
+const state = vi.hoisted(() => ({
+  locale: 'tr' as 'tr' | 'en',
+  topic: null as Record<string, unknown> | null,
+}));
+
+vi.mock('next/navigation', () => ({
+  notFound: () => {
+    throw new Error('NOT_FOUND');
+  },
+  redirect: (url: string) => {
+    throw new Error(`REDIRECT ${url}`);
+  },
+}));
+
+vi.mock('next-intl/server', async () => {
+  const catalogues = {
+    tr: (await import('../messages/tr.json')).default,
+    en: (await import('../messages/en.json')).default,
+  } as const;
+  return {
+    getTranslations: async (namespace: string) => {
+      return (key: string, values?: Record<string, string | number>) => {
+        const messages = catalogues[state.locale] as unknown as Record<string, Record<string, string>>;
+        const template = messages[namespace]?.[key] ?? key;
+        return Object.entries(values ?? {}).reduce(
+          (text, [name, value]) => text.replaceAll(`{${name}}`, String(value)),
+          template,
+        );
+      };
+    },
+  };
+});
+
+// No stored topic: the page falls through to the live SEDIA adapter.
+vi.mock('@/lib/db', () => ({
+  prisma: { topic: { findFirst: vi.fn(async () => null) } },
+}));
+
+vi.mock('@/lib/adapters/sedia', () => ({
+  SediaAdapter: class {
+    async searchSedia() {
+      return { topics: state.topic ? [state.topic] : [] };
+    }
+  },
+}));
+
+vi.mock('@/lib/tenant', () => ({
+  requireTenantPage: async () => ({}),
+}));
+
+vi.mock('@/lib/workspaces', () => ({
+  normalizeWorkspaceSlug: (slug: string) => slug,
+  resolveScopedWorkspace: async () => ({ slug: 'acme' }),
+}));
+
+vi.mock('@/lib/routes', () => ({
+  getWorkspaceRoute: () => '/x',
+  publicCallDetailHref: () => '/x',
+}));
+
+vi.mock('@/app/[locale]/(app)/[workspace]/calls/[id]/add-button', () => ({
+  default: () => null,
+}));
+
+vi.mock('@/app/[locale]/(app)/[workspace]/relationships/actions', () => ({
+  createRelationship: async () => undefined,
+}));
+
+vi.mock('@/modules/m1/ui/partner-search/PartnerSignalBox', () => ({
+  PartnerSignalBox: () => null,
+}));
+
+// PrepWarning and AiSummaryBox are async server components (BE-06 has no source yet); the client
+// renderer cannot mount them, and neither is part of the SEDIA branch under test.
+vi.mock('@/components/calls/CallDetailSections', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/calls/CallDetailSections')>();
+  return { ...actual, PrepWarning: () => null, AiSummaryBox: () => null };
+});
+
+import CallDetailsPage from '@/app/[locale]/(app)/[workspace]/calls/[id]/page';
+
+afterEach(() => {
+  cleanup();
+  state.locale = 'tr';
+  state.topic = null;
+});
+
+const TOPIC_ID = 'HORIZON-CL5-2026-01-TEST';
+
+function sediaTopic(overrides: Record<string, unknown>) {
+  return {
+    identifier: TOPIC_ID,
+    title: 'Açık kaynak iklim modelleri',
+    status: 'open',
+    typeOfAction: null,
+    frameworkProgramme: null,
+    budgetPerProjectCents: null,
+    numProjects: null,
+    deadlines: [],
+    description: null,
+    keywords: [],
+    ...overrides,
+  };
+}
+
+async function renderDetail(locale: 'tr' | 'en') {
+  state.locale = locale;
+  const element = await CallDetailsPage({
+    params: Promise.resolve({ id: TOPIC_ID, workspace: 'acme', locale }),
+  });
+  return render(
+    <NextIntlClientProvider locale={locale} messages={locale === 'tr' ? trMessages : enMessages}>
+      {element}
+    </NextIntlClientProvider>,
+  );
+}
+
+describe('call detail page, SEDIA branch with missing fields', () => {
+  test('an unpublished typesOfAction and frameworkProgramme show "Bilinmiyor", never the old defaults', async () => {
+    state.topic = sediaTopic({ typeOfAction: null, frameworkProgramme: null });
+
+    await renderDetail('tr');
+
+    expect(screen.getAllByText('Bilinmiyor').length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText('Grant')).toBeNull();
+    expect(screen.queryByText('EU Funding')).toBeNull();
+  });
+
+  test('an unpublished field shows "Unknown" in the English locale', async () => {
+    state.topic = sediaTopic({ typeOfAction: null, frameworkProgramme: null });
+
+    await renderDetail('en');
+
+    expect(screen.getAllByText('Unknown').length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText('Grant')).toBeNull();
+    expect(screen.queryByText('EU Funding')).toBeNull();
+  });
+
+  test('a published typesOfAction is shown as the source gives it', async () => {
+    state.topic = sediaTopic({
+      typeOfAction: 'Research and Innovation Action',
+      frameworkProgramme: 'Horizon Europe',
+    });
+
+    await renderDetail('tr');
+
+    expect(screen.getByText('Research and Innovation Action')).toBeTruthy();
+    expect(screen.getByText('Horizon Europe')).toBeTruthy();
+    expect(screen.queryByText('Bilinmiyor')).toBeNull();
+  });
+});
