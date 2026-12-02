@@ -9,6 +9,13 @@ interface CallData {
   deadline: string;
   programme: string;
   topicIdentifier: string;
+  /**
+   * NG-46: example expected TRL (demo data only, not a real work-programme figure).
+   * Left out on purpose for most rows, so the demo shows "unknown" next to known values.
+   */
+  trl?: number;
+  /** NG-46: example applicant-type codes for the calls API `orgType` filter (demo data). */
+  eligibleApplicantTypes?: string[];
 }
 
 const callsData: CallData[] = [
@@ -22,6 +29,8 @@ const callsData: CallData[] = [
     deadline: '2026-10-15T17:00:00Z',
     programme: 'HE',
     topicIdentifier: 'HORIZON-CL5-2026-D4-01',
+    trl: 6,
+    eligibleApplicantTypes: ['SME', 'UNIVERSITY'],
   },
   {
     callIdentifier: 'HORIZON-CL6-2026-D3',
@@ -32,6 +41,8 @@ const callsData: CallData[] = [
     deadline: '2026-09-30T17:00:00Z',
     programme: 'HE',
     topicIdentifier: 'HORIZON-CL6-2026-D3-01',
+    trl: 3,
+    eligibleApplicantTypes: ['UNIVERSITY', 'RESEARCH_ORG'],
   },
   {
     callIdentifier: 'HORIZON-CL2-2026-D1',
@@ -42,6 +53,8 @@ const callsData: CallData[] = [
     deadline: '2026-11-15T17:00:00Z',
     programme: 'HE',
     topicIdentifier: 'HORIZON-CL2-2026-D1-01',
+    trl: 8,
+    eligibleApplicantTypes: ['SME'],
   },
   {
     callIdentifier: 'HORIZON-FOOD-2026-01',
@@ -228,6 +241,8 @@ export default async function seedCalls() {
         title: c.title,
         budgetCents: c.budgetCents,
         currency: c.currency,
+        // Only when the demo row names some: a reseed never clears hand-entered codes.
+        ...(c.eligibleApplicantTypes ? { eligibleApplicantTypes: c.eligibleApplicantTypes } : {}),
       },
       create: {
         programmeId: c.programme,
@@ -236,6 +251,7 @@ export default async function seedCalls() {
         openDate: new Date(c.deadline),
         budgetCents: c.budgetCents,
         currency: c.currency,
+        eligibleApplicantTypes: c.eligibleApplicantTypes ?? [],
       },
     });
 
@@ -247,6 +263,8 @@ export default async function seedCalls() {
         destination: c.destination,
         status: 'OPEN' as const,
         nextDeadlineAt: new Date(c.deadline),
+        // NG-46: same rule as the applicant types above.
+        ...(c.trl !== undefined ? { trl: c.trl } : {}),
       },
       create: {
         callId: call.id,
@@ -258,6 +276,7 @@ export default async function seedCalls() {
         deadlines: [{ stage: 1, at: c.deadline, tz: 'Europe/Brussels' }],
         nextDeadlineAt: new Date(c.deadline),
         keywords: ['research', 'innovation'],
+        trl: c.trl ?? null,
       },
     });
   }

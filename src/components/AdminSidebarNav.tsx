@@ -19,7 +19,9 @@ import {
   UserCheck,
   Globe,
   Network,
-  Route
+  Route,
+  Users,
+  BarChart3
 } from 'lucide-react';
 import type { ModuleCounts } from '@/lib/modules/registry';
 
@@ -55,6 +57,22 @@ export default function AdminSidebarNav({ locale, moduleCounts }: AdminSidebarNa
       desc: t('tenantsDesc'),
       icon: Building2,
       badge: 'Tenant',
+    },
+    {
+      key: 'users',
+      href: `/${locale}/admin/users`,
+      label: t('usersLabel'),
+      desc: t('usersDesc'),
+      icon: Users,
+      badge: 'User',
+    },
+    {
+      key: 'metrics',
+      href: `/${locale}/admin/metrics`,
+      label: t('metricsLabel'),
+      desc: t('metricsDesc'),
+      icon: BarChart3,
+      badge: 'BE-18',
     },
     {
       key: 'billing',

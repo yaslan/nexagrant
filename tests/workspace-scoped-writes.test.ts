@@ -34,6 +34,11 @@ function matches(row: Row, where: Record<string, unknown>): boolean {
 }
 
 const tx = vi.hoisted(() => ({
+  // NG-417 K3-4: createOpportunity stores the topic's own spelling; no topic is synced here.
+  topic: {
+    findUnique: vi.fn(async () => null),
+    findFirst: vi.fn(async () => null),
+  },
   workspace: {
     findFirst: vi.fn(
       async ({ where, orderBy }: { where: Record<string, unknown>; orderBy?: Array<Record<string, 'asc'>> }) => {

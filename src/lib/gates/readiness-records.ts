@@ -48,10 +48,31 @@ export const BudgetShareInputSchema = z
     maxCents: Cents,
     currency: Currency,
     agreed: z.boolean(),
+    /**
+     * NG-391 (NG-33 R-1): the seat's organisation as the screen showed it when the share was entered;
+     * `null` = it showed no CORDIS organisation. A share saved from a page opened before another
+     * member took the seat is refused instead of agreeing the range on the new member's behalf.
+     */
+    expectedOrganizationId: z.string().min(1).nullable(),
   })
   .strict()
   .refine((share) => share.minCents <= share.maxCents, { path: ['maxCents'], message: 'min_above_max' });
 export type BudgetShareInput = Omit<z.input<typeof BudgetShareInputSchema>, 'seatId'>;
+
+/** The refusal code of a budget share saved for a member who no longer holds the seat (NG-391). */
+export const BUDGET_SHARE_MEMBER_CHANGED = 'seat_member_changed' as const;
+
+/**
+ * Thrown by `saveBudgetShare` when the seat's organisation is not the one the caller saw. Nothing is
+ * written. The API answers 409 with `BUDGET_SHARE_MEMBER_CHANGED`.
+ */
+export class BudgetShareMemberChangedError extends Error {
+  readonly code = BUDGET_SHARE_MEMBER_CHANGED;
+  constructor(seatId: string) {
+    super(`Seat ${seatId} is held by another organisation than the one the budget share was entered for.`);
+    this.name = 'BudgetShareMemberChangedError';
+  }
+}
 
 export type ReadinessAnswer = 'yes' | 'no' | 'unknown';
 export type ReadinessField = 'pic' | 'euLogin' | 'lear';
@@ -289,7 +310,14 @@ export function listBudgetShares(scope: Pick<Scope, 'tenantId'>, opportunityId: 
   });
 }
 
-/** The agreement is of a range: a moved range keeps it only if the caller agrees again. */
+/**
+ * The agreement is of a range: a moved range keeps it only if the caller agrees again.
+ *
+ * NG-391: the agreement is also of a member. The seat row is locked before its organisation is read,
+ * so an invite that seats someone else waits for this transaction (and then clears the agreement, see
+ * `inviteSeatCandidate`) or has already committed and is seen here. A seat whose organisation is not
+ * `expectedOrganizationId` writes nothing and throws `BudgetShareMemberChangedError`.
+ */
 export function saveBudgetShare(
   scope: Scope,
   seatId: string,
@@ -303,6 +331,11 @@ export function saveBudgetShare(
       select: { id: true },
     });
     if (!seat) return null;
+    // Locked, then read: a read without the lock could see the organisation an invite is replacing.
+    const [locked] = await tx.$queryRaw<{ organizationId: string | null }[]>`
+      SELECT "organizationId" FROM "ConsortiumSeat" WHERE "tenantId" = ${scope.tenantId} AND "id" = ${seatId} FOR UPDATE`;
+    if (!locked) return null;
+    if (locked.organizationId !== input.expectedOrganizationId) throw new BudgetShareMemberChangedError(seatId);
 
     const where = { seatId_tenantId: { seatId, tenantId: scope.tenantId } };
     const existing = await tx.partnerBudgetShare.findUnique({ where });

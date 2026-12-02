@@ -24,6 +24,7 @@ import type { JsonObject } from '@/types/json';
 import type { TenantTx } from '../db';
 import { withTenant } from '../db';
 import { isPresentId } from '../required-id';
+import { findTopicByRef } from '../calls/topic-ref';
 import { isEuroCurrency } from '../money';
 import { decideG0, weightsTotal, type G0Decision, type G0Features, type G0Result } from './g0-canonical';
 import { DEFAULT_SCORING_WEIGHTS } from './defaults';
@@ -252,9 +253,8 @@ export async function loadG0Snapshot(
       // Topic has no currency column; the amount is in `Call.currency` (TRY for TR agency calls).
       call: { select: { currency: true } },
     };
-    const row =
-      (await client.topic.findUnique({ where: { id: subject.topicId }, select: topicSelect })) ??
-      (await client.topic.findUnique({ where: { identifier: subject.topicId }, select: topicSelect }));
+    // NG-417 K3-4: an identifier typed in another case still resolves (findTopicByRef).
+    const row = await findTopicByRef(client, subject.topicId.trim(), topicSelect);
     if (row) {
       resolvedTopicId = String(row.id);
       topic = {
