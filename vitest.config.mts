@@ -35,8 +35,19 @@ export function dotenvForTests(file = path.join(root, '.env')): Record<string, s
   return env;
 }
 
+const EXCLUDE = ['**/node_modules/**', '**/dist/**', '**/tests/e2e/**', '**/.next/**', '**/docs/**', '**/.claude/worktrees/**', '**/.claude-fo49/**', '**/_workspace/**'];
+// NG-419 — the live suites share one database. Several of them read or purge across the whole
+// table (gdpr-data-subject's purge scan sees any user another live file left "due"), so running
+// them in parallel makes one suite fail on another's rows. They run one file at a time in their
+// own project; the unit suites keep the parallel pool.
+const LIVE = ['**/*.live.test.ts'];
+
 export default defineConfig({
   test: {
+    projects: [
+      { extends: true, test: { name: 'live', include: LIVE, exclude: EXCLUDE, fileParallelism: false } },
+      { extends: true, test: { name: 'unit', exclude: [...EXCLUDE, ...LIVE] } },
+    ],
     env: {
       ...dotenvForTests(),
       // TASK-MULSCEK4JHK8X — tests exercise the demo sign-in path, which is off
@@ -58,7 +69,7 @@ export default defineConfig({
     // budget still sets it; a test that hangs still fails.
     testTimeout: 30_000,
     hookTimeout: 60_000,
-    exclude: ['**/node_modules/**', '**/dist/**', '**/tests/e2e/**', '**/.next/**', '**/docs/**', '**/.claude/worktrees/**', '**/.claude-fo49/**', '**/_workspace/**'],
+    exclude: EXCLUDE,
     alias: {
       '@': path.resolve(root, './src'),
     },
