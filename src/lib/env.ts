@@ -174,6 +174,12 @@ const envSchema = z.object({
    * Read via `ngSeatEnforcementOn` (src/lib/billing/nexagrant/usage.ts).
    */
   NG_SEAT_LIMIT_ENFORCED: blankToUndefined(z.enum(['true', 'false']).optional()),
+  /**
+   * NG-53 (spec §6). Automatic sending of the seat invitation follow-ups (day 1/5/10/14). Off
+   * (unset/blank/false) = the `m8-outreach-steps` job only drafts; no e-mail leaves the server.
+   * Turn on only after the lawyer's approval (spec §6). Read via {@link outreachAutoSendEnabled}.
+   */
+  OUTREACH_AUTO_SEND_ENABLED: blankToUndefined(z.enum(['true', 'false']).optional()),
   NEXT_PUBLIC_APP_URL: z.string().optional(),
   /** NextAuth.js standard for proxy environments (e.g., Passenger). Provides the public origin when req.url is rewritten to localhost. */
   AUTH_URL: z.string().optional(),
@@ -575,4 +581,9 @@ export function orphanSweepSince(): Date | null {
  */
 export function leadTransferConsentEnabled(source: { LEAD_TRANSFER_CONSENT_ENABLED?: string } = env): boolean {
   return source.LEAD_TRANSFER_CONSENT_ENABLED === 'true';
+}
+
+/** NG-53: true only when OUTREACH_AUTO_SEND_ENABLED is the literal `true`. Default off. */
+export function outreachAutoSendEnabled(source: { OUTREACH_AUTO_SEND_ENABLED?: string } = env): boolean {
+  return source.OUTREACH_AUTO_SEND_ENABLED === 'true';
 }

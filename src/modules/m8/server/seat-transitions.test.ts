@@ -17,12 +17,14 @@ const CONSORTIUM = { topicExperience: 3, networkCentrality: 2, countryDiversity:
 function fakeTx(breakdown: unknown, seated: string | null = null, written = 1) {
   const updateMany = vi.fn().mockResolvedValue({ count: written });
   const shareUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+  const stepCreateMany = vi.fn().mockResolvedValue({ count: 4 });
   const tx = {
     consortiumSeat: { findFirst: vi.fn().mockResolvedValue({ id: 'seat-1', organizationId: seated }), updateMany },
     partnerBudgetShare: { updateMany: shareUpdateMany },
     seatCandidate: { findMany: vi.fn().mockResolvedValue([{ id: 'c-1', breakdown }]) },
+    outreachStep: { updateMany: vi.fn().mockResolvedValue({ count: 0 }), findFirst: vi.fn().mockResolvedValue(null), createMany: stepCreateMany },
   } as unknown as TenantTx;
-  return { tx, updateMany, shareUpdateMany };
+  return { tx, updateMany, shareUpdateMany, stepCreateMany };
 }
 
 const args = { tenantId: 'tenant-1', seatId: 'seat-1', organizationId: 'org-1', opportunityId: 'opp-1' };
@@ -96,5 +98,24 @@ describe('inviteSeatCandidate — the member stage belongs to the organisation (
     const { tx, updateMany } = fakeTx(MATCH, 'org-before');
     await inviteSeatCandidate(tx, args);
     expect(written(updateMany).where).toMatchObject({ id: 'seat-1', tenantId: 'tenant-1', organizationId: 'org-before' });
+  });
+});
+
+// NG-53 (spec §6): the invite opens its follow-up calendar in the same transaction, only when the
+// seat row was actually written.
+describe('inviteSeatCandidate — follow-up calendar (NG-53)', () => {
+  it('a written invite opens one series of days 1/5/10/14 for the invited organisation', async () => {
+    const { tx, stepCreateMany } = fakeTx(MATCH);
+    await inviteSeatCandidate(tx, { ...args, now: new Date('2026-12-02T09:00:00.000Z') });
+    expect(stepCreateMany).toHaveBeenCalledTimes(1);
+    const rows = stepCreateMany.mock.calls[0]![0].data as { day: number; organizationId: string; tenantId: string }[];
+    expect(rows.map((r) => r.day)).toEqual([1, 5, 10, 14]);
+    expect(rows.every((r) => r.organizationId === 'org-1' && r.tenantId === 'tenant-1')).toBe(true);
+  });
+
+  it('an invite the seat write refused (count 0) opens no series', async () => {
+    const { tx, stepCreateMany } = fakeTx(MATCH, 'org-confirmed', 0);
+    await inviteSeatCandidate(tx, args);
+    expect(stepCreateMany).not.toHaveBeenCalled();
   });
 });

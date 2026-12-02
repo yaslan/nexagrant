@@ -2,6 +2,7 @@ import type { TenantTx } from '@/lib/db';
 import { asRole, can } from '@/lib/rbac';
 import { isPresentId } from '@/lib/required-id';
 import { visibleSeatCandidates } from '@/lib/scoring/seat-candidate-view';
+import { startOutreachSeries } from './outreach-schedule';
 
 /**
  * Which consortium-seat writes the server allows, and to whom.
@@ -39,7 +40,7 @@ export function canConfirmSeat(role: string | null | undefined): boolean {
  */
 export async function inviteSeatCandidate(
   tx: TenantTx,
-  args: { tenantId: string; seatId: string; organizationId: string; opportunityId?: string }
+  args: { tenantId: string; seatId: string; organizationId: string; opportunityId?: string; now?: Date }
 ): Promise<number> {
   const { tenantId, seatId, organizationId, opportunityId } = args;
   // Client-supplied (the callers pass them through): a missing id would drop
@@ -89,6 +90,11 @@ export async function inviteSeatCandidate(
       where: { seatId, tenantId },
       data: { agreedAt: null, agreedById: null },
     });
+  }
+  // NG-53 (spec §6): the invitation opens its day 1/5/10/14 follow-up calendar in this same
+  // transaction, after the UPDATE above has locked the seat row (outreach-schedule.ts).
+  if (result.count > 0) {
+    await startOutreachSeries(tx, { tenantId, seatId, organizationId, now: args.now ?? new Date() });
   }
   return result.count;
 }

@@ -32,6 +32,7 @@ import { partnerSearchRetentionTask } from './partner-search-retention';
 import { g0RescoreTenantTask } from './g0-rescore-tenant';
 import { picRegistryRetryTask } from './pic-registry-retry';
 import { evidenceScanTask, evidenceScanSweepTask } from './evidence-scan';
+import { m8OutreachStepsTask } from './m8-outreach-steps';
 
 /**
  * Every job the worker serves, keyed by the id used in the crontab
@@ -72,4 +73,5 @@ export const taskList: Record<JobId, Task> = {
   'pic-registry-retry': picRegistryRetryTask,
   'evidence-scan': evidenceScanTask,
   'evidence-scan-sweep': evidenceScanSweepTask,
+  'm8-outreach-steps': m8OutreachStepsTask,
 };
