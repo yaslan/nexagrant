@@ -9,13 +9,19 @@ import type {
   CordisParticipationWithProject,
 } from '@/lib/k2-cordis/rows';
 import { authenticateCordisRequest } from '@/lib/cordis-api-auth';
+import { ngGateResponse } from '@/lib/billing/nexagrant/route-gate';
 
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const authRes = await authenticateCordisRequest(req);
+  const authRes = await authenticateCordisRequest(req, { action: 'view_partner_search', feature: 'partner_search' });
   if (!authRes.authenticated) return authRes.errorResponse;
+  // NG-250: the NexaGrant plan gate for a signed-in member (partner_search, behind M1).
+  if (authRes.session) {
+    const ngRefused = await ngGateResponse(authRes.session, 'view_partner_search', 'partner_search');
+    if (ngRefused) return ngRefused;
+  }
 
   try {
     const idParse = cordisOrganisationIdSchema.safeParse((await params).id);

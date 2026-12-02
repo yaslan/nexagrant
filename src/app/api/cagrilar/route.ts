@@ -4,10 +4,14 @@ import { internalError } from '@/lib/api-error';
 import { SediaAdapter, type SediaSearchOptions } from '@/lib/adapters/sedia';
 import { translateTopicsBatch } from '@/lib/translation';
 import { requireTenantApi } from '@/lib/tenant';
+import { ngGateResponse } from '@/lib/billing/nexagrant/route-gate';
 import { logger } from '@/lib/logger';
 import { UserWindowLimiter } from '@/lib/user-rate-limit';
 import { SEDIA_RESULT_WINDOW, clampSearchText } from '@/lib/calls-paging';
 import { cagrilarCache, searchCacheKey, shareInFlight } from '@/lib/cagrilar-cache';
+import type { TopicStatusCode } from '@/lib/call-display';
+import { filterByEffectiveStatus, sediaStatusCodesFor, totalIsUpperBound } from '@/lib/calls-status-filter';
+import { lookupTopicTrl, withTopicTrl } from '@/lib/calls-topic-trl';
 
 /**
  * The largest page this route asks SEDIA for. Every title on the page is
@@ -72,6 +76,10 @@ export async function GET(request: NextRequest) {
   const tenant = await requireTenantApi();
   if (!tenant.ok) return tenant.response;
 
+  // NG-250: the NexaGrant plan gate, before SEDIA or translation is spent.
+  const ngRefused = await ngGateResponse(tenant.scope, 'search_calls', 'call_search');
+  if (ngRefused) return ngRefused;
+
   const retryAfter = limiter.take(tenant.scope.userId);
   if (retryAfter !== null) {
     return NextResponse.json(
@@ -109,20 +117,22 @@ export async function GET(request: NextRequest) {
     }
     const lang = (searchParams.get('lang') || searchParams.get('locale') || 'tr').toLowerCase();
     
-    // Status filter: 'OPEN', 'FORTHCOMING', 'CLOSED' or numeric codes ('31094501', '31094502', '31094503')
+    // Status filter: 'OPEN', 'FORTHCOMING', 'CLOSED' or numeric codes ('31094501', '31094502', '31094503').
+    // The requested statuses are the effective ones (a passed deadline is CLOSED); SEDIA is asked
+    // for the codes that can produce them, and the rows are filtered below (NG-404 K2-2).
     const statusParam = searchParams.get('status');
-    let statuses: string[] = ['31094501', '31094502']; // Default: Forthcoming and Open
-    
+    let requestedStatuses: TopicStatusCode[] = ['FORTHCOMING', 'OPEN']; // Default: Forthcoming and Open
+
     if (statusParam) {
-      const parts = statusParam.split(',').map(s => s.trim().toUpperCase());
-      const mapped: string[] = [];
-      parts.forEach(p => {
-        if (p === 'FORTHCOMING' || p === '31094501') mapped.push('31094501');
-        if (p === 'OPEN' || p === '31094502') mapped.push('31094502');
-        if (p === 'CLOSED' || p === '31094503') mapped.push('31094503');
-      });
-      if (mapped.length > 0) statuses = mapped;
+      const mapped = new Set<TopicStatusCode>();
+      for (const p of statusParam.split(',').map((s) => s.trim().toUpperCase())) {
+        if (p === 'FORTHCOMING' || p === '31094501') mapped.add('FORTHCOMING');
+        if (p === 'OPEN' || p === '31094502') mapped.add('OPEN');
+        if (p === 'CLOSED' || p === '31094503') mapped.add('CLOSED');
+      }
+      if (mapped.size > 0) requestedStatuses = [...mapped];
     }
+    const statuses = sediaStatusCodesFor(requestedStatuses);
 
     // Framework Programme filter
     const frameworkParam = searchParams.get('framework');
@@ -168,7 +178,11 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    let processedTopics = result.topics;
+    // Keep only the rows whose effective status (a passed deadline reads CLOSED) was asked for,
+    // and send that status on. The total stays SEDIA's count, which is an upper bound whenever
+    // a row can be dropped (totalIsUpperBound).
+    let processedTopics = filterByEffectiveStatus(result.topics, requestedStatuses, new Date());
+    const totalIsUpper = totalIsUpperBound(requestedStatuses);
     let translated = false;
 
     // If requested language is Turkish, translate titles & descriptions to Turkish,
@@ -190,12 +204,22 @@ export async function GET(request: NextRequest) {
     // nightly k1-daily-calls job's job (src/lib/jobs/tasks/k1-daily-calls.ts,
     // cron 02:00); a live search only reads SEDIA.
 
+    // NG-46: the hand-entered `Topic.trl` beside each SEDIA topic (null = not
+    // known, shown as "unknown" on the calls page). A read, never a write;
+    // bound to the budget (an abort answers "unknown" at once).
+    const trlByIdentifier = await lookupTopicTrl(
+      tenant.scope.tenantId,
+      processedTopics.map((t) => t.identifier),
+      signal
+    );
+
     return NextResponse.json({
       success: true,
       totalResults: result.totalResults,
+      totalIsUpperBound: totalIsUpper,
       pageNumber: result.pageNumber,
       pageSize: result.pageSize,
-      topics: processedTopics,
+      topics: withTopicTrl(processedTopics, trlByIdentifier),
       translated,
     });
   } catch (error) {

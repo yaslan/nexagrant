@@ -208,3 +208,37 @@ describe('runK2MonthlyCordis', () => {
     expect((alerts[0]!.meta as { host: string }).host).toBe('worker.invalid:8000');
   });
 });
+
+describe('runK2MonthlyCordis month validation (NG-389 K3-1)', () => {
+  it('accepts a YYYY-MM month and calls the worker', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(jsonResponse({ message: 'CORDIS pipeline triggered' }));
+
+    const result = await runK2MonthlyCordis({ month: '2026-09', workerUrl: WORKER });
+
+    expect(result.success).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['unpadded month', '2026-9'],
+    ['month 13', '2026-13'],
+    ['month 00', '2026-00'],
+    ['not a date', 'abc'],
+    ['empty string', ''],
+    ['full ISO timestamp', '2026-09-01T00:00:00Z'],
+  ])('refuses %s without calling the worker', async (_label, month) => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+
+    const result = await runK2MonthlyCordis({ month, workerUrl: WORKER });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('YYYY-MM');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(rawFetches).toHaveLength(0);
+    expect(alerts).toHaveLength(1);
+    // recordAlert stores the caller's dedupeKey on the row's meta.
+    expect((alerts[0]!.meta as { alertDedupeKey: string }).alertDedupeKey).toBe('k2:invalid-month');
+  });
+});
