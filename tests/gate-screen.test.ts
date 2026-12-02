@@ -74,6 +74,12 @@ describe('gateScreenState: risky start', () => {
     expect(gateScreenState({ ...base, reapprovalPending: true }).risk).toBeNull();
   });
 
+  test('G0 pass on file but re-approval pending, seat confirmed: warned (K2-1)', () => {
+    expect(
+      gateScreenState({ ...base, stage: 'G0', latestPassed: true, reapprovalPending: true, laterWorkStarted: true }).risk,
+    ).not.toBeNull();
+  });
+
   test('later work before any pass', () => {
     expect(gateScreenState({ ...base, laterWorkStarted: true }).risk).toBe('work_before_pass');
   });

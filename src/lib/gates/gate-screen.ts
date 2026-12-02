@@ -56,6 +56,8 @@ export function gateScreenState(input: GateScreenInput): GateScreenState {
 
 function riskyStart(input: GateScreenInput): RiskyStart | null {
   if (input.reapprovalPending && input.stage !== 'G0') return 'reapproval';
-  if (input.latestPassed !== true && input.laterWorkStarted) return 'work_before_pass';
+  // A pass on file stops holding while re-approval is pending (NG-48, K2-1).
+  const passHolds = input.latestPassed === true && !input.reapprovalPending;
+  if (!passHolds && input.laterWorkStarted) return 'work_before_pass';
   return null;
 }
