@@ -47,8 +47,9 @@ export default async function GateScreenPage({
   params: Promise<{ locale: string; workspace: string; id: string; gate: string }>;
 }) {
   const { locale, workspace, id, gate } = await params;
-  if (!isScreenGate(gate)) notFound();
+  // The role door comes first (NG-277): nothing, not even the gate name check, runs before it.
   const { tenantId, role } = await requireTenantPageRole(locale, 'view_proposal');
+  if (!isScreenGate(gate)) notFound();
   const locked = await moduleGate('M5', locale);
   if (locked) return locked;
 
