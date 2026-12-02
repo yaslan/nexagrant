@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useTransition } from 'react';
+import React, { useState, useSyncExternalStore, useTransition } from 'react';
 import { useFormatter, useLocale, useTranslations } from 'next-intl';
 import { addSeat, findCandidates, assignSeat, confirmSeat, declineSeat, getConflicts } from './actions';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
@@ -11,6 +11,7 @@ import { formatMinorWhole } from '@/lib/money';
 import type { BudgetShareView } from '@/lib/gates/readiness-records';
 import { isBackupFor, seatNamesMember, type G1ConsortiumInputs } from '@/lib/gates/g1-consortium';
 import { partnerOrgKey, seatStage, SEAT_STEP_COUNT, type SeatStage } from './seat-view';
+import type { SeatDraftView } from './seat-drafts';
 
 // Local types matching prisma/schema.prisma — the generated client is not
 // available here (see src/types/prisma-override.d.ts). NG-20 F4: the
@@ -62,6 +63,36 @@ interface Props {
   g1?: G1ConsortiumInputs | null;
   /** NG-34 budget share ranges of this opportunity's seats; `null` = the read failed. */
   budgetShares?: BudgetShareView[] | null;
+  /** NG-422 (K2-3): DRAFTED follow-up steps per seat id, with their mail text. Read-only here. */
+  drafts?: Record<string, SeatDraftView[]>;
+}
+
+const noopSubscribe = () => () => {};
+
+/**
+ * NG-422 (K2-3): a due time in Europe/Brussels (the call's zone, CLAUDE.md rule 10), plus the
+ * viewer's own zone once mounted. The local line is added after mount so the server and the first
+ * client render agree (no time zone is set on the app's intl provider).
+ */
+function DueTime({ iso }: { iso: string }) {
+  const t = useTranslations('Consortium');
+  const format = useFormatter();
+  // Server and first client render: no local line (null). After hydration: the viewer's zone.
+  const local = useSyncExternalStore(
+    noopSubscribe,
+    () => format.dateTime(new Date(iso), { dateStyle: 'medium', timeStyle: 'short' }),
+    () => null,
+  );
+  const brussels = format.dateTime(new Date(iso), {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Europe/Brussels',
+  });
+  return (
+    <time dateTime={iso} data-testid="outreach-due">
+      {local ? `${local} (${t('outreach.yourTime')}) · ${brussels} (${t('outreach.brusselsTime')})` : `${brussels} (${t('outreach.brusselsTime')})`}
+    </time>
+  );
 }
 
 /** ISO-2 code chip; the full name is the tooltip. No flag emoji: Windows renders it as letters. */
@@ -323,7 +354,7 @@ function G1Band({
   );
 }
 
-export default function ConsortiumManager({ opportunityId, seats: initSeats, candidates: initCandidates, orgMap, canConfirm = false, liveDemandOrgIds = [], g1 = null, budgetShares = [] }: Props) {
+export default function ConsortiumManager({ opportunityId, seats: initSeats, candidates: initCandidates, orgMap, canConfirm = false, liveDemandOrgIds = [], g1 = null, budgetShares = [], drafts = {} }: Props) {
   const liveDemand = new Set(liveDemandOrgIds);
   const t = useTranslations('Consortium');
   const format = useFormatter();
@@ -666,6 +697,51 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                   </dd>
                 </div>
               </dl>
+
+              {/* NG-422 (K2-3): the follow-up drafts of this seat. Nothing is sent from here: the
+                  link opens the user's own mail client with an empty recipient. */}
+              {(drafts[seat.id] ?? []).length > 0 && (
+                <section
+                  aria-labelledby={`${seat.id}-drafts`}
+                  data-testid="seat-outreach-drafts"
+                  className="px-5 pb-5 text-xs"
+                >
+                  <h3 id={`${seat.id}-drafts`} className="text-muted font-semibold mb-1">
+                    {t('outreach.title')}
+                  </h3>
+                  <p className="text-muted mb-2">{t('outreach.note')}</p>
+                  <ul className="space-y-2">
+                    {(drafts[seat.id] ?? []).map((draft) => (
+                      <li
+                        key={draft.id}
+                        data-testid="seat-outreach-draft"
+                        className="border border-border rounded-lg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-ink">
+                            {draft.kind === 'INVITE' ? t('outreach.kind.INVITE') : t('outreach.kind.REMINDER')}
+                            <span className="ml-2 font-normal text-ink-2">· {t('outreach.statusDrafted')}</span>
+                          </div>
+                          <div className="text-muted">
+                            {t('outreach.dueLabel')}: <DueTime iso={draft.dueAt} />
+                          </div>
+                          <div className="text-ink-2 truncate">
+                            {t('outreach.subjectLabel')}: {draft.subject}
+                          </div>
+                        </div>
+                        <a
+                          href={draft.mailto}
+                          data-testid="seat-outreach-mailto"
+                          aria-label={`${t('outreach.openMail')}: ${draft.subject}`}
+                          className="shrink-0 inline-flex items-center justify-center rounded-lg border border-border bg-surface px-3 py-1.5 font-semibold text-ink hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-accent"
+                        >
+                          {t('outreach.openMail')}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
 
               {/* Candidate Results Drawer. NG-100 (qa Bulgu 1): a seat that already holds
                   candidates shows them on load, so a reload does not look like the list was
