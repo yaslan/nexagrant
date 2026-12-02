@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
     seatCandidate: { findMany: vi.fn() },
     cordisOrganization: { findMany: vi.fn() },
     partnerSearchAnnouncement: { findMany: vi.fn() },
+    outreachStep: { findMany: vi.fn() },
   },
   listBudgetShares: vi.fn(),
 }));
@@ -90,6 +91,7 @@ beforeEach(() => {
   h.tx.partnerSearchAnnouncement.findMany.mockResolvedValue([{ organizationPic: 'org-demand' }]);
   h.findOpportunityTopic.mockResolvedValue({ identifier: 'TOPIC-1' });
   h.listBudgetShares.mockResolvedValue([]);
+  h.tx.outreachStep.findMany.mockResolvedValue([]); // NG-422: no DRAFTED steps by default
 });
 
 describe('consortium page — live-demand badge is behind M8 (NG-100 Bulgu A)', () => {
@@ -116,6 +118,21 @@ describe('consortium page — a failed budget share read does not take the G1 ba
 
     expect(props?.budgetShares).toEqual([]);
     expect(props?.g1).toMatchObject({ unfilledCriticalRoles: ['research'], criticalRolesWithoutAgreedShare: [] });
+  });
+
+  it('draft read fails (NG-422): live demand badge and G1 band stay, drafts empty', async () => {
+    h.tx.outreachStep.findMany.mockRejectedValue(new Error('db down'));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const props = await renderPage(true);
+
+      expect(props?.drafts).toEqual({});
+      expect(props?.liveDemandOrgIds).toEqual(['org-demand']);
+      expect(props?.g1).toMatchObject({ unfilledCriticalRoles: ['research'] });
+      expect(errors).toHaveBeenCalledWith(expect.stringContaining('seat drafts failed'));
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it('share read fails: budget column null, G1 band still there with no share list', async () => {

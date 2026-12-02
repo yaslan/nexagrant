@@ -211,27 +211,34 @@ export default async function ConsortiumPage({
       // NG-422 (K2-3): the DRAFTED follow-ups of these seats. outreach-schedule.ts writes them and
       // nothing else showed them. The text is the m1 template of the UI locale, filled from this
       // page's own data; the mail is only ever opened by the user (mailto, empty recipient).
-      const draftedSteps = await withTenant(tenantId, (tx) =>
-        loadDraftedOutreachSteps(tx, tenantId, seats.map((s) => s.id))
-      );
-      if (draftedSteps.length > 0) {
-        const topicId = opportunity.topicId;
-        const topic = topicId
-          ? await withTenant(tenantId, (tx) => findOpportunityTopic(tx, topicId))
-          : null;
-        // The m1 templates are data, not a translation key: read them from the catalog of this locale.
-        const messages = await getMessages({ locale });
-        const templates = (messages as { PartnerOutreach?: { templates?: OutreachTemplateSet } }).PartnerOutreach?.templates;
-        if (!templates) throw new Error('PartnerOutreach.templates missing from the message catalog');
-        const projectTitle = opportunity.title;
-        drafts = buildSeatDrafts(groupDraftedStepsBySeat(draftedSteps), templates, (seatId) => {
-          const orgId = seats.find((s) => s.id === seatId)?.organizationId ?? null;
-          return {
-            institution: orgId ? (orgs.find((o) => o.id === orgId)?.name ?? '') : '',
-            callCode: topic?.identifier ?? '',
-            projectTitle,
-          };
-        });
+      // A failed draft read empties only the drafts list (like the budget column above): the live
+      // demand badge and the G1 band above and below stay on screen.
+      try {
+        const draftedSteps = await withTenant(tenantId, (tx) =>
+          loadDraftedOutreachSteps(tx, tenantId, seats.map((s) => s.id))
+        );
+        if (draftedSteps.length > 0) {
+          const topicId = opportunity.topicId;
+          const topic = topicId
+            ? await withTenant(tenantId, (tx) => findOpportunityTopic(tx, topicId))
+            : null;
+          // The m1 templates are data, not a translation key: read them from the catalog of this locale.
+          const messages = await getMessages({ locale });
+          const templates = (messages as { PartnerOutreach?: { templates?: OutreachTemplateSet } }).PartnerOutreach?.templates;
+          if (!templates) throw new Error('PartnerOutreach.templates missing from the message catalog');
+          const projectTitle = opportunity.title;
+          drafts = buildSeatDrafts(groupDraftedStepsBySeat(draftedSteps), templates, (seatId) => {
+            const orgId = seats.find((s) => s.id === seatId)?.organizationId ?? null;
+            return {
+              institution: orgId ? (orgs.find((o) => o.id === orgId)?.name ?? '') : '',
+              callCode: topic?.identifier ?? '',
+              projectTitle,
+            };
+          });
+        }
+      } catch (e) {
+        console.error(`[ConsortiumPage] seat drafts failed for ${id}: ${errorMessage(e)}`);
+        drafts = {};
       }
     }
   } catch (e) {
