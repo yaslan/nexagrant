@@ -6314,7 +6314,7 @@
     "missingNone": "Kapı motoru bu kapı için eksik bulmadı.",
     "infoHeading": "Kapıyı henüz durdurmayan kayıtlar",
     "rulePending": "kural beklemede",
-    "ruleOff": "kural kapalı (patron kararı)",
+    "ruleOff": "kural kapalı — patron kararı",
     "checklistHeading": "Kapı koşulları",
     "stateOk": "Tamam",
     "stateMissing": "Eksik",

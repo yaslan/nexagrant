@@ -6314,7 +6314,7 @@
     "missingNone": "The gate engine found nothing missing for this gate.",
     "infoHeading": "Records that do not hold the gate yet",
     "rulePending": "rule pending",
-    "ruleOff": "rule switched off (owner decision)",
+    "ruleOff": "rule switched off — owner decision",
     "checklistHeading": "Gate conditions",
     "stateOk": "Done",
     "stateMissing": "Missing",
