@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vit
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
-import { presentIds } from './helpers/teardown-guard';
+import { presentIds, requireId } from './helpers/teardown-guard';
 
 /**
  * NG-53 (BE-12, spec §6): the seat-invitation follow-up calendar on a real database.
@@ -366,5 +366,80 @@ describe('seri bazlı sayfalama: bir seriden en fazla bir taslak (NG-422, K3-1, 
       expect(mine.find((r) => r.day === 1)).toMatchObject({ status: 'CANCELLED', outcome: 'MISSED' });
     }
     expect(drafted).toBe(3);
+  });
+});
+
+/**
+ * NG-422 (K2-2, NG-53 finding): the PENDING guard of the draft write. The series' only due step
+ * is read by the plan; before its write another connection answers the invitation (the step is
+ * CANCELLED). The write must find no PENDING row: the step stays CANCELLED and nothing is drafted.
+ * Mutant M3 (drop `status: 'PENDING'` from the per-step where) turns this test red.
+ */
+describe('iptal edilen adım eşzamanlı taslak koşusunda ezilmez (NG-422, K2-2, live)', () => {
+  test('a step cancelled between the plan and its draft write stays CANCELLED, drafted 0', async () => {
+    // Tenant A (the session's tenant, so the invite is in scope). Its own seat, invited now.
+    const seat = await admin!.consortiumSeat.create({
+      data: { tenantId: fx.a.tenant, opportunityId: fx.a.opp, roleKey: 'research', status: 'OPEN' },
+      select: { id: true },
+    });
+    const organizationId = org('cancel');
+    await admin!.seatCandidate.create({
+      data: { tenantId: fx.a.tenant, seatId: seat.id, organizationId, score: 50, breakdown: MATCH_BREAKDOWN, rank: 1 },
+    });
+    await m8.inviteCandidateToSeat(seat.id, organizationId, fx.a.opp);
+    const seatId = requireId(seat.id, 'seat');
+    // Only day 1 of this series is due at `now`: the plan's one draft is this row. Other seats of
+    // tenant A are parked so the run's counts describe this seat alone (as in the test above).
+    const t0 = await invitedAt(seatId);
+    const now = new Date(t0 + 60_000);
+    await admin!.outreachStep.updateMany({
+      where: { tenantId: fx.a.tenant, status: 'PENDING', seatId: { not: seatId } },
+      data: { status: 'DONE', outcome: 'MISSED', doneAt: new Date() },
+    });
+
+    // The race: after the plan has read the seat, another connection cancels the due row.
+    let raced = -1;
+    let answered = false;
+    const answerBeforeWrite = async () => {
+      if (answered) return;
+      answered = true;
+      const hit = await admin!.outreachStep.updateMany({
+        where: { seatId, day: 1, status: 'PENDING' },
+        data: { status: 'CANCELLED', outcome: 'ACCEPTED', doneAt: new Date() },
+      });
+      raced = hit.count;
+    };
+    const racing = (tx: TenantTx): TenantTx =>
+      new Proxy(tx, {
+        get(target, prop) {
+          const value: unknown = Reflect.get(target, prop);
+          if (prop !== 'consortiumSeat' || typeof value !== 'object' || value === null) return value;
+          return new Proxy(value, {
+            get(delegate, method) {
+              const fn: unknown = Reflect.get(delegate, method);
+              if (method !== 'findMany' || typeof fn !== 'function') return fn;
+              return async (...args: unknown[]) => {
+                const rows: unknown = await (fn as (...a: unknown[]) => Promise<unknown>).apply(delegate, args);
+                await answerBeforeWrite();
+                return rows;
+              };
+            },
+          });
+        },
+      });
+
+    const counts = await runTenant(fx.a.tenant, (tx) =>
+      runTenantOutreachSteps(racing(tx), { tenantId: fx.a.tenant, now, autoSend: false }),
+    );
+    expect(answered).toBe(true);
+    expect(raced).toBe(1);
+    expect(counts.drafted).toBe(0);
+    const rows = await steps(seat.id);
+    expect(rows.map((s) => [s.day, s.status, s.outcome])).toEqual([
+      [1, 'CANCELLED', 'ACCEPTED'],
+      [5, 'PENDING', null],
+      [10, 'PENDING', null],
+      [14, 'PENDING', null],
+    ]);
   });
 });
