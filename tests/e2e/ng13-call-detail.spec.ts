@@ -1,6 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 
 import { prisma } from '../../src/lib/db';
+import { callSummarySourceVersion } from '../../src/lib/calls/call-summary';
+import type { CallDocumentKind } from '../../src/core/contracts/call-detail';
 import { shotsDir } from './fixtures/shots';
 import { presentIds } from '../helpers/teardown-guard';
 import { signInAs } from './fixtures/session';
@@ -12,12 +14,48 @@ import { expectHydrated } from './fixtures/hydration';
  * shown in Brussels time and in the viewer's own zone. In a real browser against a real DB.
  *
  * The tenant, workspace, call and topic are fixture rows with their own ids, removed afterwards.
- * The AI summary is empty here on purpose: its source (BE-06) is not merged, so the screen must
- * show the honest empty state. The change history is BE-07 (NG-48): the fixture topic carries one
- * Topic.changeLog entry as the sync writes it, and the tab must show it in the zone it names.
+ * Second stage (BE-06 / NG-47 and BE-07 / NG-48 are on dev): the fixture carries two archived
+ * CallDocument rows, a stored CallAiSummary per locale (written as the generator writes it, with
+ * the fingerprint of the exact source data, so it is not stale), and a deadline inside the
+ * preparation threshold, so the server's warning is shown. The change history is the BE-07 record
+ * the K1 sync writes; the tab must show it in the zone it names.
  */
 
-const SHOTS = shotsDir('NG-13-screenshots');
+const SHOTS = shotsDir('NG-13-screenshots-2');
+
+// The deadline is 30 days after this run, at 14:00 UTC: inside the 60-day preparation threshold on
+// any date, so the warning shows on every run (no calendar bomb). The expected zone texts are built
+// from the same instant with Intl, so they hold across DST too (14:00 UTC is 15:00 Brussels in
+// winter and 16:00 in summer).
+const DEADLINE = (() => {
+  const d = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  d.setUTCHours(14, 0, 0, 0);
+  return d;
+})();
+const zoned = (timeZone: string, locale: string) =>
+  new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(DEADLINE);
+const BRUSSELS_TR = zoned('Europe/Brussels', 'tr-TR');
+const VIEWER_TR = zoned('America/New_York', 'tr-TR');
+const BRUSSELS_EN = zoned('Europe/Brussels', 'en-GB');
+const VIEWER_EN = zoned('America/New_York', 'en-GB');
+const literal = (s: string) => new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+
+const DOCS: Array<{ name: string; kind: CallDocumentKind; sourceUrl: string; storageUrl: string | null; retrievedAt: Date }> = [
+  {
+    name: 'Call text (NG-13 e2e)',
+    kind: 'CALL_TEXT',
+    sourceUrl: 'https://example.invalid/ng13/call-text.pdf',
+    storageUrl: null,
+    retrievedAt: new Date('2026-11-29T08:00:00Z'),
+  },
+  {
+    name: 'Work programme (NG-13 e2e)',
+    kind: 'WORK_PROGRAMME',
+    sourceUrl: 'https://example.invalid/ng13/work-programme.pdf',
+    storageUrl: 'https://example.invalid/archive/ng13/work-programme.pdf',
+    retrievedAt: new Date('2026-11-30T08:00:00Z'),
+  },
+];
 
 const PROGRAMME = 'NG13E2E';
 const CALL = 'ng13-e2e-call';
@@ -54,7 +92,7 @@ async function seed() {
   await prisma.call.create({
     data: { id: CALL, programmeId: PROGRAMME, callIdentifier: 'NG13-E2E-CALL', title: 'NG-13 e2e call' },
   });
-  await prisma.topic.create({
+  const topic = await prisma.topic.create({
     data: {
       callId: CALL,
       identifier: TOPIC,
@@ -62,8 +100,8 @@ async function seed() {
       status: 'OPEN',
       budgetPerProjectCents: BigInt(300000000),
       numProjects: 4,
-      // 15 January 2027 14:00 UTC: 15:00 in Brussels, a different wall clock for the viewer.
-      deadlines: [{ stage: 1, at: '2027-01-15T14:00:00Z', tz: 'Europe/Brussels' }],
+      // 30 days after the run, 14:00 UTC (see DEADLINE): a different wall clock for the viewer.
+      deadlines: [{ stage: 1, at: DEADLINE.toISOString(), tz: 'Europe/Brussels' }],
       keywords: ['e2e'],
       description: 'NG-13 fixture description.',
       // One BE-07 record as the K1 sync writes it (src/lib/calls/call-changes.ts): 09:00 UTC is
@@ -75,7 +113,7 @@ async function seed() {
           tz: 'Europe/Brussels',
           actor: 'sync:k1',
           fields: [
-            { field: 'deadlines', from: [], to: [{ stage: 1, at: '2027-01-15T14:00:00.000Z', tz: 'Europe/Brussels' }] },
+            { field: 'deadlines', from: [], to: [{ stage: 1, at: DEADLINE.toISOString(), tz: 'Europe/Brussels' }] },
             { field: 'status', from: 'FORTHCOMING', to: 'OPEN' },
           ],
         },
@@ -84,6 +122,28 @@ async function seed() {
   });
   await prisma.tenant.create({
     data: { id: OWNER.tenantId, name: 'NG-13 e2e (internal)', slug: OWNER.tenantId, country: 'TR', orgType: 'SME' },
+  });
+  await prisma.callDocument.createMany({
+    data: DOCS.map((doc) => ({ topicId: topic.id, ...doc })),
+  });
+  // One draft per locale, fingerprinted over the same topic text and document list the page reads.
+  const sourceVersion = callSummarySourceVersion(topic, DOCS);
+  await prisma.callAiSummary.createMany({
+    data: [
+      { locale: 'tr', text: 'NG-13 e2e taslak özet metni.' },
+      { locale: 'en', text: 'NG-13 e2e draft summary text.' },
+    ].map((s) => ({
+      tenantId: OWNER.tenantId,
+      topicId: topic.id,
+      locale: s.locale,
+      label: 'DRAFT',
+      text: s.text,
+      source: `SEDIA ${TOPIC}`,
+      sourceVersion,
+      provider: 'e2e',
+      model: 'e2e-model-v1',
+      generatedAt: new Date('2026-11-30T10:00:00Z'),
+    })),
   });
   await prisma.subscription.create({ data: { tenantId: OWNER.tenantId, planId: 'pro', status: 'ACTIVE' } });
   await prisma.moduleState.create({
@@ -133,15 +193,25 @@ test.describe('NG-13 call detail tabs', () => {
     const ai = page.getByRole('region', { name: 'YZ özeti' });
     await expect(ai.getByText('Taslak', { exact: true })).toBeVisible();
     await expect(ai.getByText(/[Kk]arar metni değildir/)).toBeVisible();
-    await expect(ai.getByText('Bu çağrı için henüz YZ özeti üretilmedi.')).toBeVisible();
+    // The stored draft: its text, where it came from and which model wrote it, and no stale note
+    // (the fingerprint of the fixture's topic text and documents matches).
+    await expect(ai.getByText('NG-13 e2e taslak özet metni.')).toBeVisible();
+    await expect(ai.getByText('SEDIA NG13-E2E-TOPIC-01', { exact: true })).toBeVisible();
+    await expect(ai.getByText('e2e-model-v1', { exact: true })).toBeVisible();
+    await expect(ai.getByRole('note')).toHaveCount(0);
 
     // Summary tab: the stored description (not a placeholder), and the deadline in Brussels time
     // with the viewer's own zone on a second line (the viewer is pinned to New York above).
     const summaryPanel = page.getByRole('tabpanel');
     await expect(summaryPanel.getByText('NG-13 fixture description.')).toBeVisible();
     await expect(summaryPanel.getByText('e2e', { exact: true })).toBeVisible();
-    await expect(summaryPanel.getByText(/Brüksel saati: 15 Oca 2027 15:00/).first()).toBeVisible();
-    await expect(summaryPanel.getByText(/Sizin saatiniz: 15 Oca 2027 09:00/).first()).toBeVisible({ timeout: 15_000 });
+    await expect(summaryPanel.getByText(literal(`Brüksel saati: ${BRUSSELS_TR}`)).first()).toBeVisible();
+    await expect(summaryPanel.getByText(literal(`Sizin saatiniz: ${VIEWER_TR}`)).first()).toBeVisible({ timeout: 15_000 });
+    // The fixture deadline is inside the 60-day preparation threshold (30 days after the run, see
+    // DEADLINE), so the server's warning is on the summary tab, with the threshold the platform applies.
+    await expect(page.getByRole('alert').getByText('Hazırlık süresi uyarısı')).toBeVisible();
+    await expect(page.getByRole('alert').getByText(/Hazırlık süresi kısa: 1\. aşama son tarihine \d+ gün kaldı/)).toBeVisible();
+    await expect(page.getByRole('alert').getByText('Platformun hazırlık eşiği 60 gün.')).toBeVisible();
 
     // Click a tab.
     const rules = page.getByRole('tab', { name: 'Mali kurallar' });
@@ -157,9 +227,17 @@ test.describe('NG-13 call detail tabs', () => {
     await rules.focus();
     await page.keyboard.press('ArrowRight');
     await expect(page.getByRole('tab', { name: 'Belgeler' })).toHaveAttribute('aria-selected', 'true');
-    await expect(
-      page.getByRole('tabpanel').getByText('Belge arşivi henüz bu ekrana bağlı değil; bağlandığında bu çağrıya ait belgeler burada listelenecek.'),
-    ).toBeVisible();
+    // The archive, newest retrieval first: the work programme (with its archived copy), then the call text.
+    const docsPanel = page.getByRole('tabpanel');
+    await expect(docsPanel.getByText('Work programme (NG-13 e2e)')).toBeVisible();
+    await expect(docsPanel.getByText('Çağrı metni', { exact: true })).toBeVisible();
+    await expect(docsPanel.getByText('Çalışma programı', { exact: true })).toBeVisible();
+    await expect(docsPanel.getByRole('link', { name: 'Kaynağa git' })).toHaveCount(2);
+    // Exactly one archived copy (the work programme has a storageUrl; the call text has none). Counted
+    // as text, not as a link: an <a> without href has no link role, so a role query would miss it.
+    await expect(docsPanel.getByText('Arşiv kopyası', { exact: true })).toHaveCount(1);
+    await expect(docsPanel.getByText(/Alınma zamanı:.*Brüksel saati: 30 Kas 2026 09:00/).first()).toBeVisible();
+    await expect(docsPanel.getByText('Bu çağrı için arşivlenmiş belge yok.')).toHaveCount(0);
     await page.keyboard.press('End');
     await expect(page.getByRole('tab', { name: 'Değişiklik geçmişi' })).toHaveAttribute('aria-selected', 'true');
     // The stored BE-07 record: who (the sync, in the reader's words), what (field labels), and
@@ -184,6 +262,8 @@ test.describe('NG-13 call detail tabs', () => {
     // clipped, at least 44 px tall; nothing scrolls sideways.
     await page.setViewportSize({ width: 360, height: 800 });
     const strip = page.getByRole('tablist', { name: 'Çağrı detay bölümleri' });
+    // The preparation warning sits above the strip now, so at 800 px high the strip is below the fold.
+    await strip.scrollIntoViewIfNeeded();
     const stripBox = await strip.boundingBox();
     expect(stripBox).not.toBeNull();
     const names = ['Özet', 'Mali kurallar', 'Belgeler', 'Değişiklik geçmişi'];
@@ -230,9 +310,16 @@ test.describe('NG-13 call detail tabs', () => {
     await expectHydrated(page.getByRole('tablist', { name: 'Call detail sections' }));
     const ai = page.getByRole('region', { name: 'AI summary' });
     await expect(ai.getByText('Draft', { exact: true })).toBeVisible();
+    await expect(ai.getByText('NG-13 e2e draft summary text.')).toBeVisible();
+    await expect(ai.getByText('e2e-model-v1', { exact: true })).toBeVisible();
+    await expect(page.getByRole('alert').getByText(/Short preparation time/)).toBeVisible();
     await expect(page.getByRole('tab', { name: 'Financial rules' })).toBeVisible();
-    await expect(page.getByText(/Brussels time: 15 Jan 2027, 15:00/).first()).toBeVisible();
-    await expect(page.getByText(/Your time: 15 Jan 2027, 09:00/).first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(literal(`Brussels time: ${BRUSSELS_EN}`)).first()).toBeVisible();
+    await expect(page.getByText(literal(`Your time: ${VIEWER_EN}`)).first()).toBeVisible({ timeout: 15_000 });
     await page.screenshot({ path: `${SHOTS}/03-call-detail-summary-en.png`, fullPage: true });
+    await page.getByRole('tab', { name: 'Documents' }).click();
+    await expect(page.getByRole('tabpanel').getByText('Call text', { exact: true })).toBeVisible();
+    await expect(page.getByRole('tabpanel').getByText('Work programme', { exact: true })).toBeVisible();
+    await page.screenshot({ path: `${SHOTS}/06-call-detail-documents-en.png`, fullPage: true });
   });
 });
