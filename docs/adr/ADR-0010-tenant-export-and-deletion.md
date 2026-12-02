@@ -270,7 +270,7 @@ Kısaltmalar:
 | 83 | DecisionLog (NG-38) | → Opportunity (bileşik FK), tenantId; decidedById → User (SetNull) | D (başvur/vazgeç kararı ve gerekçesi) | E | C |
 | 84 | NotificationPreference (NG-43) | tenantId → Tenant; `userId` (FK yok) | D (kişinin olay başına kanal/sıklık seçimi) | E | C |
 | 85 | NotificationEmailItem (NG-43) | tenantId → Tenant; `userId` (FK yok) | D (`userId`, alıcı; `payload` yalnız kimlik/sayı; `sentAt`: gönderilmiş satır tekrar önleme kaydı olarak 90 gün kalır) | E | C |
-| 86 | OutreachStep (NG-53) | → ConsortiumSeat (bileşik FK), tenantId | D (koltuk davetinin takip takvimi; `organizationId` kurum kimliği, kişi verisi yok) | E | C |
+| 86 | OutreachStep (NG-53) | → ConsortiumSeat (bileşik FK), tenantId | — (koltuk davetinin takip takvimi; `organizationId` kurum kimliği, kişi verisi yok) | E | C |
 
 **NG-34 — dışa aktarma ve silme kapsamı (satırlar 79–81).** Kişi dışa aktarması (`src/actions/user/export-data.ts`) `InternalApproval` ve `PartnerBudgetShare` satırlarından yalnız kişiyi bağlayan onay/mutabakat kaydını verir; tutarlar kurumun verisidir, girmez. Kişi silinince `approvedById` / `agreedById` boşalır, kurumun kaydı kalır. `OrgReadiness` kişiye bağlı değildir. Üçü de kiracı silinince cascade ile gider.
 

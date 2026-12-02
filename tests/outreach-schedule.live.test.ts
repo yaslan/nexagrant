@@ -44,6 +44,7 @@ const { createDbClient, withTenantOn } = await import('@/lib/db');
 const { outreachAutoSendEnabled } = await import('@/lib/env');
 const m8 = await import('@/modules/m8/server/actions');
 const { runOutreachSteps } = await import('@/lib/jobs/tasks/m8-outreach-steps');
+const { runTenantOutreachSteps } = await import('@/modules/m8/server/outreach-schedule');
 type TenantTx = import('@/lib/db').TenantTx;
 
 let admin: PrismaClient | undefined;
@@ -235,5 +236,72 @@ describe('seat invitation → follow-up calendar (NG-53, live, fabrika_app)', ()
     const pendingBefore = (await steps(seatA)).filter((s) => s.status === 'PENDING').length;
     await run(new Date(Date.now() + 30 * DAY), { tenantIds: [fx.b.tenant] });
     expect((await steps(seatA)).filter((s) => s.status === 'PENDING').length).toBe(pendingBefore);
+  });
+
+  test('a step answered between the plan and its write is not drafted over (status PENDING guard)', async () => {
+    // Own seat so no other test's series is involved. Day 1 is drafted; day 5 is due.
+    const seat = await admin!.consortiumSeat.create({
+      data: { tenantId: fx.a.tenant, opportunityId: fx.a.opp, roleKey: 'research', status: 'OPEN' },
+      select: { id: true },
+    });
+    const organizationId = org('a-race');
+    await admin!.seatCandidate.create({
+      data: { tenantId: fx.a.tenant, seatId: seat.id, organizationId, score: 50, breakdown: MATCH_BREAKDOWN, rank: 1 },
+    });
+    await m8.inviteCandidateToSeat(seat.id, organizationId, fx.a.opp);
+    const t0 = await invitedAt(seat.id);
+    await run(new Date(t0 + 60_000)); // day 1 → DRAFTED
+    const day5Due = new Date(t0 + 4 * DAY + 60_000);
+    // Earlier tests leave other seats of tenant A with due steps; park them so the run's counts
+    // (per tenant) describe this seat alone.
+    await admin!.outreachStep.updateMany({
+      where: { tenantId: fx.a.tenant, status: 'PENDING', seatId: { not: seat.id } },
+      data: { status: 'DONE', outcome: 'MISSED', doneAt: new Date() },
+    });
+
+    // The race: once the run has read the seat (its plan is built from that read), another
+    // connection answers day 5 (CANCELLED/ACCEPTED) and commits. The run then writes its draft.
+    let answered = false;
+    let raced = -1;
+    const answerDay5 = async () => {
+      if (answered) return;
+      answered = true;
+      const hit = await admin!.outreachStep.updateMany({
+        where: { seatId: seat.id, day: 5, status: 'PENDING' },
+        data: { status: 'CANCELLED', outcome: 'ACCEPTED', doneAt: new Date() },
+      });
+      raced = hit.count;
+    };
+    const racing = (tx: TenantTx): TenantTx =>
+      new Proxy(tx, {
+        get(target, prop) {
+          const value: unknown = Reflect.get(target, prop);
+          if (prop !== 'consortiumSeat' || typeof value !== 'object' || value === null) return value;
+          return new Proxy(value, {
+            get(delegate, method) {
+              const fn: unknown = Reflect.get(delegate, method);
+              if (method !== 'findMany' || typeof fn !== 'function') return fn;
+              return async (...args: unknown[]) => {
+                const rows: unknown = await (fn as (...a: unknown[]) => Promise<unknown>).apply(delegate, args);
+                await answerDay5();
+                return rows;
+              };
+            },
+          });
+        },
+      });
+
+    const counts = await runTenant(fx.a.tenant, (tx) =>
+      runTenantOutreachSteps(racing(tx), { tenantId: fx.a.tenant, now: new Date(day5Due), autoSend: false }),
+    );
+    expect(answered).toBe(true);
+    expect(raced).toBe(1);
+    expect(counts.drafted).toBe(0);
+    expect((await steps(seat.id)).map((s) => [s.day, s.status, s.outcome])).toEqual([
+      [1, 'DRAFTED', null],
+      [5, 'CANCELLED', 'ACCEPTED'],
+      [10, 'PENDING', null],
+      [14, 'PENDING', null],
+    ]);
   });
 });
