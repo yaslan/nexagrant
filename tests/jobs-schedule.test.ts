@@ -68,6 +68,7 @@ describe('schedule (ADR-0008 §2)', () => {
       'notification-email-instant': '*/5 * * * *',
       'notification-email-weekly': '0 7 * * 1',
       'evidence-scan-sweep': '*/15 * * * *',
+      'm8-outreach-steps': '25 * * * *',
     });
   });
 
@@ -92,6 +93,7 @@ describe('schedule (ADR-0008 §2)', () => {
     expect(lines).toContain('50 3 * * * notifications-retention ?id=notifications-retention&max=5&fill=6h');
     expect(lines).toContain('*/5 * * * * notification-email-instant ?id=notification-email-instant&max=3&queue=notification-email');
     expect(lines).toContain('0 7 * * 1 notification-email-weekly ?id=notification-email-weekly&max=5&fill=1d&queue=notification-email');
+    expect(lines).toContain('25 * * * * m8-outreach-steps ?id=m8-outreach-steps&max=3&queue=m8-outreach-steps');
     expect(lines).toContain('30 2 * * * k1-topic-match ?id=k1-topic-match&max=5&fill=6h&queue=k1-topic-match');
     expect(lines).toContain('15 2 * * * k1-embeddings ?id=k1-embeddings&max=5&fill=6h&queue=k1-embeddings');
     expect(lines).toContain('0 7 * * * m4-stale-relationships ?id=m4-stale-relationships&max=5&fill=6h&queue=m4-stale-relationships');

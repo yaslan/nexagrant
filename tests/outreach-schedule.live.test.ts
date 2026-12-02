@@ -1,0 +1,239 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { PrismaClient } from '@prisma/client';
+import { envValue } from './helpers/dotenv';
+import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
+import { presentIds } from './helpers/teardown-guard';
+
+/**
+ * NG-53 (BE-12, spec §6): the seat-invitation follow-up calendar on a real database.
+ *
+ * `inviteCandidateToSeat` and `confirmSeatAssignment` are the real server actions; only the
+ * session (`requireTenantAction`) is faked. Their transactions, and the job's per-tenant runs, go
+ * over `fabrika_app` (NOBYPASSRLS, asserted), so what tenant B cannot see below is the row-level
+ * policy's doing, not a fixture's. Fixtures and read-backs use the owner role.
+ *
+ * `.live`: needs Postgres and `pnpm db:rls-role`. Locally a missing database skips the file; in CI
+ * it fails (tests/helpers/live-db-role.ts).
+ */
+
+const SUITE = 'outreach-schedule.live';
+const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
+const ADMIN_URL = envValue('DATABASE_URL');
+const RUN = `ng53-${Date.now().toString(36)}`;
+const MATCH_BREAKDOWN = { topicExperience: 20, geographicBalance: 15, collabHistory: 10, rivalRisk: 0 };
+const DAY = 86_400_000;
+
+const state = vi.hoisted(() => ({
+  rls: undefined as PrismaClient | undefined,
+  scope: { tenantId: '', userId: '', role: 'TENANT_OWNER', workspaceIds: [] as string[], isPlatformAdmin: false },
+}));
+
+vi.mock('@/lib/tenant', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/tenant')>();
+  return { ...actual, requireTenantAction: async () => state.scope, assertTenantActionWritable: async () => {} };
+});
+vi.mock('@/lib/db', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/db')>();
+  const withTenant = (tenantId: string, cb: Parameters<typeof actual.withTenant>[1]) =>
+    actual.withTenantOn(state.rls!, tenantId, cb);
+  return { ...actual, withTenant };
+});
+vi.mock('next/cache', () => ({ revalidatePath: () => {}, revalidateTag: () => {} }));
+
+const { createDbClient, withTenantOn } = await import('@/lib/db');
+const { outreachAutoSendEnabled } = await import('@/lib/env');
+const m8 = await import('@/modules/m8/server/actions');
+const { runOutreachSteps } = await import('@/lib/jobs/tasks/m8-outreach-steps');
+type TenantTx = import('@/lib/db').TenantTx;
+
+let admin: PrismaClient | undefined;
+let ready = false;
+let skipReason = '';
+const tenants: string[] = [];
+type Fixture = { tenant: string; opp: string; seats: Record<'accept' | 'decline' | 'silent' | 'swap', string> };
+const fx: Record<'a' | 'b', Fixture> = {
+  a: { tenant: '', opp: '', seats: { accept: '', decline: '', silent: '', swap: '' } },
+  b: { tenant: '', opp: '', seats: { accept: '', decline: '', silent: '', swap: '' } },
+};
+const org = (key: string, n = 1) => `${RUN}-org-${key}-${n}`;
+
+const steps = (seatId: string) =>
+  admin!.outreachStep.findMany({
+    where: { seatId },
+    select: { tenantId: true, organizationId: true, seriesId: true, day: true, dueAt: true, status: true, outcome: true },
+    orderBy: [{ createdAt: 'asc' }, { day: 'asc' }],
+  });
+const runTenant = <T>(tenantId: string, cb: (tx: TenantTx) => Promise<T>) => withTenantOn(state.rls!, tenantId, cb);
+const run = (now: Date, extra: { send?: (s: unknown) => Promise<void>; tenantIds?: string[] } = {}) =>
+  runOutreachSteps({
+    now,
+    autoSend: outreachAutoSendEnabled(),
+    runTenant,
+    tenantIds: extra.tenantIds ?? presentIds(tenants),
+    ...(extra.send ? { send: extra.send } : {}),
+  });
+const invitedAt = async (seatId: string) => (await steps(seatId)).find((s) => s.day === 1)!.dueAt.getTime();
+
+beforeAll(async () => {
+  const rlsUrl = requireRlsTestUrl(RLS_URL, SUITE);
+  if (!ADMIN_URL) skipOrFailInCi(SUITE, 'DATABASE_URL is not set');
+  if (!rlsUrl || !ADMIN_URL) {
+    skipReason = 'DATABASE_URL_RLS_TEST / DATABASE_URL not set. Run `pnpm db:rls-role`.';
+    return;
+  }
+  state.rls = createDbClient(rlsUrl);
+  admin = createDbClient(ADMIN_URL);
+  try {
+    await state.rls.$connect();
+  } catch (e) {
+    skipReason = `database unavailable: ${e instanceof Error ? e.message : String(e)}`;
+    skipOrFailInCi(SUITE, skipReason);
+    return;
+  }
+  await assertRlsSubjectRole(state.rls, SUITE);
+
+  for (const key of ['a', 'b'] as const) {
+    const t = await admin.tenant.create({
+      data: { name: `${RUN} ${key}`, slug: `${RUN}-${key}`, country: 'TR', kind: 'ORGANIZATION' },
+      select: { id: true },
+    });
+    tenants.push(t.id);
+    const ws = await admin.workspace.create({ data: { tenantId: t.id, name: `${RUN}-${key}`, slug: `${RUN}-${key}` } });
+    const opp = await admin.opportunity.create({ data: { tenantId: t.id, workspaceId: ws.id, title: `${RUN} ${key}`, stage: 'G0' } });
+    fx[key].tenant = t.id;
+    fx[key].opp = opp.id;
+    for (const name of ['accept', 'decline', 'silent', 'swap'] as const) {
+      const seat = await admin.consortiumSeat.create({
+        data: { tenantId: t.id, opportunityId: opp.id, roleKey: 'research', status: 'OPEN' },
+      });
+      fx[key].seats[name] = seat.id;
+      for (const n of [1, 2]) {
+        await admin.seatCandidate.create({
+          data: { tenantId: t.id, seatId: seat.id, organizationId: org(`${key}-${name}`, n), score: 50, breakdown: MATCH_BREAKDOWN, rank: n },
+        });
+      }
+    }
+  }
+  state.scope = { ...state.scope, tenantId: fx.a.tenant, userId: `${RUN}-user` };
+  ready = true;
+});
+
+beforeEach((ctx) => {
+  if (!ready) ctx.skip(skipReason);
+});
+
+afterAll(async () => {
+  if (admin) {
+    const ids = presentIds(tenants);
+    await admin.outreachStep.deleteMany({ where: { tenantId: { in: ids } } }).catch(() => {});
+    await admin.seatCandidate.deleteMany({ where: { tenantId: { in: ids } } }).catch(() => {});
+    await admin.consortiumSeat.deleteMany({ where: { tenantId: { in: ids } } }).catch(() => {});
+    for (const id of ids) await admin.tenant.delete({ where: { id } }).catch(() => {});
+  }
+  await Promise.all([state.rls, admin].map((c) => c?.$disconnect().catch(() => {})));
+});
+
+describe('seat invitation → follow-up calendar (NG-53, live, fabrika_app)', () => {
+  test('the invite opens one series of four PENDING steps on days 1/5/10/14; a second click opens none', async () => {
+    const seat = fx.a.seats.accept;
+    const before = Date.now();
+    await m8.inviteCandidateToSeat(seat, org('a-accept'), fx.a.opp);
+    const rows = await steps(seat);
+    expect(rows.map((r) => [r.day, r.status, r.outcome])).toEqual([
+      [1, 'PENDING', null],
+      [5, 'PENDING', null],
+      [10, 'PENDING', null],
+      [14, 'PENDING', null],
+    ]);
+    expect(new Set(rows.map((r) => r.seriesId)).size).toBe(1);
+    expect(rows.every((r) => r.tenantId === fx.a.tenant && r.organizationId === org('a-accept'))).toBe(true);
+    const t0 = rows[0]!.dueAt.getTime();
+    expect(t0).toBeGreaterThanOrEqual(before - 1000);
+    expect(rows.map((r) => (r.dueAt.getTime() - t0) / DAY)).toEqual([0, 4, 9, 13]);
+
+    await m8.inviteCandidateToSeat(seat, org('a-accept'), fx.a.opp);
+    expect(await steps(seat)).toHaveLength(4);
+  });
+
+  test('flag off: the due step is drafted and nothing is sent, even with a sender wired', async () => {
+    expect(outreachAutoSendEnabled()).toBe(false);
+    const seat = fx.a.seats.accept;
+    const sent: unknown[] = [];
+    const r = await run(new Date((await invitedAt(seat)) + 60_000), { send: async (s) => void sent.push(s) });
+    expect(sent).toEqual([]);
+    expect(r).toMatchObject({ autoSend: false, sent: 0, tenantsFailed: 0 });
+    expect((await steps(seat)).map((s) => s.status)).toEqual(['DRAFTED', 'PENDING', 'PENDING', 'PENDING']);
+  });
+
+  test('acceptance (confirmSeatAssignment) cancels the remaining steps at once', async () => {
+    const seat = fx.a.seats.accept;
+    await m8.confirmSeatAssignment(seat, fx.a.opp);
+    expect((await steps(seat)).map((s) => [s.day, s.status, s.outcome])).toEqual([
+      [1, 'DRAFTED', null],
+      [5, 'CANCELLED', 'ACCEPTED'],
+      [10, 'CANCELLED', 'ACCEPTED'],
+      [14, 'CANCELLED', 'ACCEPTED'],
+    ]);
+    // A later run finds nothing to do for this seat.
+    await run(new Date((await invitedAt(seat)) + 20 * DAY));
+    expect((await steps(seat)).filter((s) => s.status === 'PENDING')).toHaveLength(0);
+  });
+
+  test('refusal (seat DECLINED by any path) cancels the remaining steps on the next run', async () => {
+    const seat = fx.a.seats.decline;
+    await m8.inviteCandidateToSeat(seat, org('a-decline'), fx.a.opp);
+    await admin!.consortiumSeat.update({ where: { id: seat }, data: { status: 'DECLINED' } });
+    await run(new Date((await invitedAt(seat)) + 4 * DAY + 60_000));
+    expect((await steps(seat)).map((s) => [s.day, s.status, s.outcome])).toEqual([
+      [1, 'CANCELLED', 'DECLINED'],
+      [5, 'CANCELLED', 'DECLINED'],
+      [10, 'CANCELLED', 'DECLINED'],
+      [14, 'CANCELLED', 'DECLINED'],
+    ]);
+  });
+
+  test('no answer: day 1 draft, two reminder drafts, day 14 records the end (NO_RESPONSE)', async () => {
+    const seat = fx.a.seats.silent;
+    await m8.inviteCandidateToSeat(seat, org('a-silent'), fx.a.opp);
+    const t0 = await invitedAt(seat);
+    for (const day of [1, 5, 10, 14]) await run(new Date(t0 + (day - 1) * DAY + 60_000));
+    const rows = await steps(seat);
+    expect(rows.map((s) => [s.day, s.status, s.outcome])).toEqual([
+      [1, 'DRAFTED', null],
+      [5, 'DRAFTED', null],
+      [10, 'DRAFTED', null],
+      [14, 'DONE', 'NO_RESPONSE'],
+    ]);
+    // A rerun of the last tick writes nothing.
+    const again = await run(new Date(t0 + 13 * DAY + 60_000));
+    expect(again).toMatchObject({ drafted: 0, closed: 0, cancelled: 0 });
+  });
+
+  test('inviting another organisation supersedes the first series and opens a new one', async () => {
+    const seat = fx.a.seats.swap;
+    await m8.inviteCandidateToSeat(seat, org('a-swap', 1), fx.a.opp);
+    await m8.inviteCandidateToSeat(seat, org('a-swap', 2), fx.a.opp);
+    const rows = await steps(seat);
+    expect(rows).toHaveLength(8);
+    expect(rows.filter((r) => r.organizationId === org('a-swap', 1)).map((r) => [r.status, r.outcome])).toEqual(
+      Array(4).fill(['CANCELLED', 'SUPERSEDED']),
+    );
+    expect(rows.filter((r) => r.organizationId === org('a-swap', 2)).every((r) => r.status === 'PENDING')).toBe(true);
+  });
+
+  test('tenant B sees none of tenant A’s steps and cannot write one for A', async () => {
+    const seatA = fx.a.seats.swap;
+    const seen = await runTenant(fx.b.tenant, (tx) => tx.outreachStep.findMany({ where: { seatId: seatA } }));
+    expect(seen).toEqual([]);
+    const forged = runTenant(fx.b.tenant, (tx) =>
+      tx.outreachStep.create({
+        data: { tenantId: fx.a.tenant, seatId: seatA, organizationId: 'x', seriesId: `${RUN}-forged`, day: 1, dueAt: new Date() },
+      }),
+    );
+    await expect(forged).rejects.toThrow();
+    // A run over tenant B alone leaves A's pending steps untouched.
+    const pendingBefore = (await steps(seatA)).filter((s) => s.status === 'PENDING').length;
+    await run(new Date(Date.now() + 30 * DAY), { tenantIds: [fx.b.tenant] });
+    expect((await steps(seatA)).filter((s) => s.status === 'PENDING').length).toBe(pendingBefore);
+  });
+});

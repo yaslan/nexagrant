@@ -270,12 +270,15 @@ Kısaltmalar:
 | 83 | DecisionLog (NG-38) | → Opportunity (bileşik FK), tenantId; decidedById → User (SetNull) | D (başvur/vazgeç kararı ve gerekçesi) | E | C |
 | 84 | NotificationPreference (NG-43) | tenantId → Tenant; `userId` (FK yok) | D (kişinin olay başına kanal/sıklık seçimi) | E | C |
 | 85 | NotificationEmailItem (NG-43) | tenantId → Tenant; `userId` (FK yok) | D (`userId`, alıcı; `payload` yalnız kimlik/sayı; `sentAt`: gönderilmiş satır tekrar önleme kaydı olarak 90 gün kalır) | E | C |
+| 86 | OutreachStep (NG-53) | → ConsortiumSeat (bileşik FK), tenantId | D (koltuk davetinin takip takvimi; `organizationId` kurum kimliği, kişi verisi yok) | E | C |
 
 **NG-34 — dışa aktarma ve silme kapsamı (satırlar 79–81).** Kişi dışa aktarması (`src/actions/user/export-data.ts`) `InternalApproval` ve `PartnerBudgetShare` satırlarından yalnız kişiyi bağlayan onay/mutabakat kaydını verir; tutarlar kurumun verisidir, girmez. Kişi silinince `approvedById` / `agreedById` boşalır, kurumun kaydı kalır. `OrgReadiness` kişiye bağlı değildir. Üçü de kiracı silinince cascade ile gider.
 
 **NG-38 — dışa aktarma ve silme kapsamı (satırlar 82–83).** Kişi dışa aktarması `ProjectIdea` ve `DecisionLog` satırlarından yalnız kişiyi bağlayan kaydı verir (kimlik, kiracı, tarih; kararda fırsat ve tür). Fikir metni ve karar gerekçesi kurumun kaydıdır, girmez. Kişi silinince `createdById` / `decidedById` boşalır, kayıt kalır. İkisi de kiracı silinince cascade ile gider.
 
 **NG-43 — dışa aktarma ve silme kapsamı (satırlar 84–85).** İkisi de kişinin kendi verisidir: kişi dışa aktarması (`export-data.ts`) tercih satırlarını ve kuyrukta bekleyen e-postaları (tür, payload, sıklık) verir; kişi silinince `users-scheduled-deletion` ikisini de `userId` ile siler (`Notification` gibi). Kuyruk satırı gönderilince silinmez, `sentAt` ile işaretlenir: (kiracı, kullanıcı, `dedupeKey`) tekil indeksi e-posta kanalının tek tekrar önleyicisidir; satır silinseydi her gün aynı anahtarla koşan üretici (ör. `evidence-expiring`) aynı postayı yeniden gönderirdi (NG-43 inceleme B-1). Gönderilmiş satırlar `notifications-retention` işiyle, `sentAt`'ten itibaren `Notification` ile aynı pencere (90 gün) dolunca silinir; gönderilmemiş satır yaşına bakılmadan kalır. Kişi dışa aktarması `sentAt`'i de verir. Üye olmayan (kiracıdan ayrılmış ya da silme talebi olan) alıcının satırı gönderilmeden silinir. Kiracı silinince cascade ile gider.
+
+**NG-53 — dışa aktarma ve silme kapsamı (satır 86).** `OutreachStep` kişiye bağlı değildir (kullanıcı kimliği, ad ya da adres taşımaz); kişi dışa aktarmasına girmez. Kiracı dışa aktarmasında kurumun verisi olarak yer alır. Koltuk, fırsat ya da kiracı silinince cascade ile gider.
 
 **M17 (FO-195, B4) — dışa aktarma ve silme kapsamı.** Ek A sayımına (75) sonradan eklendi (satırlar 76–78; `InterregRubric` / `InterregRubricCriterion` platform katalogudur, kişisel veri yok, dokunulmaz — A.3 gibi).
 
