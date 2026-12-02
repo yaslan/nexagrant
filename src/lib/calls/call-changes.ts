@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import type { Prisma } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { prisma, withTenant, type TenantTx } from '@/lib/db';
 import { errorMessage } from '@/lib/errors';
 import { logger } from '@/lib/logger';
@@ -229,19 +229,86 @@ export interface TopicChangeEvent {
   identifier: string;
   changeId: string;
   fields: TrackedTopicField[];
+  /**
+   * Set on an event re-derived from the stored log ({@link loadReplayEvents}, NG-417 K3-3): the
+   * entry's UTC ISO instant. Such an event skips an opportunity that was created after the change
+   * or whose G0 passed at or after it: that change is already handled, so a replay must not send
+   * it back to re-approval a second time.
+   */
+  at?: string;
 }
 
 /**
- * What the sync adds to its `topic.update` data for an existing topic: the new log when a tracked
- * field changes, nothing otherwise. `event` is what to hand {@link propagateCallChanges}.
+ * NG-417 K3-3 — how far back each sync re-derives change events from `Topic.changeLog`. K1 runs
+ * daily (03:00 UTC) and a TR agency source at least daily, so 72 h covers a fan-out lost in one run
+ * plus two more failed or skipped runs (a weekend outage) and is still small: every topic, one
+ * jsonb scan, and only entries inside the window are carried. A change older than that stays in
+ * the standing `<source>:call-change-fanout-failed` alert.
+ */
+export const CALL_CHANGE_REPLAY_HOURS = 72;
+
+/** The opportunity side of a topic match: Topic.id or portal identifier, compared case-insensitively (K3-4). */
+export function topicMatchKey(value: string): string {
+  // Dotted capital I goes first: JS toLowerCase() turns it into two code points (i + U+0307), while PostgreSQL lower() gives plain i.
+  return value.trim().replace(/İ/g, 'i').toLowerCase();
+}
+
+/**
+ * Change events re-derived from every topic's log entries at or after `since`, oldest first. A
+ * fan-out that failed or never ran (the process died after the topic write) is carried again by the
+ * next sync this way; the notification dedupeKey `call-changed:<opp>:<changeId>` keeps it to one.
+ */
+export async function loadReplayEvents(
+  db: Pick<PrismaClient, '$queryRaw'>,
+  since: Date
+): Promise<TopicChangeEvent[]> {
+  const sinceIso = since.toISOString();
+  // `at` is always `Date#toISOString()` (buildChangeEntry), so the text comparison is chronological.
+  const rows = await db.$queryRaw<Array<{ id: string; identifier: string; changeLog: unknown }>>`
+    SELECT "id", "identifier", "changeLog" FROM "Topic"
+    WHERE jsonb_typeof("changeLog") = 'array'
+      AND EXISTS (SELECT 1 FROM jsonb_array_elements("changeLog") AS e WHERE e->>'at' >= ${sinceIso})`;
+  const out: TopicChangeEvent[] = [];
+  for (const row of rows) {
+    for (const r of readChangeLog(row.changeLog)) {
+      const t = Date.parse(r.at);
+      if (Number.isNaN(t) || t < since.getTime() || r.fields.length === 0) continue;
+      out.push({
+        topicId: row.id,
+        identifier: row.identifier,
+        changeId: r.id,
+        fields: r.fields.map((f) => f.field),
+        at: new Date(t).toISOString(),
+      });
+    }
+  }
+  return out.sort((a, b) => (a.at ?? '').localeCompare(b.at ?? '') || a.changeId.localeCompare(b.changeId));
+}
+
+/**
+ * Replayed events first (oldest first), this run's after, one per changeId (this run's wins). The
+ * fan-out keeps the last event per topic, so the newest change of a topic is the one applied.
+ */
+export function mergeChangeEvents(
+  replayed: readonly TopicChangeEvent[],
+  current: readonly TopicChangeEvent[]
+): TopicChangeEvent[] {
+  const currentIds = new Set(current.map((e) => e.changeId));
+  return [...replayed.filter((e) => !currentIds.has(e.changeId)), ...current];
+}
+
+/**
+ * The log entry a sync must append for an existing topic when a tracked field changes, nothing
+ * otherwise. The entry is written with {@link writeTopicWithChange} (an atomic append, NG-417
+ * K3-5), never by rewriting the array read here. `event` is what to hand {@link propagateCallChanges}.
  */
 export function planTopicChange(
   existing: TopicChangeRow,
   after: TopicSnapshot,
   options: { actor: string; now?: Date }
-): { data: { changeLog?: Prisma.InputJsonValue }; event: TopicChangeEvent | null } {
+): { entry: CallChangeRecord | null; event: TopicChangeEvent | null } {
   const fields = diffTopic(existing, after);
-  if (fields.length === 0) return { data: {}, event: null };
+  if (fields.length === 0) return { entry: null, event: null };
   const entry = buildChangeEntry({
     fields,
     at: options.now ?? new Date(),
@@ -249,9 +316,59 @@ export function planTopicChange(
     actor: options.actor,
   });
   return {
-    data: { changeLog: appendChangeLog(existing.changeLog, entry) as unknown as Prisma.InputJsonValue },
+    entry,
     event: { topicId: existing.id, identifier: existing.identifier, changeId: entry.id, fields: fields.map((f) => f.field) },
   };
+}
+
+/** The client a sync writes topics with (the K1 / TR agency jobs use the shared `prisma`). */
+export type ChangeLogWriter = Pick<PrismaClient, '$transaction' | '$executeRaw'>;
+
+/**
+ * NG-417 K3-5 — appends one entry to `Topic.changeLog` in a single statement and keeps the newest
+ * {@link CALL_CHANGE_LOG_MAX}. The new array is computed from the row's current value inside the
+ * UPDATE, so two syncs (K1 and a TR agency) writing the same topic at once both keep their entry:
+ * the second UPDATE waits for the first row lock and re-reads the committed array. A value that is
+ * not an array (never written by this code) is treated as empty, as {@link readChangeLog} does.
+ */
+export function appendChangeLogEntry(
+  db: Pick<PrismaClient, '$executeRaw'>,
+  topicId: string,
+  entry: CallChangeRecord,
+  max: number = CALL_CHANGE_LOG_MAX
+) {
+  const json = JSON.stringify(entry);
+  return db.$executeRaw`
+    UPDATE "Topic" SET "changeLog" = (
+      SELECT COALESCE(jsonb_agg(kept.e ORDER BY kept.ord), '[]'::jsonb)
+      FROM (
+        SELECT all_entries.e, all_entries.ord
+        FROM jsonb_array_elements(
+          CASE WHEN jsonb_typeof("changeLog") = 'array' THEN "changeLog" ELSE '[]'::jsonb END
+            || jsonb_build_array(${json}::jsonb)
+        ) WITH ORDINALITY AS all_entries(e, ord)
+        ORDER BY all_entries.ord DESC
+        LIMIT ${max}
+      ) AS kept
+    )
+    WHERE "id" = ${topicId}`;
+}
+
+/**
+ * The sync's topic write plus its change entry, in one transaction: a recorded change and the data
+ * it describes cannot disagree (spec §17.3), and the entry is appended, not rewritten (K3-5).
+ */
+export async function writeTopicWithChange(
+  db: ChangeLogWriter,
+  write: Prisma.PrismaPromise<unknown>,
+  topicId: string,
+  entry: CallChangeRecord | null
+): Promise<void> {
+  if (!entry) {
+    await write;
+    return;
+  }
+  await db.$transaction([write, appendChangeLogEntry(db, topicId, entry)]);
 }
 
 export function callChangedDedupeKey(opportunityId: string, changeId: string): string {
@@ -306,22 +423,46 @@ export async function propagateInTenant(
 ): Promise<Pick<PropagationResult, 'opportunitiesFlagged' | 'notificationsDispatched' | 'opportunitiesWithoutRecipient'>> {
   const counts = { opportunitiesFlagged: 0, notificationsDispatched: 0, opportunitiesWithoutRecipient: 0 };
   if (events.length === 0) return counts;
+  // K3-4: a portal identifier typed in another case still names the topic.
   const byKey = new Map<string, TopicChangeEvent>();
   for (const e of events) {
-    byKey.set(e.topicId, e);
-    byKey.set(e.identifier, e);
+    byKey.set(topicMatchKey(e.topicId), e);
+    byKey.set(topicMatchKey(e.identifier), e);
   }
+  // The DB gets the trimmed raw values, not the JS-folded keys: mode 'insensitive' folds both sides in PostgreSQL.
+  const rawTopicRefs = [...new Set(events.flatMap((e) => [e.topicId.trim(), e.identifier.trim()]))];
   const opps = await tx.opportunity.findMany({
     where: {
       tenantId,
       deletedAt: null,
       status: { in: [...REAPPROVAL_STATUSES] },
-      topicId: { in: [...byKey.keys()] },
+      topicId: { in: rawTopicRefs, mode: 'insensitive' },
     },
-    select: { id: true, topicId: true, ownerId: true, workspaceId: true, g0ReapprovalRequiredAt: true },
+    select: { id: true, topicId: true, ownerId: true, workspaceId: true, g0ReapprovalRequiredAt: true, createdAt: true },
     orderBy: { id: 'asc' },
   });
   if (opps.length === 0) return counts;
+
+  // K3-3: a replayed change is already handled for an opportunity whose G0 passed at or after it.
+  const replayStarts = events.flatMap((e) => (e.at ? [Date.parse(e.at)] : [])).filter((t) => !Number.isNaN(t));
+  const lastG0Pass = new Map<string, number>();
+  if (replayStarts.length > 0) {
+    const passes = await tx.gateDecision.findMany({
+      where: {
+        tenantId,
+        opportunityId: { in: opps.map((o) => o.id) },
+        gate: 'G0',
+        passed: true,
+        deletedAt: null,
+        decidedAt: { gte: new Date(Math.min(...replayStarts)) },
+      },
+      select: { opportunityId: true, decidedAt: true },
+    });
+    for (const p of passes) {
+      const t = p.decidedAt.getTime();
+      if (t > (lastG0Pass.get(p.opportunityId) ?? -Infinity)) lastG0Pass.set(p.opportunityId, t);
+    }
+  }
 
   const members = await liveMemberIds(tx, tenantId, [
     ...new Set(opps.map((o) => o.ownerId).filter((id): id is string => !!id)),
@@ -329,8 +470,13 @@ export async function propagateInTenant(
   let owners: string[] | null = null;
 
   for (const opp of opps) {
-    const event = opp.topicId ? byKey.get(opp.topicId) : undefined;
+    const event = opp.topicId ? byKey.get(topicMatchKey(opp.topicId)) : undefined;
     if (!event) continue;
+    if (event.at) {
+      const at = Date.parse(event.at);
+      if (opp.createdAt.getTime() > at) continue;
+      if ((lastG0Pass.get(opp.id) ?? -Infinity) >= at) continue;
+    }
     await tx.opportunity.updateMany({
       where: { id: opp.id, tenantId: tenantId },
       data: {
@@ -433,50 +579,78 @@ export interface CallChangeSummary {
   tenantsFailed: number;
   /** The fan-out threw before finishing (alerted under `<source>:call-change-fanout-failed`). */
   fanoutFailed: boolean;
+  /** Earlier changes re-derived from Topic.changeLog and carried again (NG-417 K3-3). */
+  replayed: number;
 }
 
 /**
- * The sync's last step: carry this run's changes to the linked opportunities. The topics are
- * already written with their change log; a fan-out failure must not fail the sync, so it is logged
- * and raised as one standing SystemAlert (fixed dedupeKey, not one per run) and the counts say so.
- * `null` when nothing changed.
+ * The sync's last step: carry this run's changes, and every change the stored logs hold from the
+ * last {@link CALL_CHANGE_REPLAY_HOURS} (K3-3), to the linked opportunities. The topics are already
+ * written with their change log, so the replay is read after this run's writes and a change of this
+ * run shows up once (by changeId). A fan-out failure must not fail the sync, so it is logged and
+ * raised as one standing SystemAlert (fixed dedupeKey, not one per run) and the counts say so; a
+ * replay read that fails only drops the replay. `null` when there is nothing to carry.
  */
 export async function carryCallChanges(
-  events: readonly TopicChangeEvent[],
+  current: readonly TopicChangeEvent[],
   alertSource: string,
-  propagate: typeof propagateCallChanges = propagateCallChanges
+  propagate: (events: readonly TopicChangeEvent[]) => Promise<PropagationResult> = (events) =>
+    propagateCallChanges(events),
+  options: { now?: Date; loadReplay?: (since: Date) => Promise<TopicChangeEvent[]> } = {}
 ): Promise<CallChangeSummary | null> {
-  if (events.length === 0) return null;
-  const changeIds = events.slice(0, 20).map((e) => e.changeId);
   const dedupeKey = `${alertSource}:call-change-fanout-failed`;
+  // NG-417 K3-3: the last CALL_CHANGE_REPLAY_HOURS of every topic's log are carried again, so a
+  // fan-out that failed or never ran is not lost when this run sees no new difference.
+  const since = new Date((options.now ?? new Date()).getTime() - CALL_CHANGE_REPLAY_HOURS * 3_600_000);
+  let replayed: TopicChangeEvent[] = [];
+  try {
+    replayed = await (options.loadReplay ?? ((s: Date) => loadReplayEvents(prisma, s)))(since);
+  } catch (error) {
+    logger.error(`[${alertSource}] call change replay read failed:`, error);
+  }
+  const events = mergeChangeEvents(replayed, current);
+  if (events.length === 0) return null;
+  const changeIds = events.slice(-20).map((e) => e.changeId);
   try {
     const r = await propagate(events);
     if (r.tenantsFailed > 0) {
       await recordAlert({
         level: 'error',
         source: alertSource,
-        message: `Call change fan-out failed for ${r.tenantsFailed} tenant(s); their linked opportunities were not sent back to G0.`,
+        message:
+          `Call change fan-out failed for ${r.tenantsFailed} tenant(s); their linked opportunities were not sent back to G0. ` +
+          `Each sync retries changes up to ${CALL_CHANGE_REPLAY_HOURS} h old.`,
         meta: { tenantsFailed: r.tenantsFailed, changeIds },
         dedupeKey,
       });
     }
     return {
-      topics: events.length,
+      topics: current.length,
       opportunitiesFlagged: r.opportunitiesFlagged,
       notificationsDispatched: r.notificationsDispatched,
       tenantsFailed: r.tenantsFailed,
       fanoutFailed: false,
+      replayed: events.length - current.length,
     };
   } catch (error) {
     logger.error(`[${alertSource}] call change fan-out failed:`, error);
     await recordAlert({
       level: 'error',
       source: alertSource,
-      message: 'Call change fan-out failed; linked opportunities were not sent back to G0.',
+      message:
+        'Call change fan-out failed; linked opportunities were not sent back to G0. ' +
+        `Each sync retries changes up to ${CALL_CHANGE_REPLAY_HOURS} h old.`,
       meta: { changeIds },
       dedupeKey,
     });
-    return { topics: events.length, opportunitiesFlagged: 0, notificationsDispatched: 0, tenantsFailed: 0, fanoutFailed: true };
+    return {
+      topics: current.length,
+      opportunitiesFlagged: 0,
+      notificationsDispatched: 0,
+      tenantsFailed: 0,
+      fanoutFailed: true,
+      replayed: events.length - current.length,
+    };
   }
 }
 

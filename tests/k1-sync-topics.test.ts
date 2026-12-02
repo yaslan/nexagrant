@@ -21,6 +21,18 @@ const calls = new Map<string, StubRow>();
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    // NG-417 K3-5: the change entry is appended in SQL inside a transaction with the topic write.
+    $executeRaw: vi.fn(async (_sql: TemplateStringsArray, json: string, max: number, topicId: string) => {
+      for (const [identifier, row] of topics) {
+        if (row.id === topicId) {
+          const log = Array.isArray(row.changeLog) ? (row.changeLog as unknown[]) : [];
+          topics.set(identifier, { ...row, changeLog: [...log, JSON.parse(json)].slice(-max) });
+          return 1;
+        }
+      }
+      return 0;
+    }),
+    $transaction: vi.fn(async (ops: Array<Promise<unknown>>) => Promise.all(ops)),
     systemAlert: {
       create: vi.fn(async ({ data }: { data: StubRow }) => {
         alerts.push(data);

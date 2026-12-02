@@ -41,6 +41,8 @@ export const K1DailyCallsOutputSchema = z.object({
     tenantsFailed: z.number(),
     /** The fan-out threw before finishing (alerted as k1_daily_calls:call-change-fanout-failed). */
     fanoutFailed: z.boolean(),
+    /** NG-417 K3-3: earlier changes re-derived from Topic.changeLog and carried again. */
+    replayed: z.number().optional(),
   }).optional(),
 });
 
