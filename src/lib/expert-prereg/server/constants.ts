@@ -33,6 +33,14 @@ export const VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 export const RESEND_COOLDOWN_MS = 5 * 60 * 1000;
 
 /**
+ * NG-407 (sec-gnd NG-398 K3-b): a re-issue keeps the link it replaced (…Prev columns) only to undo a
+ * failed mail. The database restores it only within this long after the re-issue (expert_prereg_rollback,
+ * `interval '10 minutes'`, keep the two equal); the nightly purge clears …Prev columns older than this.
+ * The mailer gives up well within it (mailer.ts: 10 s connect, 10 s greeting, 30 s socket).
+ */
+export const REISSUE_RESTORE_WINDOW_MS = 10 * 60 * 1000;
+
+/**
  * At most this many verification mails to one address in {@link MAIL_DAY_MS} (FO-45 F5).
  * The cooldown spaces them out; this caps the day. The first registration counts as one.
  */

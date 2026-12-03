@@ -1,0 +1,73 @@
+[jobs:k1] start 2026-11-29T18:06:46.142Z dryRun=false
+[INFO] [SediaAdapter] Fetching page 1/13, size=100 
+[INFO] [EurostarsAdapter] Fetching Eurostars calls 
+[INFO] [TubitakAdapter] Fetching TÜBİTAK calls 
+(node:627715) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[INFO] [TubitakAdapter] Fetched 54 TÜBİTAK calls 
+[INFO] [SediaAdapter] Fetching page 2/13, size=100 
+[INFO] [SediaAdapter] Fetching page 3/13, size=100 
+[INFO] [SediaAdapter] Fetching page 4/13, size=100 
+[INFO] [SediaAdapter] Fetching page 5/13, size=100 
+[INFO] [SediaAdapter] Fetching page 6/13, size=100 
+[INFO] [SediaAdapter] Fetching page 7/13, size=100 
+[INFO] [SediaAdapter] Fetching page 8/13, size=100 
+[INFO] [SediaAdapter] Fetching page 9/13, size=100 
+[INFO] [SediaAdapter] Fetching page 10/13, size=100 
+[INFO] [SediaAdapter] Fetching page 11/13, size=100 
+[INFO] [SediaAdapter] Fetching page 12/13, size=100 
+[INFO] [SediaAdapter] No results on page 12, stopping pagination 
+[INFO] [SediaAdapter] Total fetched: 1039 topics across 11 pages 
+[jobs:k1] sedia      status=ok topics=1039
+[jobs:k1] eurostars  status=error topics=0 reason="HTTP 403: "
+[jobs:k1] tubitak    status=ok topics=54
+[jobs:k1] fetched 1093 topics in 9914ms
+[jobs:k1] sample: {
+  "identifier": "CEF-E-2023-PCI-STUDIES",
+  "status": "OPEN",
+  "callIdentifier": "CEF-E-2023-PCI",
+  "isLumpSum": false,
+  "isTwoStage": false,
+  "nextDeadlineAt": "2023-09-05T17:00:00.000Z",
+  "plannedOpeningDate": "2023-04-18T00:00:00.000Z",
+  "ageInDays": 1321,
+  "eligibility": {
+    "restricted": null,
+    "eligibleCountries": [],
+    "countriesExcluded": []
+  }
+}
+[jobs:k1] EU/EEA/CH-only topics: 19
+[jobs:k1] lumpSum=368 twoStage=442 withAge=1039
+[INFO] [k1-daily-calls] Completed: 1092 inserted, 0 updated, 0 errors 
+[jobs:k1] {
+  "success": false,
+  "totalProcessed": 1092,
+  "inserted": 1092,
+  "updated": 0,
+  "sediaCount": 1039,
+  "eurostarsCount": 0,
+  "tubitakCount": 54,
+  "sources": [
+    {
+      "source": "sedia",
+      "status": "ok",
+      "topicsProcessed": 1039,
+      "schemaDrift": []
+    },
+    {
+      "source": "eurostars",
+      "status": "error",
+      "topicsProcessed": 0,
+      "reason": "HTTP 403: ",
+      "schemaDrift": []
+    },
+    {
+      "source": "tubitak",
+      "status": "ok",
+      "topicsProcessed": 54,
+      "schemaDrift": []
+    }
+  ],
+  "schemaChangeDetected": false
+}

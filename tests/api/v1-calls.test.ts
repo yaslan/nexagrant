@@ -42,6 +42,7 @@ const TOPIC_ROW = {
   nextDeadlineAt: new Date('2026-10-15T17:00:00.000Z'),
   deadlines: [{ stage: 1, at: '2026-10-15T17:00:00Z', tz: 'Europe/Brussels' }],
   budgetPerProjectCents: BigInt(450_000_00),
+  trl: null as number | null,
   call: {
     callIdentifier: 'HORIZON-CL5-2026-D4',
     budgetCents: BigInt(50_000_000),
@@ -75,6 +76,10 @@ vi.mock('../../src/lib/db', () => {
       ),
       update: vi.fn().mockResolvedValue({}),
     },
+    // NG-272: no NgSubscription row, so the NexaGrant gate reads the fallback plan and passes.
+    ngSubscription: { findUnique: vi.fn().mockResolvedValue(null) },
+    ngPlan: { findFirst: vi.fn().mockResolvedValue({ id: 'ng-free' }), findUnique: vi.fn().mockResolvedValue(null) },
+    ngPlanFeature: { findMany: vi.fn().mockResolvedValue([]) },
     topic: {
       findMany: vi.fn(),
     },
@@ -147,6 +152,9 @@ describe('GET /api/v1/calls', () => {
         expectedGrantRangeEur: null,
         fundingType: 'IA',
         status: 'OPEN',
+        // NG-46: no TRL recorded → null, and no fit without `ideaTrl`.
+        trl: null,
+        trlFit: null,
       },
     ]);
   });
@@ -245,6 +253,69 @@ describe('GET /api/v1/calls', () => {
         OR: [{ id: 'HORIZON' }, { name: { contains: 'Horizon', mode: 'insensitive' } }],
       },
     });
+    // NG-46: no filter parameter, no extra condition.
+    expect(args.where.AND).toBeUndefined();
+  });
+
+  test('NG-46: orgType and TRL range reach the query beside the programme filter', async () => {
+    const res = await getCalls(request('?programme=HE&orgType=SME&trlMin=3&trlMax=6'));
+    expect(res.status).toBe(200);
+    const args = (await topicFindMany()).mock.calls[0]?.[0];
+    expect(args.where.call).toBeDefined();
+    expect(args.where.AND).toEqual([
+      { trl: { gte: 3, lte: 6 } },
+      {
+        call: {
+          OR: [
+            { eligibleApplicantTypes: { hasSome: ['SME', 'sme'] } },
+            { eligibleApplicantTypes: { isEmpty: true } },
+          ],
+        },
+      },
+    ]);
+    expect(args.select.trl).toBe(true);
+    const body = await res.json();
+    expect(body.meta.orgTypeFilter).toBe('SME');
+    expect(body.meta.trlFilter).toEqual({ min: 3, max: 6, includeUnknown: false });
+  });
+
+  test('NG-46 K2-1: country reaches the query as an eligibleCountries condition', async () => {
+    const res = await getCalls(request('?country=tr'));
+    expect(res.status).toBe(200);
+    const args = (await topicFindMany()).mock.calls[0]?.[0];
+    expect(args.where.AND).toHaveLength(1);
+    expect(JSON.stringify(args.where.AND)).toContain('"array_contains":["TR"]');
+    expect((await res.json()).meta.countryFilter).toBe('TR');
+  });
+
+  test('NG-46 K2-1: an invalid country is a 400, the query never runs', async () => {
+    const res = await getCalls(request('?country=TUR'));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe('CALLS_INVALID_FILTER');
+    expect(body.message).toContain('"country"');
+    expect((await topicFindMany()).mock.calls).toHaveLength(0);
+  });
+
+  test('NG-46: an invalid filter is a 400, the query never runs', async () => {
+    const res = await getCalls(request('?trlMin=7&trlMax=2'));
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe('CALLS_INVALID_FILTER');
+    expect((await topicFindMany()).mock.calls).toHaveLength(0);
+  });
+
+  test('NG-46: ideaTrl gives each row a TRL fit; an unknown topic TRL stays neutral', async () => {
+    (await topicFindMany()).mockResolvedValue([
+      { ...TOPIC_ROW, trl: 6 },
+      { ...TOPIC_ROW, id: 'unknown-trl', trl: null },
+    ]);
+    const at3 = await (await getCalls(request('?ideaTrl=3'))).json();
+    const at8 = await (await getCalls(request('?ideaTrl=8'))).json();
+    expect(at3.data[0].trl).toBe(6);
+    expect(at3.data[0].trlFit.reason).toBe('scored');
+    expect(at3.data[0].trlFit.factor).not.toBe(at8.data[0].trlFit.factor);
+    expect(at3.data[1]).toMatchObject({ trl: null, trlFit: { factor: null, reason: 'call_trl_unknown' } });
+    expect(at3.meta.ideaTrl).toBe(3);
   });
 });
 

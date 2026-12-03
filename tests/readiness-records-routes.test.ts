@@ -48,7 +48,7 @@ const get = (url: string) => new Request(`http://local${url}`);
 const params = { params: Promise.resolve({ id: 'opp1' }) };
 
 const approvalBody = { approved: true, cofinancingCents: 100, decisionRef: null, decisionAt: null };
-const shareBody = { seatId: 's1', minCents: 1, maxCents: 2, agreed: false };
+const shareBody = { seatId: 's1', minCents: 1, maxCents: 2, agreed: false, expectedOrganizationId: 'org-a' };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -132,6 +132,33 @@ describe('what a write accepts', () => {
     const res = await sharesPut(put('/api/opportunities/opp1/budget-shares', { ...shareBody, minCents: 3 }), params);
     expect(res.status).toBe(400);
     expect(stubs.saveShare).not.toHaveBeenCalled();
+  });
+
+  // NG-391 (NG-33 R-1): the member the screen showed is part of the write.
+  test('a share without the member the screen showed is 400', async () => {
+    const noMember: Record<string, unknown> = { ...shareBody };
+    delete noMember.expectedOrganizationId;
+    const res = await sharesPut(put('/api/opportunities/opp1/budget-shares', noMember), params);
+    expect(res.status).toBe(400);
+    expect(stubs.saveShare).not.toHaveBeenCalled();
+  });
+
+  test('the member reaches saveBudgetShare as sent', async () => {
+    await sharesPut(put('/api/opportunities/opp1/budget-shares', shareBody), params);
+    expect(stubs.saveShare).toHaveBeenCalledWith(
+      expect.anything(),
+      's1',
+      { minCents: 1, maxCents: 2, currency: 'EUR', agreed: false, expectedOrganizationId: 'org-a' },
+      'opp1',
+    );
+  });
+
+  test('a seat now held by another member is 409 seat_member_changed', async () => {
+    const { BudgetShareMemberChangedError } = await import('@/lib/gates/readiness-records');
+    stubs.saveShare.mockRejectedValueOnce(new BudgetShareMemberChangedError('s1'));
+    const res = await sharesPut(put('/api/opportunities/opp1/budget-shares', shareBody), params);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'seat_member_changed' });
   });
 
   test('a thrown error answers with no detail of it', async () => {

@@ -3,7 +3,7 @@
 Sen bu depoda çalışan Claude Code'sun. Önce `PROJECT.md`'yi oku; sonra görevle ilgili `docs/` dosyasını. Bu dosya kısa tutulur: kurallar, komutlar, tuzaklar.
 
 ## Proje kimliği
-- Ürün: **Fabrika** — Avrupa fonları için çok kiracılı proje pipeline SaaS'ı (Next.js 15 + TS + Prisma + Postgres/pgvector; Python worker).
+- Ürün: **NexaGrant** — Avrupa fonları için çok kiracılı proje pipeline SaaS'ı (Next.js 15 + TS + Prisma + Postgres/pgvector; Python worker).
 - Diller: UI Türkçe (varsayılan) + İngilizce (`next-intl`). Kod, şema, commit: İngilizce.
 - Tek doğruluk kaynağı: `PROJECT.md` → `docs/*.md`. Çelişki görürsen `docs/ROADMAP.md` "Açık kararlar"a yaz, devam etmeden sor.
 
@@ -26,9 +26,12 @@ pnpm gate                # db:generate + lint + typecheck + test + i18n:check + 
                          # İkinci gate "Gate kilidi meşgul — bekliyor" yazar ve birincinin bitişini bekler; sahibin pid'i ölmüşse kilit bayat sayılıp kendiliğinden temizlenir.
                          # Canlı bir sahip takılı kalırsa `kill <pid>` ile durdur (kilit dizinini elle silme: çakışan iki gate aynı DB'yi kullanır).
                          # FONBRIDGE_GATE_LOCK_HELD=1 kilidi atlar (gate içinden gate); elle set etme.
+                         # NG-350: canlı testin beklediği DB nesnesi (migration, fonksiyon, kolon, seed satırı) yoksa gate KIRMIZIDIR:
+                         # gate-lock FONBRIDGE_GATE_RUN=1 verir, tests/helpers/require-db-object.ts atar. Gate dışında tek dosya koşusu eskisi gibi uyarıp atlar.
 pnpm rls:verify          # DB gercekten kiraci izolasyonu uyguluyor mu (canli olcum)
 pnpm alerts:check        # acik SystemAlert satirlari silinmis kiracilari mi gosteriyor (oksuz alarm kapisi)
-pnpm hooks:install       # githooks/ dizinini etkinlestir (pre-commit + pre-push)
+pnpm hooks:install       # githooks/ dizinini etkinlestir (pre-commit + pre-push). Kurulu değilse push kapılanmaz (NG-331); kontrol: git config --get core.hooksPath → githooks. Kanca push edilen commit HEAD değilse durur (B1); DB adı tam `fabrika` ise kod push'unu kapıdan önce durdurur (K-585866); silme push'u muaf (docs/GATE.md)
+# Kapı çıkış kodu gerçek alt süreçten gelir (NG-331). Log için boru değil yönlendirme: pnpm gate > log 2>&1; echo $?  (`| tee` kodu maskeler; docs/GATE.md)
 pnpm worker:dev          # workers/ (python -m uvicorn app:app --reload)
 pnpm jobs:k1             # K1 çağrı toplama işini elle tetikle
 pnpm jobs:k2 -- --month 2026-09
@@ -50,6 +53,13 @@ docker rm -f <is>-pg                            # iş bitince
 ```
 Ana checkout "must be run in a work tree" veriyorsa `core.bare=true` olmuştur. Belirti, kontrol ve düzeltme için bkz. `docs/RELEASE_CHECKLIST.md` §9.1. `GIT_DIR` set iken başka dizinde `git init` ya da `git config` koşma.
 E2E postası: `playwright.config.ts` e2e sunucusuna `SMTP_HOST=localhost`, `SMTP_PORT=1025` verir (`E2E_SMTP`, `.env`'i ezer) ve posta kutusunu `http://localhost:8025`'ten okur. Bu portlarda bir mailpit gerekir: `docker compose up -d mailpit` (konteyner `fabrika-mailpit`; zaten ayaktaysa dokunma). Yoksa davet ve cooldown e2e'leri düşer. Posta linki `NEXT_PUBLIC_APP_URL`'den kurulur; config bunu e2e sunucusuna `BASE_URL` olarak verir (`.env`'siz worktree'de de). Log hangi ayarın eksik olduğunu söyler: `SMTP is not configured` ya da `NEXT_PUBLIC_APP_URL is not usable` (FO-131/FO-132). `.env`'de `SMTP_*` boş kalır (`.env.example` gibi): vitest `.env`'i okur, orada SMTP açmak no-SMTP canlı testini değiştirir. Mailpit paylaşımlıdır: iki e2e koşusu aynı anda çalışırsa postalar karışır.
+
+## Worktree, Docker ve log temizliği
+Patron kuralı (11.11, NG-132). Worktree'ler `git worktree add` ile ayrı klasörde açılır (`/Users/macbook/alan/FONBRIDGE-worktrees/<ad>`); birikmesi disk ve konteyner şişmesine yol açar.
+1. Görev bittiğinde ve PR merge edildiğinde ilgili worktree silinir: `git worktree remove --force <yol>`, ardından `git worktree prune`. Merge edilmemiş iş olan worktree'yi bu komutla silme.
+2. Görev için açılan Docker konteyner ve imajlar iş bitince kaldırılır: `docker compose down --rmi local`. `docker run` ile açılan izole DB'ler (yukarıdaki `<is>-pg`) için eşdeğeri: `docker rm -f <is>-pg` ve `docker rmi <imaj>`.
+3. Log dosyaları worktree klasörüne yazılmaz. Geçici loglar sistem geçici klasörüne (`$TMPDIR`) yazılır; rapor çıktıları `docs/agent-results/` altına gider.
+4. Aynı anda en fazla 5 worktree açık kalır. Yeni worktree açmadan önce `git worktree list` ile say; 5'i aşacaksa önce bitmiş olanları (merge edilmiş dal ya da temiz ağaç) temizle.
 
 ## Mimari kurallar (ihlal etme)
 1. **Çok kiracılılık:** Her iş tablosunda `tenantId` zorunlu; sorgular `withTenant(prisma, tenantId)` sarmalayıcısından geçer; RLS politikası olmayan tablo PR'ı geçmez.
@@ -86,3 +96,8 @@ E2E postası: `playwright.config.ts` e2e sunucusuna `SMTP_HOST=localhost`, `SMTP
 
 ## Yardımcı komutlar
 `.claude/commands/` altında: `/new-module`, `/add-table`, `/review-rls`, `/gate-rule`, `/i18n-check`.
+
+## Git ortamı (WSL)
+- Git işlemleri yalnız WSL içinden: `wsl.exe -d Ubuntu-24.04 -- git …` (ya da WSL shell'i). Windows git'i (`\wsl.localhost\…`) bu repoda commit/checkout/stash yapmaz.
+- Neden: Windows git'i symlink ve exec bit'i yanlış okur (sahte ~122 değişiklik: 45 symlink + 77 exec) ve sistem `autocrlf=true` ile `.sh` / hook dosyalarını CRLF'ye çevirip kapıları sessizce bozar.
+- Satır sonu politikası `.gitattributes` ile zorunlu: metin LF, `*.sh` ve `githooks/*` LF, ikili türler `binary`. Yeni CRLF taşıyan dosya eklemeden önce `.gitattributes`'a bakın.

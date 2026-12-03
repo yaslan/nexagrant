@@ -7,8 +7,13 @@ import { detectConflicts } from '@/lib/scoring/consortium';
 import { generateSeatCandidates } from '@/modules/m8/server/matching';
 import { revalidatePath } from 'next/cache';
 import { errorMessage } from '@/lib/errors';
-import { CONFIRM_SEAT_PERMISSION, canConfirmSeat, inviteSeatCandidate } from '@/modules/m8/server/seat-transitions';
-import { confirmSeatAssignment } from '@/modules/m8/server/actions';
+import {
+  CONFIRM_SEAT_PERMISSION,
+  canConfirmSeat,
+  canDeclineSeat,
+  inviteSeatCandidate,
+} from '@/modules/m8/server/seat-transitions';
+import { confirmSeatAssignment, declineSeatInvitation } from '@/modules/m8/server/actions';
 import {
   SEAT_CONFIRM_CONFLICT_CODE,
   SEAT_NOT_CONFIRMABLE_CODE,
@@ -50,6 +55,25 @@ export async function confirmSeat(seatId: string, opportunityId: string, organiz
     if (err instanceof SeatNotConfirmableError) return { ok: false, code: SEAT_NOT_CONFIRMABLE_CODE };
     throw err;
   }
+  revalidatePath(PIPELINE_PATH, 'page');
+  return { ok: true };
+}
+
+/**
+ * NG-420 (NG-53 K2-1): the "Reddetti olarak işaretle" button. The organisation the button names must
+ * be the one invited to the seat; the rules are `declineSeatInvitation`'s. Every refusal reads as one
+ * message on screen, because each means the same thing to the user: the seat is no longer invited, so
+ * nothing was declined. The role line asks the same `canDeclineSeat` as the action.
+ */
+const SEAT_NOT_DECLINABLE_CODE = 'seatNotDeclinable' as const;
+
+export type DeclineSeatResult = { ok: true } | { ok: false; code: typeof SEAT_NOT_DECLINABLE_CODE };
+
+export async function declineSeat(seatId: string, opportunityId: string, organizationId: string): Promise<DeclineSeatResult> {
+  const { role } = await requireTenantAction();
+  if (!canDeclineSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  const answer = await declineSeatInvitation({ seatId, opportunityId, expectedOrganizationId: organizationId });
+  if (!answer.ok) return { ok: false, code: SEAT_NOT_DECLINABLE_CODE };
   revalidatePath(PIPELINE_PATH, 'page');
   return { ok: true };
 }

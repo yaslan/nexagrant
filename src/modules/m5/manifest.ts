@@ -15,6 +15,7 @@ export const m5Manifest: ModuleManifest = {
   routes: [
     { path: 'pipeline', permission: 'workflows:read' },
     { path: 'pipeline/[id]', permission: 'workflows:read' },
+    { path: 'pipeline/[id]/gates/[gate]', permission: 'workflows:read' },
     { path: 'reports/person-days', permission: 'workflows:read' },
   ],
   nav: [{ labelKey: 'pipeline', routeKey: 'pipeline', order: 20 }],

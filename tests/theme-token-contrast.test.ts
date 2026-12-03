@@ -117,6 +117,29 @@ describe.each(Object.entries(themes))('accent contrast (%s)', (_, tokens) => {
   });
 });
 
+/**
+ * NG-13 (crw-gnd 3rd round, desgn-gnd) — the call-detail status chip paints `bg-ok/15` with text.
+ * `text-ok` measured 3.14:1 on that tint in the light theme; the chip must use `text-ok-ink`.
+ */
+describe('call detail status chip (NG-13)', () => {
+  const pageSrc = readFileSync(
+    resolve(__dirname, '../src/app/[locale]/(app)/[workspace]/calls/[id]/page.tsx'),
+    'utf8',
+  );
+  const chip = pageSrc.match(/className="([^"]*bg-ok\/15[^"]*)"/);
+
+  test('the status chip uses the -ink text step, not text-ok', () => {
+    const classes = chip?.[1] ?? '';
+    expect(classes).toMatch(/\btext-ok-ink\b/);
+    expect(classes).not.toMatch(/\btext-ok(?![\w-])/);
+  });
+
+  test.each([themes.light, themes.dark])('text-ok-ink on the bg-ok/15 tint is at least 4.5:1', (tokens) => {
+    const bg = tint(tokens.ok as string, tokens.ground as string, 0.15);
+    expect(contrast(tokens['ok-ink'] as string, bg)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
 test('text-accent reads the text step, so the fill can stay under white text', () => {
   expect(css).toMatch(/--text-color-accent:\s*var\(--accent-ink\)/);
 });
