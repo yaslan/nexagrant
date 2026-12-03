@@ -757,6 +757,7 @@ async function markFanoutOk(heartbeat: FanoutHeartbeat, now: Date, alertSource: 
     source: FANOUT_HEARTBEAT_SOURCE,
     meta: { [ALERT_DEDUPE_KEY_KEY]: staleDedupeKey(heartbeat) },
   });
+  await resolveScheduledSinceReadFailed(alertSource);
 }
 
 /** The scheduled job whose sync writes the fan-out heartbeat (`tr_agency_calls` has no cron of its own). */
@@ -769,15 +770,12 @@ export const FANOUT_SCHEDULED_JOB_ID = 'k1-daily-calls';
  */
 export type ScheduledSince = () => Promise<Date | null>;
 
-export async function scheduledSinceFromWorker(
-  db: Pick<typeof prisma, '$queryRaw'> = prisma,
-  jobId: string = FANOUT_SCHEDULED_JOB_ID
-): Promise<Date | null> {
-  const rows = await db.$queryRaw<{ known_since: Date }[]>(
-    Prisma.sql`select known_since from graphile_worker._private_known_crontabs where identifier = ${jobId}`
-  );
-  const at = rows[0]?.known_since;
-  return at ? new Date(at) : null;
+/**
+ * Standing error alert for a failing `known_since` read (NG-423 K1): a never-run job whose schedule
+ * cannot be read must not look healthy. Its own dedupeKey, not the stale one.
+ */
+export function scheduledSinceReadFailedKey(alertSource: string): string {
+  return `${alertSource}:call-change-fanout-scheduled-since-read-failed`;
 }
 
 /**
@@ -790,9 +788,14 @@ export async function scheduledSinceFromWorker(
  *
  * NG-423 — a sync that NEVER succeeded has no heartbeat row. It is alerted the same way once the
  * job has been scheduled for longer than {@link CALL_CHANGE_STALE_HOURS} (`scheduledSince`, the
- * worker's `known_since`). Without `scheduledSince` there is no expected-since instant, so nothing
- * is raised; a failing read of it is logged and raises nothing either (a guard, not the job's work).
- * On a fresh install (`known_since` younger than the threshold) no alert appears.
+ * worker's `known_since`, read by the task on the worker connection). Without `scheduledSince` there
+ * is no expected-since instant, so nothing is raised. A failing read of it raises its own standing
+ * error alert (K1: a never-run job must not look healthy because its schedule is unreadable); the
+ * alert closes on the next successful read. On a fresh install (`known_since` younger than the
+ * threshold) no stale alert appears.
+ *
+ * Never throws (NG-423 K2-1): the check is a guard, so a failing alert write is logged and the
+ * caller's work (a sync run, or the sweep) goes on — the same in the sync and in the sweep.
  */
 export async function alertIfFanoutStale(
   heartbeat: FanoutHeartbeat,
@@ -800,47 +803,84 @@ export async function alertIfFanoutStale(
   alertSource: string,
   scheduledSince?: ScheduledSince
 ): Promise<void> {
-  let last: Date | null;
   try {
-    last = await heartbeat.lastOk();
-  } catch (error) {
-    logger.error(`[${alertSource}] call change fan-out heartbeat read failed:`, error);
-    return;
-  }
-  let since: Date | null = last;
-  let never = false;
-  if (!last) {
-    if (!scheduledSince) return;
+    let last: Date | null;
     try {
-      since = await scheduledSince();
+      last = await heartbeat.lastOk();
     } catch (error) {
-      logger.error(`[${alertSource}] call change fan-out scheduled-since read failed:`, error);
+      logger.error(`[${alertSource}] call change fan-out heartbeat read failed:`, error);
       return;
     }
+    let since: Date | null = last;
+    let never = false;
+    if (!last) {
+      if (!scheduledSince) return;
+      try {
+        since = await scheduledSince();
+      } catch (error) {
+        logger.error(`[${alertSource}] call change fan-out scheduled-since read failed:`, error);
+        await recordScheduledSinceReadFailed(alertSource);
+        return;
+      }
+      await resolveScheduledSinceReadFailed(alertSource);
+      if (!since) return;
+      never = true;
+    }
     if (!since) return;
-    never = true;
+    const hours = (now.getTime() - since.getTime()) / 3_600_000;
+    if (hours <= CALL_CHANGE_STALE_HOURS) return;
+    const hoursSince = Math.floor(hours);
+    const consequence =
+      `A change older than ${CALL_CHANGE_REPLAY_HOURS} h is no longer retried: its opportunities are not sent back to G0.`;
+    await recordAlert({
+      level: 'error',
+      source: FANOUT_HEARTBEAT_SOURCE,
+      message: never
+        ? `No call change fan-out has ever succeeded; the job has been scheduled for ${hoursSince} h. ${consequence}`
+        : `No call change fan-out has succeeded for ${hoursSince} h. ${consequence}`,
+      meta: {
+        ...(never ? { neverOkSince: since.toISOString() } : { lastOkAt: since.toISOString() }),
+        hoursSince,
+        replayWindowHours: CALL_CHANGE_REPLAY_HOURS,
+        seenBy: alertSource,
+        ...(never ? { never: true } : {}),
+      },
+      dedupeKey: staleDedupeKey(heartbeat),
+    });
+  } catch (error) {
+    logger.error(`[${alertSource}] call change fan-out stale check failed to write its alert:`, error);
   }
-  if (!since) return;
-  const hours = (now.getTime() - since.getTime()) / 3_600_000;
-  if (hours <= CALL_CHANGE_STALE_HOURS) return;
-  const hoursSince = Math.floor(hours);
-  const consequence =
-    `A change older than ${CALL_CHANGE_REPLAY_HOURS} h is no longer retried: its opportunities are not sent back to G0.`;
-  await recordAlert({
-    level: 'error',
-    source: FANOUT_HEARTBEAT_SOURCE,
-    message: never
-      ? `No call change fan-out has ever succeeded; the job has been scheduled for ${hoursSince} h. ${consequence}`
-      : `No call change fan-out has succeeded for ${hoursSince} h. ${consequence}`,
-    meta: {
-      ...(never ? { neverOkSince: since.toISOString() } : { lastOkAt: since.toISOString() }),
-      hoursSince,
-      replayWindowHours: CALL_CHANGE_REPLAY_HOURS,
-      seenBy: alertSource,
-      ...(never ? { never: true } : {}),
-    },
-    dedupeKey: staleDedupeKey(heartbeat),
-  });
+}
+
+/** Never throws: the read-failed alert is itself a guard; a failing write is logged only. */
+async function recordScheduledSinceReadFailed(alertSource: string): Promise<void> {
+  try {
+    await recordAlert({
+      level: 'error',
+      source: FANOUT_HEARTBEAT_SOURCE,
+      // The error text is not stored (it may name the connection), only that the read failed.
+      message:
+        'Call change fan-out has never succeeded and its schedule could not be read, so it cannot be ' +
+        'checked for staleness. A change older than ' +
+        `${CALL_CHANGE_REPLAY_HOURS} h is no longer retried: its opportunities are not sent back to G0.`,
+      meta: { replayWindowHours: CALL_CHANGE_REPLAY_HOURS, seenBy: alertSource },
+      dedupeKey: scheduledSinceReadFailedKey(alertSource),
+    });
+  } catch (error) {
+    logger.error(`[${alertSource}] scheduled-since read-failed alert write failed:`, error);
+  }
+}
+
+/** Closes the read-failed alert once a read succeeds again. Never throws. */
+async function resolveScheduledSinceReadFailed(alertSource: string): Promise<void> {
+  try {
+    await resolveAlerts({
+      source: FANOUT_HEARTBEAT_SOURCE,
+      meta: { [ALERT_DEDUPE_KEY_KEY]: scheduledSinceReadFailedKey(alertSource) },
+    });
+  } catch (error) {
+    logger.error(`[${alertSource}] scheduled-since read-failed alert close failed:`, error);
+  }
 }
 
 /**
@@ -870,7 +910,8 @@ export async function carryCallChanges(
   const now = options.now ?? new Date();
   const heartbeat = options.heartbeat ?? systemAlertHeartbeat();
   // NG-418 K3-a: warn while the replay window still holds what a failing streak left behind.
-  await alertIfFanoutStale(heartbeat, now, alertSource, options.scheduledSince ?? (() => scheduledSinceFromWorker()));
+  // The never-run reader comes from the task (worker connection, src/lib/jobs/known-since.ts); none = no never-ok check here.
+  await alertIfFanoutStale(heartbeat, now, alertSource, options.scheduledSince);
   // NG-417 K3-3: the last CALL_CHANGE_REPLAY_HOURS of every topic's log are carried again, so a
   // fan-out that failed or never ran is not lost when this run sees no new difference.
   const since = new Date(now.getTime() - CALL_CHANGE_REPLAY_HOURS * 3_600_000);

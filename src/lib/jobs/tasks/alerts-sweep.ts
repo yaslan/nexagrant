@@ -1,6 +1,7 @@
 import { defineJob } from '../define';
 import { prisma } from '@/lib/db';
-import { alertIfFanoutStale, scheduledSinceFromWorker, systemAlertHeartbeat } from '@/lib/calls/call-changes';
+import { alertIfFanoutStale, systemAlertHeartbeat } from '@/lib/calls/call-changes';
+import { scheduledSinceFrom } from '../known-since';
 import { alertsSweepFailureThreshold } from '@/lib/env';
 import { errorMessage } from '@/lib/errors';
 import { AlertsSweepOutputSchema, type AlertsSweepOutput } from '../events';
@@ -317,8 +318,7 @@ export async function sweepOrphanTenantAlerts(
  */
 export async function runAlertsSweep(
   sweep: () => Promise<AlertsSweepOutput>,
-  checkFanout: () => Promise<void> = () =>
-    alertIfFanoutStale(systemAlertHeartbeat(), new Date(), 'alerts-sweep', () => scheduledSinceFromWorker())
+  checkFanout: () => Promise<void>
 ): Promise<AlertsSweepOutput> {
   try {
     return await sweep();
@@ -331,6 +331,10 @@ export async function runAlertsSweep(
   }
 }
 
-export const alertsSweepTask = defineJob('alerts-sweep', async (): Promise<AlertsSweepOutput> =>
-  runAlertsSweep(() => sweepOrphanTenantAlerts(prisma as unknown as AlertsSweepDb))
+export const alertsSweepTask = defineJob('alerts-sweep', async ({ helpers }): Promise<AlertsSweepOutput> =>
+  runAlertsSweep(
+    () => sweepOrphanTenantAlerts(prisma as unknown as AlertsSweepDb),
+    // NG-423: known_since is read on the worker's connection (fabrika_jobs); Prisma's role cannot read it.
+    () => alertIfFanoutStale(systemAlertHeartbeat(), new Date(), 'alerts-sweep', scheduledSinceFrom(helpers))
+  )
 );

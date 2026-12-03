@@ -86,13 +86,37 @@ describe('NG-423: a fan-out that has never succeeded is alerted after the stale 
     expect(staleCalls()).toHaveLength(0);
   });
 
-  it('the reader throws: no alert, no throw (a guard, not the job work)', async () => {
+  it('the reader throws: no stale alert, but a visible read-failed error alert; no throw', async () => {
     await expect(
       alertIfFanoutStale(neverRunHeartbeat(), NOW, 'k1_daily_calls', async () => {
-        throw new Error('relation does not exist');
+        throw new Error('permission denied for schema graphile_worker');
       })
     ).resolves.toBeUndefined();
     expect(staleCalls()).toHaveLength(0);
+    const readFailed = vi
+      .mocked(recordAlert)
+      .mock.calls.filter(([a]) => a.dedupeKey === 'k1_daily_calls:call-change-fanout-scheduled-since-read-failed');
+    expect(readFailed).toHaveLength(1);
+    expect(readFailed[0]?.[0]).toMatchObject({ level: 'error', source: 'call-changes', meta: { seenBy: 'k1_daily_calls' } });
+    // The error text is not stored (it may name the connection).
+    expect(JSON.stringify(readFailed[0]?.[0])).not.toContain('permission denied');
+  });
+
+  it('a successful read after a read failure closes the read-failed alert', async () => {
+    await alertIfFanoutStale(neverRunHeartbeat(), NOW, 'k1_daily_calls', async () => {
+      throw new Error('connection reset');
+    });
+    vi.mocked(resolveAlerts).mockClear();
+    await alertIfFanoutStale(neverRunHeartbeat(), NOW, 'k1_daily_calls', sinceHoursAgo(12));
+    const closed = vi
+      .mocked(resolveAlerts)
+      .mock.calls.filter(([sel]) => (sel.meta as Record<string, unknown>)?.alertDedupeKey === 'k1_daily_calls:call-change-fanout-scheduled-since-read-failed');
+    expect(closed).toHaveLength(1);
+  });
+
+  it('a failing alert write is logged, not thrown: the sync path keeps its work (NG-423 K2-1)', async () => {
+    vi.mocked(recordAlert).mockRejectedValueOnce(new Error('db down'));
+    await expect(alertIfFanoutStale(neverRunHeartbeat(), NOW, 'k1_daily_calls', sinceHoursAgo(48))).resolves.toBeUndefined();
   });
 
   it('a first success after the never-ok alert closes it, and the next run raises nothing', async () => {

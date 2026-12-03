@@ -22,16 +22,22 @@ vi.mock('@/lib/db', () => ({
 }));
 vi.mock('@/lib/calls/call-changes', () => ({
   alertIfFanoutStale: vi.fn(async () => undefined),
-  scheduledSinceFromWorker: vi.fn(async () => null),
   systemAlertHeartbeat: vi.fn(() => ({ key: 'call-change-fanout-default' })),
+  // known-since.ts reads this default at call time; the mock must export it or the body throws before the check.
+  FANOUT_SCHEDULED_JOB_ID: 'k1-daily-calls',
 }));
 
 import { alertsSweepTask, runAlertsSweep } from './alerts-sweep';
-import { alertIfFanoutStale, scheduledSinceFromWorker, systemAlertHeartbeat } from '@/lib/calls/call-changes';
+import { alertIfFanoutStale, systemAlertHeartbeat } from '@/lib/calls/call-changes';
 
+/** The worker connection the task gets from graphile-worker: `withPgClient` runs the callback on it. */
+const workerQuery = vi.fn(async (_sql: string, _params?: unknown[]) => ({
+  rows: [{ known_since: new Date('2026-12-01T00:00:00.000Z') }],
+}));
 const helpers = {
   job: { id: 'alerts-sweep', attempts: 1, max_attempts: 1 },
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+  withPgClient: vi.fn(async (fn: (c: { query: typeof workerQuery }) => Promise<unknown>) => fn({ query: workerQuery })),
 } as unknown as Parameters<typeof alertsSweepTask>[1];
 
 const OK_OUT = { success: true, scanned: 0, closed: 0 } as const;
@@ -40,7 +46,7 @@ describe('NG-419 K4: the alerts-sweep also checks the call-change fan-out heartb
   beforeEach(() => {
     vi.mocked(alertIfFanoutStale).mockClear();
     vi.mocked(systemAlertHeartbeat).mockClear();
-    vi.mocked(scheduledSinceFromWorker).mockClear();
+    workerQuery.mockClear();
   });
 
   it('runs the stale check on every sweep, with the default heartbeat and seenBy alerts-sweep', async () => {
@@ -51,12 +57,14 @@ describe('NG-419 K4: the alerts-sweep also checks the call-change fan-out heartb
     expect(vi.mocked(alertIfFanoutStale).mock.calls[0]?.[2]).toBe('alerts-sweep');
   });
 
-  it('NG-423: the stale check passes the worker known_since reader (a never-run fan-out needs it)', async () => {
+  it('NG-423: the stale check reads known_since on the worker connection (never Prisma)', async () => {
     await alertsSweepTask({}, helpers);
     const reader = vi.mocked(alertIfFanoutStale).mock.calls[0]?.[3];
     expect(typeof reader).toBe('function');
-    await reader?.();
-    expect(vi.mocked(scheduledSinceFromWorker)).toHaveBeenCalledTimes(1);
+    const since = await reader?.();
+    expect(since).toEqual(new Date('2026-12-01T00:00:00.000Z'));
+    expect(workerQuery).toHaveBeenCalledTimes(1);
+    expect(String(workerQuery.mock.calls[0]?.[0])).toContain('graphile_worker._private_known_crontabs');
   });
 });
 
