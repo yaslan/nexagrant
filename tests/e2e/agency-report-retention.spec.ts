@@ -7,6 +7,7 @@ import { withTenant } from '../../src/lib/db';
 import { withSystemScope } from '../../src/lib/system-scope';
 import { AGENCY_REPORT_EVENT, buildAgencyReport, generateAgencyReports, reportPeriod } from '../../src/lib/agency/report';
 import { agencyReportRetentionCutoff, purgeExpiredAgencyReports } from '../../src/lib/agency/retention';
+import { CONSENT_STORAGE_KEY, COOKIE_POLICY_VERSION } from '../../src/lib/cookie-consent';
 import { requireId } from '../helpers/teardown-guard';
 import { shotsDir } from './fixtures/shots';
 import { e2eAuthSecret } from './fixtures/auth-secret';
@@ -37,13 +38,17 @@ async function signIn(context: BrowserContext, tenantId: string, userId: string,
     maxAge: 60 * 60,
   });
   await context.addCookies([{ name: COOKIE_NAME, value, url: BASE_URL }]);
-  // The cookie banner is a full-screen alertdialog and swallows clicks.
-  await context.addInitScript(() => {
-    window.localStorage.setItem(
-      'fabrika_cookie_consent',
-      JSON.stringify({ necessary: true, analytics: true, marketing: true }),
-    );
-  });
+  // The cookie banner is a full-screen alertdialog and swallows clicks. NG-371 (dev): the stored
+  // answer counts only with `time` and the current policy `version`.
+  await context.addInitScript(
+    ({ key, version }) => {
+      window.localStorage.setItem(
+        key,
+        JSON.stringify({ necessary: true, analytics: true, marketing: true, time: new Date().toISOString(), version }),
+      );
+    },
+    { key: CONSENT_STORAGE_KEY, version: COOKIE_POLICY_VERSION },
+  );
 }
 
 interface Fixture {

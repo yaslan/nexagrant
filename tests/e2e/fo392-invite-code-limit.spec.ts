@@ -6,6 +6,7 @@ import { withTenant } from '../../src/lib/db';
 import { withSystemScope } from '../../src/lib/system-scope';
 import { createInviteCodeIn } from '../../src/lib/agency/codes';
 import { INVITE_CODE_MAX_USE_LIMIT, INVITE_CODE_MIN_USE_LIMIT } from '../../src/lib/agency/invite-policy';
+import { CONSENT_STORAGE_KEY, COOKIE_POLICY_VERSION } from '../../src/lib/cookie-consent';
 import trMessages from '../../messages/tr.json';
 import { shotsDir } from './fixtures/shots';
 import { expectHydrated } from './fixtures/hydration';
@@ -51,13 +52,18 @@ let fx: Fx;
 
 const emailsOf = (tag: string, n: number) => Array.from({ length: n }, (_, i) => `${STAMP}-${tag}${i}@fabrika.test`);
 
+// NG-371 (dev): a stored answer counts only with `time` and the current policy `version`;
+// without them the banner (a full-screen alertdialog) comes back and swallows clicks.
 async function acceptCookies(page: Page) {
-  await page.addInitScript(() => {
-    window.localStorage.setItem(
-      'fabrika_cookie_consent',
-      JSON.stringify({ necessary: true, analytics: true, marketing: true }),
-    );
-  });
+  await page.addInitScript(
+    ({ key, version }) => {
+      window.localStorage.setItem(
+        key,
+        JSON.stringify({ necessary: true, analytics: true, marketing: true, time: new Date().toISOString(), version }),
+      );
+    },
+    { key: CONSENT_STORAGE_KEY, version: COOKIE_POLICY_VERSION },
+  );
 }
 
 function visibleForms(page: Page) {
