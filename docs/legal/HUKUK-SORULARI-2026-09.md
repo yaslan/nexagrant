@@ -155,7 +155,7 @@ _Kanıt:_ `src/lib/agency/funnel.ts` — sabit `SMALL_CELL_THRESHOLD` (base `8d9
 | ---- | ----- | -------------- |
 | 5a | **HAYIR.** Mevcut hâliyle anonim sayılmaz. Veri, alıcının elindeki ek bilgiyle birlikte değerlendirilir (KVKK anonimleştirme rehberi); ajans kendi kurumlarını bildiği için kurum tanınabilir. | Ek metni: NG-344 |
 | 5b | **HAYIR.** Zaman kanalı pilottan önce kapatılır. Sayılar yalnız ay sonunda güncellenir; canlı güncelleme yoktur. | NG-340 |
-| 5c | **EŞİK 10.** `SMALL_CELL_THRESHOLD` 10 olur; yuvarlama da eşiğin katına döner. Rapor tüzel kişiliğe göre kırılmıyorsa şahıs şirketi için ayrı eşik yoktur. | NG-339 |
+| 5c | **EŞİK 10.** `SMALL_CELL_THRESHOLD` 10 olur; yuvarlama da eşiğin katına döner. Rapor tüzel kişiliğe göre kırılmıyorsa şahıs şirketi için ayrı eşik yoktur. **Kodda henüz uygulanmadı:** `SMALL_CELL_THRESHOLD` hâlâ 5 (`src/lib/agency/funnel.ts:65`); 10 kararı koda işlenmedi. | NG-339 |
 | 5d | **EVET.** İndirme kapatılır; rapor yalnız ekranda gösterilir. Saklama ve imha aşağıda. | NG-341 |
 | 5e | **HAYIR.** İl kırılımında ajansın kendi eklediği kurumlar düşülür ve eşik buna göre uygulanır. Bu yapılamıyorsa il kırılımı kaldırılır. | NG-339 |
 
