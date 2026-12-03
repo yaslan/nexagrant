@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vit
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
-import { presentIds } from './helpers/teardown-guard';
+import { presentIds, requireId } from './helpers/teardown-guard';
 
 /**
  * NG-53 (BE-12, spec §6): the seat-invitation follow-up calendar on a real database.
@@ -300,6 +300,149 @@ describe('seat invitation → follow-up calendar (NG-53, live, fabrika_app)', ()
     expect((await steps(seat.id)).map((s) => [s.day, s.status, s.outcome])).toEqual([
       [1, 'DRAFTED', null],
       [5, 'CANCELLED', 'ACCEPTED'],
+      [10, 'PENDING', null],
+      [14, 'PENDING', null],
+    ]);
+  });
+});
+
+/**
+ * NG-422 (K3-1, NG-53 finding): a due page cut at `take` used to split one series across two
+ * runs. Three series, day 1 and day 5 of each due now, read in pages of two: the old page took
+ * day 1 of two series, then day 1 of the third with day 5 of the first, so one series got two
+ * reminders on two runs. A run must draft at most one step per series, and the series must end
+ * with one draft in total (the latest due step), whatever the page size.
+ */
+describe('seri bazlı sayfalama: bir seriden en fazla bir taslak (NG-422, K3-1, live)', () => {
+  test('page boundary never splits a series: one draft per series across consecutive runs', async () => {
+    const tenant = await admin!.tenant.create({
+      data: { name: `${RUN} page`, slug: `${RUN}-page`, country: 'TR', kind: 'ORGANIZATION' },
+      select: { id: true },
+    });
+    tenants.push(tenant.id);
+    const ws = await admin!.workspace.create({ data: { tenantId: tenant.id, name: `${RUN}-page`, slug: `${RUN}-page` } });
+    const opp = await admin!.opportunity.create({
+      data: { tenantId: tenant.id, workspaceId: ws.id, title: `${RUN} page`, stage: 'G0' },
+    });
+    const now = Date.now();
+    const seriesIds: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const organizationId = org('page', i);
+      const seat = await admin!.consortiumSeat.create({
+        data: { tenantId: tenant.id, opportunityId: opp.id, roleKey: 'research', status: 'INVITED', organizationId },
+        select: { id: true },
+      });
+      const seriesId = `${RUN}-page-series-${i}`;
+      seriesIds.push(seriesId);
+      const row = (day: number, dueAt: Date) => ({ tenantId: tenant.id, seatId: seat.id, organizationId, seriesId, day, dueAt });
+      // Day 1 and day 5 are due now. Each series starts one second after the previous one, so the
+      // due order interleaves the series across the page boundary; day 10 and 14 are in the future.
+      await admin!.outreachStep.createMany({
+        data: [
+          row(1, new Date(now - 4 * DAY + i * 1000)),
+          row(5, new Date(now - 60_000 + i * 1000)),
+          row(10, new Date(now + 5 * DAY)),
+          row(14, new Date(now + 9 * DAY)),
+        ],
+      });
+    }
+
+    let drafted = 0;
+    let firstRunDrafted = -1;
+    for (let k = 0; k < 5; k++) {
+      const counts = await runTenant(tenant.id, (tx) =>
+        runTenantOutreachSteps(tx, { tenantId: tenant.id, now: new Date(now), autoSend: false, pageSize: 2 }),
+      );
+      if (k === 0) firstRunDrafted = counts.drafted;
+      drafted += counts.drafted;
+      if (counts.drafted + counts.cancelled + counts.closed + counts.sent === 0) break;
+    }
+
+    const rows = await admin!.outreachStep.findMany({
+      where: { tenantId: tenant.id },
+      select: { seriesId: true, day: true, status: true, outcome: true },
+    });
+    for (const seriesId of seriesIds) {
+      const mine = rows.filter((r) => r.seriesId === seriesId);
+      expect(mine.filter((r) => r.status === 'DRAFTED').map((r) => r.day)).toEqual([5]);
+      expect(mine.find((r) => r.day === 1)).toMatchObject({ status: 'CANCELLED', outcome: 'MISSED' });
+    }
+    // The page holds two series per run: the first run must draft exactly pageSize (2), so a
+    // dropped `take` (all three series in one run) turns this red.
+    expect(firstRunDrafted).toBe(2);
+    expect(drafted).toBe(3);
+  });
+});
+
+/**
+ * NG-422 (K2-2, NG-53 finding): the PENDING guard of the draft write. The series' only due step
+ * is read by the plan; before its write another connection answers the invitation (the step is
+ * CANCELLED). The write must find no PENDING row: the step stays CANCELLED and nothing is drafted.
+ * Mutant M3 (drop `status: 'PENDING'` from the per-step where) turns this test red.
+ */
+describe('iptal edilen adım interleaved taslak koşusunda ezilmez (NG-422, K2-2, live)', () => {
+  test('a step cancelled between the plan and its draft write stays CANCELLED, drafted 0', async () => {
+    // Tenant A (the session's tenant, so the invite is in scope). Its own seat, invited now.
+    const seat = await admin!.consortiumSeat.create({
+      data: { tenantId: fx.a.tenant, opportunityId: fx.a.opp, roleKey: 'research', status: 'OPEN' },
+      select: { id: true },
+    });
+    const organizationId = org('cancel');
+    await admin!.seatCandidate.create({
+      data: { tenantId: fx.a.tenant, seatId: seat.id, organizationId, score: 50, breakdown: MATCH_BREAKDOWN, rank: 1 },
+    });
+    await m8.inviteCandidateToSeat(seat.id, organizationId, fx.a.opp);
+    const seatId = requireId(seat.id, 'seat');
+    // Only day 1 of this series is due at `now`: the plan's one draft is this row. Other seats of
+    // tenant A are parked so the run's counts describe this seat alone (as in the test above).
+    const t0 = await invitedAt(seatId);
+    const now = new Date(t0 + 60_000);
+    await admin!.outreachStep.updateMany({
+      where: { tenantId: fx.a.tenant, status: 'PENDING', seatId: { not: seatId } },
+      data: { status: 'DONE', outcome: 'MISSED', doneAt: new Date() },
+    });
+
+    // The race: after the plan has read the seat, another connection cancels the due row.
+    let raced = -1;
+    let answered = false;
+    const answerBeforeWrite = async () => {
+      if (answered) return;
+      answered = true;
+      const hit = await admin!.outreachStep.updateMany({
+        where: { seatId, day: 1, status: 'PENDING' },
+        data: { status: 'CANCELLED', outcome: 'ACCEPTED', doneAt: new Date() },
+      });
+      raced = hit.count;
+    };
+    const racing = (tx: TenantTx): TenantTx =>
+      new Proxy(tx, {
+        get(target, prop) {
+          const value: unknown = Reflect.get(target, prop);
+          if (prop !== 'consortiumSeat' || typeof value !== 'object' || value === null) return value;
+          return new Proxy(value, {
+            get(delegate, method) {
+              const fn: unknown = Reflect.get(delegate, method);
+              if (method !== 'findMany' || typeof fn !== 'function') return fn;
+              return async (...args: unknown[]) => {
+                const rows: unknown = await (fn as (...a: unknown[]) => Promise<unknown>).apply(delegate, args);
+                await answerBeforeWrite();
+                return rows;
+              };
+            },
+          });
+        },
+      });
+
+    const counts = await runTenant(fx.a.tenant, (tx) =>
+      runTenantOutreachSteps(racing(tx), { tenantId: fx.a.tenant, now, autoSend: false }),
+    );
+    expect(answered).toBe(true);
+    expect(raced).toBe(1);
+    expect(counts.drafted).toBe(0);
+    const rows = await steps(seat.id);
+    expect(rows.map((s) => [s.day, s.status, s.outcome])).toEqual([
+      [1, 'CANCELLED', 'ACCEPTED'],
+      [5, 'PENDING', null],
       [10, 'PENDING', null],
       [14, 'PENDING', null],
     ]);
