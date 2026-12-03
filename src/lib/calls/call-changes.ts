@@ -240,17 +240,40 @@ export interface TopicChangeEvent {
 
 /**
  * NG-417 K3-3 — how far back each sync re-derives change events from `Topic.changeLog`. K1 runs
- * daily (03:00 UTC) and a TR agency source at least daily, so 72 h covers a fan-out lost in one run
+ * daily (02:00 UTC) and a TR agency source at least daily, so 72 h covers a fan-out lost in one run
  * plus two more failed or skipped runs (a weekend outage) and is still small: every topic, one
  * jsonb scan, and only entries inside the window are carried. A change older than that stays in
  * the standing `<source>:call-change-fanout-failed` alert.
  */
 export const CALL_CHANGE_REPLAY_HOURS = 72;
 
-/** The opportunity side of a topic match: Topic.id or portal identifier, compared case-insensitively (K3-4). */
+/**
+ * NG-419 — the Turkish capitals that are folded to lowercase in a topic match, as one pair of
+ * equal-length strings: position i of FROM becomes position i of TO. ONE source for both sides of
+ * the match: the SQL fold (`translate`, bound as parameters in {@link propagateInTenant}) and
+ * {@link topicMatchKey} in JS. They cannot drift apart.
+ *
+ * Why not the collation: under COLLATE "C" PostgreSQL lower() folds ASCII only, so `Ş`/`Ğ`/`Ç`/`Ö`/`Ü`
+ * and `İ` survive it. The old `mode: 'insensitive'` folded them only under a UTF-8 locale.
+ * `İ` → `i` (not `i` + U+0307 as JS toLowerCase gives). The dotless `ı` is NOT mapped to `i`: the old
+ * insensitive match did not map it either (checked on en_US.utf8), so that behavior is unchanged.
+ */
+export const TOPIC_FOLD_FROM = 'İŞĞÜÖÇ';
+export const TOPIC_FOLD_TO = 'işğüöç';
+
+const TOPIC_FOLD_MAP: ReadonlyMap<string, string> = new Map(
+  [...TOPIC_FOLD_FROM].map((from, i) => [from, [...TOPIC_FOLD_TO][i] ?? from] as const)
+);
+
+/**
+ * The opportunity side of a topic match: Topic.id or portal identifier, compared case-insensitively
+ * (K3-4). The fold is the same one the SQL applies: the Turkish map above, then ASCII lowercase
+ * (`lower()` under "C" is ASCII-only, so the JS side does not lowercase other non-ASCII letters).
+ */
 export function topicMatchKey(value: string): string {
-  // Dotted capital I goes first: JS toLowerCase() turns it into two code points (i + U+0307), while PostgreSQL lower() gives plain i.
-  return value.trim().replace(/İ/g, 'i').toLowerCase();
+  let mapped = '';
+  for (const ch of value.trim()) mapped += TOPIC_FOLD_MAP.get(ch) ?? ch;
+  return mapped.replace(/[A-Z]/g, (c) => c.toLowerCase());
 }
 
 /**
@@ -466,16 +489,15 @@ export async function propagateInTenant(
     }
   }
   const rawTopicRefs = [...new Set(events.flatMap((e) => [e.topicId.trim(), e.identifier.trim()]))];
-  // NG-419 K3-3: `mode: 'insensitive'` is PostgreSQL lower(), which depends on the column collation:
-  // under "C" lower('İ') stays 'İ', so an opportunity written with a dotted İ never matched. The
-  // match is therefore done in SQL with the collation pinned to "C" and İ folded first, the same
-  // fold as {@link topicMatchKey}. Exact spellings are still matched by equality, so no collation
-  // is needed for them.
+  // NG-419 K3-3: `mode: 'insensitive'` is PostgreSQL lower(), which depends on the column collation,
+  // so the match is done in SQL with the collation pinned to "C" and the Turkish capitals folded
+  // first with the same map as {@link topicMatchKey} (TOPIC_FOLD_FROM/TO, bound as parameters).
+  // Exact spellings are still matched by equality, so no collation is needed for them.
   const foldKeys = [...new Set(rawTopicRefs.map(topicMatchKey))];
   const folded = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
     SELECT "id" FROM "Opportunity"
     WHERE "tenantId" = ${tenantId} AND "deletedAt" IS NULL
-      AND lower(replace("topicId" COLLATE "C", 'İ', 'i')) IN (${Prisma.join(foldKeys)})`);
+      AND lower(translate("topicId" COLLATE "C", ${TOPIC_FOLD_FROM}, ${TOPIC_FOLD_TO})) IN (${Prisma.join(foldKeys)})`);
   const opps = await tx.opportunity.findMany({
     where: {
       tenantId,
@@ -742,8 +764,13 @@ async function markFanoutOk(heartbeat: FanoutHeartbeat, now: Date, alertSource: 
  * {@link CALL_CHANGE_STALE_HOURS}; a later run folds into it (fixed dedupeKey) instead of adding
  * rows. No heartbeat yet (first run after deploy) is not an alert: nothing is known to be lost.
  *
- * Called from the sync AND from the daily alerts-sweep (NG-419 K4): a job that never runs never
- * reaches the sync's own check, so the sweep is the one that still raises the alert then.
+ * Called from the sync AND from the daily alerts-sweep (NG-419 K4): a sync that ran once and then
+ * stopped is still caught by the sweep, which does not need a sync run.
+ *
+ * NG-419 K2-a — a sync that NEVER succeeded has no heartbeat row and raises nothing here. Open
+ * question: the code holds no reliable "expected since" instant for it (no deploy time is stored,
+ * and `ScheduledJob.missedTickAlert` in schedule.ts is not read anywhere). Until that is decided
+ * the "never ran" case is not covered.
  */
 export async function alertIfFanoutStale(
   heartbeat: FanoutHeartbeat,

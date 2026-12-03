@@ -154,9 +154,11 @@ describe.skipIf(!HAS_DB)('NG-418 K3-a / NG-419: a fan-out failing for over 36 h 
     expect((closed[0]?.meta as Record<string, unknown>)[ALERT_RESOLVED_BY_KEY]).toBe('producer');
   });
 
-  // NG-419 K4: a job that never runs never reaches carryCallChanges. The daily alerts-sweep checks the
-  // heartbeat on its own (alertIfFanoutStale), so the alert appears with no sync at all.
-  test('no sync runs at all: the alerts-sweep check raises the stale alert from the heartbeat alone', async () => {
+  // NG-419 K4: a sync that ran once and then stopped never reaches carryCallChanges again. The daily
+  // alerts-sweep checks the heartbeat on its own (alertIfFanoutStale), so the alert appears with no
+  // sync run at all. NOTE (K2-a): this heartbeat was written by a success first. A sync that NEVER
+  // succeeded has no row, and the next test pins that it raises nothing (open question in the report).
+  test('a sync that ran once and then stopped: the alerts-sweep check alone raises the stale alert', async () => {
     const hb = heartbeatFor('nosync');
     await hb.markOk(new Date(NOW.getTime() - 48 * HOUR));
     expect(await staleAlerts(hb.key)).toHaveLength(0);
@@ -164,6 +166,16 @@ describe.skipIf(!HAS_DB)('NG-418 K3-a / NG-419: a fan-out failing for over 36 h 
     const rows = await staleAlerts(hb.key);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.meta).toMatchObject({ hoursSince: 48, seenBy: 'alerts-sweep' });
+  });
+
+  // NG-419 K2-a (pins the current behavior, an OPEN question — see the report): no heartbeat row at
+  // all, i.e. no sync has ever succeeded, is not an alert. The code has no reliable "expected since"
+  // instant for it; when that is decided this test changes with it.
+  test('no heartbeat row at all (a sync that never succeeded): the sweep check raises nothing', async () => {
+    const hb = heartbeatFor('never');
+    expect(await hb.lastOk()).toBeNull();
+    await alertIfFanoutStale(hb, NOW, 'alerts-sweep');
+    expect(await staleAlerts(hb.key)).toHaveLength(0);
   });
 
   // NG-419 K5: a legacy heartbeat row, written before meta.lastOkAt existed, has only resolvedAt.

@@ -33,7 +33,12 @@ const { rlsUrl: RLS_URL, ownerUrl: OWNER_URL } = await vi.hoisted(async () => {
 });
 
 import { createDbClient, prisma } from '@/lib/db';
-import { propagateCallChanges, type TopicChangeEvent } from '@/lib/calls/call-changes';
+import {
+  TOPIC_FOLD_FROM,
+  TOPIC_FOLD_TO,
+  propagateCallChanges,
+  type TopicChangeEvent,
+} from '@/lib/calls/call-changes';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { presentIds, requireId } from './helpers/teardown-guard';
 
@@ -126,14 +131,57 @@ describe.skipIf(!HAS_DB)('call change → opportunity with a dotted İ topic id 
     expect(row.g0ReapprovalChangeId).toBe(changeId);
   });
 
-  // NG-419 K3-3: the reason for the replace() in the fold. Under "C" lower() folds ASCII only, so the
-  // İ survives it; the match therefore relies on replace(), not on the collation.
-  test('under COLLATE "C" lower() keeps İ, and lower(replace(...)) folds it to the lowercase key', async () => {
+  // NG-419 K3-3: the reason for the translate() in the fold. Under "C" lower() folds ASCII only, so
+  // the Turkish capitals survive it; the match therefore relies on the translate() map, not on the collation.
+  test('under COLLATE "C" lower() keeps İ, and lower(translate(...)) folds it to the lowercase key', async () => {
     const [row] = await admin.$queryRaw<Array<{ plain: string; folded: string }>>`
       SELECT lower(${IDENT_UPPER}::text COLLATE "C") AS "plain",
-             lower(replace(${IDENT_UPPER}::text COLLATE "C", 'İ', 'i')) AS "folded"`;
+             lower(translate(${IDENT_UPPER}::text COLLATE "C", ${TOPIC_FOLD_FROM}, ${TOPIC_FOLD_TO})) AS "folded"`;
     // ASCII letters fold, the İ does not: "ISTANBUL" becomes "istanbul" but "İ" stays as it is.
     expect(row?.plain).toBe(`${RUN}-İstanbul`);
     expect(row?.folded).toBe(IDENT_LOWER);
+  });
+
+  // NG-419 K1: Ş Ğ Ç Ö Ü — the capitals that lower() under "C" does not fold and that the old
+  // `mode: 'insensitive'` folded only under a UTF-8 locale. Each opportunity holds the capital
+  // spelling; the change arrives with the lowercase one.
+  test('Ş Ğ Ç Ö Ü in a stored topicId are matched by the lowercase change identifier under COLLATE "C"', async () => {
+    const cases: Array<{ stored: string; incoming: string }> = [
+      { stored: 'ŞANLIURFA', incoming: 'şanliurfa' },
+      { stored: 'ĞÜMÜŞHANE', incoming: 'ğümüşhane' },
+      { stored: 'ÇANAKKALE', incoming: 'çanakkale' },
+      { stored: 'ÖZEL', incoming: 'özel' },
+      { stored: 'ÜSKÜDAR', incoming: 'üsküdar' },
+    ];
+    const oppIds: Record<string, string> = {};
+    for (const c of cases) {
+      const opp = await admin.opportunity.create({
+        data: {
+          tenantId: requireId(fx.tenant, 'tenant'),
+          workspaceId: requireId(fx.workspace, 'workspace'),
+          topicId: `${RUN.toUpperCase()}-${c.stored}-01`,
+          title: `${RUN} ${c.stored}`,
+          status: 'ACTIVE',
+          stage: 'G2',
+        },
+      });
+      oppIds[c.stored] = opp.id;
+    }
+    const events: TopicChangeEvent[] = cases.map((c) => ({
+      topicId: `${RUN}-${c.incoming}-01`,
+      identifier: `${RUN}-${c.incoming}-01`,
+      changeId: `crwp-tr-${c.stored}-${RUN}`,
+      fields: ['deadlines'],
+    }));
+    const r = await propagateCallChanges(events, { now: NOW, tenantIds: tenants() });
+    expect(r).toMatchObject({ tenantsFailed: 0, errors: [] });
+
+    for (const c of cases) {
+      const row = await admin.opportunity.findUniqueOrThrow({
+        where: { id: oppIds[c.stored] },
+        select: { g0ReapprovalChangeId: true },
+      });
+      expect(row.g0ReapprovalChangeId, c.stored).toBe(`crwp-tr-${c.stored}-${RUN}`);
+    }
   });
 });

@@ -20,6 +20,8 @@ import { renderNotification } from '@/lib/notifications/render';
 import {
   CALL_CHANGE_LOG_MAX,
   CALL_CHANGE_REPLAY_HOURS,
+  TOPIC_FOLD_FROM,
+  TOPIC_FOLD_TO,
   TRACKED_TOPIC_FIELDS,
   appendChangeLog,
   buildChangeEntry,
@@ -226,8 +228,15 @@ function fakeTx(opts: {
   g0Passes?: Array<{ opportunityId: string; decidedAt: Date }>;
 }) {
   const updates: Array<{ where: unknown; data: unknown }> = [];
-  // Mirrors the SQL fold: lower(replace(topicId COLLATE "C", 'İ', 'i')). Under "C" lower() is ASCII-only.
-  const foldC = (s: string) => s.replace(/İ/g, 'i').replace(/[A-Z]/g, (c) => c.toLowerCase());
+  // Mirrors the SQL fold: lower(translate(topicId COLLATE "C", FROM, TO)). Under "C" lower() is ASCII-only.
+  const foldC = (s: string) =>
+    [...s]
+      .map((ch) => {
+        const i = [...TOPIC_FOLD_FROM].indexOf(ch);
+        return i >= 0 ? ([...TOPIC_FOLD_TO][i] ?? ch) : ch;
+      })
+      .join('')
+      .replace(/[A-Z]/g, (c) => c.toLowerCase());
   const tx = {
     $queryRaw: vi.fn(async (q: { values: unknown[] }) => {
       const keys = q.values.slice(1) as string[];
@@ -521,6 +530,30 @@ describe('NG-417 K3-4: the topic reference is matched in any case', () => {
 
   it('topicMatchKey trims and folds case', () => {
     expect(topicMatchKey('  HORIZON-CL5-2027-D4-01 ')).toBe(topicMatchKey('horizon-cl5-2027-d4-01'));
+  });
+
+  // NG-419 K1: one fold map for both sides. The Turkish capitals fold with the ASCII ones, and the
+  // dotted İ becomes a plain i (JS toLowerCase alone would give i + U+0307).
+  it('topicMatchKey folds Ş Ğ Ç Ö Ü İ like the SQL translate() does; dotless ı is not folded to i', () => {
+    expect(topicMatchKey('ŞANLIURFA-01')).toBe('şanliurfa-01');
+    expect(topicMatchKey('ĞÜMÜŞHANE-01')).toBe('ğümüşhane-01');
+    expect(topicMatchKey('ÇANAKKALE-ÖDEMİŞ-İSTANBUL')).toBe('çanakkale-ödemiş-istanbul');
+    expect(topicMatchKey('ı')).toBe('ı');
+    expect(topicMatchKey('I')).toBe('i');
+  });
+
+  // NG-419 K2-b: the unit tests run the fold on a mirror, so this test reads the SQL text as well:
+  // a mutant that drops translate() from the query fails here, not only in the live suite.
+  it('the propagation query folds with translate() under COLLATE "C", bound to the shared map', async () => {
+    const { tx, raw } = fakeTx({ opportunities: [] });
+    await propagateInTenant(tx, 'tenant-x', [
+      { topicId: 'ŞANLIURFA-01', identifier: 'ŞANLIURFA-01', changeId: 'c-sql', fields: ['deadlines'] },
+    ], NOW);
+    const call = raw.$queryRaw.mock.calls[0]?.[0] as { sql: string; values: unknown[] } | undefined;
+    // Prisma.sql renders each bound value as `?` in `.sql`; the FROM and TO maps are bound, not inlined.
+    expect(call?.sql).toMatch(/lower\(translate\("topicId" COLLATE "C", \?, \?\)\)/);
+    expect(call?.values).toContain(TOPIC_FOLD_FROM);
+    expect(call?.values).toContain(TOPIC_FOLD_TO);
   });
 });
 
