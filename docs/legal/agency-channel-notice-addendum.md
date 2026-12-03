@@ -20,7 +20,7 @@
 **Ne değildir:**
 
 - Ana aydınlatma metninin yerine geçmez. Ana metnin hukuki içeriği hâlâ hukuk girdisi bekliyor (TASK-MTSWIFJKGTYC, `privacy-notice-gap-analysis.md` §6). Bu ek, ana metnin veri sorumlusu kimliği gibi boşluklarını **kapatmaz**; aynı boşlukları kendi içinde de taşır.
-- Planı anlatmaz, **bugünkü kodu** anlatır (29.09.2026, `dev`). B1 (davet kodu, kodla kayıt) ve B2 (ajans panosu) kodda. B3 (aylık bölge raporu) henüz kodda **yok**; ona bağlı maddeler "**B3 ile gelecek**" diye işaretlidir, bugün işlenen ya da ajansa giden veri **değildir** ve kullanıcı metnine (§4, §5) girmez. B6 (karne sonucunu hesaba ekleme, TASK-MULRR8P7HIII4, fe-fb) da kodda (`dev`, commit `897d3608`). B6 maddeleri önce kod gelmeden yazılmış ve işaretlenmişti; B6 commit'i ile dosya:satır karşılaştırıldı, işaretler kaldırıldı (TASK-MUM3WSS7DOGJL). Davet kodlarının kullanım sınırı da kalktı (TASK-MUM4WVYLSH9IT, commit `62a2715e`); metin buna göre güncellendi. Kod bu metinden farklı davranırsa **metin yanlış olur**. Kodla eşleşme tablosu (güncel): `docs/agent-results/TASK-MUM3WSS7DOGJL-cs-fb.md` §2; önceki sürümler: `TASK-MULXXDG4O483Y-cs-fb.md` §2, `TASK-MULWC74HGLY9T-cs-fb.md` §2.
+- Planı anlatmaz, **bugünkü kodu** anlatır (29.09.2026, `dev`). B1 (davet kodu, kodla kayıt) ve B2 (ajans panosu) kodda. B3 (aylık bölge raporu) kısmen kodda: rapor ajans panosunda yalnız ekranda gösterilir (`reports-panel.tsx`), indirilemez; 12 ay saklama ve 6 aylık imha işi (`agency-report-retention`) vardır. Raporu e-posta ya da dosya olarak göndermek ve program kırılımı **yok**; ona bağlı maddeler "**B3 ile gelecek**" diye işaretlidir, bugün işlenen ya da ajansa giden veri **değildir** ve kullanıcı metnine (§4, §5) girmez. B6 (karne sonucunu hesaba ekleme, TASK-MULRR8P7HIII4, fe-fb) da kodda (`dev`, commit `897d3608`). B6 maddeleri önce kod gelmeden yazılmış ve işaretlenmişti; B6 commit'i ile dosya:satır karşılaştırıldı, işaretler kaldırıldı (TASK-MUM3WSS7DOGJL). Davet kodlarının kullanım sınırı da kalktı (TASK-MUM4WVYLSH9IT, commit `62a2715e`); metin buna göre güncellendi. Kod bu metinden farklı davranırsa **metin yanlış olur**. Kodla eşleşme tablosu (güncel): `docs/agent-results/TASK-MUM3WSS7DOGJL-cs-fb.md` §2; önceki sürümler: `TASK-MULXXDG4O483Y-cs-fb.md` §2, `TASK-MULWC74HGLY9T-cs-fb.md` §2.
 
 ## 1. Taraflar ve roller (taslak)
 
@@ -69,7 +69,7 @@ Aşağıdakiler bugün kodda **yoktur**. Kullanıcı metnine (§4, §5) yazılma
 | ---------------------------------------- | ------------------------------------------- | ------------------------------------ |
 | Ortalama karne puanı                     | Hiç yok                                     | Kartı yok (B6 kapsamı dışında kaldı) |
 | **Program** kırılımı (Erasmus+, …)       | Hiç yok                                     | B3 ile gelecek                       |
-| Aylık bölge raporu (dosya ya da e-posta) | Hiç yok; ajans sayıları yalnız panoda görür | B3 ile gelecek (HUKUK-6)             |
+| Aylık bölge raporu (dosya ya da e-posta) | Hiç yok; rapor yalnız ekranda gösterilir, indirilemez (karar 5d) | B3 ile gelecek (HUKUK-6)             |
 
 ### 2.3 Kurumun ili — nasıl toplanır (TASK-MULV3JXS1AW5X)
 
@@ -183,7 +183,7 @@ Fon hazırlık karnesinden gelip kayıt formundaki "Karne sonucumu hesabıma ekl
 Hesabınız için işlenen diğer veriler (ad, e-posta vb.) ana aydınlatma metninde yazılıdır.
 
 **4. Amaç**
-Kurumunuzu, sizi davet eden ajansın kanalına bağlamak ve ajansa, davet ettiği kurumların NexaGrant'ı nasıl kullandığını **toplu sayılarla** göstermek.
+Kurumunuzu, sizi davet eden ajansın kanalına bağlamak ve ajansa, davet ettiği kurumların NexaGrant'ı nasıl kullandığını **toplu sayılarla** göstermek. **[HUKUK]** Ajansın aylık raporu ajanslarla toplu raporlama ve yıllık kıyaslama amacıyla kullanılır; rapor yalnız ekranda gösterilir, indirilemez. Saklama: 12 ay; 12 ayı dolan raporlar 6 ayda bir toplu imha edilir; imha kayıtları en az 3 yıl tutulur. Bu cümleler veri sorumlusu kararıdır (23.11.2026), hukukçu görüşü değildir.
 
 **5. Hukuki sebep**
 `<<HUKUK-3: md.5/2-f meşru menfaat mi, md.5/2-c sözleşmenin ifası mı; dengeleme testi gerekiyor mu>>`
@@ -235,7 +235,7 @@ If you come from the funding readiness scorecard and tick "Add my scorecard resu
 The other data we process for your account (name, email, etc.) is listed in the main notice.
 
 **4. Purpose**
-To link your organisation to the channel of the agency that invited you, and to show the agency, **as aggregate numbers only**, how the organisations it invited use NexaGrant.
+To link your organisation to the channel of the agency that invited you, and to show the agency, **as aggregate numbers only**, how the organisations it invited use NexaGrant. **[HUKUK]** The agency's monthly report is used for aggregate reporting to agencies and year-on-year comparison; it is shown on screen only and cannot be downloaded. Retention: 12 months; reports older than 12 months are deleted in a periodic purge every 6 months; deletion logs are kept for at least 3 years. These are data controller decisions (23.11.2026), not a lawyer's opinion.
 
 **5. Legal basis**
 `<<LEGAL-3: legitimate interest (GDPR art.6(1)(f)) or performance of a contract (art.6(1)(b)); balancing test needed?>>`
@@ -250,7 +250,7 @@ The agency is not shown your organisation's name. The agency also does **not** s
 This addendum adds no new transfer outside Türkiye. The agency sees the numbers on its dashboard inside NexaGrant. Transfers related to your account are listed in the main notice. `<<LEGAL-6: rewrite this item if a report is later sent by email (B3)>>`
 
 **9. How long we keep it**
-We keep the agency link while your organisation's account is open. If your organisation's account is deleted, your organisation is no longer counted in the agency's numbers. If the link is removed (item 10), we keep the link record for `<<LEGAL-7: period>>`. The numbers the agency has already seen are aggregate counts and cannot be recalled.
+We keep the agency link while your organisation's account is open. If your organisation's account is deleted, your organisation is no longer counted in the agency's numbers. If the link is removed (item 10), we keep the link record for `<<HUKUK-7: period>>`. The numbers the agency has already seen are aggregate counts and cannot be recalled.
 
 **10. Your rights and removing the agency link**
 Your rights are listed in the main notice. Today you cannot remove the agency link in the product. If an admin of your organisation asks through the contact channel in item 11, NexaGrant removes the link manually. After the link is removed, your organisation is no longer counted in the agency's numbers. A way to remove the link in the product is planned. `<<product decision A3: manual removal process and response time>>` `<<LEGAL-8>>`
@@ -262,7 +262,7 @@ Your rights are listed in the main notice. Today you cannot remove the agency li
 
 1. **[HUKUK]** §7'deki bütün sorular cevaplanmış; `<<…>>` alanlarının tamamı dolu (TR ve EN).
 2. Ana aydınlatma metninin veri sorumlusu bölümü (`privacy-notice-gap-analysis.md` §6 Bölüm 1) dolu. Ek, ana metinden daha eksiksiz bir kimlik veremez.
-3. **Kod doğrulaması:** B2 panosu §2.1 listesinden **fazlasını** göstermiyor ve §3.1 küçük sayı kuralı (eşik, tamamlayıcı gizleme, tek kırılım, yuvarlama) kodda var — kaynak kodda doğrulandı (TASK-MULXXDG4O483Y eşleşme tablosu; ilk sürüm TASK-MULWC74HGLY9T). Gerçek pano ekranında ve B3 gelince gerçek bir rapor dosyasında yeniden doğrulanır (sentetik değil). §2.2'deki bir madde koda girerse bu ek ve envanter §18c önce güncellenir.
+3. **Kod doğrulaması:** B2 panosu §2.1 listesinden **fazlasını** göstermiyor ve §3.1 küçük sayı kuralında eşik 10 (karar 5c) NG-339 ile kodda hizalanacak; 10'a yuvarlama kodda var (TASK-MULXXDG4O483Y eşleşme tablosu; ilk sürüm TASK-MULWC74HGLY9T). Gerçek pano ekranında ve B3 gelince gerçek bir rapor dosyasında yeniden doğrulanır (sentetik değil). §2.2'deki bir madde koda girerse bu ek ve envanter §18c önce güncellenir.
 4. S4 cevabı (ajans kurum adını görecek mi) kesinleşmiş. Bugünkü metin "gösterilmez" diyor; cevap "evet" olursa §3 ve §4 madde 7 yeniden yazılır.
 5. Ek, `src/lib/legal/consent-documents.ts` içinde **kendi sürümü** olan ayrı bir belge olarak tanımlanmış (`TASK-MULRRHM9N7XPM-cs-fb.md` §4). Metin değişirse sürüm artar. Bugün tanımlı **değil** (dosyada `agency` geçmiyor).
 6. Kayıt ekranı eki gösteriyor. Bugün kodlu kayıtta yalnız kısa bir satır içi bant var (`src/app/[locale]/login/AuthCard.tsx`, `invite-code-banner`); ek bağlantısı ve ajans görür/görmez metni yok. Bu şart sağlanmadan kodlu kayıt gerçek kullanıcıya (pilot) açılmamalı.
