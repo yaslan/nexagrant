@@ -198,7 +198,7 @@ export interface OutreachRunCounts {
 }
 
 /** Series per tenant per run (all their due steps are read with them); the next run takes the rest. */
-export const OUTREACH_STEPS_PAGE = 500;
+export const OUTREACH_SERIES_PAGE = 500;
 
 /**
  * Works one tenant's due steps (called by the `m8-outreach-steps` job inside `withTenant`).
@@ -210,7 +210,7 @@ export async function runTenantOutreachSteps(
   args: { tenantId: string; now: Date; autoSend: boolean; send?: OutreachSender; pageSize?: number },
 ): Promise<OutreachRunCounts> {
   const { tenantId, now, send } = args;
-  const pageSize = args.pageSize ?? OUTREACH_STEPS_PAGE;
+  const pageSize = args.pageSize ?? OUTREACH_SERIES_PAGE;
   if (!isPresentId(tenantId)) throw new Error('runTenantOutreachSteps: tenantId is required');
   const autoSend = args.autoSend && send !== undefined;
   const counts: OutreachRunCounts = { drafted: 0, sent: 0, closed: 0, cancelled: 0 };

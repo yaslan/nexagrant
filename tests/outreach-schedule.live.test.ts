@@ -348,10 +348,12 @@ describe('seri bazlı sayfalama: bir seriden en fazla bir taslak (NG-422, K3-1, 
     }
 
     let drafted = 0;
+    let firstRunDrafted = -1;
     for (let k = 0; k < 5; k++) {
       const counts = await runTenant(tenant.id, (tx) =>
         runTenantOutreachSteps(tx, { tenantId: tenant.id, now: new Date(now), autoSend: false, pageSize: 2 }),
       );
+      if (k === 0) firstRunDrafted = counts.drafted;
       drafted += counts.drafted;
       if (counts.drafted + counts.cancelled + counts.closed + counts.sent === 0) break;
     }
@@ -365,6 +367,9 @@ describe('seri bazlı sayfalama: bir seriden en fazla bir taslak (NG-422, K3-1, 
       expect(mine.filter((r) => r.status === 'DRAFTED').map((r) => r.day)).toEqual([5]);
       expect(mine.find((r) => r.day === 1)).toMatchObject({ status: 'CANCELLED', outcome: 'MISSED' });
     }
+    // The page holds two series per run: the first run must draft exactly pageSize (2), so a
+    // dropped `take` (all three series in one run) turns this red.
+    expect(firstRunDrafted).toBe(2);
     expect(drafted).toBe(3);
   });
 });
@@ -375,7 +380,7 @@ describe('seri bazlı sayfalama: bir seriden en fazla bir taslak (NG-422, K3-1, 
  * CANCELLED). The write must find no PENDING row: the step stays CANCELLED and nothing is drafted.
  * Mutant M3 (drop `status: 'PENDING'` from the per-step where) turns this test red.
  */
-describe('iptal edilen adım eşzamanlı taslak koşusunda ezilmez (NG-422, K2-2, live)', () => {
+describe('iptal edilen adım interleaved taslak koşusunda ezilmez (NG-422, K2-2, live)', () => {
   test('a step cancelled between the plan and its draft write stays CANCELLED, drafted 0', async () => {
     // Tenant A (the session's tenant, so the invite is in scope). Its own seat, invited now.
     const seat = await admin!.consortiumSeat.create({
