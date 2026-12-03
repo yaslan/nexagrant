@@ -726,6 +726,20 @@
     }
   },
   "Consortium": {
+    "outreach": {
+      "title": "Takip e-postası taslakları",
+      "note": "Taslaklar kendiliğinden gönderilmez. Bağlantıya tıklayınca e-posta kendi e-posta istemcinizde açılır; göndermeyi siz yaparsınız.",
+      "kind": {
+        "INVITE": "Davet (1. gün)",
+        "REMINDER": "Hatırlatma"
+      },
+      "statusDrafted": "Taslak",
+      "dueLabel": "Vade",
+      "yourTime": "sizin saatiniz",
+      "brusselsTime": "Brüksel saati",
+      "subjectLabel": "Konu",
+      "openMail": "E-postayla aç"
+    },
     "title": "Konsorsiyum Oluşturucu",
     "findCandidates": "Aday Bul",
     "invite": "Davet Et",

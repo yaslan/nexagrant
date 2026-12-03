@@ -2,7 +2,7 @@ import { withTenant } from '@/lib/db';
 import { requireTenantPageRole } from '@/lib/page-role';
 import { canConfirmSeat } from '@/modules/m8/server/seat-transitions';
 import { notFound } from 'next/navigation';
-import { getTranslations } from 'next-intl/server';
+import { getMessages, getTranslations } from 'next-intl/server';
 import Link from 'next/link';
 import { partnerOrgKey } from './seat-view';
 import ConsortiumManager, { type ConsortiumSeat, type OrgInfo, type SeatCandidate } from './manager';
@@ -14,6 +14,8 @@ import { visibleSeatCandidates } from '@/lib/scoring/seat-candidate-view';
 import { findOpportunityTopic } from '@/modules/m8/server/matching';
 import { listBudgetShares, type BudgetShareView } from '@/lib/gates/readiness-records';
 import { loadG1ConsortiumInputs, type G1ConsortiumInputs } from '@/lib/gates/g1-consortium';
+import { groupDraftedStepsBySeat, loadDraftedOutreachSteps, visibleDraftedSteps } from '@/modules/m8/server/outreach-drafts';
+import { buildSeatDrafts, type OutreachTemplateSet, type SeatDraftView } from './seat-drafts';
 
 /** `CordisOrganization` columns this page maps onto the manager's `OrgInfo`. */
 interface CordisOrgRow {
@@ -84,6 +86,7 @@ export default async function ConsortiumPage({
   let g1: G1ConsortiumInputs | null = null;
   let budgetShares: BudgetShareView[] = [];
   let budgetSharesFailed = false;
+  let drafts: Record<string, SeatDraftView[]> = {};
 
   try {
     opportunity = await withTenant<ConsortiumOpportunity | null>(tenantId, (tx) =>
@@ -204,6 +207,39 @@ export default async function ConsortiumPage({
           }))
         );
       }
+
+      // NG-422 (K2-3): the DRAFTED follow-ups of these seats. outreach-schedule.ts writes them and
+      // nothing else showed them. The text is the m1 template of the UI locale, filled from this
+      // page's own data; the mail is only ever opened by the user (mailto, empty recipient).
+      // A failed draft read empties only the drafts list (like the budget column above): the live
+      // demand badge and the G1 band above and below stay on screen.
+      try {
+        const draftedSteps = await withTenant(tenantId, (tx) =>
+          loadDraftedOutreachSteps(tx, tenantId, seats.map((s) => s.id))
+        );
+        if (draftedSteps.length > 0) {
+          const topicId = opportunity.topicId;
+          const topic = topicId
+            ? await withTenant(tenantId, (tx) => findOpportunityTopic(tx, topicId))
+            : null;
+          // The m1 templates are data, not a translation key: read them from the catalog of this locale.
+          const messages = await getMessages({ locale });
+          const templates = (messages as { PartnerOutreach?: { templates?: OutreachTemplateSet } }).PartnerOutreach?.templates;
+          if (!templates) throw new Error('PartnerOutreach.templates missing from the message catalog');
+          const projectTitle = opportunity.title;
+          // NG-422 (K1-1): the visibility rule lives in visibleDraftedSteps (one place). The
+          // institution is the step's own organisation, not the seat's current one.
+          const shown = visibleDraftedSteps(draftedSteps, seats);
+          drafts = buildSeatDrafts(groupDraftedStepsBySeat(shown), templates, (step) => ({
+            institution: orgs.find((o) => o.id === step.organizationId)?.name ?? '',
+            callCode: topic?.identifier ?? '',
+            projectTitle,
+          }));
+        }
+      } catch (e) {
+        console.error(`[ConsortiumPage] seat drafts failed for ${id}: ${errorMessage(e)}`);
+        drafts = {};
+      }
     }
   } catch (e) {
     // Reported, not replaced with an invented opportunity (CLAUDE.md rule 6).
@@ -274,6 +310,7 @@ export default async function ConsortiumPage({
         liveDemandOrgIds={liveDemandOrgIds}
         g1={g1}
         budgetShares={budgetSharesFailed ? null : budgetShares}
+        drafts={drafts}
       />
     </div>
   );
