@@ -759,23 +759,46 @@ async function markFanoutOk(heartbeat: FanoutHeartbeat, now: Date, alertSource: 
   });
 }
 
+/** The scheduled job whose sync writes the fan-out heartbeat (`tr_agency_calls` has no cron of its own). */
+export const FANOUT_SCHEDULED_JOB_ID = 'k1-daily-calls';
+
+/**
+ * NG-423 — the instant from which the fan-out is expected to have succeeded: the job's
+ * `known_since` in graphile-worker's `_private_known_crontabs` (set once, the first time the worker
+ * registers the crontab; a restart does not move it). `null` when the row does not exist yet.
+ */
+export type ScheduledSince = () => Promise<Date | null>;
+
+export async function scheduledSinceFromWorker(
+  db: Pick<typeof prisma, '$queryRaw'> = prisma,
+  jobId: string = FANOUT_SCHEDULED_JOB_ID
+): Promise<Date | null> {
+  const rows = await db.$queryRaw<{ known_since: Date }[]>(
+    Prisma.sql`select known_since from graphile_worker._private_known_crontabs where identifier = ${jobId}`
+  );
+  const at = rows[0]?.known_since;
+  return at ? new Date(at) : null;
+}
+
 /**
  * NG-418 K3-a — one standing error alert while the last successful fan-out is older than
  * {@link CALL_CHANGE_STALE_HOURS}; a later run folds into it (fixed dedupeKey) instead of adding
- * rows. No heartbeat yet (first run after deploy) is not an alert: nothing is known to be lost.
+ * rows.
  *
  * Called from the sync AND from the daily alerts-sweep (NG-419 K4): a sync that ran once and then
  * stopped is still caught by the sweep, which does not need a sync run.
  *
- * NG-419 K2-a — a sync that NEVER succeeded has no heartbeat row and raises nothing here. Open
- * question: the code holds no reliable "expected since" instant for it (no deploy time is stored,
- * and `ScheduledJob.missedTickAlert` in schedule.ts is not read anywhere). Until that is decided
- * the "never ran" case is not covered.
+ * NG-423 — a sync that NEVER succeeded has no heartbeat row. It is alerted the same way once the
+ * job has been scheduled for longer than {@link CALL_CHANGE_STALE_HOURS} (`scheduledSince`, the
+ * worker's `known_since`). Without `scheduledSince` there is no expected-since instant, so nothing
+ * is raised; a failing read of it is logged and raises nothing either (a guard, not the job's work).
+ * On a fresh install (`known_since` younger than the threshold) no alert appears.
  */
 export async function alertIfFanoutStale(
   heartbeat: FanoutHeartbeat,
   now: Date,
-  alertSource: string
+  alertSource: string,
+  scheduledSince?: ScheduledSince
 ): Promise<void> {
   let last: Date | null;
   try {
@@ -784,20 +807,37 @@ export async function alertIfFanoutStale(
     logger.error(`[${alertSource}] call change fan-out heartbeat read failed:`, error);
     return;
   }
-  if (!last) return;
-  const hours = (now.getTime() - last.getTime()) / 3_600_000;
+  let since: Date | null = last;
+  let never = false;
+  if (!last) {
+    if (!scheduledSince) return;
+    try {
+      since = await scheduledSince();
+    } catch (error) {
+      logger.error(`[${alertSource}] call change fan-out scheduled-since read failed:`, error);
+      return;
+    }
+    if (!since) return;
+    never = true;
+  }
+  if (!since) return;
+  const hours = (now.getTime() - since.getTime()) / 3_600_000;
   if (hours <= CALL_CHANGE_STALE_HOURS) return;
+  const hoursSince = Math.floor(hours);
+  const consequence =
+    `A change older than ${CALL_CHANGE_REPLAY_HOURS} h is no longer retried: its opportunities are not sent back to G0.`;
   await recordAlert({
     level: 'error',
     source: FANOUT_HEARTBEAT_SOURCE,
-    message:
-      `No call change fan-out has succeeded for ${Math.floor(hours)} h. A change older than ` +
-      `${CALL_CHANGE_REPLAY_HOURS} h is no longer retried: its opportunities are not sent back to G0.`,
+    message: never
+      ? `No call change fan-out has ever succeeded; the job has been scheduled for ${hoursSince} h. ${consequence}`
+      : `No call change fan-out has succeeded for ${hoursSince} h. ${consequence}`,
     meta: {
-      lastOkAt: last.toISOString(),
-      hoursSince: Math.floor(hours),
+      ...(never ? { neverOkSince: since.toISOString() } : { lastOkAt: since.toISOString() }),
+      hoursSince,
       replayWindowHours: CALL_CHANGE_REPLAY_HOURS,
       seenBy: alertSource,
+      ...(never ? { never: true } : {}),
     },
     dedupeKey: staleDedupeKey(heartbeat),
   });
@@ -819,13 +859,18 @@ export async function carryCallChanges(
   alertSource: string,
   propagate: (events: readonly TopicChangeEvent[]) => Promise<PropagationResult> = (events) =>
     propagateCallChanges(events),
-  options: { now?: Date; loadReplay?: (since: Date) => Promise<TopicChangeEvent[]>; heartbeat?: FanoutHeartbeat } = {}
+  options: {
+    now?: Date;
+    loadReplay?: (since: Date) => Promise<TopicChangeEvent[]>;
+    heartbeat?: FanoutHeartbeat;
+    scheduledSince?: ScheduledSince;
+  } = {}
 ): Promise<CallChangeSummary | null> {
   const dedupeKey = `${alertSource}:call-change-fanout-failed`;
   const now = options.now ?? new Date();
   const heartbeat = options.heartbeat ?? systemAlertHeartbeat();
   // NG-418 K3-a: warn while the replay window still holds what a failing streak left behind.
-  await alertIfFanoutStale(heartbeat, now, alertSource);
+  await alertIfFanoutStale(heartbeat, now, alertSource, options.scheduledSince ?? (() => scheduledSinceFromWorker()));
   // NG-417 K3-3: the last CALL_CHANGE_REPLAY_HOURS of every topic's log are carried again, so a
   // fan-out that failed or never ran is not lost when this run sees no new difference.
   const since = new Date(now.getTime() - CALL_CHANGE_REPLAY_HOURS * 3_600_000);
