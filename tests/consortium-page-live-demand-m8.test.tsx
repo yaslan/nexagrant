@@ -33,6 +33,16 @@ vi.mock('@/modules/m8/server/seat-transitions', () => ({ canConfirmSeat: () => t
 vi.mock('next/navigation', () => ({ notFound: vi.fn() }));
 vi.mock('next-intl/server', () => ({
   getTranslations: async () => (key: string) => key,
+  // NG-422: the m1 draft templates the page reads for a DRAFTED step.
+  getMessages: async () => ({
+    PartnerOutreach: {
+      templates: {
+        invite: { subject: 'Invite {callCode}', body: 'Dear {institution} team, {projectTitle}' },
+        followup: { subject: 'Reminder {callCode}', body: 'Reminder for {institution}' },
+        info: { subject: 'Info', body: 'Info' },
+      },
+    },
+  }),
 }));
 vi.mock('@/lib/modules/guard', () => ({ moduleGate: h.moduleGate }));
 vi.mock('@/lib/modules/access', () => ({ checkModuleAccess: h.checkModuleAccess }));
@@ -107,6 +117,50 @@ describe('consortium page — live-demand badge is behind M8 (NG-100 Bulgu A)', 
 
     expect(h.tx.partnerSearchAnnouncement.findMany).toHaveBeenCalledTimes(1);
     expect(props?.liveDemandOrgIds).toEqual(['org-demand']);
+  });
+});
+
+// NG-422 (K1-1): the page shows a DRAFTED step only on an INVITED seat that still holds the step's
+// organisation. A declined or reassigned seat keeps its old DRAFTED row; the page must not show it.
+describe('consortium page — a draft of a declined or reassigned seat is not shown (NG-422 K1-1)', () => {
+  const seat = {
+    id: 's-1',
+    opportunityId: 'o-1',
+    organizationId: 'org-1',
+    roleKey: 'research',
+    required: true,
+    status: 'INVITED',
+  };
+  const draft = {
+    id: 'st-1',
+    seatId: 's-1',
+    organizationId: 'org-1',
+    day: 1,
+    dueAt: new Date('2026-12-05T08:00:00Z'),
+    status: 'DRAFTED',
+  };
+
+  it('DECLINED seat with a DRAFTED step: no draft', async () => {
+    h.tx.consortiumSeat.findMany.mockResolvedValue([{ ...seat, status: 'DECLINED' }]);
+    h.tx.outreachStep.findMany.mockResolvedValue([draft]);
+    const props = await renderPage(true);
+    expect(props?.drafts).toEqual({});
+  });
+
+  it('reassigned seat (step org ≠ seat org): the old organisation draft is not shown', async () => {
+    h.tx.consortiumSeat.findMany.mockResolvedValue([{ ...seat, organizationId: 'org-2' }]);
+    h.tx.outreachStep.findMany.mockResolvedValue([draft]);
+    const props = await renderPage(true);
+    expect(props?.drafts).toEqual({});
+  });
+
+  it('INVITED seat holding the step organisation: its draft is shown (positive control)', async () => {
+    h.tx.consortiumSeat.findMany.mockResolvedValue([seat]);
+    h.tx.outreachStep.findMany.mockResolvedValue([draft]);
+    const props = await renderPage(true);
+    expect(Object.keys(props?.drafts ?? {})).toEqual(['s-1']);
+    const drafts = props?.drafts as Record<string, Array<{ mailto: string }>>;
+    expect(drafts['s-1']?.[0]?.mailto.startsWith('mailto:?subject=')).toBe(true);
   });
 });
 

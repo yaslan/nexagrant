@@ -58,18 +58,19 @@ export function buildSeatDraftView(
 
 /**
  * Views for every DRAFTED step, grouped by seat id. A step whose template is missing or that has
- * no draft text is left out; the rest of the seat still shows.
+ * no draft text is left out; the rest of the seat still shows. `valuesFor` gets the step, so the
+ * institution is the step's own organisation (NG-422 K1-1), not the seat's current one.
  */
 export function buildSeatDrafts(
   stepsBySeat: Record<string, readonly DraftedOutreachStep[]>,
   templates: OutreachTemplateSet,
-  valuesFor: (seatId: string) => DraftValues,
+  valuesFor: (step: DraftedOutreachStep) => DraftValues,
 ): Record<string, SeatDraftView[]> {
   const out: Record<string, SeatDraftView[]> = {};
   for (const [seatId, steps] of Object.entries(stepsBySeat)) {
     const views: SeatDraftView[] = [];
     for (const step of steps) {
-      const view = buildSeatDraftView(step, templates, valuesFor(seatId));
+      const view = buildSeatDraftView(step, templates, valuesFor(step));
       if (view) views.push(view);
     }
     if (views.length > 0) out[seatId] = views;

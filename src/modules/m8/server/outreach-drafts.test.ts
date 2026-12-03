@@ -3,8 +3,17 @@ import type { TenantTx } from '@/lib/db';
 import {
   groupDraftedStepsBySeat,
   loadDraftedOutreachSteps,
+  visibleDraftedSteps,
   type DraftedOutreachStep,
+  type DraftSeat,
 } from './outreach-drafts';
+
+const seat = (over: Partial<DraftSeat> = {}): DraftSeat => ({
+  id: 'seat-a',
+  status: 'INVITED',
+  organizationId: 'org-1',
+  ...over,
+});
 
 const step = (over: Partial<DraftedOutreachStep>): DraftedOutreachStep => ({
   id: 'st-1',
@@ -40,6 +49,45 @@ describe('groupDraftedStepsBySeat (NG-422 K2-3)', () => {
 
   it('returns an empty map for no steps', () => {
     expect(groupDraftedStepsBySeat([])).toEqual({});
+  });
+});
+
+describe('visibleDraftedSteps (NG-422 K1-1)', () => {
+  it('keeps a DRAFTED step of an INVITED seat that still holds the step organisation', () => {
+    expect(visibleDraftedSteps([step({ id: 'ok' })], [seat()]).map((s) => s.id)).toEqual(['ok']);
+  });
+
+  it('drops the draft of a DECLINED seat (the invite row was DRAFTED before the decline)', () => {
+    expect(visibleDraftedSteps([step({ id: 'x' })], [seat({ status: 'DECLINED' })])).toEqual([]);
+  });
+
+  it('drops the draft of a seat that is no longer INVITED (CONFIRMED, OPEN, CANDIDATE)', () => {
+    for (const status of ['CONFIRMED', 'OPEN', 'CANDIDATE']) {
+      expect(visibleDraftedSteps([step({ id: 'x' })], [seat({ status })])).toEqual([]);
+    }
+  });
+
+  it('drops the old organisation draft of a reassigned seat (step org ≠ seat org)', () => {
+    const steps = [step({ id: 'old', organizationId: 'org-old' })];
+    expect(visibleDraftedSteps(steps, [seat({ organizationId: 'org-new' })])).toEqual([]);
+  });
+
+  it('drops a draft whose seat is not in the given list', () => {
+    expect(visibleDraftedSteps([step({ seatId: 'seat-z' })], [seat()])).toEqual([]);
+  });
+
+  it('keeps only the matching steps of a mixed list', () => {
+    const steps = [
+      step({ id: 'keep', seatId: 'seat-a', organizationId: 'org-1' }),
+      step({ id: 'reassigned', seatId: 'seat-b', organizationId: 'org-old' }),
+      step({ id: 'declined', seatId: 'seat-c' }),
+    ];
+    const seats = [
+      seat({ id: 'seat-a' }),
+      seat({ id: 'seat-b', organizationId: 'org-new' }),
+      seat({ id: 'seat-c', status: 'DECLINED' }),
+    ];
+    expect(visibleDraftedSteps(steps, seats).map((s) => s.id)).toEqual(['keep']);
   });
 });
 

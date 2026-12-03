@@ -80,15 +80,28 @@ describe('buildSeatDrafts (NG-422 K2-3)', () => {
         'seat-b': [step(1, { id: 'b1', seatId: 'seat-b', organizationId: 'org-2' })],
       },
       templates,
-      (seatId) => ({ ...values, institution: seatId === 'seat-a' ? 'Org A' : 'Org B' }),
+      (s) => ({ ...values, institution: s.seatId === 'seat-a' ? 'Org A' : 'Org B' }),
     );
     expect(drafts['seat-a']?.map((d) => d.id)).toEqual(['a1', 'a5']);
     expect(drafts['seat-a']?.[0]?.body).toContain('Dear Org A team,');
     expect(drafts['seat-b']?.[0]?.body).toContain('Dear Org B team,');
   });
 
+  it('names the institution from the step, so a reassigned seat keeps the old step text (NG-422 K1-1)', () => {
+    // Step written for org-old; the seat now holds org-new. The valuesFor callback sees the step
+    // and must read its organisation, never the seat's current one.
+    const drafts = buildSeatDrafts(
+      { 'seat-a': [step(1, { id: 'old', organizationId: 'org-old' })] },
+      templates,
+      (s) => ({ ...values, institution: s.organizationId === 'org-old' ? 'Old Org' : 'New Org' }),
+    );
+    expect(drafts['seat-a']?.[0]?.body).toContain('Dear Old Org team,');
+    expect(drafts['seat-a']?.[0]?.body).not.toContain('New Org');
+  });
+
   it('leaves out a seat whose steps have no draft text, and keeps the rest', () => {
     const drafts = buildSeatDrafts({ 'seat-a': [step(14)] }, templates, () => values);
+    expect(drafts).toEqual({});
     expect(drafts).toEqual({});
   });
 });

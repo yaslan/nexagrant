@@ -14,7 +14,7 @@ import { visibleSeatCandidates } from '@/lib/scoring/seat-candidate-view';
 import { findOpportunityTopic } from '@/modules/m8/server/matching';
 import { listBudgetShares, type BudgetShareView } from '@/lib/gates/readiness-records';
 import { loadG1ConsortiumInputs, type G1ConsortiumInputs } from '@/lib/gates/g1-consortium';
-import { groupDraftedStepsBySeat, loadDraftedOutreachSteps } from '@/modules/m8/server/outreach-drafts';
+import { groupDraftedStepsBySeat, loadDraftedOutreachSteps, visibleDraftedSteps } from '@/modules/m8/server/outreach-drafts';
 import { buildSeatDrafts, type OutreachTemplateSet, type SeatDraftView } from './seat-drafts';
 
 /** `CordisOrganization` columns this page maps onto the manager's `OrgInfo`. */
@@ -227,14 +227,14 @@ export default async function ConsortiumPage({
           const templates = (messages as { PartnerOutreach?: { templates?: OutreachTemplateSet } }).PartnerOutreach?.templates;
           if (!templates) throw new Error('PartnerOutreach.templates missing from the message catalog');
           const projectTitle = opportunity.title;
-          drafts = buildSeatDrafts(groupDraftedStepsBySeat(draftedSteps), templates, (seatId) => {
-            const orgId = seats.find((s) => s.id === seatId)?.organizationId ?? null;
-            return {
-              institution: orgId ? (orgs.find((o) => o.id === orgId)?.name ?? '') : '',
-              callCode: topic?.identifier ?? '',
-              projectTitle,
-            };
-          });
+          // NG-422 (K1-1): the visibility rule lives in visibleDraftedSteps (one place). The
+          // institution is the step's own organisation, not the seat's current one.
+          const shown = visibleDraftedSteps(draftedSteps, seats);
+          drafts = buildSeatDrafts(groupDraftedStepsBySeat(shown), templates, (step) => ({
+            institution: orgs.find((o) => o.id === step.organizationId)?.name ?? '',
+            callCode: topic?.identifier ?? '',
+            projectTitle,
+          }));
         }
       } catch (e) {
         console.error(`[ConsortiumPage] seat drafts failed for ${id}: ${errorMessage(e)}`);

@@ -55,3 +55,29 @@ export function groupDraftedStepsBySeat(
   }
   return bySeat;
 }
+
+/** The seat fields the draft rule reads. */
+export interface DraftSeat {
+  id: string;
+  status: string;
+  organizationId: string | null;
+}
+
+/**
+ * NG-422 (K1-1): the ONE rule for which DRAFTED steps the consortium screen shows. A draft is
+ * shown only while its seat is still INVITED and the step was written for the organisation the
+ * seat holds now. A declined seat, or a seat reassigned to another organisation, keeps its old
+ * DRAFTED row (the cancel path does not touch it yet, see outreach-schedule.ts), so the screen
+ * must not offer that mail. Steps whose seat is not in the given list are dropped too.
+ */
+export function visibleDraftedSteps(
+  steps: readonly DraftedOutreachStep[],
+  seats: readonly DraftSeat[],
+): DraftedOutreachStep[] {
+  const seatById = new Map(seats.map((s) => [s.id, s] as const));
+  return steps.filter((step) => {
+    const seat = seatById.get(step.seatId);
+    if (!seat) return false;
+    return seat.status === 'INVITED' && step.organizationId === seat.organizationId;
+  });
+}
