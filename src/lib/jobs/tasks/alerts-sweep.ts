@@ -1,5 +1,6 @@
 import { defineJob } from '../define';
 import { prisma } from '@/lib/db';
+import { alertIfFanoutStale, systemAlertHeartbeat } from '@/lib/calls/call-changes';
 import { alertsSweepFailureThreshold } from '@/lib/env';
 import { errorMessage } from '@/lib/errors';
 import { AlertsSweepOutputSchema, type AlertsSweepOutput } from '../events';
@@ -309,7 +310,10 @@ export async function sweepOrphanTenantAlerts(
  * Alerts Sweep — daily, 04:15 UTC (between K2's 04:00 trigger and
  * alerts-daily's 08:00, so it never races either).
  */
-export const alertsSweepTask = defineJob(
-  'alerts-sweep',
-  async (): Promise<AlertsSweepOutput> => sweepOrphanTenantAlerts(prisma as unknown as AlertsSweepDb)
-);
+export const alertsSweepTask = defineJob('alerts-sweep', async (): Promise<AlertsSweepOutput> => {
+  const out = await sweepOrphanTenantAlerts(prisma as unknown as AlertsSweepDb);
+  // NG-419 K4: the call-change fan-out is checked here too. Its own stale check runs only inside a
+  // sync, so a sync that never runs would otherwise never raise the alert.
+  await alertIfFanoutStale(systemAlertHeartbeat(), new Date(), 'alerts-sweep');
+  return out;
+});

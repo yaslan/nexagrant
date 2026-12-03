@@ -12,7 +12,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/db', () => ({ prisma: { tenant: { findMany: vi.fn() } }, withTenant: vi.fn() }));
 vi.mock('@/lib/notifications/preferences', () => ({ dispatchNotification: vi.fn() }));
-vi.mock('@/lib/observability/system-alert', () => ({ recordAlert: vi.fn(async () => ({ status: 'recorded' })) }));
+vi.mock('@/lib/observability/system-alert', () => ({
+  recordAlert: vi.fn(async () => ({ status: 'recorded' })),
+  resolveAlerts: vi.fn(async () => ({ resolved: 0 })),
+  ALERT_DEDUPE_KEY_KEY: 'alertDedupeKey',
+}));
 
 import { dispatchNotification } from '@/lib/notifications/preferences';
 import { recordAlert } from '@/lib/observability/system-alert';
@@ -57,27 +61,50 @@ const staleCalls = () =>
 describe('NG-418 K3-a: a fan-out that has not succeeded for 48 h is alerted', () => {
   beforeEach(() => vi.mocked(recordAlert).mockClear());
 
-  it('the stale limit sits inside the 72 h replay window', () => {
-    expect(CALL_CHANGE_STALE_HOURS).toBe(48);
+  it('the stale limit is 36 h and still sits inside the 72 h replay window (NG-419 K2)', () => {
+    expect(CALL_CHANGE_STALE_HOURS).toBe(36);
+    expect(CALL_CHANGE_STALE_HOURS).toBeLessThan(72);
   });
 
-  it('49 h since the last success: one error alert under a fixed dedupeKey', async () => {
-    const { hb } = memoryHeartbeat(new Date(NOW.getTime() - 49 * HOUR));
+  // NG-419 K2: the sync runs daily at 02:00 UTC. The last success is at T0 (02:00); the runs are at
+  // T0+24, T0+48 and T0+72. The alert must be up at the T0+48 run.
+  it('the run at T0+48 h (last success 48 h ago) raises one error alert under a fixed dedupeKey', async () => {
+    const { hb } = memoryHeartbeat(new Date(NOW.getTime() - 48 * HOUR));
     await carryCallChanges([EVENT], 'k1_daily_calls', async () => ok(), { now: NOW, loadReplay: async () => [], heartbeat: hb });
     expect(staleCalls()).toHaveLength(1);
     expect(staleCalls()[0]?.[0]).toMatchObject({
       level: 'error',
       source: 'call-changes',
-      meta: { lastOkAt: '2026-11-29T02:00:00.000Z', hoursSince: 49, replayWindowHours: 72, seenBy: 'k1_daily_calls' },
+      meta: { lastOkAt: '2026-11-29T03:00:00.000Z', hoursSince: 48, replayWindowHours: 72, seenBy: 'k1_daily_calls' },
     });
   });
 
-  it('47 h, or no heartbeat yet: no alert', async () => {
-    for (const last of [new Date(NOW.getTime() - 47 * HOUR), null]) {
+  it('the run at T0+24 h, and the run at the limit (36 h), raise nothing; no heartbeat yet raises nothing', async () => {
+    for (const last of [new Date(NOW.getTime() - 24 * HOUR), new Date(NOW.getTime() - 36 * HOUR), null]) {
       const { hb } = memoryHeartbeat(last);
       await carryCallChanges([EVENT], 'k1_daily_calls', async () => ok(), { now: NOW, loadReplay: async () => [], heartbeat: hb });
     }
     expect(staleCalls()).toHaveLength(0);
+  });
+
+  it('the run at T0+72 h and the next one use the same dedupeKey, so the DB folds the streak into one row', async () => {
+    const { hb } = memoryHeartbeat(new Date(NOW.getTime() - 72 * HOUR));
+    for (let i = 0; i < 2; i++) {
+      await carryCallChanges([EVENT], 'k1_daily_calls', async () => ok(), { now: NOW, loadReplay: async () => [], heartbeat: hb });
+    }
+    expect(staleCalls()).toHaveLength(2);
+    expect(new Set(staleCalls().map(([a]) => a.dedupeKey))).toEqual(new Set(['call-changes:hb-test-stale']));
+  });
+
+  // NG-419 K1: a successful run closes the open stale alert (resolveAlerts on the same dedupeKey).
+  it('a successful run after a stale streak closes the stale alert', async () => {
+    const { resolveAlerts } = await import('@/lib/observability/system-alert');
+    const { hb } = memoryHeartbeat(new Date(NOW.getTime() - 72 * HOUR));
+    await carryCallChanges([EVENT], 'k1_daily_calls', async () => ok(), { now: NOW, loadReplay: async () => [], heartbeat: hb });
+    expect(vi.mocked(resolveAlerts)).toHaveBeenCalledWith({
+      source: 'call-changes',
+      meta: { alertDedupeKey: 'call-changes:hb-test-stale' },
+    });
   });
 
   it('moves the heartbeat only when the replay was read and every tenant was reached', async () => {
@@ -149,14 +176,23 @@ describe('NG-418 K3-c: a replay read that fails raises a standing alert', () => 
   });
 });
 
-/** Opportunities in memory, matched as Postgres `in … mode: 'insensitive'` would. */
+/**
+ * Opportunities in memory. The fold query (`lower(replace(topicId COLLATE "C", 'İ', 'i'))`) is
+ * modelled as the "C" collation does it: `lower` folds ASCII only, so the İ fold is the `replace`.
+ * The live test runs the real SQL; this only checks the JS side of the match.
+ */
 function fakeTx(opportunities: Array<{ id: string; topicId: string }>) {
   const updates: Array<{ id: string; changeId: string }> = [];
+  const cFold = (s: string) => s.replace(/İ/g, 'i').replace(/[A-Z]/g, (c) => c.toLowerCase());
   const tx = {
+    $queryRaw: vi.fn(async (q: { values: unknown[] }) => {
+      const keys = new Set(q.values.slice(1) as string[]);
+      return opportunities.filter((o) => keys.has(cFold(o.topicId))).map((o) => ({ id: o.id }));
+    }),
     opportunity: {
-      findMany: vi.fn(async ({ where }: { where: { topicId: { in: string[] } } }) =>
+      findMany: vi.fn(async ({ where }: { where: { OR: [{ topicId: { in: string[] } }, { id: { in: string[] } }]} }) =>
         opportunities
-          .filter((o) => where.topicId.in.some((k) => k.toLowerCase() === o.topicId.toLowerCase()))
+          .filter((o) => where.OR[0].topicId.in.includes(o.topicId) || where.OR[1].id.in.includes(o.id))
           .map((o) => ({ ...o, ownerId: 'u1', workspaceId: 'w1', g0ReapprovalRequiredAt: null, createdAt: new Date(0) }))
       ),
       updateMany: vi.fn(async (arg: { where: { id: string }; data: { g0ReapprovalChangeId: string } }) => {
