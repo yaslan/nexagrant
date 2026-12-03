@@ -726,6 +726,20 @@
     }
   },
   "Consortium": {
+    "outreach": {
+      "title": "Follow-up e-mail drafts",
+      "note": "Drafts are never sent automatically. The link opens the e-mail in your own mail client; you send it yourself.",
+      "kind": {
+        "INVITE": "Invitation (day 1)",
+        "REMINDER": "Reminder"
+      },
+      "statusDrafted": "Draft",
+      "dueLabel": "Due",
+      "yourTime": "your time",
+      "brusselsTime": "Brussels time",
+      "subjectLabel": "Subject",
+      "openMail": "Open in e-mail"
+    },
     "title": "Consortium Builder",
     "findCandidates": "Find Candidates",
     "invite": "Invite",
