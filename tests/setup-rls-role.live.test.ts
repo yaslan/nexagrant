@@ -125,6 +125,19 @@ describe.skipIf(!ready)(SUITE, () => {
     }
   }
 
+  /** True when the server accepts this URL's credentials. Connection errors (bad password, no role) return false. */
+  async function acceptsLogin(url: string): Promise<boolean> {
+    const client = new pg.Client({ connectionString: url });
+    try {
+      await client.connect();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      await client.end().catch(() => undefined);
+    }
+  }
+
   beforeAll(async () => {
     await admin!.query(`CREATE DATABASE "${DB_A}"`);
     await admin!.query(`CREATE DATABASE "${DB_B}"`);
@@ -174,6 +187,18 @@ describe.skipIf(!ready)(SUITE, () => {
   }, 120_000);
 
   it('a mismatching password fails and leaves the role password alone', async () => {
+    // Precondition, checked first and failing loudly (never skipped): the server must REJECT a wrong password.
+    // On a loopback `trust` pg_hba.conf (the Homebrew/initdb default) it accepts any password, so the
+    // script cannot fail and the assertions below would show only `expected +0 not to be +0`.
+    const wrongUrl = withPassword(serverUrl(DB_B, APP_URL), `${passwordOf(APP_URL)}-wrong`);
+    if (await acceptsLogin(wrongUrl)) {
+      throw new Error(
+        'setup-rls-role live test: the server ACCEPTED a wrong password for fabrika_app. The auth method is ' +
+          'trust (loopback default), so the password check cannot be tested here. Fix: set the host lines of ' +
+          'pg_hba.conf to scram-sha-256 (e.g. POSTGRES_HOST_AUTH_METHOD=scram-sha-256 on the container) and rerun. ' +
+          'This test is not skipped on purpose.'
+      );
+    }
     expect(runWrongPassword?.status).not.toBe(0);
     expect(runWrongPassword?.output).toContain('password does not match');
     // The original credential still logs in, on the first database and on the second.
