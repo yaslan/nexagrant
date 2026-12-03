@@ -44,6 +44,8 @@ function neverRunHeartbeat(): FanoutHeartbeat & { last: Date | null } {
 }
 
 const sinceHoursAgo = (h: number) => async () => new Date(NOW.getTime() - h * HOUR);
+/** NG-423 K2-A: one fixed key for the fan-out's read-failed alert, whichever caller raised it. */
+const READ_FAILED_KEY = 'call-changes:call-change-fanout-scheduled-since-read-failed';
 const staleCalls = () =>
   vi.mocked(recordAlert).mock.calls.filter(([a]) => a.dedupeKey === 'call-changes:hb-never-stale');
 
@@ -95,7 +97,7 @@ describe('NG-423: a fan-out that has never succeeded is alerted after the stale 
     expect(staleCalls()).toHaveLength(0);
     const readFailed = vi
       .mocked(recordAlert)
-      .mock.calls.filter(([a]) => a.dedupeKey === 'k1_daily_calls:call-change-fanout-scheduled-since-read-failed');
+      .mock.calls.filter(([a]) => a.dedupeKey === READ_FAILED_KEY);
     expect(readFailed).toHaveLength(1);
     expect(readFailed[0]?.[0]).toMatchObject({ level: 'error', source: 'call-changes', meta: { seenBy: 'k1_daily_calls' } });
     // The error text is not stored (it may name the connection).
@@ -110,7 +112,44 @@ describe('NG-423: a fan-out that has never succeeded is alerted after the stale 
     await alertIfFanoutStale(neverRunHeartbeat(), NOW, 'k1_daily_calls', sinceHoursAgo(12));
     const closed = vi
       .mocked(resolveAlerts)
-      .mock.calls.filter(([sel]) => (sel.meta as Record<string, unknown>)?.alertDedupeKey === 'k1_daily_calls:call-change-fanout-scheduled-since-read-failed');
+      .mock.calls.filter(([sel]) => (sel.meta as Record<string, unknown>)?.alertDedupeKey === READ_FAILED_KEY);
+    expect(closed).toHaveLength(1);
+  });
+
+  // NG-423 K2-A: the read-failed alert is keyed by the fan-out, not by the caller. A failure seen by
+  // the sweep must close when the sync later succeeds (and the other way round).
+  it('a read failure in the sweep is closed by a later successful sync (cross-source)', async () => {
+    await alertIfFanoutStale(neverRunHeartbeat(), NOW, 'alerts-sweep', async () => {
+      throw new Error('connection reset');
+    });
+    const raised = vi.mocked(recordAlert).mock.calls.filter(([a]) => a.dedupeKey === READ_FAILED_KEY);
+    expect(raised).toHaveLength(1);
+
+    vi.mocked(resolveAlerts).mockClear();
+    const hb = neverRunHeartbeat();
+    await carryCallChanges([EVENT], 'k1_daily_calls', async () => ok(), {
+      now: NOW,
+      loadReplay: async () => [],
+      heartbeat: hb,
+    });
+    expect(hb.last?.getTime()).toBe(NOW.getTime());
+    const closed = vi
+      .mocked(resolveAlerts)
+      .mock.calls.filter(([sel]) => (sel.meta as Record<string, unknown>)?.alertDedupeKey === READ_FAILED_KEY);
+    expect(closed).toHaveLength(1);
+  });
+
+  it('once a heartbeat exists, the sweep raises no read-failed alert (and closes a standing one)', async () => {
+    const hb = neverRunHeartbeat();
+    hb.last = new Date(NOW.getTime() - HOUR);
+    vi.mocked(resolveAlerts).mockClear();
+    await alertIfFanoutStale(hb, NOW, 'alerts-sweep', async () => {
+      throw new Error('connection reset');
+    });
+    expect(vi.mocked(recordAlert).mock.calls.filter(([a]) => a.dedupeKey === READ_FAILED_KEY)).toHaveLength(0);
+    const closed = vi
+      .mocked(resolveAlerts)
+      .mock.calls.filter(([sel]) => (sel.meta as Record<string, unknown>)?.alertDedupeKey === READ_FAILED_KEY);
     expect(closed).toHaveLength(1);
   });
 

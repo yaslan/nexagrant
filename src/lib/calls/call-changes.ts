@@ -757,7 +757,7 @@ async function markFanoutOk(heartbeat: FanoutHeartbeat, now: Date, alertSource: 
     source: FANOUT_HEARTBEAT_SOURCE,
     meta: { [ALERT_DEDUPE_KEY_KEY]: staleDedupeKey(heartbeat) },
   });
-  await resolveScheduledSinceReadFailed(alertSource);
+  await resolveScheduledSinceReadFailed();
 }
 
 /** The scheduled job whose sync writes the fan-out heartbeat (`tr_agency_calls` has no cron of its own). */
@@ -773,9 +773,13 @@ export type ScheduledSince = () => Promise<Date | null>;
 /**
  * Standing error alert for a failing `known_since` read (NG-423 K1): a never-run job whose schedule
  * cannot be read must not look healthy. Its own dedupeKey, not the stale one.
+ *
+ * NG-423 K2-A: ONE fixed key for the whole fan-out, not one per caller. The alert belongs to the
+ * fan-out, so the sweep that raised it and the sync that later succeeds (`markFanoutOk`, keyed by
+ * `k1_daily_calls`) must address the same row; a per-caller key left the sweep's alert open forever.
  */
-export function scheduledSinceReadFailedKey(alertSource: string): string {
-  return `${alertSource}:call-change-fanout-scheduled-since-read-failed`;
+export function scheduledSinceReadFailedKey(): string {
+  return `${FANOUT_HEARTBEAT_SOURCE}:call-change-fanout-scheduled-since-read-failed`;
 }
 
 /**
@@ -822,9 +826,13 @@ export async function alertIfFanoutStale(
         await recordScheduledSinceReadFailed(alertSource);
         return;
       }
-      await resolveScheduledSinceReadFailed(alertSource);
+      await resolveScheduledSinceReadFailed();
       if (!since) return;
       never = true;
+    } else {
+      // A heartbeat exists, so the never-ok check is moot: any standing read-failed alert (raised
+      // before the first success, possibly by another caller) closes here too (NG-423 K2-A).
+      await resolveScheduledSinceReadFailed();
     }
     if (!since) return;
     const hours = (now.getTime() - since.getTime()) / 3_600_000;
@@ -864,22 +872,22 @@ async function recordScheduledSinceReadFailed(alertSource: string): Promise<void
         'checked for staleness. A change older than ' +
         `${CALL_CHANGE_REPLAY_HOURS} h is no longer retried: its opportunities are not sent back to G0.`,
       meta: { replayWindowHours: CALL_CHANGE_REPLAY_HOURS, seenBy: alertSource },
-      dedupeKey: scheduledSinceReadFailedKey(alertSource),
+      dedupeKey: scheduledSinceReadFailedKey(),
     });
   } catch (error) {
     logger.error(`[${alertSource}] scheduled-since read-failed alert write failed:`, error);
   }
 }
 
-/** Closes the read-failed alert once a read succeeds again. Never throws. */
-async function resolveScheduledSinceReadFailed(alertSource: string): Promise<void> {
+/** Closes the read-failed alert once a read succeeds again (any caller). Never throws. */
+async function resolveScheduledSinceReadFailed(): Promise<void> {
   try {
     await resolveAlerts({
       source: FANOUT_HEARTBEAT_SOURCE,
-      meta: { [ALERT_DEDUPE_KEY_KEY]: scheduledSinceReadFailedKey(alertSource) },
+      meta: { [ALERT_DEDUPE_KEY_KEY]: scheduledSinceReadFailedKey() },
     });
   } catch (error) {
-    logger.error(`[${alertSource}] scheduled-since read-failed alert close failed:`, error);
+    logger.error('[call-changes] scheduled-since read-failed alert close failed:', error);
   }
 }
 
