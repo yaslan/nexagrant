@@ -102,4 +102,4 @@ Error: setup-rls-role live test: the server ACCEPTED a wrong password for fabrik
 
 ## Hafıza
 
-Yeni kalıcı bilgi: "Vitest dosya argümanı alt dize eşleştirir; worktree içindeki kopyalar da koşar" ve "trust container'da setup-rls-role ön koşulu" — yerel hafızaya yazılması lidere bırakıldı (bu oturum yalnız raporu yazdı).
+Yeni kalıcı not yazıldı: `live-test-yerel-pg-tuzaklari-ng427` (vitest alt dize filtresi + stray kopyalar, trust auth, yeni worktree'de `pnpm db:generate` gereksinimi).
