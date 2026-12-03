@@ -209,6 +209,29 @@ describe('purgeDueUsers — grace period', () => {
       .where.deletionRequestedAt.lte;
     expect(Math.abs(cutoff.getTime() - daysAgo(7).getTime())).toBeLessThan(1000);
   });
+
+  test('without a scope the production sweep reads every due account (no id filter)', async () => {
+    await purgeDueUsers(30);
+
+    const where = firstCallArg<{ where: Record<string, unknown> }>(findMany).where;
+    expect(where).not.toHaveProperty('id');
+  });
+
+  test('onlyUserIds narrows the due scan to exactly those ids', async () => {
+    // The live GDPR test relies on this: a due account another suite left
+    // behind must not be read, erased or counted by a scoped run.
+    await purgeDueUsers(30, { onlyUserIds: ['u-subject'] });
+
+    const where = firstCallArg<{ where: { id: { in: string[] } } }>(findMany).where;
+    expect(where.id).toEqual({ in: ['u-subject'] });
+  });
+
+  test('an empty onlyUserIds scope matches nothing, it never falls back to every account', async () => {
+    await purgeDueUsers(30, { onlyUserIds: [] });
+
+    const where = firstCallArg<{ where: { id: { in: string[] } } }>(findMany).where;
+    expect(where.id).toEqual({ in: [] });
+  });
 });
 
 describe('purgeDueUsers — erasure', () => {
