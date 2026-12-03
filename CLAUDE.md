@@ -3,7 +3,7 @@
 Sen bu depoda çalışan Claude Code'sun. Önce `PROJECT.md`'yi oku; sonra görevle ilgili `docs/` dosyasını. Bu dosya kısa tutulur: kurallar, komutlar, tuzaklar.
 
 ## Proje kimliği
-- Ürün: **Fabrika** — Avrupa fonları için çok kiracılı proje pipeline SaaS'ı (Next.js 15 + TS + Prisma + Postgres/pgvector; Python worker).
+- Ürün: **NexaGrant** — Avrupa fonları için çok kiracılı proje pipeline SaaS'ı (Next.js 15 + TS + Prisma + Postgres/pgvector; Python worker).
 - Diller: UI Türkçe (varsayılan) + İngilizce (`next-intl`). Kod, şema, commit: İngilizce.
 - Tek doğruluk kaynağı: `PROJECT.md` → `docs/*.md`. Çelişki görürsen `docs/ROADMAP.md` "Açık kararlar"a yaz, devam etmeden sor.
 
@@ -96,3 +96,8 @@ Patron kuralı (11.11, NG-132). Worktree'ler `git worktree add` ile ayrı klasö
 
 ## Yardımcı komutlar
 `.claude/commands/` altında: `/new-module`, `/add-table`, `/review-rls`, `/gate-rule`, `/i18n-check`.
+
+## Git ortamı (WSL)
+- Git işlemleri yalnız WSL içinden: `wsl.exe -d Ubuntu-24.04 -- git …` (ya da WSL shell'i). Windows git'i (`\wsl.localhost\…`) bu repoda commit/checkout/stash yapmaz.
+- Neden: Windows git'i symlink ve exec bit'i yanlış okur (sahte ~122 değişiklik: 45 symlink + 77 exec) ve sistem `autocrlf=true` ile `.sh` / hook dosyalarını CRLF'ye çevirip kapıları sessizce bozar.
+- Satır sonu politikası `.gitattributes` ile zorunlu: metin LF, `*.sh` ve `githooks/*` LF, ikili türler `binary`. Yeni CRLF taşıyan dosya eklemeden önce `.gitattributes`'a bakın.

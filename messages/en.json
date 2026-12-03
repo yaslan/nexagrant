@@ -354,7 +354,8 @@
         "documents": "Follow-up documents",
         "application": "Application (Part A & B)"
       },
-      "personDaysReport": "Person-days report"
+      "personDaysReport": "Person-days report",
+      "gateScreens": "Gate screens (G0 · G1)"
     }
   },
   "pipeline": {
@@ -611,8 +612,11 @@
     },
     "scan": {
       "scan_pending": "Scanning",
-      "scan_infected": "Malware found, removed",
-      "scan_error": "Could not be scanned, will retry"
+      "scan_infected": "Malware found, download blocked",
+      "scan_infected_removed": "Malware found, removed",
+      "scan_error": "Could not be scanned, will retry",
+      "scan_clean": "Scanned, clean",
+      "announce": "{title}: {status}"
     }
   },
   "ConceptNote": {
@@ -722,11 +726,27 @@
     }
   },
   "Consortium": {
+    "outreach": {
+      "title": "Follow-up e-mail drafts",
+      "note": "Drafts are never sent automatically. The link opens the e-mail in your own mail client; you send it yourself.",
+      "kind": {
+        "INVITE": "Invitation (day 1)",
+        "REMINDER": "Reminder"
+      },
+      "statusDrafted": "Draft",
+      "dueLabel": "Due",
+      "yourTime": "your time",
+      "brusselsTime": "Brussels time",
+      "subjectLabel": "Subject",
+      "openMail": "Open in e-mail"
+    },
     "title": "Consortium Builder",
     "findCandidates": "Find Candidates",
     "invite": "Invite",
+    "declineInvitation": "Marked as declined",
     "confirmParticipation": "Organisation confirmed participation",
     "seatConfirmConflict": "This organisation is already confirmed on another active opportunity on the same call, so it cannot be confirmed for this seat. The seat stays invited.",
+    "seatNotDeclinable": "The status of this seat has changed, so nothing was declined. Refresh the page to see its current state.",
     "seatNotConfirmable": "The status of this seat has changed, so nothing was confirmed. Refresh the page to see its current state.",
     "queryFailed": "Consortium data could not be read. The failure has been recorded; please try again shortly.",
     "conflict": "Conflict Warning",
@@ -6298,5 +6318,77 @@
     "shortPreparation": "Short preparation time: {days, plural, =0 {the stage {stage} deadline is today} one {# day left to the stage {stage} deadline} other {# days left to the stage {stage} deadline}}. The platform's preparation threshold is {threshold} days.",
     "summaryLabel": "Draft / internal pre-assessment",
     "summaryStale": "This summary was generated before the call text or its document list changed."
+  },
+  "GateScreen": {
+    "back": "Back to the opportunity",
+    "internalLabel": "Internal pre-assessment — not an official decision",
+    "title": "{gate} gate",
+    "tab": "{gate} gate",
+    "tabsLabel": "Gate screens",
+    "stageNow": "Current stage: {stage}",
+    "latestPassed": "Latest decision: passed ({date})",
+    "latestFailed": "Latest decision: not passed ({date})",
+    "latestNone": "No decision on file for this gate",
+    "missingHeading": "Missing",
+    "missingNone": "The gate engine found nothing missing for this gate.",
+    "infoHeading": "Records that do not hold the gate yet",
+    "rulePending": "rule pending",
+    "ruleOff": "rule switched off — owner decision",
+    "checklistHeading": "Gate conditions",
+    "stateOk": "Done",
+    "stateMissing": "Missing",
+    "none": "none",
+    "complete": "Done",
+    "approve": "Approve the {gate} gate",
+    "approving": "Approving…",
+    "approveDisabledHint": "The gate cannot be approved while something is missing.",
+    "resultPassed": "The {gate} gate was approved and the decision recorded.",
+    "resultFailed": "The {gate} gate was not passed; the decision was recorded.",
+    "answer": {
+      "yes": "Ready",
+      "no": "Not ready",
+      "unknown": "Unknown"
+    },
+    "pic": {
+      "present": "On file",
+      "missing": "Not on file"
+    },
+    "risk": {
+      "reapproval": "Risky start: the linked call changed after G0 was decided and the opportunity is already past G0. Work on the later stages rests on a decision that no longer holds until G0 is approved again.",
+      "work_before_pass": "Risky start: work for the next stage began before the {gate} gate was passed (a partner seat is confirmed)."
+    },
+    "g0": {
+      "score": "G0 score",
+      "scoreValue": "{score} / 100 (threshold {min})",
+      "scoreNone": "Could not be calculated (threshold {min})",
+      "pic": "PIC",
+      "euLogin": "EU Login",
+      "lear": "LEAR",
+      "participation": "Participation decision",
+      "participationYes": "Taken ({date})",
+      "participationNo": "Not taken"
+    },
+    "g1": {
+      "partners": "Number of partners",
+      "partnersValue": "{filled} / {total} seats filled",
+      "critical": "Critical roles",
+      "criticalNone": "No critical role defined",
+      "criticalValue": "{count} critical roles; unfilled: {unfilled}",
+      "backup": "Backup candidates",
+      "loi": "Letters of intent",
+      "budgetShare": "Budget share (agreed)",
+      "missingFor": "Missing: {roles}"
+    },
+    "pendingRule": {
+      "nda": "NDA status",
+      "budgetThreshold": "Budget threshold",
+      "partnerWithdrawal": "Partner withdrawal"
+    },
+    "error": {
+      "TENANT_SCOPE_REQUIRED": "No session found; please sign in again.",
+      "OPPORTUNITY_NOT_FOUND": "Opportunity not found.",
+      "GATE_OUT_OF_ORDER": "This gate cannot be run at the opportunity's current stage.",
+      "GATE_EVALUATION_FAILED": "The gate could not be evaluated; please try again later."
+    }
   }
 }

@@ -113,3 +113,4 @@ expert-prereg-read-only-purposes.sql
 add-topic-trl.sql
 add-call-change-log.sql
 add-call-document-and-ai-summary.sql
+add-outreach-step.sql

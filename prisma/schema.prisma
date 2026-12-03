@@ -1489,8 +1489,47 @@ model ConsortiumSeat {
   loiDocumentUrl String?
   opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
   budgetShare   PartnerBudgetShare?
+  outreachSteps OutreachStep[]
   @@unique([id, tenantId])
   @@index([tenantId, opportunityId])
+}
+
+/// NG-53 (BE-12, spec §6): the follow-up calendar of one seat invitation. An invite opens a
+/// series of four rows (day 1 invitation, day 5 and 10 reminders, day 14 close); an answer on the
+/// seat cancels what is left. Written only through src/modules/m8/server/outreach-schedule.ts.
+/// Nothing is mailed: a due step becomes a draft while OUTREACH_AUTO_SEND_ENABLED is off.
+model OutreachStep {
+  id             String             @id @default(cuid())
+  tenantId       String
+  seatId         String
+  seat           ConsortiumSeat     @relation(fields: [seatId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  organizationId String             // the invited organisation, as on the seat at invite time
+  seriesId       String             // one invitation; its four steps share it
+  day            Int                // 1 | 5 | 10 | 14
+  dueAt          DateTime           // UTC: invite time + (day - 1) days
+  status         OutreachStepStatus @default(PENDING)
+  outcome        OutreachOutcome?   // why it was cancelled, or NO_RESPONSE on the close step
+  doneAt         DateTime?
+  createdAt      DateTime           @default(now())
+  @@unique([seriesId, day])
+  @@index([tenantId, status, dueAt])
+  @@index([tenantId, seatId, status])
+}
+
+enum OutreachStepStatus {
+  PENDING
+  DRAFTED
+  SENT
+  CANCELLED
+  DONE
+}
+
+enum OutreachOutcome {
+  ACCEPTED
+  DECLINED
+  SUPERSEDED
+  MISSED
+  NO_RESPONSE
 }
 
 // NG-34 — what G0 and G1 ask of an organisation besides its PIC (spec §12, §17.1).

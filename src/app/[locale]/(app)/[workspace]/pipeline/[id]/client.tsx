@@ -323,6 +323,15 @@ export function OpportunityDetailClient({
               </button>
             )}
 
+            {/* NG-21: the G0/G1 gate screens (missing items, approve, risky-start warning). */}
+            <Link
+              href={`/${locale}/${workspace}/pipeline/${opportunity.id}/gates/${opportunity.stage === 'G0' ? 'G0' : 'G1'}`}
+              data-testid="pipeline-gate-screens"
+              className="border border-border text-ink-2 hover:text-ink hover:border-ink-2 font-semibold py-2.5 px-5 rounded-lg transition"
+            >
+              {t('detail.gateScreens')}
+            </Link>
+
             {canArchive && !confirmingArchive && (
               <button
                 onClick={() => {

@@ -9,7 +9,14 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { generateSeatCandidates } from './matching';
 import { MEMBER_STAGE_ORDER, setMemberStage, type MemberStageRefusal, type MemberStageValue } from './member-stage';
-import { CONFIRM_SEAT_PERMISSION, canConfirmSeat, inviteSeatCandidate } from './seat-transitions';
+import {
+  CONFIRM_SEAT_PERMISSION,
+  canConfirmSeat,
+  canDeclineSeat,
+  declineInvitedSeat,
+  inviteSeatCandidate,
+} from './seat-transitions';
+import { stopOutreachForSeat } from './outreach-schedule';
 import {
   SeatConfirmConflictError,
   SeatNotConfirmableError,
@@ -164,6 +171,10 @@ export async function confirmSeatAssignment(seatId: string, opportunityId: strin
       // touched: confirming does not invent one, and G1 still asks for it.
       data: { status: 'CONFIRMED', memberStage: 'CONFIRMED', memberStageAt: new Date() }
     });
+    // NG-53: an accepted invitation stops its follow-up calendar (outreach-schedule.ts).
+    if (result.count > 0) {
+      await stopOutreachForSeat(tx, { tenantId, seatId, outcome: 'ACCEPTED', now: new Date() });
+    }
     return result.count;
   });
 
@@ -173,6 +184,54 @@ export async function confirmSeatAssignment(seatId: string, opportunityId: strin
 }
 
 const CONSORTIUM_PATH = '/[locale]/(app)/[workspace]/pipeline/[id]/consortium';
+
+/**
+ * NG-420 (NG-53 K2-1): the invited organisation refused. Its seat becomes DECLINED and the seat's
+ * pending follow-up steps stop in the same transaction (`declineInvitedSeat`). Input is validated
+ * here; the rules and the outcome are `declineInvitedSeat`'s. Idempotent: a second refusal of a
+ * DECLINED seat answers `ok` with `changed: false` and writes nothing.
+ */
+const DeclineSeatInput = z.object({
+  seatId: z.string().trim().min(1).max(64),
+  opportunityId: z.string().trim().min(1).max(64),
+  expectedOrganizationId: z.string().trim().min(1).max(64).optional(),
+});
+
+export type DeclineSeatResult =
+  | { ok: true; changed: boolean }
+  | { ok: false; code: 'INVALID_INPUT' | 'SEAT_NOT_FOUND' | 'SEAT_NOT_INVITED' | 'SEAT_CHANGED' };
+
+export async function declineSeatInvitation(input: unknown): Promise<DeclineSeatResult> {
+  const { tenantId, role } = await requireTenantAction();
+  if (!canDeclineSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  const parsed = DeclineSeatInput.safeParse(input);
+  if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
+  const { seatId, opportunityId, expectedOrganizationId } = parsed.data;
+
+  const outcome = await withTenant(tenantId, (tx) =>
+    declineInvitedSeat(tx, {
+      tenantId,
+      seatId,
+      opportunityId,
+      ...(expectedOrganizationId !== undefined ? { expectedOrganizationId } : {}),
+      now: new Date(),
+    }),
+  );
+
+  switch (outcome) {
+    case 'declined':
+      revalidatePath(CONSORTIUM_PATH, 'page');
+      return { ok: true, changed: true };
+    case 'already':
+      return { ok: true, changed: false };
+    case 'not_invited':
+      return { ok: false, code: 'SEAT_NOT_INVITED' };
+    case 'changed':
+      return { ok: false, code: 'SEAT_CHANGED' };
+    case 'not_found':
+      return { ok: false, code: 'SEAT_NOT_FOUND' };
+  }
+}
 
 /**
  * NG-364 input of `setSeatMemberStage`. The letter's document must be an https link: the screen

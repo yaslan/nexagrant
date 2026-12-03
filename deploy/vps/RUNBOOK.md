@@ -38,9 +38,10 @@ Dosyalar (hepsi `deploy/vps/` altında):
   değerlerine bakmaz). Compose sağlık kontrolü ve izleme bu uçtan yapılır.
 - **Dosya tarayıcısı:** `clamav` servisi `AlertExceedsMax yes` ile koşar. Bu ayar yoksa sınırı aşan arşive
   clamd `OK` der ve dosya taranmadan indirilir (NG-239 Ö-1). Doğrulama: §5 adım 2a.
-- **Tarayıcı kodu dev'de değil (NG-261 notu):** `CLAMD_HOST` okuyan kod (`src/lib/clamav.ts`, NG-239) şu an
-  `task/ng-239` dalında, `origin/dev`'de yok. Bu yığın o kod birleşene kadar canlıya alınmaz (kart Adım 10 engeli).
-  Aynı şekilde `add-evidence-scan-status` migrasyonu ve süpürme betiği NG-239'a aittir ve bu dalda yoktur.
+- **Tarayıcı kodu dev'de (NG-239 birleşti):** `CLAMD_HOST` okuyan istemci `src/lib/clamav.ts`, tarama ve
+  süpürme `src/lib/evidence-scan.ts` (`sweepUnscannedEvidence`, iş adı `evidence-scan-sweep`, `src/lib/jobs/schedule.ts`),
+  migrasyon `prisma/migrations/add-evidence-scan-status.sql`, Ö-4 kiracı başına imleçli döngü `sweepUnscannedEvidence`
+  içinde `origin/dev`'de mevcut. Canlıya alma önkoşulu kod değil, §5 adım 4'teki ✋ onay ve sıradır.
 - **Canlı veritabanı Supabase'tir (DB-1).** Bu sunucuda canlı Postgres YOK; `postgres` servisi canlıda kalkmaz.
   Canlı DB'nin **Supabase projesi, bölgesi ve host'u patron teyidi bekliyor** (K-584619). Bu belgeye proje
   ref'i, bölge veya host yazılmaz; yer tutucular `<supabase-host>`, `<veritabani>`, `<sahip-rol>` kullanılır.
@@ -269,12 +270,12 @@ curl -s "http://127.0.0.1:${WEB_HOST_PORT:-3000}/api/health"   # {"status":"ok"}
 docker logs fonbridge-worker --tail 50
 
 # 4. BLOKE — migrasyon ve süpürme (NG-239 Ö-4)
-#    - Migrasyon: deploy/vps/ops.sh migrate (add-evidence-scan-status). BU DALDA YOK: NG-239 birleşene kadar koşulmaz.
-#    - Süpürme: NG-239 kodu (süpürme betiği) bu dalda ve origin/dev'de YOK. Betik adı ve komut uydurulmadı;
-#      NG-239 birleşince bu adım o komutla doldurulur.
-#    - Beklenen kanıt (NG-239 ile birlikte gelen sayım): süpürme sonrası PENDING satır sayısı 0.
-#    - Süpürme, NG-239 Ö-4 düzeltmesi (kiracı başına imleçle döngü) birleşmeden tek tick ile tekrarlanmaz;
-#      o düzeltme yoksa cron açılmaz (kalıcı ERROR satırları PENDING'i geciktirir).
+#    - Migrasyon: deploy/vps/ops.sh migrate (add-evidence-scan-status). Kod origin/dev'de; canlı DB-1'e uygulama
+#      ✋ patron onayı ve §4-C ön kontrolünden sonra. Sıra: önce migrate, sonra süpürme (bkz. yukarıdaki sıra).
+#    - Süpürme: `evidence-scan-sweep` iş adı (src/lib/evidence-scan.ts, 15 dakikada bir). Elle tetikleme komutu
+#      uydurulmaz; worker loglarında `evidence-scan-sweep` görülmesi ve PENDING sayısının düşmesi kanıttır.
+#    - Beklenen kanıt: süpürme sonrası PENDING satır sayısı 0 (kanıt sorgusu ✋ DB-1 teyidinden sonra).
+#    - Ö-4 (kiracı başına imleç) origin/dev'de var; yine de cron açılması ✋ patron onayına bağlı.
 #    YAYIN BU ADIMDA DURUR. Adım 4 tamamlanmadan adım 5 yapılmaz.
 
 # 5. Cron'u aç (.env.prod: JOBS_CRON_ENABLED=true), worker'ı yeniden başlat (✋ worker devri, §5.1 sonrası)
@@ -460,6 +461,18 @@ BACKUP_DATABASE_URL=postgresql://fabrika@127.0.0.1:5432/fabrika \
 # Gerçek geri yükleme (felaket): YALNIZ boş hedef DB; betik DB oluşturmaz, dolu hedefi reddeder
 ✋ RESTORE_DATABASE_URL=postgresql://fabrika@127.0.0.1:5432/fabrika_restored bash scripts/backup/pg-restore.sh <dump>
 ```
+
+Prova iki şeyi karşılaştırır: tablo başına satır sayısı ve örnek kayıt (tablo başına satır metnine göre sıralı
+ilk `DRILL_SAMPLE_ROWS` satırın md5'i, varsayılan 5; `0` kapatır). Sayı eşit, içerik farklıysa da düşer.
+Her koşu, geçse de düşse de `RESTORE_DRILL_LOG` dosyasına (varsayılan `$BACKUP_DIR/restore-drill.log`) bir
+satır ekler: başlangıç ve bitiş (UTC), süre (sn), `ok|fail`, döküm adı, tablo sayısı, düşme nedeni. Bağlantı
+dizesi ve parola bu dosyaya yazılmaz. Aylık kayıt bu dosyadır; satırı ay sonunda rapora koy.
+
+**Takvim:** her ayın 1'i 10:00 UTC, elle (✋). Otomatik cron önerilmez: provanın şifreli dökümü çözmesi
+için `age` özel anahtarı gerekir ve bu anahtar sunucuda bulunmaz (§8.1). Hatırlatma için bir takvim girdisi
+yeterli. Anahtar ileride ayrı bir prova makinesinde tutulursa o makinede şu satır kullanılabilir:
+`0 10 1 * * root <çöz-ve-prova-betiği> >> /var/log/fonbridge-restore-drill.log 2>&1` (her ayın 1'i).
+Bu satır bu pakette kurulu değil.
 
 ✋ Sonra hedef DB'ye karşı `rls` ve `verify` (ops.sh'ın DATABASE_URL'ini o DB'ye çevirerek), uygulamayı yeni DB'ye
 bağla, giriş yap. Süreyi yaz (RTO ölçümü). `docs/RELEASE_CHECKLIST.md` §4.2 ve §4.4 ayrıntılı adımları verir.
