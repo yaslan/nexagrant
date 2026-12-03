@@ -63,5 +63,6 @@ export const agencyMonthlyReportTask = defineJob(
       failed: r.failed,
       ...(r.errors.length > 0 ? { errors: r.errors } : {}),
     });
-  }
+  },
+  { tickRequired: true }
 );

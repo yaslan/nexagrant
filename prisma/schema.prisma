@@ -43,6 +43,8 @@ model Tenant {
   profile       TenantProfile?
   subscription  Subscription?
   ngSubscription NgSubscription? // NG-57
+  ngAiQuotaHolds NgAiQuotaHold[] // NG-271
+  callAiSummaries CallAiSummary[] // NG-47
   moduleStates  ModuleState[]
   provinceLeadRoutes ProvinceLeadRoute[]
   creditLedger  CreditLedger[]
@@ -489,6 +491,21 @@ model NgSubscription {
   @@index([status, trialEndsAt])
 }
 
+// NG-271: one NexaGrant AI call in flight. Taken with the monthly AI allowance check (under the
+// tenant credit lock) and counted with the month's AiUsageLog rows, so concurrent calls cannot all
+// pass on the same count. Removed in the transaction that writes the call's AiUsageLog row, or
+// given back when the call delivers nothing; a hold left by a dead process stops counting at
+// expiresAt. Tenant data (tenant_isolation). Migration: add-ng-ai-quota-hold.sql.
+model NgAiQuotaHold {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@index([tenantId, expiresAt])
+}
+
 model Subscription {
   tenantId          String   @id
   planId            String
@@ -716,6 +733,13 @@ model Topic {
   rawHash        String?
   embedding      Unsupported("vector(1536)")?
   embeddingHash  String?  // sha256 of the text `embedding` was made from (src/lib/scoring/embeddings.ts)
+  // NG-46 (K-587827 = B): the topic's expected TRL, 1..9 (CHECK in prisma/migrations/add-topic-trl.sql).
+  // NULL = not known. SEDIA publishes none, so it is filled by hand; the TRL fit term then stays neutral.
+  trl            Int?
+  // NG-48 (BE-07, spec §17.3): what the call sync changed, newest last, at most CALL_CHANGE_LOG_MAX
+  // entries: [{ id, at (UTC ISO), tz (IANA), actor, fields: [{ field, from, to }] }]. Written only
+  // by src/lib/calls/call-changes.ts from the K1 / TR agency sync. Migration: add-call-change-log.sql.
+  changeLog      Json     @default("[]")
   fetchedAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   call           Call     @relation(fields: [callId], references: [id])
@@ -723,6 +747,8 @@ model Topic {
   stats          TopicStat[]
   partnerAnnouncements PartnerSearchAnnouncement[]
   partnerSearchStat    PartnerSearchTopicStat?
+  documents            CallDocument[]   // NG-47: call document archive (shared)
+  aiSummaries          CallAiSummary[]  // NG-47: per-tenant draft AI summary
   @@index([nextDeadlineAt])
   @@index([status])
 }
@@ -731,6 +757,52 @@ enum TopicStatus {
   FORTHCOMING
   OPEN
   CLOSED
+}
+
+/// NG-47 (BE-06): the public documents of a call topic (call text, work programme, FAQ, templates).
+/// Shared with every tenant like Topic: no tenantId, no policy (SYSTEM_WIDE in scripts/rls-models.ts).
+/// Written only by the platform (K1 ingest or a platform admin through POST
+/// /api/topics/[identifier]/documents); a tenant never writes here. See
+/// prisma/migrations/add-call-document-and-ai-summary.sql.
+model CallDocument {
+  id          String   @id @default(cuid())
+  topicId     String
+  name        String
+  kind        String   // CALL_TEXT | WORK_PROGRAMME | FAQ | TEMPLATE | ANNEX | GUIDE | OTHER (src/core/contracts/call-detail.ts)
+  sourceUrl   String   // where the document was taken from (https only)
+  storageUrl  String?  // archived copy (R2), when one was made
+  contentHash String?  // sha256 of the archived bytes, when known
+  retrievedAt DateTime // when the platform took the document from sourceUrl (UTC)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  topic       Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
+
+  @@unique([topicId, sourceUrl])
+  @@index([topicId, retrievedAt])
+}
+
+/// NG-47 (BE-06): a tenant's AI summary of one call topic. ALWAYS a draft (ADR-005 / CLAUDE.md
+/// "Yapma"): `label` is fixed to 'DRAFT' by a CHECK constraint, so no row can claim to be a verdict.
+/// Keeps where the text came from (`source`, `sourceVersion`), which model wrote it and when.
+/// Tenant-scoped (the tenant's credits paid for it): tenant_isolation RLS.
+model CallAiSummary {
+  id            String   @id @default(cuid())
+  tenantId      String
+  topicId       String
+  locale        String   // tr | en: the language the summary was written in
+  label         String   @default("DRAFT") // CHECK (label = 'DRAFT')
+  text          String
+  source        String   // human-readable source: topic source URL, or "SEDIA <identifier>"
+  sourceVersion String   // "sha256:<16 hex>" of the exact source data sent to the model
+  provider      String
+  model         String   // model id as the provider reported it
+  generatedAt   DateTime // UTC
+  generatedBy   String?  // User.id; no FK (SavedSearch.userId pattern)
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  topic         Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, topicId, locale])
+  @@index([tenantId, generatedAt])
 }
 
 model TopicStat {                 // K3 — Horizon Dashboard imports (shared)
@@ -940,6 +1012,12 @@ model ExpertPreRegistration {
   createdAt            DateTime  @default(now())
   /// Last time a registration reached the write (new row or re-issued link). Drives the resend cooldown (FO-26).
   lastSubmittedAt      DateTime?
+  /// NG-398 K2-1: the link a re-issue replaced (hash, expiry, IP hash), written by expert_prereg_reissue
+  /// and read only by expert_prereg_rollback, which puts it back after a failed mail and clears it.
+  /// Never written by the application (prisma/migrations/expert-prereg-token-writes.sql).
+  verifyTokenHashPrev      String?
+  verifyTokenExpiresAtPrev DateTime?
+  ipHashPrev               String?
   @@index([createdAt])
   @@index([ipHash, createdAt])
   @@index([status, createdAt])
@@ -956,6 +1034,29 @@ model ExpertPreRegAttempt {
   createdAt DateTime @default(now())
   @@index([createdAt])
   @@index([ipHash, createdAt])
+}
+
+/// NG-9 (FE-1.5): one row per cookie choice a visitor saves (banner or preference panel).
+/// The proof of consent KVKK / GDPR art. 7(1) asks for, kept in our own database. No
+/// account and no tenant: `visitorId` is a random UUID minted in the browser when the
+/// choice is saved (localStorage `fabrika_consent_id`), never derived from anything; no
+/// IP, no user agent, no user id. A changed choice writes a new row; old rows stay.
+/// SYSTEM_WIDE, RLS on with `system_scope` only (SYSTEM_SCOPE_POLICY); written in
+/// withSystemScope('public-intake') by src/lib/cookie-consent-record.ts.
+/// Migration: prisma/migrations/add-cookie-consent-record.sql.
+model CookieConsentRecord {
+  id            String   @id @default(cuid())
+  visitorId     String
+  /// 'accept_all' | 'reject_all' | 'custom' (the panel's "save my choice").
+  choice        String
+  analytics     Boolean
+  marketing     Boolean
+  /// COOKIE_POLICY_VERSION the visitor saw (src/lib/cookie-consent.ts).
+  policyVersion String
+  locale        String
+  createdAt     DateTime @default(now())
+  @@index([visitorId, createdAt])
+  @@index([createdAt])
 }
 
 /// The founder numbers handed out so far (FO-50, K-568932 = A). One row, `id` 1.
@@ -1329,6 +1430,14 @@ model Opportunity {
   intendedRole String?  // coordinator | partner
   ownerId      String?
   g0Score      Float?
+  // NG-48 (BE-07, spec §17.3): the linked call changed after this opportunity was opened, so its G0
+  // decision waits for re-approval. NULL = nothing pending. Set by src/lib/calls/call-changes.ts
+  // (first change kept), cleared by a passing G0 run (src/lib/gates/evaluate.ts). While set, G1–G4
+  // refuse with G0_REAPPROVAL_REQUIRED. `g0ReapprovalChangeId` = the latest Topic.changeLog entry id.
+  // No `topic` relation: `topicId` holds a Topic.id OR a portal identifier (src/lib/scoring/g0-compute.ts),
+  // so a foreign key would reject the form-created rows.
+  g0ReapprovalRequiredAt DateTime?
+  g0ReapprovalChangeId   String?
   notes        String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
@@ -1341,6 +1450,7 @@ model Opportunity {
   efforts      Effort[]
   topicMatches TopicMatch[]
   @@index([tenantId, workspaceId, stage])
+  @@index([tenantId, topicId])
   followupDocs FollowupDoc[]
   applicationParts ApplicationPart[]
   evaluations Evaluation[]
@@ -1395,10 +1505,57 @@ model ConsortiumSeat {
   status        SeatStatus @default(OPEN)
   budgetCents   BigInt?
   personMonths  Float?
+  // NG-364 (K-586296 = B): where the seated member stands, and its letter of intent (spec §12 G1).
+  // Moved only through src/modules/m8/server/member-stage.ts; null = no stage recorded. `status`
+  // stays the seat's lifecycle: stage CONFIRMED only on a CONFIRMED seat. Cleared when an invite
+  // puts another organisation on the seat, so a former member's letter never counts.
+  memberStage    MemberStage?
+  memberStageAt  DateTime?
+  loiReceivedAt  DateTime?
+  loiDocumentUrl String?
   opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
   budgetShare   PartnerBudgetShare?
+  outreachSteps OutreachStep[]
   @@unique([id, tenantId])
   @@index([tenantId, opportunityId])
+}
+
+/// NG-53 (BE-12, spec §6): the follow-up calendar of one seat invitation. An invite opens a
+/// series of four rows (day 1 invitation, day 5 and 10 reminders, day 14 close); an answer on the
+/// seat cancels what is left. Written only through src/modules/m8/server/outreach-schedule.ts.
+/// Nothing is mailed: a due step becomes a draft while OUTREACH_AUTO_SEND_ENABLED is off.
+model OutreachStep {
+  id             String             @id @default(cuid())
+  tenantId       String
+  seatId         String
+  seat           ConsortiumSeat     @relation(fields: [seatId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  organizationId String             // the invited organisation, as on the seat at invite time
+  seriesId       String             // one invitation; its four steps share it
+  day            Int                // 1 | 5 | 10 | 14
+  dueAt          DateTime           // UTC: invite time + (day - 1) days
+  status         OutreachStepStatus @default(PENDING)
+  outcome        OutreachOutcome?   // why it was cancelled, or NO_RESPONSE on the close step
+  doneAt         DateTime?
+  createdAt      DateTime           @default(now())
+  @@unique([seriesId, day])
+  @@index([tenantId, status, dueAt])
+  @@index([tenantId, seatId, status])
+}
+
+enum OutreachStepStatus {
+  PENDING
+  DRAFTED
+  SENT
+  CANCELLED
+  DONE
+}
+
+enum OutreachOutcome {
+  ACCEPTED
+  DECLINED
+  SUPERSEDED
+  MISSED
+  NO_RESPONSE
 }
 
 // NG-34 — what G0 and G1 ask of an organisation besides its PIC (spec §12, §17.1).
@@ -1499,6 +1656,10 @@ model DecisionLog {
   opportunityId String
   kind          DecisionKind
   reason        String
+  // NG-241: the opportunity's status before and after this decision. A reactivation returns to
+  // the `fromStatus` of the latest WITHDRAW. NULL on rows written before NG-241.
+  fromStatus    OppStatus?
+  toStatus      OppStatus?
   decidedById   String?
   decidedAt     DateTime     @default(now())
   opportunity   Opportunity  @relation(fields: [opportunityId, tenantId], references: [id, tenantId], onDelete: Cascade)
@@ -1511,6 +1672,7 @@ model DecisionLog {
 enum DecisionKind {
   APPLY
   WITHDRAW
+  REACTIVATE
 }
 
 enum SeatStatus {
@@ -1519,6 +1681,14 @@ enum SeatStatus {
   INVITED
   CONFIRMED
   DECLINED
+}
+
+// NG-364: the four member stages of the consortium screen (NG-20 F1), in order.
+enum MemberStage {
+  INTERESTED
+  MET
+  LOI
+  CONFIRMED
 }
 
 model PartnerOrg {                 // tenant-private orgs not in CORDIS
@@ -1789,9 +1959,16 @@ model AiUsageLog {
   credits     Int
   proposalId  String?
   section     String?
+  /// NG-387: the credit reservation (`CreditLedger.refId` of its `usage:<module>` row) this call
+  /// delivered. Written only on a complete answer; NULL for a cut-off or refused answer, for an
+  /// unreserved call and for every row older than NG-387. The ai-reservation-orphans job reads it
+  /// as the delivery marker. See prisma/migrations/ai-usage-log-ref-id.sql.
+  refId       String?
   createdAt   DateTime @default(now())
   @@index([tenantId, createdAt])
   @@index([tenantId, proposalId])
+  @@index([tenantId, refId])
+  @@index([module, createdAt])
 }
 
 model Document {
@@ -1898,6 +2075,7 @@ enum NotificationType {
   CREDIT_GRANTED       // payload: { amount, period?, source } (no producer yet)
   CREDIT_EXHAUSTED     // payload: { module } (no producer yet)
   EVIDENCE_EXPIRING    // payload: { evidenceId, validUntil } (evidence-expiring job)
+  CALL_CHANGED         // payload: { opportunityId, topicIdentifier, changeId, fields } (NG-48, call-changes.ts)
 }
 
 // NG-43 — spec §13 notification centre: per-user channel and frequency choice.

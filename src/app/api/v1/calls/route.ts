@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { internalError } from '@/lib/api-error';
 import { z } from 'zod';
 import { authenticateApiKey } from '@/lib/api-auth';
-import { prisma } from '@/lib/db';
+import { withTenant } from '@/lib/db';
+import { parseCallFilters, rowTrlFit, topicFilterWhere, type RowTrlFit } from '@/lib/calls-filters';
 import { errorMessage } from '@/lib/errors';
 import { isEuroCurrency, toDecimalString } from '@/lib/money';
 
@@ -53,6 +54,14 @@ interface CallApiRow {
   fundingType: string | null;
   /** `Topic.status` — OPEN | FORTHCOMING | CLOSED. */
   status: string;
+  /** NG-46: `Topic.trl`, the topic's expected TRL 1..9; null = not known (never guessed). */
+  trl: number | null;
+  /**
+   * NG-46: the TRL fit against the caller's `ideaTrl` (src/lib/scoring/trl-fit.ts).
+   * Null when no `ideaTrl` was given. An unknown topic TRL gives `factor: null`,
+   * `reason: "call_trl_unknown"`: the term stays neutral.
+   */
+  trlFit: RowTrlFit | null;
 }
 
 /** The Topic columns this endpoint reads, with its call and programme. */
@@ -65,6 +74,7 @@ interface TopicWithCall {
   nextDeadlineAt: Date | null;
   deadlines: unknown;
   budgetPerProjectCents: bigint | null;
+  trl: number | null;
   call: {
     callIdentifier: string;
     budgetCents: bigint | null;
@@ -112,7 +122,7 @@ function centsToEur(cents: bigint | null | undefined): number | null {
   return Number(toDecimalString(Number(cents), 'EUR'));
 }
 
-function toApiRow(topic: TopicWithCall): CallApiRow {
+function toApiRow(topic: TopicWithCall, ideaTrl: number | undefined): CallApiRow {
   return {
     id: topic.id,
     topicId: topic.identifier,
@@ -128,11 +138,13 @@ function toApiRow(topic: TopicWithCall): CallApiRow {
     expectedGrantRangeEur: null,
     fundingType: topic.typeOfAction,
     status: topic.status,
+    trl: topic.trl,
+    trlFit: rowTrlFit(ideaTrl, topic.trl),
   };
 }
 
 export async function GET(req: Request) {
-  const authRes = await authenticateApiKey(req);
+  const authRes = await authenticateApiKey(req, { action: 'search_calls', feature: 'call_search' });
   if (!authRes.authenticated) {
     return authRes.errorResponse;
   }
@@ -154,7 +166,23 @@ export async function GET(req: Request) {
     );
   }
 
+  // NG-46: applicant type, country and TRL, all optional (src/lib/calls-filters.ts).
+  const parsedFilters = parseCallFilters(searchParams);
+  if (!parsedFilters.ok) {
+    return NextResponse.json(
+      {
+        error: 'Bad Request',
+        message: `Invalid "${parsedFilters.field}": ${parsedFilters.message}.`,
+        code: 'CALLS_INVALID_FILTER',
+      },
+      { status: 400 }
+    );
+  }
+  const filters = parsedFilters.filters;
+
   const where: Record<string, unknown> = { status: parsedStatus.data };
+  const filterWhere = topicFilterWhere(filters);
+  if (filterWhere.length > 0) where.AND = filterWhere;
   if (programme) {
     // The programme lives on the topic's call, not on the topic. Accept either
     // the short id ("HE") or a fragment of the display name ("Horizon").
@@ -172,10 +200,11 @@ export async function GET(req: Request) {
   try {
     // Call / Topic / Programme are shared reference data: none of them carries
     // a `tenantId` (Call and Topic are listed as SYSTEM_WIDE in
-    // scripts/rls-models.ts), so no tenant_isolation policy applies and
-    // `withTenant` would have nothing to scope. The API key decides *who may
-    // ask*; `meta.authenticatedTenant` records the caller.
-    topics = await prisma.topic.findMany({
+    // scripts/rls-models.ts), so no tenant_isolation policy narrows the rows.
+    // The read still runs inside the key's tenant transaction (NG-46): the
+    // route takes one database path, the same one every tenant read takes.
+    // The API key decides *who may ask*; `meta.authenticatedTenant` records it.
+    topics = await withTenant(authRes.data.tenantId, (tx) => tx.topic.findMany({
       where,
       take: limit,
       orderBy: { nextDeadlineAt: 'asc' },
@@ -188,6 +217,7 @@ export async function GET(req: Request) {
         nextDeadlineAt: true,
         deadlines: true,
         budgetPerProjectCents: true,
+        trl: true,
         call: {
           select: {
             callIdentifier: true,
@@ -197,7 +227,7 @@ export async function GET(req: Request) {
           },
         },
       },
-    });
+    }));
   } catch (e) {
     // Reported, not replaced with invented rows. The old catch fell through to
     // a demo array, which is how a permanently broken query shipped unnoticed.
@@ -209,7 +239,7 @@ export async function GET(req: Request) {
     });
   }
 
-  const calls = topics.map(toApiRow);
+  const calls = topics.map((topic) => toApiRow(topic, filters.ideaTrl));
 
   return NextResponse.json({
     success: true,
@@ -219,6 +249,14 @@ export async function GET(req: Request) {
       limit,
       statusFilter: parsedStatus.data,
       programmeFilter: programme || null,
+      // NG-46: echoed as parsed; null = not given.
+      orgTypeFilter: filters.orgType ?? null,
+      countryFilter: filters.country ?? null,
+      trlFilter:
+        filters.trlMin === undefined && filters.trlMax === undefined
+          ? null
+          : { min: filters.trlMin ?? null, max: filters.trlMax ?? null, includeUnknown: filters.includeUnknownTrl ?? false },
+      ideaTrl: filters.ideaTrl ?? null,
       queriedAt: new Date().toISOString(),
       authenticatedTenant: authRes.data.tenantId,
     },

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { prisma } from '@/lib/db';
 import { databaseReachable } from './helpers/database-availability';
+import { requireId } from './helpers/teardown-guard';
 import { RESEND_COOLDOWN_MS, REGISTRATION_IP_LIMIT, VERIFY_TOKEN_TTL_MS } from '@/lib/expert-prereg/server/constants';
 import { hashExpertIp, registerExpertPreRegistration } from '@/lib/expert-prereg/server/register';
 import { verifyExpertPreRegistration } from '@/lib/expert-prereg/server/verify';
@@ -107,8 +108,16 @@ describe('registration re-issue (live Postgres)', () => {
       locale: 'en',
     });
 
+    // NG-398: the re-issue's expiry and cooldown are checked against the database clock (now()), so the row is
+    // backdated past the 5-minute cooldown with the owner connection and the re-registration runs at the real time.
+    // The fake T_EXPIRED is used only for the TS-side 'expired' answer above.
+    const row = await prisma.expertPreRegistration.findFirstOrThrow({ where: { email: address } });
+    await prisma.expertPreRegistration.update({
+      where: { id: requireId(row.id, 'expertPreRegistration.id') },
+      data: { lastSubmittedAt: new Date(Date.now() - 6 * 60_000) },
+    });
     const second = recorder();
-    const again = await registerExpertPreRegistration(valid(address), { ...opts(second.mailer, T_EXPIRED), db: prisma });
+    const again = await registerExpertPreRegistration(valid(address), { ...opts(second.mailer, new Date()), db: prisma });
     expect(again).toEqual({ kind: 'created' });
     const newToken = tokenFromMail(second.sent[0]!);
     expect(newToken).not.toBe(oldToken);
@@ -124,7 +133,7 @@ describe('registration re-issue (live Postgres)', () => {
       error: 'invalid',
       locale: 'tr',
     });
-    const verified = await verifyExpertPreRegistration(newToken, { db: prisma, now: T_EXPIRED });
+    const verified = await verifyExpertPreRegistration(newToken, { db: prisma, now: new Date() });
     expect(verified).toMatchObject({ ok: true, locale: 'en' });
   });
 

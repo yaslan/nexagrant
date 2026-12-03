@@ -221,6 +221,7 @@ const OPPORTUNITY = {
   stage: 'G0' as const,
   status: 'ACTIVE',
   intendedRole: null,
+  g0ReapprovalRequiredAt: null,
 };
 const G0 = {
   score: null,
