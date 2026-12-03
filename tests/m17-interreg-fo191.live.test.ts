@@ -263,8 +263,10 @@ describe('FO-191 — M17 security on a real database', () => {
     state.answers.push(goodAnswer());
     state.beforeAnswer = async () => {
       // the nightly job, for real: the slot is due, the purge empties it (and bumps updatedAt like any Prisma write)
-      // Prisma writes the JS clock value (UTC), not a session-timezone SQL now(): the test must not depend on the DB TimeZone.
-      await admin!.interregAnalysis.update({ where: { id }, data: { projectTextExpiresAt: new Date(Date.now() - 1000) } });
+      // raw SQL on purpose: Prisma's update would also write @updatedAt, which the claim lock (evaluate.ts) relies on
+      // and this test must leave to the purge. (now() AT TIME ZONE 'UTC') pins the column (timestamp w/o tz) to UTC,
+      // so the fixture does not depend on the DB session TimeZone.
+      await admin!.$executeRaw`UPDATE "InterregAnalysis" SET "projectTextExpiresAt" = (now() AT TIME ZONE 'UTC') - interval '1 second' WHERE "id" = ${id}`;
       const purged = await purgeExpiredInterregText(new Date());
       expect(purged.projectSlots).toBeGreaterThanOrEqual(1);
     };
