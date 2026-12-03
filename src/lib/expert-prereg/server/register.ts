@@ -22,6 +22,7 @@ import {
   VERIFY_TOKEN_TTL_MS,
 } from './constants';
 import { renderExpertVerificationEmail } from './email';
+import { reissueLink, rollbackByToken, settleByToken } from './token-writes';
 
 /**
  * FO-19 (TASK-MVBIXPP33UK1B) — one public expert pre-registration, from the POST
@@ -61,21 +62,6 @@ export type RegisterResult =
 export function hashExpertIp(ip: string | null, salt: string | null | undefined): string | null {
   if (!ip || !salt) return null;
   return createHmac('sha256', salt).update(ipBucket(ip)).digest('hex');
-}
-
-/**
- * What a re-issue changes on a pending row (F6): the link, the IP, the resend
- * timestamp and the mail counters. Everything the expert typed and consented to
- * stays as it was, and so does createdAt (FO-26). This is the state the row had
- * before, so a mail that cannot go out restores all of it.
- */
-interface ReissueState {
-  verifyTokenHash: string | null;
-  verifyTokenExpiresAt: Date | null;
-  ipHash: string | null;
-  lastSubmittedAt: Date | null;
-  verifyMailCount: number;
-  verifyMailWindowStart: Date | null;
 }
 
 /** Name and language of the row the mail is written for: the stored ones on a re-issue, the form's otherwise. */
@@ -146,7 +132,8 @@ export async function registerExpertPreRegistration(
   const expires = new Date(now.getTime() + VERIFY_TOKEN_TTL_MS);
 
   let id: string;
-  let previous: ReissueState | null = null;
+  // A re-issue (true) is undone by restoring the row's former link; a new row (false) by deleting it.
+  let reissued = false;
   let target: MailTarget = { fullName: data.fullName, locale: data.locale };
   try {
     // FO-45: the table is RLS-on with the system_scope policy only, so every read and write here runs in the 'public-intake' scope.
@@ -172,9 +159,7 @@ export async function registerExpertPreRegistration(
           status: true,
           fullName: true,
           locale: true,
-          verifyTokenHash: true,
           verifyTokenExpiresAt: true,
-          ipHash: true,
           lastSubmittedAt: true,
           verifyMailCount: true,
           verifyMailWindowStart: true,
@@ -236,31 +221,29 @@ export async function registerExpertPreRegistration(
       if (existing) {
         // F6: a pending row keeps the profile the expert first entered and the consent they first gave.
         // Only the link, the IP, the resend timestamp and the mail counters move. The mail goes to the stored name and language.
-        const replaced: ReissueState = {
-          verifyTokenHash: existing.verifyTokenHash,
-          verifyTokenExpiresAt: existing.verifyTokenExpiresAt,
-          ipHash: existing.ipHash,
-          lastSubmittedAt: existing.lastSubmittedAt,
-          verifyMailCount: existing.verifyMailCount,
-          verifyMailWindowStart: existing.verifyMailWindowStart,
-        };
         // The new link replaces the old one (its hash is gone, so the old link answers invalid).
         // createdAt stays: it is the first registration. This attempt is counted in ExpertPreRegAttempt.
-        if (ipHash) await tx.expertPreRegAttempt.create({ data: { ipHash } });
-        await tx.expertPreRegistration.update({
-          where: { id: existing.id },
-          data: {
-            verifyTokenHash: tokenHash,
-            verifyTokenExpiresAt: expires,
-            ipHash,
-            lastSubmittedAt: now,
-            ...mailCounters,
-          },
+        // NG-392: through expert_prereg_reissue (id AND e-mail, link columns only); under 'public-intake'
+        // the table takes no UPDATE. It stores sha256(token), the same hash as tokenHash.
+        // NG-398 K2-1: the database keeps the replaced link (hash, expiry, IP hash) on the row itself
+        // (…Prev columns); this code holds no copy of it, so the rollback below cannot pass one.
+        // NG-398 K2-2: the database computes the cooldown, the day window and the counter itself, and
+        // answers 0 when it refuses (cooldown, daily limit, or no pending row): that is a 429 and writes
+        // no attempt. The counters in mailCounters are for a new row only.
+        const touched = await reissueLink(tx, {
+          id: existing.id,
+          email: data.email,
+          rawToken: token,
+          expires,
+          ipHash,
         });
+        if (touched === 0) return { status: 429 as const };
+        if (touched !== 1) throw new Error('expert_prereg_reissue touched more than one row');
+        if (ipHash) await tx.expertPreRegAttempt.create({ data: { ipHash } });
         return {
           status: 201 as const,
           id: existing.id,
-          previous: replaced,
+          reissued: true,
           target: { fullName: existing.fullName, locale: existing.locale },
         };
       }
@@ -269,13 +252,13 @@ export async function registerExpertPreRegistration(
         data: { ...fields, createdAt: now },
         select: { id: true },
       });
-      return { status: 201 as const, id: row.id, previous: null, target };
+      return { status: 201 as const, id: row.id, reissued: false, target };
     });
 
     if (written.status === 429) return { kind: 'rate_limited' };
     if (written.status === 409) return { kind: 'duplicate' };
     id = written.id;
-    previous = written.previous;
+    reissued = written.reissued;
     target = written.target ?? target;
   } catch (error) {
     // The error's name only: a Prisma message can quote the values it failed on.
@@ -289,24 +272,44 @@ export async function registerExpertPreRegistration(
   } catch (error) {
     // A new row must not outlive a mail nobody got: the expert could not verify and
     // could not register again, so it is removed. A re-issued row goes back to the
-    // link the expert already has, and its mail counters go back too, so a failed
-    // mail does not use up the day's quota. A failure to undo is logged.
+    // link the expert already has. NG-398 K2-1 (sec-gnd 2nd re-verify on PR #482): the
+    // database restores that link from the row's own …Prev columns (this code passes only
+    // `restore: true`, no hash or expiry); it restores only while the re-issued link is
+    // unexpired, cannot lengthen the link (the expiry written back is the earlier of the
+    // two), and clears the …Prev columns, so a second rollback touches nothing. NG-398 K1:
+    // the resend timestamp and mail counters stay as the re-issue wrote them, so a failed
+    // mail uses up its cooldown and its place in the day quota (as the IP window counts it,
+    // NG-393), and the rollback cannot reset either. A failure to undo is logged.
+    // NG-392: through expert_prereg_rollback, bound to the link the caller wrote last (id + raw token);
+    // see the remaining risk in token-writes.ts (K1-1). Under 'public-intake' the table takes no UPDATE or DELETE.
+    // NG-393: the rollback undoes the row, never the attempt. A re-issue has already written its
+    // ExpertPreRegAttempt row; a new row counted through its own createdAt, so once it is deleted the
+    // attempt is written here, in the same transaction as the delete: the IP window counts a failed
+    // mail exactly once, and a failing mailer cannot be driven without limit from one IP.
+    const restore = reissued;
     await withSystemScopeOn(db, 'public-intake', 'expert-prereg.rollback', async (tx) => {
-      if (previous) {
-        await tx.expertPreRegistration.update({ where: { id }, data: previous }).catch(() => {
-          logger.error('expert pre-registration link restore failed after a mail error');
-        });
-      } else {
-        await tx.expertPreRegistration.delete({ where: { id } }).catch(() => {
-          logger.error('expert pre-registration rollback failed after a mail error');
-        });
+      const undone = await rollbackByToken(tx, { id, rawToken: token, restore }).catch(() => -1);
+      if (undone !== 1) {
+        logger.error(restore ? 'expert pre-registration link restore failed after a mail error' : 'expert pre-registration rollback failed after a mail error');
+        return;
       }
+      if (!restore && ipHash) await tx.expertPreRegAttempt.create({ data: { ipHash } });
     }).catch(() => {
       // The scope itself failed (the connection dropped). The answer stays mail_failed, not a 500.
       logger.error('expert pre-registration rollback failed after a mail error');
     });
     logger.error('expert pre-registration mail failed', { code: mailFailureCode(error) ?? 'unknown' });
     return { kind: 'unavailable', error: 'mail_failed' };
+  }
+
+  // NG-407 (sec-gnd NG-398 K3-b): the re-issued link's mail went out, so the former link kept for a
+  // rollback is cleared; from here no rollback can bring it back. A failure here is logged and the answer
+  // stays 'created': the mail is sent, and the database refuses a restore 10 minutes after the re-issue
+  // anyway (expert_prereg_rollback), the nightly purge clears what is left (retention.ts).
+  if (reissued) {
+    await withSystemScopeOn(db, 'public-intake', 'expert-prereg.settle', (tx) => settleByToken(tx, { id, rawToken: token })).catch(() => {
+      logger.error('expert pre-registration former link was not cleared after the mail');
+    });
   }
 
   return { kind: 'created' };
