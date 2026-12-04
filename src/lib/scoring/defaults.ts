@@ -28,7 +28,13 @@ export const DEFAULT_GATE_RULES = {
     // range (PartnerBudgetShare.agreedAt set). Ships off: the schema records that the spec sets no
     // bound on the range, and no owner decision has switched the rule on yet. Until it is on, the
     // rule files nothing and refuses nothing.
+    // NG-390 (K-589949 = A): the default for tenants created before NG-390. A tenant's own choice
+    // (Tenant.settings.gateRules.G1) overrides it, and new tenants start with it on
+    // (src/lib/gates/g1-rules.ts). No backfill.
     requireAgreedBudgetShareForCriticalSeats: false,
+    // NG-390 (K-589950 = A): every seated critical member has signed the NDA (ConsortiumSeat.ndaSignedAt).
+    // Same switch as the budget share: off for existing tenants, on for new ones, tenant-controlled.
+    requireNdaForCriticalSeats: false,
     // Minimum partners and countries are per-call and no call record carries them as a number yet,
     // so they are deliberately absent here rather than filled with a guess.
   },

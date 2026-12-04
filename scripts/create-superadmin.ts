@@ -2,6 +2,7 @@ import 'dotenv/config';
 
 import { prisma } from '../src/lib/db';
 import { errorMessage } from '../src/lib/errors';
+import { withNewTenantGateRules } from '../src/lib/gates/g1-rules';
 
 async function main() {
   const email = 'admin@yasinaslan.com.tr';
@@ -32,6 +33,8 @@ async function main() {
             slug: 'fabrika-hq',
             country: 'TR',
             orgType: 'CONSULTANCY',
+            // NG-390 (K-589949 = A): a new tenant starts with the NDA and budget-share G1 rules on.
+            settings: withNewTenantGateRules(),
           },
         });
 
