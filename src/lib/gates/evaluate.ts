@@ -4,7 +4,8 @@ import { isPresentId } from '../required-id';
 import { DEFAULT_GATE_RULES } from '../scoring/defaults';
 import { clearStoredG0, computeG0ForOpportunity, g0EvidencePayload, persistG0 } from '../scoring/g0-compute';
 import type { GateReason } from './reasons';
-import { g1ConsortiumFacts, g1SeatsWithoutAgreedShare, readG1BudgetShares, readG1Candidates, type G1Seat } from './g1-consortium';
+import { g1ConsortiumFacts, g1SeatsWithoutAgreedShare, g1SeatsWithoutNda, readG1BudgetShares, readG1Candidates, type G1Seat } from './g1-consortium';
+import { resolveG1Rules } from './g1-rules';
 
 export type GateEvaluationResult = {
   passed: boolean;
@@ -203,7 +204,11 @@ async function runGate(
       break;
     }
     case 'G1': {
-      const rules = DEFAULT_GATE_RULES.G1;
+      // NG-390: the code defaults with the tenant's own choices on top (g1-rules.ts). The screen reads
+      // the same resolution (`loadG1ConsortiumInputs`), so the two cannot disagree on a rule.
+      const rules = resolveG1Rules(
+        (await tx.tenant.findUnique({ where: { id: tenantId }, select: { settings: true } }))?.settings,
+      );
 
       // A stage says which gate was passed, and an opportunity can stand at G0 before passing it, so
       // only the decision on file can say G0 was passed. The latest one counts: the spec reopens a
@@ -290,6 +295,16 @@ async function runGate(
             code: 'G1_NO_AGREED_BUDGET_SHARE',
             values: { role: seat.roleKey },
           });
+        }
+      }
+
+      if (rules.requireNdaForCriticalSeats) {
+        // NG-390 (K-589950 = A): a seated critical member must have signed the NDA. Same seats as the
+        // other seat rules; `g1SeatsWithoutNda` is the one definition, also read by the screen.
+        const withoutNda = g1SeatsWithoutNda(seats);
+        inputs.criticalRolesWithoutNda = withoutNda.map((s) => s.roleKey);
+        for (const seat of withoutNda) {
+          refuse(`Critical role ${seat.roleKey} has no NDA on file`, { code: 'G1_NO_NDA', values: { role: seat.roleKey } });
         }
       }
       break;
