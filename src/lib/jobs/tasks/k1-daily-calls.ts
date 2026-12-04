@@ -13,8 +13,10 @@ import {
   carryCallChanges,
   planTopicChange,
   writeTopicWithChange,
+  type ScheduledSince,
   type TopicChangeEvent,
 } from '@/lib/calls/call-changes';
+import { scheduledSinceFrom } from '../known-since';
 import {
   K1DailyCallsOutputSchema,
   type K1DailyCallsOutput,
@@ -131,13 +133,16 @@ function dedupeByIdentifier(topics: BaseTopic[]): {
  * A source that fails is reported in `sources[]` and alerted on; the other
  * sources still land (CLAUDE.md rule 6 — never break the job on upstream drift).
  */
-export const k1DailyCallsTask = defineJob('k1-daily-calls', async (): Promise<K1DailyCallsOutput> => {
+export const k1DailyCallsTask = defineJob('k1-daily-calls', async ({ helpers }): Promise<K1DailyCallsOutput> => {
   // No step memo under graphile-worker: a retry fetches all three sources
   // again. The upsert is idempotent, so that costs time, not data (ADR-0008 §6.2).
   const sedia = await new SediaAdapter().fetchSediaTopics();
   const eurostars = await new EurostarsAdapter().fetchEurostarsTopics();
   const tubitak = await new TubitakAdapter().fetchTubitakTopics();
-  return syncK1Topics([sedia, eurostars, tubitak] as AdapterResult<BaseTopic>[]);
+  // NG-423: the never-ok check reads known_since on the worker's connection (fabrika_jobs), not Prisma.
+  return syncK1Topics([sedia, eurostars, tubitak] as AdapterResult<BaseTopic>[], {
+    scheduledSince: scheduledSinceFrom(helpers),
+  });
 });
 
 /**
@@ -148,7 +153,8 @@ export const k1DailyCallsTask = defineJob('k1-daily-calls', async (): Promise<K1
  * `callIdentifier`, `Topic` on `identifier`.
  */
 export async function syncK1Topics(
-  sources: AdapterResult<BaseTopic>[]
+  sources: AdapterResult<BaseTopic>[],
+  options: { scheduledSince?: ScheduledSince } = {}
 ): Promise<K1DailyCallsOutput> {
   const { topics: allTopics, duplicateIdentifiers } = dedupeByIdentifier(
     sources.flatMap((s) => s.topics)
@@ -303,7 +309,9 @@ export async function syncK1Topics(
   }
 
   await queuePartnerSearchIncremental(insertedIdentifiers);
-  const callChanges = await carryCallChanges(changeEvents, 'k1_daily_calls');
+  const callChanges = await carryCallChanges(changeEvents, 'k1_daily_calls', undefined, {
+    scheduledSince: options.scheduledSince,
+  });
 
   const drift = sources.flatMap((s) => s.schemaDrift);
   if (drift.length > 0) {

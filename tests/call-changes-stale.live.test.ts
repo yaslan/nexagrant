@@ -168,13 +168,38 @@ describe.skipIf(!HAS_DB)('NG-418 K3-a / NG-419: a fan-out failing for over 36 h 
     expect(rows[0]?.meta).toMatchObject({ hoursSince: 48, seenBy: 'alerts-sweep' });
   });
 
-  // NG-419 K2-a (pins the current behavior, an OPEN question — see the report): no heartbeat row at
-  // all, i.e. no sync has ever succeeded, is not an alert. The code has no reliable "expected since"
-  // instant for it; when that is decided this test changes with it.
-  test('no heartbeat row at all (a sync that never succeeded): the sweep check raises nothing', async () => {
-    const hb = heartbeatFor('never');
+  // NG-423 (replaces the NG-419 K2-a "never ran is silent" pin): no heartbeat row at all means no
+  // sync has ever succeeded. The expected-since instant is the job's worker `known_since`, injected
+  // here. (a) scheduled 48 h ago and never succeeded: the alert is up.
+  test('NG-423 (a): never succeeded, scheduled 48 h ago: the stale alert is up (never-ok)', async () => {
+    const hb = heartbeatFor('never48');
     expect(await hb.lastOk()).toBeNull();
-    await alertIfFanoutStale(hb, NOW, 'alerts-sweep');
+    await alertIfFanoutStale(hb, NOW, 'alerts-sweep', async () => new Date(NOW.getTime() - 48 * HOUR));
+    const rows = await staleAlerts(hb.key);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.meta).toMatchObject({ never: true, hoursSince: 48, seenBy: 'alerts-sweep' });
+  });
+
+  // (b) scheduled 12 h ago and never succeeded (a fresh install): no alert.
+  test('NG-423 (b): never succeeded, scheduled 12 h ago: no alert', async () => {
+    const hb = heartbeatFor('never12');
+    await alertIfFanoutStale(hb, NOW, 'alerts-sweep', async () => new Date(NOW.getTime() - 12 * HOUR));
+    expect(await staleAlerts(hb.key)).toHaveLength(0);
+  });
+
+  // (c) the first successful run after (a) closes the standing alert.
+  test('NG-423 (c): the first successful run after the never-ok alert closes it', async () => {
+    const hb = heartbeatFor('never48ok');
+    const scheduledSince = async () => new Date(NOW.getTime() - 48 * HOUR);
+    await alertIfFanoutStale(hb, NOW, 'alerts-sweep', scheduledSince);
+    expect(await staleAlerts(hb.key)).toHaveLength(1);
+    await carryCallChanges([EVENT], SYNC, reaching, {
+      now: NOW,
+      loadReplay: noReplay,
+      heartbeat: hb,
+      scheduledSince,
+    });
+    expect(await hb.lastOk()).toEqual(NOW);
     expect(await staleAlerts(hb.key)).toHaveLength(0);
   });
 
