@@ -110,22 +110,20 @@ export type FunnelView = Record<FunnelStep, FunnelCell>;
 
 /**
  * The one breakdown a response carries (TASK-MULZATEX4G92H, leed-fb 29.09):
- * none, one province (every type together) or every organisation type (every
- * province together). There is no type × province table: its cells were what
- * crw-fb's attacker read back (TASK-MULYGTXCZNCOP-crw-fb.md Kart 1 B-1).
+ * none, or every organisation type (every province together). NG-339 (HUKUK-5
+ * 5e, 23.11.2026) removed the province breakdown: an agency cannot tell its own
+ * additions from others' (auth.ts and oauth-registration.ts open a fresh user and
+ * tenant per code), so a province count could be unmasked by 1-4 own organisations
+ * (funnel.attack.test.ts, UNMASKPROBE: 7 of 184 masked provinces named exactly).
+ * There is no type × province table: its cells were what crw-fb's attacker read
+ * back (TASK-MULYGTXCZNCOP-crw-fb.md Kart 1 B-1).
  */
-export type FunnelBreakdown =
-  | { dimension: 'none' }
-  | { dimension: 'province'; province: TrProvince }
-  | { dimension: 'orgType' };
+export type FunnelBreakdown = { dimension: 'none' } | { dimension: 'orgType' };
 
 export interface AgencyFunnel {
   /** Every organisation, with or without a province. */
   all: FunnelView;
-  breakdown:
-    | { dimension: 'none' }
-    | { dimension: 'province'; province: TrProvince; view: FunnelView }
-    | { dimension: 'orgType'; byOrgType: Record<OrgType, FunnelView> };
+  breakdown: { dimension: 'none' } | { dimension: 'orgType'; byOrgType: Record<OrgType, FunnelView> };
 }
 
 type MeasuredStep = FunnelStep;
@@ -408,32 +406,29 @@ export function maskAgencyFunnel(
   const byProvince = normalizeProvinces(raw);
   const hidden = suppressedCells(byProvince, withholdTotal);
   const total = sumProvinces(byProvince);
-  const view = (value: (s: MeasuredStep) => number, t: OrgType | typeof ALL, p: string, known = true): FunnelView =>
+  // Only the grand total and the organisation types are ever built: NG-339 (HUKUK-5 5e) removed the
+  // province breakdown from the response, so no province cell leaves this function.
+  const view = (value: (s: MeasuredStep) => number, t: OrgType | typeof ALL): FunnelView =>
     Object.fromEntries(
       FUNNEL_STEPS.map((s) => {
         if (UNMEASURED.has(s)) return [s, { state: 'unmeasured' }];
         const m = s as MeasuredStep;
-        if (t === ALL && p === ALL && withholdTotal) return [s, { state: 'withheld' }];
-        return [s, cell(value(m), !known || hidden.has(cellId(m, t, p)), roundStep)];
+        if (t === ALL && withholdTotal) return [s, { state: 'withheld' }];
+        return [s, cell(value(m), hidden.has(cellId(m, t, ALL)), roundStep)];
       })
     ) as FunnelView;
 
   return (breakdown) => {
-    const all = view((s) => ORG_TYPES.reduce((n, t) => n + total[t][s], 0), ALL, ALL);
-    if (breakdown.dimension === 'province') {
-      const { province } = breakdown;
-      const table = byProvince.get(province);
-      // A province nobody gave is not in the table at all: all of it is masked (below SMALL_CELL_THRESHOLD).
-      const v = view((s) => (table ? ORG_TYPES.reduce((n, t) => n + table[t][s], 0) : 0), ALL, province, !!table);
-      return { all, breakdown: { dimension: 'province', province, view: v } };
-    }
+    const all = view((s) => ORG_TYPES.reduce((n, t) => n + total[t][s], 0), ALL);
     if (breakdown.dimension === 'orgType') {
-      const byOrgType = Object.fromEntries(ORG_TYPES.map((t) => [t, view((s) => total[t][s], t, ALL)])) as Record<
+      const byOrgType = Object.fromEntries(ORG_TYPES.map((t) => [t, view((s) => total[t][s], t)])) as Record<
         OrgType,
         FunnelView
       >;
       return { all, breakdown: { dimension: 'orgType', byOrgType } };
     }
+    // 'none', and anything else that reaches here at runtime (a province request from an untyped
+    // caller): the totals only. No province name is ever in the returned value.
     return { all, breakdown: { dimension: 'none' } };
   };
 }

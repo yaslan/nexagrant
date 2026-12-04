@@ -10,7 +10,6 @@ import {
   type FunnelCell,
   FUNNEL_ROUND_STEP,
 } from './funnel';
-import type { TrProvince } from '@/lib/readiness/provinces';
 import { inviteCodeRow } from './codes';
 import {
   INVITE_CODE_MAX_USE_LIMIT,
@@ -164,22 +163,17 @@ function withTotalPublished<T>(fn: () => T): T {
   }
 }
 
+/**
+ * What the attacker sees: the grand total and the organisation types (NG-339 5e: no province
+ * breakdown is published, so no province cell is recorded here).
+ */
 function publish(table: Table): Published {
   const out: Published = new Map();
-  const provinces = [...table.keys()].filter((p) => p !== NO_PROVINCE) as TrProvince[];
   recordView(out, buildAgencyFunnel(table, { dimension: 'none' }, activeStep, activeWithhold).all, ALL, ALL);
   const byType = buildAgencyFunnel(table, { dimension: 'orgType' }, activeStep, activeWithhold);
   recordView(out, byType.all, ALL, ALL);
   if (byType.breakdown.dimension !== 'orgType') throw new Error('no type breakdown');
   for (const t of ORG_TYPES) recordView(out, byType.breakdown.byOrgType[t], t, ALL);
-  for (const p of provinces) {
-    const f = buildAgencyFunnel(table, { dimension: 'province', province: p }, activeStep, activeWithhold);
-    recordView(out, f.all, ALL, ALL);
-    if (f.breakdown.dimension !== 'province') throw new Error('no province breakdown');
-    recordView(out, f.breakdown.view, ALL, p);
-    // The response carries one breakdown only: no type in it.
-    expect(JSON.stringify(f)).not.toMatch(/byOrgType|MUNICIPALITY|SME/);
-  }
   return out;
 }
 
@@ -517,8 +511,10 @@ function attack(
     }
   }
 
-  // The hidden groups that must not be pinned down: 1..(threshold − 1), i.e. 1..9 since NG-339 (was 1..4).
-  const LEAK_MAX = SMALL_CELL_THRESHOLD - 1;
+  // The hidden groups that must not be pinned down: 1..9 since NG-339 (was 1..4). A fixed 9, NOT
+  // SMALL_CELL_THRESHOLD - 1: derived from the threshold, a lowered threshold (5) shrinks this range
+  // with it and the attacker stops looking for the 5..9 groups that the lower threshold would show.
+  const LEAK_MAX = 9;
   const leaks: Leak[] = [];
   for (const [key, i] of vars) {
     if (published.get(key) != null) continue; // visible: shown as ≥ threshold by the primary rule
@@ -1183,62 +1179,28 @@ describe('FO-392: saturated cohort - codes really filled to their (hidden) limit
     expect(now, 'the shipped step must leak less than the old one').toBeLessThan(cheap);
   }, TIMEOUT_MS);
 
-  /** A copy of `t` with `a` organisations of the attacker's own added to `province` (type SME, registered only). */
-  function withOwnOrgs(t: Table, province: string, a: number): Table {
-    const c: Table = new Map();
-    for (const [p, types] of t) c.set(p, Object.fromEntries(ORG_TYPES.map((ty) => [ty, { ...types[ty] }])) as Record<OrgType, Counts>);
-    c.get(province)!.SME.registered += a;
-    return c;
-  }
-
   /**
-   * The threshold probe (NG-339, threshold 10): a province the funnel masks ("<10") is unmasked by
-   * registering `a` of the attacker's own organisations in it (a = 1..4, the budget of the card); the
-   * first `a` that shows a number gives the hidden count as threshold − a, exactly when the true count
-   * is in threshold − a (a masked count T: T + a − 1 < 10 ≤ T + a forces T = 10 − a). Returns how many
-   * masked province counts 1..9 it names exactly within the budget. Independent of the rounding step:
-   * the mask is on the true value.
+   * NG-339 (HUKUK-5 5e): the province channel is closed. Before the change the threshold probe
+   * (1-4 own organisations unmask a masked province and name its hidden count) read, on this seed
+   * and 3600 tables with the threshold at 10: `maskedProvinceCounts1to9=184 unmaskedWithin4=13
+   * namedExactly=7` (baseline log: 900-table run before the change, probe-test.log). The fix is
+   * structural, so this is the closure proof instead: no published view carries a province cell,
+   * for any table and for any table with the attacker's own organisations added to a province.
    */
-  function unmaskProbe(tables: number, seed: number) {
+  function provinceCellsPublished(tables: number, seed: number): { tables: number; cells: number } {
     const rand = stream(seed);
-    let targets = 0;
-    let exact = 0;
-    let unmasked = 0;
-    let maxCost = 0;
+    let cells = 0;
     for (let k = 0; k < tables; k++) {
       const t = bigTable(rand, 60 + Math.floor(rand() * 200), false);
-      const base = publish(t);
-      for (const p of t.keys()) {
-        if (p === NO_PROVINCE) continue;
-        const key = id('registered', ALL, p);
-        const truth = ORG_TYPES.reduce((n, ty) => n + t.get(p)![ty].registered, 0);
-        if (base.get(key) !== null || truth < 1 || truth >= SMALL_CELL_THRESHOLD) continue; // only masked, really 1..9
-        targets++;
-        for (let a = 1; a <= 4; a++) {
-          if (publish(withOwnOrgs(t, p, a)).get(key) == null) continue;
-          unmasked++;
-          if (SMALL_CELL_THRESHOLD - a === truth) {
-            exact++;
-            maxCost = Math.max(maxCost, a);
-          }
-          break;
-        }
-      }
+      for (const key of publish(t).keys()) if (!key.endsWith(`|${ALL}`)) cells++;
     }
-    return { targets, exact, unmasked, maxCost };
+    return { tables, cells };
   }
 
-  // NG-339 (HUKUK-5 5e): the province breakdown is no longer offered by the dashboard or the report, so
-  // this probe measures the library function only. It is pinned: if it reads 0 the channel is closed and
-  // the test goes red so the notice and the lawyer question are updated.
-  test('NG-339 threshold probe: 1-4 own organisations unmask a masked province and name its hidden count', () => {
-    // A fixed sample (3600 tables): the masked 1..9 province counts are rare.
-    const r = unmaskProbe(3600, 41);
-    measure(`UNMASKPROBE seed=41 threshold=${SMALL_CELL_THRESHOLD} maskedProvinceCounts1to9=${r.targets} unmaskedWithin4=${r.unmasked} namedExactly=${r.exact} maxOwnOrgsNeeded=${r.maxCost}`);
-    expect(r.targets).toBeGreaterThan(0);
-    expect(r.exact).toBeGreaterThan(0);
-    expect(r.exact / r.targets).toBeLessThan(0.5);
-    expect(r.maxCost).toBeLessThanOrEqual(4);
+  test('NG-339 (5e) province channel closed: no published view carries a province cell (3600 tables)', () => {
+    const r = provinceCellsPublished(3600, 41);
+    measure(`PROVINCE-CHANNEL-CLOSED tables=${r.tables} publishedProvinceCells=${r.cells} (before 5e: namedExactly=7 of 184, UNMASKPROBE)`);
+    expect(r.cells).toBe(0);
   }, TIMEOUT_MS);
 });
 

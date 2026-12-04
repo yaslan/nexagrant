@@ -5,6 +5,7 @@ import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { skipOrFailOnMissingDbObject } from './helpers/require-db-object';
 import { readinessSettings } from '@/lib/readiness/account';
+import type { FunnelBreakdown } from '@/lib/agency/funnel';
 
 /** TASK-MULRR8P7HIII4 (B6): a valid scorecard result code. */
 const READINESS_CODE = 'municipality.012120201012120';
@@ -337,22 +338,16 @@ describe('province (TASK-MULV3JXS1AW5X, fabrika_app)', () => {
     expect(await byProvinceAs(linkedA[0]!)).toEqual([]);
   });
 
-  test('getAgencyFunnel with a province: that province over every type, masked; an empty one is all masked', async () => {
+  test('NG-339 (5e): getAgencyFunnel with a province request returns the totals only, no province, no organisation', async () => {
     const { getAgencyFunnel } = await import('@/lib/agency/funnel');
-    const samsun = await getAgencyFunnel(ids.agencyA, { breakdown: { dimension: 'province', province: 'Samsun' } });
-    if (samsun.breakdown.dimension !== 'province') throw new Error('no province breakdown');
-    expect(samsun.breakdown.province).toBe('Samsun');
-    // All 8 gave Samsun, but 8 is below SMALL_CELL_THRESHOLD (10): masked, not shown.
-    expect(samsun.breakdown.view.registered).toEqual({ state: 'small' });
+    // An untyped caller asking for a province gets the "none" answer: the channel is closed in the library.
+    const samsun = await getAgencyFunnel(ids.agencyA, {
+      breakdown: { dimension: 'province', province: 'Samsun' } as unknown as FunnelBreakdown,
+    });
+    expect(samsun.breakdown.dimension).toBe('none');
     expect(samsun.all.registered).toEqual({ state: 'withheld' });
-    // TASK-MULZATEX4G92H: one breakdown per response — no type inside the province view.
-    expect(JSON.stringify(samsun)).not.toMatch(/byOrgType|MUNICIPALITY|SME/);
-    const tokat = await getAgencyFunnel(ids.agencyA, { breakdown: { dimension: 'province', province: 'Tokat' } });
-    if (tokat.breakdown.dimension !== 'province') throw new Error('no province breakdown');
-    for (const s of ['registered', 'savedSearch', 'pipeline', 'conceptNote', 'submitted', 'accepted', 'rejected'] as const) {
-      expect(tokat.breakdown.view[s]).toEqual({ state: 'small' });
-    }
     const text = JSON.stringify(samsun);
+    expect(text).not.toMatch(/Samsun|Tokat|byProvince|province/);
     for (const t of [...linkedA, ids.orgB]) expect(text).not.toContain(t);
   });
 

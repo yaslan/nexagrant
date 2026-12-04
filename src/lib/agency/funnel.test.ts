@@ -133,12 +133,12 @@ describe('one breakdown per response (TASK-MULZATEX4G92H)', () => {
     expect(f.all.registered).toEqual({ state: 'withheld' }); // 70 in the table, never published (K-585957 = A)
   });
 
-  test('province: that province over every type, and no type at all', () => {
-    const f = openBy(t, { dimension: 'province', province: 'Samsun' });
-    if (f.breakdown.dimension !== 'province') throw new Error('no province');
-    expect(f.breakdown.province).toBe('Samsun');
-    expect(f.breakdown.view.registered).toEqual({ state: 'count', value: 40 }); // 18 + 17 = 35 rounds up
-    expect(JSON.stringify(f)).not.toMatch(/byOrgType|SME|MUNICIPALITY/);
+  test('NG-339 (5e): there is no province breakdown; asking for one returns the totals, and no province name', () => {
+    // The channel is closed in the library, not only in the UI: a province request (an untyped caller)
+    // gets the same answer as "none", with no province in it.
+    const f = buildAgencyFunnel(t, { dimension: 'province', province: 'Samsun' } as unknown as Parameters<typeof buildAgencyFunnel>[1]);
+    expect(f.breakdown).toEqual({ dimension: 'none' });
+    expect(JSON.stringify(f)).not.toMatch(/Samsun|Tokat|byProvince|province/);
   });
 
   test('type: every type over every province, and no province at all', () => {
@@ -148,21 +148,8 @@ describe('one breakdown per response (TASK-MULZATEX4G92H)', () => {
     expect(JSON.stringify(f)).not.toMatch(/Samsun|Tokat/);
   });
 
-  test('a province with fewer than 10 organisations, or none, is "<10" on every step', () => {
-    const small = table({ Samsun: { SME: 18 }, Amasya: { SME: 9 }, [NO_PROVINCE]: { SME: 19 } });
-    for (const p of ['Amasya', 'Çorum'] as const) {
-      const f = buildAgencyFunnel(small, { dimension: 'province', province: p });
-      if (f.breakdown.dimension !== 'province') throw new Error('no province');
-      for (const s of STEPS) expect(f.breakdown.view[s]).toEqual({ state: 'small' });
-    }
-  });
-
   test('the grand total is masked the same way whichever breakdown is asked for', () => {
-    const views = [
-      buildAgencyFunnel(t, { dimension: 'none' }),
-      buildAgencyFunnel(t, { dimension: 'orgType' }),
-      buildAgencyFunnel(t, { dimension: 'province', province: 'Tokat' }),
-    ];
+    const views = [buildAgencyFunnel(t, { dimension: 'none' }), buildAgencyFunnel(t, { dimension: 'orgType' })];
     for (const s of STEPS) for (const f of views) expect(f.all[s]).toEqual(views[0]!.all[s]);
   });
 });
@@ -311,17 +298,7 @@ describe('NG-339 decision A (K-585957 = A): the grand total is withheld', () => 
 
   test('the shipped funnel publishes no grand total, in any breakdown and for any step', () => {
     const t = table({ Samsun: { SME: 25, MUNICIPALITY: 13 }, Tokat: { SME: 40 } });
-    const views = [
-      buildAgencyFunnel(t, { dimension: 'none' }),
-      buildAgencyFunnel(t, { dimension: 'orgType' }),
-      buildAgencyFunnel(t, { dimension: 'province', province: 'Samsun' }),
-    ];
+    const views = [buildAgencyFunnel(t, { dimension: 'none' }), buildAgencyFunnel(t, { dimension: 'orgType' })];
     for (const f of views) for (const s of STEPS) expect(f.all[s]).toEqual({ state: 'withheld' });
-  });
-
-  test('a province is masked when the other provinces would sum to it, the total being withheld', () => {
-    const f = buildAgencyFunnel(table({ Samsun: { SME: 25 }, Tokat: { SME: 40 } }), { dimension: 'province', province: 'Samsun' });
-    expect(f.all.registered).toEqual({ state: 'withheld' });
-    expect(f.breakdown.dimension === 'province' && f.breakdown.view.registered).toEqual({ state: 'small' });
   });
 });
