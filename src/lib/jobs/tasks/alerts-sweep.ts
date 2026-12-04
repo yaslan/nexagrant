@@ -1,5 +1,7 @@
 import { defineJob } from '../define';
 import { prisma } from '@/lib/db';
+import { alertIfFanoutStale, systemAlertHeartbeat } from '@/lib/calls/call-changes';
+import { scheduledSinceFrom } from '../known-since';
 import { alertsSweepFailureThreshold } from '@/lib/env';
 import { errorMessage } from '@/lib/errors';
 import { AlertsSweepOutputSchema, type AlertsSweepOutput } from '../events';
@@ -309,7 +311,30 @@ export async function sweepOrphanTenantAlerts(
  * Alerts Sweep — daily, 04:15 UTC (between K2's 04:00 trigger and
  * alerts-daily's 08:00, so it never races either).
  */
-export const alertsSweepTask = defineJob(
-  'alerts-sweep',
-  async (): Promise<AlertsSweepOutput> => sweepOrphanTenantAlerts(prisma as unknown as AlertsSweepDb)
+/**
+ * The sweep, then the call-change fan-out stale check (NG-419 K4). The check is the sweep's `finally`:
+ * NG-423 — a sweep that throws still gets its check. The sweep's own error still propagates (the job
+ * fails as before); a failing check is only logged, so it cannot replace the sweep's error.
+ */
+export async function runAlertsSweep(
+  sweep: () => Promise<AlertsSweepOutput>,
+  checkFanout: () => Promise<void>
+): Promise<AlertsSweepOutput> {
+  try {
+    return await sweep();
+  } finally {
+    try {
+      await checkFanout();
+    } catch (error) {
+      console.error(`[alerts-sweep] call change fan-out stale check failed: ${errorMessage(error)}`);
+    }
+  }
+}
+
+export const alertsSweepTask = defineJob('alerts-sweep', async ({ helpers }): Promise<AlertsSweepOutput> =>
+  runAlertsSweep(
+    () => sweepOrphanTenantAlerts(prisma as unknown as AlertsSweepDb),
+    // NG-423: known_since is read on the worker's connection (fabrika_jobs); Prisma's role cannot read it.
+    () => alertIfFanoutStale(systemAlertHeartbeat(), new Date(), 'alerts-sweep', scheduledSinceFrom(helpers))
+  )
 );

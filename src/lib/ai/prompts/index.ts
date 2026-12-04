@@ -1,3 +1,5 @@
+import m0CallSummaryEn from './m0/call-summary.en';
+import m0CallSummaryTr from './m0/call-summary.tr';
 import m10StandardDocEn from './m10/standard-doc.en';
 import m17CallContextEn from './m17/call-context.en';
 import m17CallContextTr from './m17/call-context.tr';
@@ -37,7 +39,7 @@ import sharedUntrustedDataRuleEn from './shared/untrusted-data-rule.en';
  * only — the text is the pre-move text byte for byte, including the language
  * instructions baked into some of them — so their output is the same for every
  * locale until a `<name>.tr.ts` is added and registered here. Adding one is a
- * behaviour change and is reviewed as such. M17 (FO-188) and M18 (NG-136) were
+ * behaviour change and is reviewed as such. M17 (FO-188), M18 (NG-136) and M0 (NG-47) were
  * written with both, and tests/prompt-snapshots.test.ts pins both.
  *
  * Instructions and data travel apart outside M17 (NG-40, spec §18.3): the
@@ -77,6 +79,8 @@ const PROMPTS = {
   // M18 client pipeline (NG-136 / M18-F5): both written in tr and en; data travels via separatedPrompt.
   'm18/enrich-organization': { vars: [], text: { en: m18EnrichOrganizationEn, tr: m18EnrichOrganizationTr } },
   'm18/eligibility-pre-report': { vars: [], text: { en: m18EligibilityPreReportEn, tr: m18EligibilityPreReportTr } },
+  // M0 call detail (NG-47 / BE-06): draft call summary, tr and en; the call text travels via separatedPrompt.
+  'm0/call-summary': { vars: [], text: { en: m0CallSummaryEn, tr: m0CallSummaryTr } },
   'm2/concept-note-section': { vars: ['maxWords'], text: { en: m2ConceptNoteSectionEn } },
   'm2/section-draft': { vars: ['maxWords'], text: { en: m2SectionDraftEn } },
   'shared/untrusted-data-rule': { vars: [], text: { en: sharedUntrustedDataRuleEn } },

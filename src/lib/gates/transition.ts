@@ -26,3 +26,14 @@ export function classifyStageMove(from: Gate, to: Gate): StageMove {
   if (distance === 1) return 'next';
   return distance > 1 ? 'skip' : 'back';
 }
+
+/**
+ * Whether `gate` may be run on an opportunity standing at `stage`: the next gate, the current one,
+ * or G0 again while a call change waits for re-approval (NG-48). `evaluateOpportunityGate` refuses
+ * every other gate with GATE_OUT_OF_ORDER; the gate screens (NG-21) offer the button on the same
+ * answer, so they never show a button the server refuses.
+ */
+export function gateMayRun(stage: Gate, gate: Gate, reapprovalPending: boolean): boolean {
+  const move = classifyStageMove(stage, gate);
+  return move === 'next' || move === 'same' || (gate === 'G0' && reapprovalPending);
+}

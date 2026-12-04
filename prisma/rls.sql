@@ -19,7 +19,7 @@ BEGIN
     'NotificationPreference','NotificationEmailItem',
     'LeadOrganization','LeadContact','LeadMatch','Deal','DealActivity','DealTask',
     'ServicePackage','ServiceQuote','FunderRule','LeadEligibilityReport',
-    'NgSubscription'
+    'NgSubscription','NgAiQuotaHold','CallAiSummary','OutreachStep'
   ] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
@@ -132,7 +132,7 @@ DO $$
 DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY[
-    'Account','AddOnCatalog','BlogPost','Call','CordisCoParticipation','CordisImportRun',
+    'Account','AddOnCatalog','BlogPost','Call','CallDocument','CordisCoParticipation','CordisImportRun',
     'CordisOrganization','CordisParticipation','CordisPartnerProfile','CordisProject',
     'CordisProjectSciVoc','CordisProjectTopic','ModuleCatalog','PartnerProfileSnapshot',
     'PartnerSearchAnnouncement','PartnerSearchIngestionRun','PartnerSearchTopicStat','PicLookupBudget','PlatformSetting','Programme',
@@ -240,6 +240,15 @@ END $$;
 -- purge); 'public-intake' may reach it in the first place. ProvinceLeadRoute opens
 -- only for 'platform-admin' and 'cross-tenant-job'.
 --
+-- NG-367 Ö-3 (SEC NG-363): the cookie banner's consent record has its own purpose.
+-- 'cookie-consent' opens CookieConsentRecord and nothing else; CookieConsentRecord
+-- opens only for 'cookie-consent', 'platform-admin' and 'cross-tenant-job'. Until
+-- NG-367 the write ran under 'public-intake', which also opened PublicLead and the
+-- expert tables inside the same transaction.
+-- Deploy order for that change: the code calls enter_system_scope('cookie-consent'),
+-- which raises "unknown purpose" (the save answers 500) until this file has run, so
+-- `pnpm db:rls` goes before the app restart, as for every change here.
+--
 -- Deploy order: this is applied by `pnpm db:rls`. Code that calls
 -- withSystemScope() reads zero rows until it has run, exactly like every other
 -- policy change in this file. The role that runs it must be allowed to create
@@ -305,7 +314,8 @@ BEGIN
     'platform-aggregate',
     'cross-tenant-job',
     'public-intake',
-    'expert-directory'
+    'expert-directory',
+    'cookie-consent'
   ) THEN
     RAISE EXCEPTION 'enter_system_scope: unknown purpose %', coalesce(purpose, '<null>')
       USING ERRCODE = 'invalid_parameter_value';
@@ -387,8 +397,11 @@ AS $fn$
                    OR (tbl IN (to_regclass('public."ExpertPreRegistration"'),
                                to_regclass('public."ExpertFounderCounter"'),
                                to_regclass('public."ExpertPreRegAttempt"'),
-                               to_regclass('public."PublicLead"'),
-                               to_regclass('public."CookieConsentRecord"'))) IS TRUE)
+                               to_regclass('public."PublicLead"'))) IS TRUE)
+              -- NG-367 Ö-3 (SEC NG-363): cookie-consent opens the banner's consent
+              -- record and nothing else (not the expert or readiness forms' tables).
+              AND (coalesce(current_setting('app.system_scope_purpose', true), '') <> 'cookie-consent'
+                   OR (tbl = to_regclass('public."CookieConsentRecord"')) IS TRUE)
               -- FO-92: the expert's personal data opens only for the purposes
               -- that handle it. IS NOT TRUE: a missing table (NULL) is simply
               -- not on the list, like above.
@@ -402,10 +415,11 @@ AS $fn$
                    OR coalesce(current_setting('app.system_scope_purpose', true), '')
                         IN ('public-intake', 'platform-admin', 'cross-tenant-job'))
               -- NG-9: the cookie consent records (anonymous visitor id) open only for the banner's
-              -- write, the platform-admin console and a retention job.
+              -- write, the platform-admin console and a retention job. NG-367 Ö-3: the write
+              -- has its own purpose; public-intake no longer reaches this table.
               AND ((tbl = to_regclass('public."CookieConsentRecord"')) IS NOT TRUE
                    OR coalesce(current_setting('app.system_scope_purpose', true), '')
-                        IN ('public-intake', 'platform-admin', 'cross-tenant-job'))
+                        IN ('cookie-consent', 'platform-admin', 'cross-tenant-job'))
               -- NG-175 (SEC NG-170 D-1): the province -> consultancy map opens only for the
               -- platform-admin console and the lead forwarder.
               AND ((tbl = to_regclass('public."ProvinceLeadRoute"')) IS NOT TRUE
@@ -418,7 +432,7 @@ AS $fn$
 $fn$;
 
 COMMENT ON FUNCTION public.system_scope_open(regclass) IS
-  'system_scope RLS predicate: app.system_scope is on AND (caller holds the table owner''s privileges OR app.system_scope_token is this transaction''s seal from enter_system_scope). Purpose public-intake opens only ExpertPreRegistration, ExpertFounderCounter, ExpertPreRegAttempt, PublicLead and CookieConsentRecord (FO-52, FO-26, NG-175, NG-9); ExpertPreRegistration and ExpertPreRegAttempt open only for public-intake, platform-admin, platform-aggregate and cross-tenant-job (FO-92); PublicLead and CookieConsentRecord only for public-intake, platform-admin and cross-tenant-job (NG-9); ProvinceLeadRoute only for platform-admin and cross-tenant-job (NG-175); expert-directory opens nothing here (NG-52; its one read is the view ExpertDirectoryEntry, NG-188). TASK-MUOGMQK3JAH4Y.';
+  'system_scope RLS predicate: app.system_scope is on AND (caller holds the table owner''s privileges OR app.system_scope_token is this transaction''s seal from enter_system_scope). Purpose public-intake opens only ExpertPreRegistration, ExpertFounderCounter, ExpertPreRegAttempt and PublicLead (FO-52, FO-26, NG-175); purpose cookie-consent opens only CookieConsentRecord (NG-367); ExpertPreRegistration and ExpertPreRegAttempt open only for public-intake, platform-admin, platform-aggregate and cross-tenant-job (FO-92); PublicLead only for public-intake, platform-admin and cross-tenant-job (NG-175); CookieConsentRecord only for cookie-consent, platform-admin and cross-tenant-job (NG-9, NG-367); ProvinceLeadRoute only for platform-admin and cross-tenant-job (NG-175); expert-directory opens nothing here (NG-52; its one read is the view ExpertDirectoryEntry, NG-188). TASK-MUOGMQK3JAH4Y.';
 
 -- The policy itself, over every table that already carries one of the two
 -- tenant policies. Derived from pg_policies rather than a third hand-kept table
@@ -536,8 +550,8 @@ END $$;
 
 -- CookieConsentRecord (NG-9): one row per saved cookie choice (anonymous visitor id,
 -- categories, policy version, time). Same standing as ExpertPreRegAttempt: written only
--- inside withSystemScope('public-intake') (src/lib/cookie-consent-record.ts), which
--- system_scope_open() opens for it. Skipped on a database whose chain has not created
+-- inside withSystemScope('cookie-consent') (src/lib/cookie-consent-record.ts; its own
+-- purpose since NG-367 Ö-3, 'public-intake' before), which system_scope_open() opens for it. Skipped on a database whose chain has not created
 -- the table yet; prisma/migrations/add-cookie-consent-record.sql has the same block.
 DO $$
 BEGIN
@@ -603,6 +617,114 @@ BEGIN
   END IF;
 END $$;
 
+-- NG-243 (NG-9 review Ö-1): the anonymous intake tables are append-only for the purposes the
+-- anonymous visitor's request runs under. CookieConsentRecord ('cookie-consent'), PublicLead,
+-- ExpertPreRegAttempt and ExpertPreRegistration ('public-intake') carry the one policy
+-- system_scope above, which is FOR ALL: until NG-243 a sealed intake scope could also UPDATE
+-- and DELETE their rows (rewrite a consent record, erase a lead, reset the per-IP counter).
+-- Two RESTRICTIVE policies per table close that. Restrictive policies AND with the permissive
+-- system_scope, so they can only shut, never open: under 'public-intake' or 'cookie-consent'
+-- an UPDATE or DELETE touches 0 rows (no error, like any row RLS hides). SELECT and INSERT are
+-- untouched (the forms count and insert). Every other purpose and the owner path have no
+-- intake purpose, so platform-admin (consoles), cross-tenant-job (lead forwarder, the three
+-- retention purges: withSystemScope('cross-tenant-job', ...) in src/lib/*retention*.ts and
+-- src/lib/leads/public-lead.ts) and apply-migrations.sh keep UPDATE and DELETE.
+-- One exception, the smallest the forms themselves write (git grep, NG-243 report):
+--   * ExpertPreRegAttempt: rows older than 24 hours may be deleted. register.ts drops attempts
+--     older than ATTEMPT_RETENTION_MS (src/lib/expert-prereg/server/constants.ts, 24 h) before it
+--     counts; a recent attempt cannot be deleted, so the per-IP window cannot be emptied. If the
+--     constant goes below 24 h the cleanup simply leaves the rows between it and 24 h for later.
+-- NG-392 (sec-gnd B-2, PR #465): ExpertPreRegistration has no exception any more. Until NG-392 a
+-- PENDING row (status 'pending', "emailVerifiedAt" NULL) stayed open to UPDATE and DELETE under the
+-- intake purposes, so an intake caller that knew a pending row's id could verify, rewrite or
+-- delete it (live probe: UPDATE 1, DELETE 1). The three writes the forms make on a pending row
+-- now run in SECURITY DEFINER functions (prisma/migrations/expert-prereg-token-writes.sql):
+-- expert_prereg_verify and expert_prereg_rollback touch only the row whose "verifyTokenHash" is
+-- sha256 of the raw token they are given (the stored hash, readable under SELECT, is not a key),
+-- expert_prereg_reissue only the pending row with that id AND e-mail, and only its link columns.
+-- Their owner bypasses RLS (the table is ENABLE, not FORCE), so these policies do not bind them;
+-- each returns 0 unless the transaction holds a sealed 'public-intake' scope (system_scope_sealed(),
+-- sec-gnd K2-1 on PR #468).
+-- Remaining risk (sec-gnd K1-1 on PR #468, accepted by the owner 2026-11-28): the application, not
+-- the database, makes the token and sends the mail. Someone who can run SQL inside 'public-intake'
+-- can read a pending row's id and e-mail, re-issue it with a token of their own
+-- (expert_prereg_reissue), then verify or delete it with that token (expert_prereg_verify /
+-- expert_prereg_rollback). NG-392 closes arbitrary column writes in one statement, any change to the
+-- profile or consents, and any reach into verified or disabled rows; it does not close that chain
+-- (measured as a known value in tests/public-intake-append-only.live.test.ts, P3/P4).
+-- The purpose test is an InitPlan ((SELECT ...)): evaluated once per statement. The purpose is
+-- bound by the seal (NG-187), so setting the GUC to another purpose does not lift this: it
+-- breaks the seal and system_scope opens nothing. Mirrored in
+-- prisma/migrations/expert-prereg-token-writes.sql (NG-392; prisma/migrations/intake-append-only.sql
+-- holds the NG-243 version with the pending exception, which that later file replaces). The NG-183
+-- block below keeps these two names on these four tables; scripts/check-rls-live.ts
+-- (SYSTEM_SCOPE_ALLOWED_EXTRA) compares them with this file.
+DO $$
+BEGIN
+  IF to_regclass('public."CookieConsentRecord"') IS NOT NULL THEN
+    DROP POLICY IF EXISTS intake_no_update ON public."CookieConsentRecord";
+    CREATE POLICY intake_no_update ON public."CookieConsentRecord" AS RESTRICTIVE FOR UPDATE
+      USING ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('public-intake', 'cookie-consent')))
+      WITH CHECK (true);
+    DROP POLICY IF EXISTS intake_no_delete ON public."CookieConsentRecord";
+    CREATE POLICY intake_no_delete ON public."CookieConsentRecord" AS RESTRICTIVE FOR DELETE
+      USING ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('public-intake', 'cookie-consent')));
+  END IF;
+  IF to_regclass('public."PublicLead"') IS NOT NULL THEN
+    DROP POLICY IF EXISTS intake_no_update ON public."PublicLead";
+    CREATE POLICY intake_no_update ON public."PublicLead" AS RESTRICTIVE FOR UPDATE
+      USING ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('public-intake', 'cookie-consent')))
+      WITH CHECK (true);
+    DROP POLICY IF EXISTS intake_no_delete ON public."PublicLead";
+    CREATE POLICY intake_no_delete ON public."PublicLead" AS RESTRICTIVE FOR DELETE
+      USING ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('public-intake', 'cookie-consent')));
+  END IF;
+  IF to_regclass('public."ExpertPreRegAttempt"') IS NOT NULL THEN
+    DROP POLICY IF EXISTS intake_no_update ON public."ExpertPreRegAttempt";
+    CREATE POLICY intake_no_update ON public."ExpertPreRegAttempt" AS RESTRICTIVE FOR UPDATE
+      USING ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('public-intake', 'cookie-consent')))
+      WITH CHECK (true);
+    DROP POLICY IF EXISTS intake_no_delete ON public."ExpertPreRegAttempt";
+    CREATE POLICY intake_no_delete ON public."ExpertPreRegAttempt" AS RESTRICTIVE FOR DELETE
+      USING ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('public-intake', 'cookie-consent'))
+             OR "createdAt" < now() - interval '24 hours');
+  END IF;
+  IF to_regclass('public."ExpertPreRegistration"') IS NOT NULL THEN
+    DROP POLICY IF EXISTS intake_no_update ON public."ExpertPreRegistration";
+    CREATE POLICY intake_no_update ON public."ExpertPreRegistration" AS RESTRICTIVE FOR UPDATE
+      USING ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('public-intake', 'cookie-consent')))
+      WITH CHECK (true);
+    DROP POLICY IF EXISTS intake_no_delete ON public."ExpertPreRegistration";
+    CREATE POLICY intake_no_delete ON public."ExpertPreRegistration" AS RESTRICTIVE FOR DELETE
+      USING ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('public-intake', 'cookie-consent')));
+  END IF;
+END $$;
+
+-- NG-407 (sec-gnd NG-398 K3-d): the read-only purposes on ExpertPreRegistration. system_scope opens
+-- the table FOR ALL under 'platform-admin' (the /admin list, admin.ts) and 'platform-aggregate' (the
+-- founder seat count, seats.ts), and both only read it; until NG-407 a sealed scope of either purpose
+-- could also INSERT a row, UPDATE any column (link hash, …Prev columns, status, consents) or DELETE it,
+-- which no code path does. These three RESTRICTIVE policies AND with system_scope and refuse every
+-- write under those two purposes; reads are untouched. The writers keep their purposes:
+-- 'public-intake' inserts (register.ts; its UPDATE/DELETE go through the DEFINER functions of
+-- expert-prereg-token-writes.sql, which do not bind to policies) and 'cross-tenant-job' deletes and
+-- clears (retention.ts). Mirrored byte for byte in prisma/migrations/expert-prereg-read-only-purposes.sql.
+DO $$
+BEGIN
+  IF to_regclass('public."ExpertPreRegistration"') IS NOT NULL THEN
+    DROP POLICY IF EXISTS read_only_no_insert ON public."ExpertPreRegistration";
+    CREATE POLICY read_only_no_insert ON public."ExpertPreRegistration" AS RESTRICTIVE FOR INSERT
+      WITH CHECK ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('platform-admin', 'platform-aggregate')));
+    DROP POLICY IF EXISTS read_only_no_update ON public."ExpertPreRegistration";
+    CREATE POLICY read_only_no_update ON public."ExpertPreRegistration" AS RESTRICTIVE FOR UPDATE
+      USING ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('platform-admin', 'platform-aggregate')))
+      WITH CHECK (true);
+    DROP POLICY IF EXISTS read_only_no_delete ON public."ExpertPreRegistration";
+    CREATE POLICY read_only_no_delete ON public."ExpertPreRegistration" AS RESTRICTIVE FOR DELETE
+      USING ((SELECT coalesce(current_setting('app.system_scope_purpose', true), '') NOT IN ('platform-admin', 'platform-aggregate')));
+  END IF;
+END $$;
+
 -- NG-183 (NG-175 review Düşük-1): on the system_scope tables above (system_scope policy,
 -- no tenant policy) system_scope is the ONLY policy. Policies are permissive and OR
 -- together, so a stray one — even FOR SELECT USING (true) — would open the personal data
@@ -612,6 +734,12 @@ END $$;
 -- No exception any more: NG-52's expert_directory policy on ExpertPreRegistration was
 -- replaced by the view "ExpertDirectoryEntry" (NG-188), so a policy of that name is now
 -- dropped like any other stray one.
+-- NG-243: the one named exception is the pair of RESTRICTIVE intake_no_update / intake_no_delete
+-- policies on the four intake tables (block above, which has just re-created them). Restrictive
+-- policies AND with system_scope, so they can only shut rows, never open them; a PERMISSIVE policy
+-- of the same name, or the same name on another table, is still dropped as stray.
+-- NG-407: the second named exception is the RESTRICTIVE read_only_no_insert / _update / _delete trio
+-- on ExpertPreRegistration (block above), under the same rule.
 DO $$
 DECLARE r record;
 BEGIN
@@ -620,6 +748,12 @@ BEGIN
       FROM pg_policies p
      WHERE p.schemaname = 'public'
        AND p.policyname <> 'system_scope'
+       AND NOT (p.permissive = 'RESTRICTIVE'
+                AND p.policyname IN ('intake_no_update', 'intake_no_delete')
+                AND p.tablename IN ('CookieConsentRecord', 'PublicLead', 'ExpertPreRegAttempt', 'ExpertPreRegistration'))
+       AND NOT (p.permissive = 'RESTRICTIVE'
+                AND p.policyname IN ('read_only_no_insert', 'read_only_no_update', 'read_only_no_delete')
+                AND p.tablename IN ('ExpertPreRegistration'))
        AND p.tablename IN (
              SELECT tablename FROM pg_policies WHERE schemaname = 'public' AND policyname = 'system_scope'
              EXCEPT

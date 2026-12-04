@@ -75,6 +75,8 @@
     "creditExhaustedDesc": "No AI credits left for {module}",
     "evidenceExpiringTitle": "Document expiring soon",
     "evidenceExpiringDesc": "Valid until {validUntil}",
+    "callChangedTitle": "Linked call changed",
+    "callChangedDesc": "Call {topicIdentifier} was updated; the G0 decision needs re-approval.",
     "sourceOther": "another source",
     "genericTitle": "Notification",
     "genericDesc": "You have a new notification.",
@@ -190,6 +192,9 @@
       "gateFailed": "Gate {gate} did not pass; the opportunity stays at stage {stage}.",
       "evaluateNextGate": "Evaluate gate {gate} and advance",
       "finalStage": "Final stage: {gate}",
+      "g0Reapproval": {
+        "banner": "The linked call changed. The G0 decision needs re-approval; later gates cannot pass until G0 is evaluated again."
+      },
       "g0Score": "G0 Score",
       "g0NotComputed": "Not computed",
       "g0NotComputedHint": "There is no evidence to score this opportunity on yet. The score is computed once a topic match, a success rate or organisation history is on file.",
@@ -349,7 +354,8 @@
         "documents": "Follow-up documents",
         "application": "Application (Part A & B)"
       },
-      "personDaysReport": "Person-days report"
+      "personDaysReport": "Person-days report",
+      "gateScreens": "Gate screens (G0 · G1)"
     }
   },
   "pipeline": {
@@ -495,6 +501,7 @@
     "G0_BASE_RATE_BELOW": "Base success rate is {value}%; the minimum is {min}%.",
     "G0_COUNTRY_NOT_ELIGIBLE": "The country is not eligible for this call.",
     "G0_NO_HISTORY_NO_FILLED_SEAT": "A partner with no history needs at least one filled seat (candidate, invited or confirmed).",
+    "G0_REAPPROVAL_REQUIRED": "The linked call changed after the G0 decision: G0 must be re-approved first.",
     "G1_G0_NOT_DECIDED": "G0 has not been passed: no G0 decision is on file for this opportunity.",
     "G1_G0_LAST_FAILED": "G0 does not count as passed: its latest decision is a refusal. Run the G0 gate again.",
     "G1_NO_CRITICAL_SEAT": "Consortium check failed: no critical role is defined for this opportunity.",
@@ -502,6 +509,7 @@
     "G1_SEAT_NOT_FILLED": "Critical role not filled ({role}): seat status is {status}.",
     "G1_NO_BACKUP": "Critical role has no backup candidate ({role}).",
     "G1_NO_LOI": "No letter of intent is on file for the critical role ({role}).",
+    "G1_NO_AGREED_BUDGET_SHARE": "No agreed budget share is on file for the critical role ({role}).",
     "G2_OPEN_SEATS": "Consortium lock failed: {count, plural, one {# seat is} other {# seats are}} still open.",
     "G3_CRITERION_BELOW": "Criterion score is {score}; at least {min} is required.",
     "G3_TOTAL_BELOW": "Total evaluation score is {score}; at least {min} is required.",
@@ -604,8 +612,11 @@
     },
     "scan": {
       "scan_pending": "Scanning",
-      "scan_infected": "Malware found, removed",
-      "scan_error": "Could not be scanned, will retry"
+      "scan_infected": "Malware found, download blocked",
+      "scan_infected_removed": "Malware found, removed",
+      "scan_error": "Could not be scanned, will retry",
+      "scan_clean": "Scanned, clean",
+      "announce": "{title}: {status}"
     }
   },
   "ConceptNote": {
@@ -715,11 +726,27 @@
     }
   },
   "Consortium": {
+    "outreach": {
+      "title": "Follow-up e-mail drafts",
+      "note": "Drafts are never sent automatically. The link opens the e-mail in your own mail client; you send it yourself.",
+      "kind": {
+        "INVITE": "Invitation (day 1)",
+        "REMINDER": "Reminder"
+      },
+      "statusDrafted": "Draft",
+      "dueLabel": "Due",
+      "yourTime": "your time",
+      "brusselsTime": "Brussels time",
+      "subjectLabel": "Subject",
+      "openMail": "Open in e-mail"
+    },
     "title": "Consortium Builder",
     "findCandidates": "Find Candidates",
     "invite": "Invite",
+    "declineInvitation": "Marked as declined",
     "confirmParticipation": "Organisation confirmed participation",
     "seatConfirmConflict": "This organisation is already confirmed on another active opportunity on the same call, so it cannot be confirmed for this seat. The seat stays invited.",
+    "seatNotDeclinable": "The status of this seat has changed, so nothing was declined. Refresh the page to see its current state.",
     "seatNotConfirmable": "The status of this seat has changed, so nothing was confirmed. Refresh the page to see its current state.",
     "queryFailed": "Consortium data could not be read. The failure has been recorded; please try again shortly.",
     "conflict": "Conflict Warning",
@@ -789,6 +816,65 @@
       "roles": "Roles",
       "none": "No expert matches this seat.",
       "unavailable": "The expert pool could not be read right now."
+    },
+    "noCountry": "No country",
+    "tag": {
+      "critical": "CRITICAL",
+      "optional": "OPTIONAL"
+    },
+    "stage": {
+      "label": "Stage",
+      "open": "Open",
+      "candidate": "Candidate",
+      "invited": "Invited",
+      "confirmed": "Confirmed",
+      "declined": "Declined",
+      "unknown": "Unknown stage",
+      "openHint": "no candidates yet",
+      "candidateHint": "{count, plural, one {# candidate listed} other {# candidates listed}}",
+      "invitedHint": "waiting for the organisation to confirm",
+      "aria": "Stage: {label}, step {step} of {total}"
+    },
+    "backup": {
+      "label": "Backup candidate",
+      "none": "No backup",
+      "notListed": "No backup candidate listed",
+      "noHolder": "No organisation holds this seat yet"
+    },
+    "budget": {
+      "label": "Budget share",
+      "agreed": "Agreed",
+      "proposed": "Proposed",
+      "missing": "Not entered",
+      "readFailed": "Budget shares could not be read",
+      "unagreedBlocker": "Share not agreed: blocks G1",
+      "unagreedInfo": "Share not agreed (info)",
+      "memberChanged": "This seat has a new member, so the budget share was not saved. Refresh the page to see the current member."
+    },
+    "g1": {
+      "heading": "G1 pre-check: consortium",
+      "unfilledTitle": "{count, plural, one {# critical role is not confirmed yet} other {# critical roles are not confirmed yet}}",
+      "noBackupTitle": "{count, plural, one {# critical role has no backup candidate} other {# critical roles have no backup candidate}}",
+      "loiBlockerTitle": "{count, plural, one {# critical member has no letter of intent} other {# critical members have no letter of intent}}",
+      "loiBlockerNote": "G1 requires a letter of intent from every critical member; it will not pass until the letters are recorded.",
+      "loiInfoTitle": "{count, plural, one {For information: # critical member has no letter of intent on file yet} other {For information: # critical members have no letter of intent on file yet}}",
+      "loiInfoNote": "G1 does not require letters of intent at the moment; this is not a blocker.",
+      "source": "Worked out from the seats as they are now, with the G1 rules. This screen does not record a G1 decision.",
+      "unavailable": "The G1 consortium conditions of this opportunity could not be read.",
+      "noCriticalSeats": "This opportunity has no critical roles; there is no seat for the G1 consortium conditions to check.",
+      "clear": "Every critical role is confirmed and has a backup candidate.",
+      "shareBlockerTitle": "{count} critical members have no agreed budget share",
+      "shareBlockerNote": "G1 asks every critical member for an agreed budget share range; a share that is only proposed does not count.",
+      "shareInfoTitle": "Info: {count} critical members have no agreed budget share yet",
+      "shareInfoNote": "G1 does not require an agreed budget share at the moment; this is not a blocker.",
+      "shareUnreadTitle": "Budget shares could not be read",
+      "shareUnreadNote": "The G1 budget share condition is not confirmed on this page. Reload to try again.",
+      "shareSeatOrg": "Seat: {org}",
+      "shareSeatNumber": "Seat {number}"
+    },
+    "loi": {
+      "missingBlocker": "No letter: blocks G1",
+      "missingInfo": "No letter (info)"
     }
   },
   "Auth": {
@@ -2410,18 +2496,61 @@
     "addButton": "Add to Pipeline",
     "addingButton": "Adding...",
     "addError": "Failed to add the opportunity. Please try again.",
-    "keyMetrics": "Key Metrics",
     "budgetPerProject": "Budget per Project:",
     "expectedProjects": "Expected Projects:",
     "deadlinesTitle": "Deadlines",
     "stageLabel": "Stage {stage}:",
     "topicDescriptionTitle": "Topic Description",
     "keywordsTitle": "Keywords",
-    "mockTitle": "Advanced AI solutions for climate modeling",
-    "mockProgramme": "Horizon Europe",
-    "mockStatus": "OPEN",
-    "mockDescription": "This topic aims to fund advanced AI models that can accurately predict climate change patterns over long periods. Submissions should focus on combining existing weather models with novel neural architectures.\n\nExpected Outcomes:\n- High accuracy 10-year forecasts\n- Open source model architecture\n- Reduced compute footprint for inference.",
-    "mockKeywords": "AI, Climate, Modeling, Earth Science"
+    "tabsLabel": "Call detail sections",
+    "tabSummary": "Summary",
+    "tabRules": "Financial rules",
+    "tabDocuments": "Documents",
+    "tabHistory": "Change history",
+    "aiSummaryTitle": "AI summary",
+    "aiDraftBadge": "Draft",
+    "aiDraftNote": "This summary is an AI-generated draft. It is not a decision text and does not replace an official assessment.",
+    "aiSource": "Source",
+    "aiModelVersion": "Model version",
+    "aiGeneratedAt": "Generated at",
+    "aiEmpty": "No AI summary has been generated for this call yet.",
+    "prepWarningTitle": "Preparation time warning",
+    "documentsEmpty": "No archived documents for this call yet.",
+    "documentKind": {
+      "CALL_TEXT": "Call text",
+      "WORK_PROGRAMME": "Work programme",
+      "FAQ": "FAQ",
+      "TEMPLATE": "Template",
+      "ANNEX": "Annex",
+      "GUIDE": "Guide",
+      "OTHER": "Other"
+    },
+    "documentRetrieved": "Retrieved",
+    "documentSource": "Open source",
+    "documentArchived": "Archived copy",
+    "historyEmpty": "No change has been recorded for this call yet.",
+    "historyWhen": "Date",
+    "historyWho": "Who",
+    "historyWhat": "What changed",
+    "historyActorSync": "Automatic sync ({source})",
+    "historyField": {
+      "title": "Title",
+      "status": "Status",
+      "deadlines": "Deadlines",
+      "budgetPerProjectCents": "Budget per project",
+      "numProjects": "Expected projects",
+      "typeOfAction": "Type of action",
+      "isLumpSum": "Lump sum",
+      "isTwoStage": "Two-stage",
+      "eligibility": "Eligibility"
+    },
+    "timeLocalLabel": "Your time",
+    "timeBrusselsLabel": "Brussels time",
+    "timeIstanbulLabel": "Istanbul time",
+    "timeZoneLabel": "{zone} time",
+    "descriptionEmpty": "No description has been recorded for this topic yet.",
+    "keywordsEmpty": "No keywords are recorded for this topic.",
+    "unknownValue": "Unknown"
   },
   "callsPage": {
     "liveApiActive": "Live SEDIA API Active",
@@ -2455,6 +2584,7 @@
     "closed": "Closed",
     "loadingData": "Fetching live data...",
     "resultsCount": "Found {count} calls (Page {page})",
+    "resultsCountUpTo": "At most {count} calls (Page {page}; calls past their deadline are removed)",
     "windowNote": "Showing the first {count, number} results; narrow your search.",
     "colStatus": "Status",
     "colTopic": "Topic & Code",
@@ -2469,6 +2599,7 @@
     "detailsButton": "Details",
     "openInSedia": "Open in SEDIA Portal",
     "noResults": "No funding calls found matching your filter parameters.",
+    "noResultsOnPageMoreAhead": "No open calls on this page; calls past their deadline were removed from the list. Check the next pages.",
     "loadErrors": {
       "sediaUnavailable": "The EU funding portal (SEDIA) did not answer in time. The list of calls could not be loaded; please try again in a few minutes.",
       "rateLimited": "You have searched too often in a short time. Please wait {seconds} seconds and try again.",
@@ -2485,12 +2616,17 @@
     "typeOfActionLabel": "Type of Action:",
     "deadlineLabel": "Deadline:",
     "budgetLabel": "Est. Budget:",
+    "topicTrlLabel": "Expected TRL:",
+    "topicTrlValue": "TRL {n}",
+    "topicTrlUnknown": "Unknown",
     "summaryScope": "Summary & Scope",
     "deadlineStages": "Deadline Stages",
     "convertToOpportunity": "Convert to Opportunity →",
     "viewOnEuPortal": "View on EU Portal",
     "notSpecified": "N/A",
     "seeDetails": "See Details",
+    "budgetUnknown": "Budget unknown",
+    "brusselsTime": "Brussels time",
     "lumpSum": "Lump Sum",
     "stageNumber": "Stage {stage}"
   },
@@ -2977,6 +3113,7 @@
     "subtitle": "Browse available fund calls by country",
     "deadline": "Deadline",
     "budget": "Budget",
+    "budgetUnknown": "Budget unknown",
     "view_details": "View Details",
     "tba": "TBA",
     "country_tr": "🇹🇷 Turkey"
@@ -5672,6 +5809,10 @@
     "modulesDesc": "OFF, DEV, PILOT, ON transitions",
     "tenantsLabel": "Tenant Accounts",
     "tenantsDesc": "Organisation and member management",
+    "usersLabel": "Users",
+    "usersDesc": "Platform-wide accounts (read-only)",
+    "metricsLabel": "Success Metrics",
+    "metricsDesc": "System success panel (waiting for BE-18)",
     "billingLabel": "Billing & Subscriptions",
     "billingDesc": "Stripe packages & limits",
     "feedbackLabel": "Feedback Triage",
@@ -5719,6 +5860,41 @@
     "cascadeLead": "Disabling <strong>{module}</strong> will automatically disable the following dependent modules:",
     "cancel": "Cancel",
     "disableDependents": "Disable All Dependent Modules"
+  },
+  "adminUsers": {
+    "title": "Users",
+    "subtitle": "Platform-wide accounts. This screen is read-only and changes no user.",
+    "loadError": "The user list could not be read (database unreachable).",
+    "empty": "No users yet.",
+    "userCount": "{count} users",
+    "tableCaption": "Platform user list",
+    "colName": "Name",
+    "colEmail": "Email",
+    "colRole": "Role",
+    "colMemberships": "Memberships",
+    "colStatus": "Status",
+    "colCreatedAt": "Created",
+    "noName": "No name",
+    "roleAdmin": "Platform admin",
+    "roleUser": "User",
+    "statusActive": "Active",
+    "statusDeleted": "Deleted"
+  },
+  "adminMetrics": {
+    "title": "Success Metrics",
+    "subtitle": "System success panel (spec §14). Values come from the BE-18 calculation.",
+    "badge": "Waiting for BE-18",
+    "waitingTitle": "Waiting for BE-18",
+    "waitingBody": "This panel shows no real data until the BE-18 (NG-44) calculations are connected. Values stay blank here until they are tied to a measured source.",
+    "waitingValueLabel": "No value yet: waiting for BE-18",
+    "tableCaption": "Success metric figures",
+    "colMetric": "Metric",
+    "colValue": "Value",
+    "metrics": {
+      "applications": "Application count",
+      "acceptanceRate": "Acceptance rate",
+      "jointResponseRate": "Joint response rate"
+    }
   },
   "adminSettingsPage": {
     "title": "System & Global Configuration",
@@ -6130,6 +6306,90 @@
       "catalogueBody": "The plans could not be loaded. This is a setup gap and support has been told. Please try again later.",
       "unknownTitle": "This section could not be loaded",
       "unknownBody": "Something went wrong. Refresh the page and try again."
+    }
+  },
+  "ngGate": {
+    "NG_FEATURE_NOT_IN_PLAN": "This feature is not in your current plan. Upgrade your plan to use it.",
+    "NG_ROLE_FORBIDDEN": "Your role does not allow this feature. Ask your organisation's administrator.",
+    "NG_MODULE_CLOSED": "The module behind this feature is switched off for your organisation. Your administrator can switch it on.",
+    "NG_PLAN_LIMIT_REACHED": "Your plan's usage limit for this period is reached. Upgrade your plan to raise it.",
+    "pageTitle": "This feature is not available"
+  },
+  "callPrep": {
+    "shortPreparation": "Short preparation time: {days, plural, =0 {the stage {stage} deadline is today} one {# day left to the stage {stage} deadline} other {# days left to the stage {stage} deadline}}. The platform's preparation threshold is {threshold} days.",
+    "summaryLabel": "Draft / internal pre-assessment",
+    "summaryStale": "This summary was generated before the call text or its document list changed."
+  },
+  "GateScreen": {
+    "back": "Back to the opportunity",
+    "internalLabel": "Internal pre-assessment — not an official decision",
+    "title": "{gate} gate",
+    "tab": "{gate} gate",
+    "tabsLabel": "Gate screens",
+    "stageNow": "Current stage: {stage}",
+    "latestPassed": "Latest decision: passed ({date})",
+    "latestFailed": "Latest decision: not passed ({date})",
+    "latestNone": "No decision on file for this gate",
+    "missingHeading": "Missing",
+    "missingNone": "The gate engine found nothing missing for this gate.",
+    "infoHeading": "Records that do not hold the gate yet",
+    "rulePending": "rule pending",
+    "ruleOff": "rule switched off — owner decision",
+    "checklistHeading": "Gate conditions",
+    "stateOk": "Done",
+    "stateMissing": "Missing",
+    "none": "none",
+    "complete": "Done",
+    "approve": "Approve the {gate} gate",
+    "approving": "Approving…",
+    "approveDisabledHint": "The gate cannot be approved while something is missing.",
+    "resultPassed": "The {gate} gate was approved and the decision recorded.",
+    "resultFailed": "The {gate} gate was not passed; the decision was recorded.",
+    "answer": {
+      "yes": "Ready",
+      "no": "Not ready",
+      "unknown": "Unknown"
+    },
+    "pic": {
+      "present": "On file",
+      "missing": "Not on file"
+    },
+    "risk": {
+      "reapproval": "Risky start: the linked call changed after G0 was decided and the opportunity is already past G0. Work on the later stages rests on a decision that no longer holds until G0 is approved again.",
+      "work_before_pass": "Risky start: work for the next stage began before the {gate} gate was passed (a partner seat is confirmed)."
+    },
+    "g0": {
+      "score": "G0 score",
+      "scoreValue": "{score} / 100 (threshold {min})",
+      "scoreNone": "Could not be calculated (threshold {min})",
+      "pic": "PIC",
+      "euLogin": "EU Login",
+      "lear": "LEAR",
+      "participation": "Participation decision",
+      "participationYes": "Taken ({date})",
+      "participationNo": "Not taken"
+    },
+    "g1": {
+      "partners": "Number of partners",
+      "partnersValue": "{filled} / {total} seats filled",
+      "critical": "Critical roles",
+      "criticalNone": "No critical role defined",
+      "criticalValue": "{count} critical roles; unfilled: {unfilled}",
+      "backup": "Backup candidates",
+      "loi": "Letters of intent",
+      "budgetShare": "Budget share (agreed)",
+      "missingFor": "Missing: {roles}"
+    },
+    "pendingRule": {
+      "nda": "NDA status",
+      "budgetThreshold": "Budget threshold",
+      "partnerWithdrawal": "Partner withdrawal"
+    },
+    "error": {
+      "TENANT_SCOPE_REQUIRED": "No session found; please sign in again.",
+      "OPPORTUNITY_NOT_FOUND": "Opportunity not found.",
+      "GATE_OUT_OF_ORDER": "This gate cannot be run at the opportunity's current stage.",
+      "GATE_EVALUATION_FAILED": "The gate could not be evaluated; please try again later."
     }
   }
 }

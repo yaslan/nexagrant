@@ -405,7 +405,6 @@ describe('reactivation (NG-241)', () => {
  */
 function ownerChangedMidWrite<T>(opportunityId: string, newOwnerId: string, write: () => Promise<T>): Promise<T> {
   return rowChangedMidWrite(
-    opportunityId,
     async (tx) => {
       await tx.opportunity.update({ where: { id: requireId(opportunityId, 'opp') }, data: { ownerId: newOwnerId } });
     },
@@ -420,7 +419,6 @@ type AdminTx = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0];
  * opportunity (holding its row) and commits only once `write`'s update waits on that row.
  */
 async function rowChangedMidWrite<T>(
-  opportunityId: string,
   change: (tx: AdminTx) => Promise<void>,
   write: () => Promise<T>,
 ): Promise<T> {
@@ -428,9 +426,12 @@ async function rowChangedMidWrite<T>(
   const released = new Promise<void>((resolve) => (release = resolve));
   let held!: () => void;
   const lockHeld = new Promise<void>((resolve) => (held = resolve));
+  let holderPid = 0;
   const handover = admin!.$transaction(
     async (tx) => {
       await change(tx);
+      const [self] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid()::int AS pid`;
+      holderPid = self?.pid ?? 0;
       held();
       await released;
     },
@@ -441,11 +442,15 @@ async function rowChangedMidWrite<T>(
     const pending = write();
     const deadline = Date.now() + 10_000;
     for (;;) {
-      const waiting = await admin!.$queryRaw<{ n: number }[]>`
-        SELECT count(*)::int AS n FROM pg_stat_activity
+      // Only a session blocked BY our holder counts. A DB-wide "some UPDATE on Opportunity is waiting"
+      // probe also fires on unrelated waiters and releases the holder before `write` has really waited.
+      const [waiting] = await admin!.$queryRaw<{ n: number }[]>`
+        SELECT count(*)::int AS n
+        FROM pg_stat_activity
         WHERE datname = current_database() AND wait_event_type = 'Lock'
+          AND ${holderPid} = ANY(pg_blocking_pids(pid))
           AND query ILIKE 'UPDATE%"Opportunity"%'`;
-      if ((waiting[0]?.n ?? 0) > 0) break;
+      if ((waiting?.n ?? 0) > 0) break;
       if (Date.now() > deadline) throw new Error('the write never waited on the row lock');
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
@@ -566,7 +571,7 @@ describe('declaration and withdrawal racing (NG-282, NG-241 inceleme Ö-4 / Ö-2
     const opp = await newOpportunity(a, 'ACTIVE');
     as(a);
 
-    const result = await rowChangedMidWrite(opp, withdrawIn(opp, a.userId), () =>
+    const result = await rowChangedMidWrite(withdrawIn(opp, a.userId), () =>
       actions.declareApplication({ opportunityId: opp, declaration: 'submitted' }),
     );
     const after = {
@@ -599,7 +604,6 @@ describe('declaration and withdrawal racing (NG-282, NG-241 inceleme Ö-4 / Ö-2
     const opp = await newOpportunity(a, 'ACTIVE');
 
     const result = await rowChangedMidWrite(
-      opp,
       async (tx) => {
         await tx.opportunity.update({ where: { id: requireId(opp, 'opp') }, data: { status: 'SUBMITTED' } });
       },
@@ -611,12 +615,50 @@ describe('declaration and withdrawal racing (NG-282, NG-241 inceleme Ö-4 / Ö-2
     expect(await decisionCount(opp)).toBe(0);
   });
 
+  test('a waiter on another opportunity does not end the wait early: still CONFLICT', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const opp = await newOpportunity(a, 'ACTIVE');
+    const other = await newOpportunity(a, 'ACTIVE');
+    let stop!: () => void;
+    const stopped = new Promise<void>((resolve) => (stop = resolve));
+    let locked!: () => void;
+    const lockedP = new Promise<void>((resolve) => (locked = resolve));
+    // Session X holds `other`'s row; session Y waits on it. Neither touches `opp`.
+    const otherHolder = admin!.$transaction(
+      async (tx) => {
+        await tx.opportunity.update({ where: { id: other }, data: { status: 'ACTIVE' } });
+        locked();
+        await stopped;
+      },
+      { timeout: 60_000 },
+    );
+    await lockedP;
+    const otherWaiter = admin!.opportunity.update({ where: { id: other }, data: { status: 'ACTIVE' } }).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    try {
+      // The action path: its longer await chain is what lets an early release be read as SUBMITTED.
+      as(a);
+      const result = await rowChangedMidWrite(
+        async (tx) => {
+          await tx.opportunity.update({ where: { id: requireId(opp, 'opp') }, data: { status: 'SUBMITTED' } });
+        },
+        () => actions.withdrawOpportunityAction({ opportunityId: opp, reason: 'vazgeçtik' }),
+      );
+      expect(result).toEqual({ success: false, error: 'WITHDRAW_CONFLICT' });
+      expect(await statusOf(opp)).toBe('SUBMITTED');
+      expect(await decisionCount(opp)).toBe(0);
+    } finally {
+      stop();
+      await otherHolder.catch(() => undefined);
+      await otherWaiter;
+    }
+  });
+
   test('the action maps it: WITHDRAW_CONFLICT', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     const opp = await newOpportunity(a, 'ACTIVE');
     as(a);
     const result = await rowChangedMidWrite(
-      opp,
       async (tx) => {
         await tx.opportunity.update({ where: { id: requireId(opp, 'opp') }, data: { status: 'SUBMITTED' } });
       },

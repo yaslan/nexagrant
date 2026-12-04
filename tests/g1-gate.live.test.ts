@@ -1,9 +1,9 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
-import { withLetterOfIntentRule } from './helpers/gate-rules';
+import { setAgreedBudgetShareRule, withLetterOfIntentRule } from './helpers/gate-rules';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
-import { presentIds } from './helpers/teardown-guard';
+import { presentIds, requireId } from './helpers/teardown-guard';
 
 /**
  * NG-24: the G1 gate on a real database.
@@ -47,6 +47,7 @@ vi.mock('next/cache', () => ({ revalidatePath: () => {}, revalidateTag: () => {}
 const { createDbClient } = await import('@/lib/db');
 const { evaluateGate } = await import('@/lib/gates/evaluate');
 const m8 = await import('@/modules/m8/server/actions');
+const records = await import('@/lib/gates/readiness-records');
 
 let admin: PrismaClient | undefined;
 let ready = false;
@@ -263,5 +264,278 @@ describe('G1 on a real database', () => {
     });
     expect(await evaluateGate(opp, 'G1', tenantId)).toEqual({ passed: true, reasons: [] });
     expect(await stage(opp)).toBe('G1');
+  });
+});
+
+/**
+ * NG-33: the agreed budget share (spec §12 G1) on a real database. One `PartnerBudgetShare` per seat;
+ * `agreedAt` null is a proposal, not an agreement. The rule is switched on for this block only.
+ */
+describe('G1 on a real database: an agreed budget share (NG-33)', () => {
+  let restore: (() => void) | undefined;
+  beforeEach(() => {
+    restore = setAgreedBudgetShareRule(true);
+  });
+  afterEach(() => {
+    restore?.();
+    restore = undefined;
+  });
+
+  const share = (seatId: string, agreedAt: Date | null) =>
+    admin!.partnerBudgetShare.create({
+      data: { tenantId, seatId, minCents: BigInt(10_000_000), maxCents: BigInt(20_000_000), agreedAt },
+    });
+  const latestDecision = async (opportunityId: string) =>
+    admin!.gateDecision.findFirst({
+      where: { opportunityId, gate: 'G1' },
+      orderBy: [{ decidedAt: 'desc' }, { id: 'desc' }],
+      select: { passed: true, inputs: true },
+    });
+
+  test('a seated member with no share: refused with G1_NO_AGREED_BUDGET_SHARE, filed, stage stays', async () => {
+    const opp = await opportunity('no share');
+    const s = await seat(opp);
+    await candidate(s, SEATED, 1);
+    await candidate(s, BACKUP, 2);
+    await fillThroughM8(opp, s);
+
+    const result = await evaluateGate(opp, 'G1', tenantId);
+
+    expect(result.passed).toBe(false);
+    expect(result.reasons).toEqual(['Critical role research has no agreed budget share']);
+    expect(result.reasonDetails).toContainEqual({ code: 'G1_NO_AGREED_BUDGET_SHARE', values: { role: 'research' } });
+    expect(await stage(opp)).toBe('G0');
+    expect(await latestDecision(opp)).toMatchObject({ passed: false, inputs: { criticalRolesWithoutAgreedBudgetShare: ['research'] } });
+  });
+
+  test('a proposed share does not agree the seat; once agreed the gate passes and the stage moves to G1', async () => {
+    const opp = await opportunity('proposed then agreed');
+    const s = await seat(opp);
+    await candidate(s, SEATED, 1);
+    await candidate(s, BACKUP, 2);
+    await fillThroughM8(opp, s);
+    const row = await share(s, null);
+
+    expect((await evaluateGate(opp, 'G1', tenantId)).reasonDetails).toContainEqual({
+      code: 'G1_NO_AGREED_BUDGET_SHARE',
+      values: { role: 'research' },
+    });
+
+    await admin!.partnerBudgetShare.update({ where: { id: row.id }, data: { agreedAt: new Date('2026-11-02T00:00:00.000Z') } });
+
+    expect(await evaluateGate(opp, 'G1', tenantId)).toEqual({ passed: true, reasons: [] });
+    expect(await stage(opp)).toBe('G1');
+  });
+
+  test('reopening: after a pass, the seat is emptied and the next run files a fresh refusal', async () => {
+    const opp = await opportunity('member leaves');
+    const s = await seat(opp);
+    await candidate(s, SEATED, 1);
+    await candidate(s, BACKUP, 2);
+    await fillThroughM8(opp, s);
+    await share(s, new Date('2026-11-02T00:00:00.000Z'));
+
+    expect((await evaluateGate(opp, 'G1', tenantId)).passed).toBe(true);
+    expect(await latestDecision(opp)).toMatchObject({ passed: true });
+
+    // The member leaves: the seat no longer names an organisation, so it is unfilled again.
+    await admin!.consortiumSeat.update({
+      where: { id: s },
+      data: { status: 'OPEN', organizationId: null, memberStage: null, loiReceivedAt: null },
+    });
+
+    const reopened = await evaluateGate(opp, 'G1', tenantId);
+    expect(reopened.passed).toBe(false);
+    expect(reopened.reasons.join()).toMatch(/not filled/);
+    expect(await latestDecision(opp)).toMatchObject({ passed: false });
+  });
+
+  // NG-33 B-1 (PR #462 review): the share is keyed to the seat, so the member who agreed it must not
+  // carry it to the next organisation. A's agreement may not satisfy the rule once B sits in the seat.
+  test('B-1: a share agreed by the former member does not agree the next member; refused with G1_NO_AGREED_BUDGET_SHARE', async () => {
+    const opp = await opportunity('member replaced');
+    const s = await seat(opp);
+    await candidate(s, SEATED, 1);
+    await candidate(s, BACKUP, 2);
+    await fillThroughM8(opp, s);
+    await share(s, new Date('2026-11-02T00:00:00.000Z'));
+    expect((await evaluateGate(opp, 'G1', tenantId)).passed).toBe(true);
+
+    // A withdraws: the seat is open again (the same state the reopening test sets).
+    await admin!.consortiumSeat.update({
+      where: { id: s },
+      data: { status: 'OPEN', organizationId: null, memberStage: null, loiReceivedAt: null },
+    });
+
+    // B is invited, confirmed and records the letter of intent, all through the real M8 actions.
+    await m8.inviteCandidateToSeat(s, BACKUP, opp);
+    await m8.confirmSeatAssignment(s, opp);
+    expect(
+      await m8.setSeatMemberStage({ seatId: s, opportunityId: opp, stage: 'CONFIRMED', loiReceivedAt: '2026-11-01' }),
+    ).toMatchObject({ ok: true });
+
+    const result = await evaluateGate(opp, 'G1', tenantId);
+
+    expect(result.passed).toBe(false);
+    expect(result.reasonDetails).toContainEqual({ code: 'G1_NO_AGREED_BUDGET_SHARE', values: { role: 'research' } });
+    expect(await latestDecision(opp)).toMatchObject({
+      passed: false,
+      inputs: { criticalRolesWithoutAgreedBudgetShare: ['research'] },
+    });
+    // The agreement belonged to A: the share row is no longer agreed once B holds the seat.
+    expect(
+      await admin!.partnerBudgetShare.findUniqueOrThrow({
+        where: { seatId_tenantId: { seatId: s, tenantId } },
+        select: { agreedAt: true },
+      }),
+    ).toEqual({ agreedAt: null });
+  });
+});
+
+/**
+ * NG-391 (NG-33 R-1): a budget share saved from a page that still shows the former member. The page
+ * sends the organisation it showed (`expectedOrganizationId`); the server compares it with the seat's
+ * organisation under a row lock, in the same transaction as the write.
+ */
+describe('a budget share is saved for the member the screen showed (NG-391)', () => {
+  let restore: (() => void) | undefined;
+  beforeEach(() => {
+    restore = setAgreedBudgetShareRule(true);
+  });
+  afterEach(() => {
+    restore?.();
+    restore = undefined;
+  });
+
+  const range = { minCents: 10_000_000, maxCents: 20_000_000, currency: 'EUR' };
+  const shareRow = (seatId: string) =>
+    admin!.partnerBudgetShare.findUnique({
+      where: { seatId_tenantId: { seatId, tenantId } },
+      select: { agreedAt: true, agreedById: true },
+    });
+
+  test("A's screen is open, A withdraws, B takes the seat: A's save is refused and B is not agreed", async () => {
+    const opp = await opportunity('stale share screen');
+    const s = await seat(opp);
+    await candidate(s, SEATED, 1);
+    await candidate(s, BACKUP, 2);
+    await fillThroughM8(opp, s);
+    // The page renders now: it shows A (SEATED) on the seat.
+    const shown = SEATED;
+
+    // A withdraws, then B is invited, confirmed and sends a letter through the real M8 actions.
+    await admin!.consortiumSeat.update({
+      where: { id: s },
+      data: { status: 'OPEN', organizationId: null, memberStage: null, loiReceivedAt: null },
+    });
+    await m8.inviteCandidateToSeat(s, BACKUP, opp);
+    await m8.confirmSeatAssignment(s, opp);
+    expect(
+      await m8.setSeatMemberStage({ seatId: s, opportunityId: opp, stage: 'CONFIRMED', loiReceivedAt: '2026-11-01' }),
+    ).toMatchObject({ ok: true });
+
+    // The old page saves "agreed" for the member it still shows.
+    const stale = records.saveBudgetShare(state.scope, s, { ...range, agreed: true, expectedOrganizationId: shown }, opp);
+    await expect(stale).rejects.toBeInstanceOf(records.BudgetShareMemberChangedError);
+    await expect(stale).rejects.toMatchObject({ code: 'seat_member_changed' });
+
+    // Nothing was written: there is no share, so none is agreed on B's behalf, and G1 still refuses.
+    expect(await shareRow(s)).toBeNull();
+    const result = await evaluateGate(opp, 'G1', tenantId);
+    expect(result.passed).toBe(false);
+    expect(result.reasonDetails).toContainEqual({ code: 'G1_NO_AGREED_BUDGET_SHARE', values: { role: 'research' } });
+
+    // A page that shows B saves, and that agreement is B's. `agreedById` is a real user (FK).
+    const agreer = await admin!.user.create({ data: { email: `${RUN}-agreer@example.com`, name: 'agreer' } });
+    try {
+      const fresh = await records.saveBudgetShare(
+        { tenantId, userId: agreer.id },
+        s,
+        { ...range, agreed: true, expectedOrganizationId: BACKUP },
+        opp,
+      );
+      expect(fresh).toMatchObject({ agreedAt: expect.any(String), agreedById: agreer.id });
+      expect((await evaluateGate(opp, 'G1', tenantId)).passed).toBe(true);
+    } finally {
+      await admin!.partnerBudgetShare.deleteMany({
+        where: { seatId: requireId(s, 'seatId'), tenantId: requireId(tenantId, 'tenantId') },
+      });
+      await admin!.user.delete({ where: { id: agreer.id } });
+    }
+  });
+
+  test('a refused save leaves the existing share row as it was', async () => {
+    const opp = await opportunity('stale share keeps row');
+    const s = await seat(opp);
+    await candidate(s, SEATED, 1);
+    await candidate(s, BACKUP, 2);
+    await fillThroughM8(opp, s);
+    await records.saveBudgetShare(state.scope, s, { ...range, agreed: false, expectedOrganizationId: SEATED }, opp);
+
+    // Another organisation now holds the seat (the invite cleared nothing to clear: the share was only proposed).
+    await admin!.consortiumSeat.update({ where: { id: s }, data: { organizationId: BACKUP } });
+
+    await expect(
+      records.saveBudgetShare(state.scope, s, { ...range, agreed: true, expectedOrganizationId: SEATED }, opp),
+    ).rejects.toBeInstanceOf(records.BudgetShareMemberChangedError);
+    expect(await shareRow(s)).toEqual({ agreedAt: null, agreedById: null });
+  });
+
+  // The where-half race: the member changes while the save is between its read and its write. The other
+  // transaction holds the seat row (as an invite's UPDATE does); the save must wait for it and then see
+  // the new member. A save that read the seat without the lock would see A and write the agreement.
+  test('a member change committed while the save waits on the seat row is seen: the save is refused', async () => {
+    const opp = await opportunity('share race');
+    const s = await seat(opp);
+    await candidate(s, SEATED, 1);
+    await candidate(s, BACKUP, 2);
+    await fillThroughM8(opp, s);
+
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let markLocked!: () => void;
+    const isLocked = new Promise<void>((r) => (markLocked = r));
+    const holder = admin!.$transaction(
+      async (atx) => {
+        await atx.consortiumSeat.update({ where: { id: s }, data: { organizationId: BACKUP, status: 'INVITED' } });
+        markLocked();
+        await held;
+      },
+      { timeout: 30_000, maxWait: 10_000 },
+    );
+    await isLocked;
+
+    let settled = false;
+    const save = records
+      .saveBudgetShare(state.scope, s, { ...range, agreed: true, expectedOrganizationId: SEATED }, opp)
+      .then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, error }),
+      )
+      .finally(() => {
+        settled = true;
+      });
+
+    // Wait until the save is seen waiting on a row lock (or has already finished, which is the bug).
+    let waited = false;
+    const deadline = Date.now() + 10_000;
+    while (!settled && Date.now() < deadline) {
+      const [row] = await admin!.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*)::bigint AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%"ConsortiumSeat"%FOR UPDATE%'`;
+      if ((row?.n ?? 0n) > 0n) {
+        waited = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    release();
+    await holder;
+    const outcome = await save;
+
+    expect(waited).toBe(true);
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.error).toBeInstanceOf(records.BudgetShareMemberChangedError);
+    expect(await shareRow(s)).toBeNull();
   });
 });

@@ -163,6 +163,7 @@ const PAGE_DOORS: Record<string, Action> = {
   'pipeline/page.tsx': 'view_proposal',
   'pipeline/[id]/page.tsx': 'view_proposal',
   'pipeline/[id]/consortium/page.tsx': 'view_proposal',
+  'pipeline/[id]/gates/[gate]/page.tsx': 'view_proposal',
   'concept-notes/page.tsx': 'view_proposal',
   'concept-notes/[id]/page.tsx': 'view_proposal',
   'relationships/page.tsx': 'view_proposal',

@@ -75,6 +75,8 @@
     "creditExhaustedDesc": "{module} için AI kredisi kalmadı",
     "evidenceExpiringTitle": "Belge yakında sona erecek",
     "evidenceExpiringDesc": "Geçerli tarih: {validUntil}",
+    "callChangedTitle": "Bağlı çağrı değişti",
+    "callChangedDesc": "{topicIdentifier} çağrısı güncellendi; G0 kararı yeniden onay bekliyor.",
     "sourceOther": "başka bir kaynak",
     "genericTitle": "Bildirim",
     "genericDesc": "Yeni bir bildiriminiz var.",
@@ -190,6 +192,9 @@
       "gateFailed": "{gate} kapısı geçilmedi; fırsat {stage} aşamasında kaldı.",
       "evaluateNextGate": "{gate} kapısını değerlendir ve ilerlet",
       "finalStage": "Son aşama: {gate}",
+      "g0Reapproval": {
+        "banner": "Bağlı çağrı değişti. G0 kararı yeniden onay bekliyor; G0 yeniden değerlendirilmeden sonraki kapılar geçilemez."
+      },
       "g0Score": "G0 Puanı",
       "g0NotComputed": "Hesaplanamadı",
       "g0NotComputedHint": "Bu fırsat için henüz puanlanacak kanıt yok. Konu eşleşmesi, başarı oranı ve kurum geçmişi girildiğinde puan hesaplanır.",
@@ -349,7 +354,8 @@
         "documents": "Takip Belgeleri",
         "application": "Başvuru (Part A & B)"
       },
-      "personDaysReport": "Adam-gün raporu"
+      "personDaysReport": "Adam-gün raporu",
+      "gateScreens": "Kapı ekranları (G0 · G1)"
     }
   },
   "pipeline": {
@@ -495,6 +501,7 @@
     "G0_BASE_RATE_BELOW": "Başarı taban oranı %{value}; asgari eşik %{min}.",
     "G0_COUNTRY_NOT_ELIGIBLE": "Ülke bu çağrı için uygun değil.",
     "G0_NO_HISTORY_NO_FILLED_SEAT": "Geçmişi olmayan ortakta en az bir koltuk dolu olmalı (aday, davetli ya da onaylı).",
+    "G0_REAPPROVAL_REQUIRED": "Bağlı çağrı G0 kararından sonra değişti: önce G0 yeniden onaylanmalı.",
     "G1_G0_NOT_DECIDED": "G0 kapısı henüz geçilmedi: bu fırsat için kayıtlı G0 kararı yok.",
     "G1_G0_LAST_FAILED": "G0 kapısı geçilmiş sayılmıyor: son kararı olumsuz. G0 kapısını yeniden çalıştırın.",
     "G1_NO_CRITICAL_SEAT": "Konsorsiyum denetimi geçilemedi: bu fırsat için tanımlı kritik rol yok.",
@@ -502,6 +509,7 @@
     "G1_SEAT_NOT_FILLED": "Kritik rol doldurulmadı ({role}): koltuk durumu {status}.",
     "G1_NO_BACKUP": "Kritik rolün yedek adayı yok ({role}).",
     "G1_NO_LOI": "Kritik rol için niyet mektubu kayıtlı değil ({role}).",
+    "G1_NO_AGREED_BUDGET_SHARE": "Kritik rol ({role}) için onaylı bir bütçe payı kayıtlı değil.",
     "G2_OPEN_SEATS": "Konsorsiyum kilitlenemedi: {count, plural, other {# koltuk}} hâlâ açık.",
     "G3_CRITERION_BELOW": "Kriter puanı {score}; asgari {min} gerekiyor.",
     "G3_TOTAL_BELOW": "Toplam değerlendirme puanı {score}; asgari {min} gerekiyor.",
@@ -604,8 +612,11 @@
     },
     "scan": {
       "scan_pending": "Taranıyor",
-      "scan_infected": "Zararlı bulundu, kaldırıldı",
-      "scan_error": "Taranamadı, yeniden denenecek"
+      "scan_infected": "Zararlı bulundu, indirme engellendi",
+      "scan_infected_removed": "Zararlı bulundu, kaldırıldı",
+      "scan_error": "Taranamadı, yeniden denenecek",
+      "scan_clean": "Taranıp temiz bulundu",
+      "announce": "{title}: {status}"
     }
   },
   "ConceptNote": {
@@ -715,11 +726,27 @@
     }
   },
   "Consortium": {
+    "outreach": {
+      "title": "Takip e-postası taslakları",
+      "note": "Taslaklar kendiliğinden gönderilmez. Bağlantıya tıklayınca e-posta kendi e-posta istemcinizde açılır; göndermeyi siz yaparsınız.",
+      "kind": {
+        "INVITE": "Davet (1. gün)",
+        "REMINDER": "Hatırlatma"
+      },
+      "statusDrafted": "Taslak",
+      "dueLabel": "Vade",
+      "yourTime": "sizin saatiniz",
+      "brusselsTime": "Brüksel saati",
+      "subjectLabel": "Konu",
+      "openMail": "E-postayla aç"
+    },
     "title": "Konsorsiyum Oluşturucu",
     "findCandidates": "Aday Bul",
     "invite": "Davet Et",
+    "declineInvitation": "Reddetti olarak işaretle",
     "confirmParticipation": "Kurum katılımını teyit etti",
     "seatConfirmConflict": "Bu kurum aynı çağrıda başka bir etkin fırsatta zaten onaylı olduğu için bu koltukta onaylanamadı. Koltuk davet durumunda kaldı.",
+    "seatNotDeclinable": "Bu koltuğun durumu değişti, ret kaydedilmedi. Güncel durumu görmek için sayfayı yenileyin.",
     "seatNotConfirmable": "Bu koltuğun durumu değişti, onay kaydedilmedi. Güncel durumu görmek için sayfayı yenileyin.",
     "queryFailed": "Konsorsiyum verisi okunamadı. Sorun kaydedildi; lütfen birazdan tekrar deneyin.",
     "conflict": "Çakışma Uyarısı",
@@ -789,6 +816,65 @@
       "roles": "Roller",
       "none": "Bu koltuk için eşleşen uzman yok.",
       "unavailable": "Uzman havuzu şu an okunamadı."
+    },
+    "noCountry": "Ülke yok",
+    "tag": {
+      "critical": "KRİTİK",
+      "optional": "İSTEĞE BAĞLI"
+    },
+    "stage": {
+      "label": "Aşama",
+      "open": "Açık",
+      "candidate": "Aday",
+      "invited": "Davet edildi",
+      "confirmed": "Kesinleşti",
+      "declined": "Reddetti",
+      "unknown": "Bilinmeyen aşama",
+      "openHint": "henüz aday yok",
+      "candidateHint": "{count} aday listede",
+      "invitedHint": "kurumun teyidi bekleniyor",
+      "aria": "Aşama: {label}, {total} adımın {step, select, 0 {0’ı} 1 {1’i} 2 {2’si} 3 {3’ü} other {{step}’i}}"
+    },
+    "backup": {
+      "label": "Yedek aday",
+      "none": "Yedek yok",
+      "notListed": "Listede yedek aday yok",
+      "noHolder": "Koltukta henüz asıl ortak yok"
+    },
+    "budget": {
+      "label": "Bütçe payı",
+      "agreed": "Mutabık",
+      "proposed": "Önerildi",
+      "missing": "Girilmedi",
+      "readFailed": "Bütçe payları okunamadı",
+      "unagreedBlocker": "Pay onaysız: G1 engeli",
+      "unagreedInfo": "Pay onaysız (bilgi)",
+      "memberChanged": "Bu koltuğun üyesi değişti; bütçe payı kaydedilmedi. Güncel üyeyi görmek için sayfayı yenileyin."
+    },
+    "g1": {
+      "heading": "G1 ön kontrolü: konsorsiyum",
+      "unfilledTitle": "{count} kritik rol henüz kesinleşmedi",
+      "noBackupTitle": "{count} kritik rolün yedek adayı yok",
+      "loiBlockerTitle": "{count} kritik üyenin niyet mektubu yok",
+      "loiBlockerNote": "G1 her kritik üyeden niyet mektubu istiyor; mektuplar kaydedilene kadar G1 geçmez.",
+      "loiInfoTitle": "Bilgi: {count} kritik üyenin niyet mektubu henüz kayıtlı değil",
+      "loiInfoNote": "G1 şu an niyet mektubunu şart koşmuyor; bu bir engel değil.",
+      "source": "Koltukların şu anki durumuna göre, G1 kurallarıyla hesaplandı. Bu ekran G1 kararı kaydetmez.",
+      "unavailable": "Bu fırsatın G1 konsorsiyum koşulları okunamadı.",
+      "noCriticalSeats": "Bu fırsatta kritik rol tanımlı değil; G1'in konsorsiyum koşullarında denetlenecek koltuk yok.",
+      "clear": "Tüm kritik roller kesinleşti ve her birinin yedek adayı var.",
+      "shareBlockerTitle": "{count} kritik üyenin bütçe payı onaylı değil",
+      "shareBlockerNote": "G1 her kritik üyeden onaylı bir bütçe payı aralığı istiyor; önerilen ama onaylanmamış pay sayılmaz.",
+      "shareInfoTitle": "Bilgi: {count} kritik üyenin bütçe payı henüz onaylı değil",
+      "shareInfoNote": "G1 şu an onaylı bütçe payını şart koşmuyor; bu bir engel değil.",
+      "shareUnreadTitle": "Bütçe payları okunamadı",
+      "shareUnreadNote": "Bu sayfada G1 bütçe payı koşulu doğrulanamadı. Tekrar denemek için sayfayı yenileyin.",
+      "shareSeatOrg": "Koltuk: {org}",
+      "shareSeatNumber": "Koltuk {number}"
+    },
+    "loi": {
+      "missingBlocker": "Mektup yok: G1 engeli",
+      "missingInfo": "Mektup yok (bilgi)"
     }
   },
   "Auth": {
@@ -2410,18 +2496,61 @@
     "addButton": "Fırsatlara / Pipet'e Ekle",
     "addingButton": "Ekleniyor...",
     "addError": "Fırsat eklenemedi. Lütfen tekrar deneyin.",
-    "keyMetrics": "Temel Metrikler",
     "budgetPerProject": "Proje Başına Bütçe:",
     "expectedProjects": "Beklenen Proje Sayısı:",
     "deadlinesTitle": "Son Başvuru Tarihleri",
     "stageLabel": "{stage}. Aşama:",
     "topicDescriptionTitle": "Çağrı Detayı & Açıklaması",
     "keywordsTitle": "Anahtar Kelimeler",
-    "mockTitle": "İklim Modellemesi ve Risk Tahmini İçin İleri Düzey YZ Çözümleri",
-    "mockProgramme": "Ufuk Avrupa (Horizon Europe)",
-    "mockStatus": "AÇIK (OPEN)",
-    "mockDescription": "Bu çağrı başlığı, uzun vadeli iklim değişikliği kalıplarını yüksek doğrulukla tahmin edebilecek ileri düzey yapay zeka modellerini fonlamayı amaçlamaktadır. Başvurular mevcut meteorolojik modeller ile yenilikçi sinir ağı mimarilerinin birleştirilmesine odaklanmalıdır.\n\nBeklenen Çıktılar:\n- 10 yıllık yüksek doğrulukta iklim tahminleri\n- Açık kaynaklı yapay zeka model mimarisi\n- Çıkarım (inference) için düşürülmüş hesaplama ayak izi.",
-    "mockKeywords": "Yapay Zeka, İklim, Modelleme, Dünya Bilimleri"
+    "tabsLabel": "Çağrı detay bölümleri",
+    "tabSummary": "Özet",
+    "tabRules": "Mali kurallar",
+    "tabDocuments": "Belgeler",
+    "tabHistory": "Değişiklik geçmişi",
+    "aiSummaryTitle": "YZ özeti",
+    "aiDraftBadge": "Taslak",
+    "aiDraftNote": "Bu özet yapay zekâ tarafından üretilmiş bir taslaktır. Karar metni değildir ve resmî bir değerlendirme yerine geçmez.",
+    "aiSource": "Kaynak",
+    "aiModelVersion": "Model sürümü",
+    "aiGeneratedAt": "Üretilme zamanı",
+    "aiEmpty": "Bu çağrı için henüz YZ özeti üretilmedi.",
+    "prepWarningTitle": "Hazırlık süresi uyarısı",
+    "documentsEmpty": "Bu çağrı için arşivlenmiş belge yok.",
+    "documentKind": {
+      "CALL_TEXT": "Çağrı metni",
+      "WORK_PROGRAMME": "Çalışma programı",
+      "FAQ": "Sık sorulan sorular",
+      "TEMPLATE": "Şablon",
+      "ANNEX": "Ek",
+      "GUIDE": "Rehber",
+      "OTHER": "Diğer"
+    },
+    "documentRetrieved": "Alınma zamanı",
+    "documentSource": "Kaynağa git",
+    "documentArchived": "Arşiv kopyası",
+    "historyEmpty": "Bu çağrı için henüz kayıtlı bir değişiklik yok.",
+    "historyWhen": "Tarih",
+    "historyWho": "Kim",
+    "historyWhat": "Ne değişti",
+    "historyActorSync": "Otomatik eşitleme ({source})",
+    "historyField": {
+      "title": "Başlık",
+      "status": "Durum",
+      "deadlines": "Son başvuru tarihleri",
+      "budgetPerProjectCents": "Proje başına bütçe",
+      "numProjects": "Beklenen proje sayısı",
+      "typeOfAction": "Eylem türü",
+      "isLumpSum": "Götürü bütçe",
+      "isTwoStage": "İki aşamalı",
+      "eligibility": "Uygunluk"
+    },
+    "timeLocalLabel": "Sizin saatiniz",
+    "timeBrusselsLabel": "Brüksel saati",
+    "timeIstanbulLabel": "İstanbul saati",
+    "timeZoneLabel": "{zone} saati",
+    "descriptionEmpty": "Bu konu için açıklama henüz kaydedilmemiş.",
+    "keywordsEmpty": "Bu konu için anahtar kelime kaydı yok.",
+    "unknownValue": "Bilinmiyor"
   },
   "callsPage": {
     "liveApiActive": "SEDIA Canlı API Bağlantısı Etkin",
@@ -2455,6 +2584,7 @@
     "closed": "Kapanmış",
     "loadingData": "Canlı veriler yükleniyor...",
     "resultsCount": "Toplam {count} çağrı bulundu ({page}. sayfa)",
+    "resultsCountUpTo": "En fazla {count} çağrı ({page}. sayfa; son tarihi geçenler listeden çıkarıldı)",
     "windowNote": "İlk {count, number} sonuç gösteriliyor, aramayı daraltın.",
     "colStatus": "Durum",
     "colTopic": "Çağrı Başlığı & Kodu",
@@ -2469,6 +2599,7 @@
     "detailsButton": "Detaylar",
     "openInSedia": "SEDIA Portalında Aç",
     "noResults": "Seçilen filtrelere uygun çağrı bulunamadı. Lütfen arama terimini veya durum filtrelerini kontrol edin.",
+    "noResultsOnPageMoreAhead": "Bu sayfada açık çağrı yok; son tarihi geçenler listeden çıkarıldı. Sonraki sayfalara bakın.",
     "loadErrors": {
       "sediaUnavailable": "AB fon portalı (SEDIA) zamanında yanıt vermedi. Çağrı listesi şu anda alınamadı; lütfen birkaç dakika sonra tekrar deneyin.",
       "rateLimited": "Kısa sürede çok fazla arama yaptınız. Lütfen {seconds} saniye bekleyip tekrar deneyin.",
@@ -2485,12 +2616,17 @@
     "typeOfActionLabel": "Eylem Türü (Type of Action):",
     "deadlineLabel": "Son Başvuru Tarihi:",
     "budgetLabel": "Tahmini Bütçe:",
+    "topicTrlLabel": "Beklenen TRL:",
+    "topicTrlValue": "TRL {n}",
+    "topicTrlUnknown": "Bilinmiyor",
     "summaryScope": "Çağrı Özeti & Amaç",
     "deadlineStages": "Başvuru Aşamaları",
     "convertToOpportunity": "Proje Fırsatına Dönüştür →",
     "viewOnEuPortal": "AB Portalında İncele",
     "notSpecified": "Belirtilmedi",
     "seeDetails": "Bütçe Detayda",
+    "budgetUnknown": "Bütçe bilinmiyor",
+    "brusselsTime": "Brüksel saati",
     "lumpSum": "Götürü Bedel",
     "stageNumber": "Aşama {stage}"
   },
@@ -2977,6 +3113,7 @@
     "subtitle": "Ülkeye göre açık fon çağrılarına göz atın",
     "deadline": "Son başvuru",
     "budget": "Bütçe",
+    "budgetUnknown": "Bütçe bilinmiyor",
     "view_details": "Detayları Gör",
     "tba": "Belirlenmedi",
     "country_tr": "🇹🇷 Türkiye"
@@ -5672,6 +5809,10 @@
     "modulesDesc": "OFF, DEV, PILOT, ON geçişleri",
     "tenantsLabel": "Kiracı Hesapları",
     "tenantsDesc": "Kurum ve üye yönetimi",
+    "usersLabel": "Kullanıcılar",
+    "usersDesc": "Platform genelindeki hesaplar (salt okunur)",
+    "metricsLabel": "Başarı Ölçümü",
+    "metricsDesc": "Sistem başarı paneli (BE-18 bekliyor)",
     "billingLabel": "Faturalama & Planlar",
     "billingDesc": "Stripe paketleri & limitler",
     "feedbackLabel": "Geri Bildirim Triyajı",
@@ -5719,6 +5860,41 @@
     "cascadeLead": "<strong>{module}</strong> kapatılırsa aşağıdaki bağlı modüller de otomatik olarak kapatılır:",
     "cancel": "Vazgeç",
     "disableDependents": "Bağlı Tüm Modülleri Kapat"
+  },
+  "adminUsers": {
+    "title": "Kullanıcılar",
+    "subtitle": "Platform genelindeki hesaplar. Bu ekran yalnızca okur; hiçbir kullanıcıyı değiştirmez.",
+    "loadError": "Kullanıcı listesi okunamadı (veritabanına ulaşılamıyor).",
+    "empty": "Kayıtlı kullanıcı yok.",
+    "userCount": "{count} kullanıcı",
+    "tableCaption": "Platform kullanıcı listesi",
+    "colName": "Ad",
+    "colEmail": "E-posta",
+    "colRole": "Rol",
+    "colMemberships": "Üyelik",
+    "colStatus": "Durum",
+    "colCreatedAt": "Oluşturulma",
+    "noName": "İsimsiz",
+    "roleAdmin": "Platform yöneticisi",
+    "roleUser": "Kullanıcı",
+    "statusActive": "Aktif",
+    "statusDeleted": "Silinmiş"
+  },
+  "adminMetrics": {
+    "title": "Başarı Ölçümü",
+    "subtitle": "Sistem başarı paneli (şartname §14). Değerler BE-18 hesaplamasından gelir.",
+    "badge": "BE-18 bekliyor",
+    "waitingTitle": "BE-18 bekliyor",
+    "waitingBody": "Bu panel BE-18 (NG-44) hesaplamaları bağlanana kadar gerçek veri göstermez. Bu ekrandaki değerler ölçülmüş bir kaynağa bağlanana kadar boş bırakılır.",
+    "waitingValueLabel": "Değer henüz yok: BE-18 bekliyor",
+    "tableCaption": "Başarı ölçüm metrikleri",
+    "colMetric": "Metrik",
+    "colValue": "Değer",
+    "metrics": {
+      "applications": "Başvuru sayısı",
+      "acceptanceRate": "Kabul oranı",
+      "jointResponseRate": "Ortak yanıt oranı"
+    }
   },
   "adminSettingsPage": {
     "title": "Sistem & Küresel Konfigürasyon",
@@ -6130,6 +6306,90 @@
       "catalogueBody": "Planlar yüklenemedi. Bu bir kurulum eksiği; destek ekibi bilgilendirildi. Lütfen daha sonra tekrar deneyin.",
       "unknownTitle": "Bu bölüm yüklenemedi",
       "unknownBody": "Bir sorun oluştu. Sayfayı yenileyip tekrar deneyin."
+    }
+  },
+  "ngGate": {
+    "NG_FEATURE_NOT_IN_PLAN": "Bu özellik mevcut planınızda yok. Kullanmak için planınızı yükseltin.",
+    "NG_ROLE_FORBIDDEN": "Rolünüz bu özelliği kullanmaya yetmiyor. Kurum yöneticinize başvurun.",
+    "NG_MODULE_CLOSED": "Bu özelliğin bağlı olduğu modül kurumunuzda kapalı. Kurum yöneticiniz açabilir.",
+    "NG_PLAN_LIMIT_REACHED": "Planınızın bu dönemlik kullanım sınırına ulaşıldı. Sınırı artırmak için planınızı yükseltin.",
+    "pageTitle": "Bu özellik şu anda kullanılamıyor"
+  },
+  "callPrep": {
+    "shortPreparation": "Hazırlık süresi kısa: {days, plural, =0 {{stage}. aşamanın son tarihi bugün} other {{stage}. aşama son tarihine # gün kaldı}}. Platformun hazırlık eşiği {threshold} gün.",
+    "summaryLabel": "Taslak / iç ön değerlendirme",
+    "summaryStale": "Bu özet, çağrı metni ya da belge listesi değişmeden önce üretildi."
+  },
+  "GateScreen": {
+    "back": "Fırsat ayrıntısına dön",
+    "internalLabel": "İç ön değerlendirme — resmî karar değildir",
+    "title": "{gate} kapısı",
+    "tab": "{gate} kapısı",
+    "tabsLabel": "Kapı ekranları",
+    "stageNow": "Şu anki aşama: {stage}",
+    "latestPassed": "Son karar: geçti ({date})",
+    "latestFailed": "Son karar: geçmedi ({date})",
+    "latestNone": "Bu kapı için kayıtlı karar yok",
+    "missingHeading": "Eksikler",
+    "missingNone": "Kapı motoru bu kapı için eksik bulmadı.",
+    "infoHeading": "Kapıyı henüz durdurmayan kayıtlar",
+    "rulePending": "kural beklemede",
+    "ruleOff": "kural kapalı — patron kararı",
+    "checklistHeading": "Kapı koşulları",
+    "stateOk": "Tamam",
+    "stateMissing": "Eksik",
+    "none": "yok",
+    "complete": "Tamam",
+    "approve": "{gate} kapısını onayla",
+    "approving": "Onaylanıyor…",
+    "approveDisabledHint": "Eksikler giderilmeden onay verilemez.",
+    "resultPassed": "{gate} kapısı onaylandı ve karar kaydedildi.",
+    "resultFailed": "{gate} kapısı geçilmedi; karar kaydedildi.",
+    "answer": {
+      "yes": "Hazır",
+      "no": "Hazır değil",
+      "unknown": "Bilinmiyor"
+    },
+    "pic": {
+      "present": "Kayıtlı",
+      "missing": "Kayıtlı değil"
+    },
+    "risk": {
+      "reapproval": "Riskli başlangıç: bağlı çağrı G0 kararından sonra değişti ve fırsat G0'ın ilerisinde. G0 yeniden onaylanmadan sonraki aşamalarda yapılan iş geçerli bir karara dayanmıyor.",
+      "work_before_pass": "Riskli başlangıç: {gate} kapısı geçilmeden sonraki aşamanın işine başlandı (onaylı ortak koltuğu var)."
+    },
+    "g0": {
+      "score": "G0 puanı",
+      "scoreValue": "{score} / 100 (eşik {min})",
+      "scoreNone": "Hesaplanamadı (eşik {min})",
+      "pic": "PIC",
+      "euLogin": "EU Login",
+      "lear": "LEAR",
+      "participation": "Katılım kararı",
+      "participationYes": "Alındı ({date})",
+      "participationNo": "Alınmadı"
+    },
+    "g1": {
+      "partners": "Ortak sayısı",
+      "partnersValue": "{filled} / {total} koltuk dolu",
+      "critical": "Kritik roller",
+      "criticalNone": "Tanımlı kritik rol yok",
+      "criticalValue": "{count} kritik rol; dolmayan: {unfilled}",
+      "backup": "Yedek adaylar",
+      "loi": "Niyet mektupları",
+      "budgetShare": "Bütçe payı (onaylı)",
+      "missingFor": "Eksik: {roles}"
+    },
+    "pendingRule": {
+      "nda": "NDA durumu",
+      "budgetThreshold": "Bütçe eşiği",
+      "partnerWithdrawal": "Ortak çekilmesi"
+    },
+    "error": {
+      "TENANT_SCOPE_REQUIRED": "Oturum bulunamadı; yeniden giriş yapın.",
+      "OPPORTUNITY_NOT_FOUND": "Fırsat bulunamadı.",
+      "GATE_OUT_OF_ORDER": "Bu kapı fırsatın şu anki aşamasında çalıştırılamaz.",
+      "GATE_EVALUATION_FAILED": "Kapı değerlendirilemedi; daha sonra yeniden deneyin."
     }
   }
 }

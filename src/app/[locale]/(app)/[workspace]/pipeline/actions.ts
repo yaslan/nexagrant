@@ -18,12 +18,13 @@ import {
 import { errorMessage } from '@/lib/errors';
 import { isPresentId } from '@/lib/required-id';
 import { rescoreOpportunityG0 } from '@/lib/scoring/g0-compute';
+import { canonicalTopicRef, normalizeTopicRef } from '@/lib/calls/topic-ref';
 import { withTenant } from '@/lib/db';
 import { findScopedWorkspace, isWorkspaceSlug } from '@/lib/workspaces';
 import { isDatabaseUnavailable } from '@/lib/db-unavailable';
 import { evaluateGate } from '@/lib/gates/evaluate';
 import type { GateReason } from '@/lib/gates/reasons';
-import { classifyStageMove, isStage, nextStageOf } from '@/lib/gates/transition';
+import { classifyStageMove, gateMayRun, isStage, nextStageOf } from '@/lib/gates/transition';
 import { canArchiveOpportunity } from '@/lib/pipeline/archive';
 import { WITHDRAWAL_REASON_MAX, reactivateOpportunity, withdrawOpportunity } from '@/lib/k5-pipeline/withdrawal';
 import {
@@ -215,7 +216,7 @@ export async function createOpportunity(input: {
     id: `opp-${Date.now()}`,
     workspaceId: workspaceSlug,
     title,
-    topicId: topicId ? topicId.trim() : null,
+    topicId: normalizeTopicRef(topicId),
     intendedRole,
     ownerId: ownerId || resolvedOwner?.id || userId,
     ownerName: ownerName || resolvedOwner?.name || null,
@@ -276,7 +277,8 @@ export async function createOpportunity(input: {
           tenantId,
           workspaceId: workspace.id,
           title,
-          topicId: topicId ? topicId.trim() : null,
+          // NG-417 K3-4: the topic's own spelling, so the G0 score and call changes find it.
+          topicId: await canonicalTopicRef(tx, topicId),
           intendedRole,
           ownerId: ownerId || userId || null,
           stage: 'G0',
@@ -520,10 +522,10 @@ export async function moveOpportunityStage(opportunityId: string, newStage: Gate
 }
 
 function findOwnedStage(tenantId: string, opportunityId: string) {
-  return withTenant<{ stage: Gate } | null>(tenantId, (tx) =>
+  return withTenant<{ stage: Gate; g0ReapprovalRequiredAt: Date | null } | null>(tenantId, (tx) =>
     tx.opportunity.findFirst({
       where: { id: opportunityId, tenantId, deletedAt: null },
-      select: { stage: true },
+      select: { stage: true, g0ReapprovalRequiredAt: true },
     }),
   );
 }
@@ -584,8 +586,11 @@ export async function evaluateOpportunityGate({
     // buffer: there is nothing on file to evaluate, so no gate decision can be recorded.
     if (!owned) return { success: false, error: 'OPPORTUNITY_NOT_FOUND' };
 
-    const move = classifyStageMove(owned.stage, gate);
-    if (move !== 'next' && move !== 'same') return { success: false, error: 'GATE_OUT_OF_ORDER' };
+    // NG-48: a changed call sends the opportunity back to G0 re-approval; G0 is then the one
+    // earlier gate that may run, and the engine keeps the stage where it is on a pass.
+    if (!gateMayRun(owned.stage, gate, owned.g0ReapprovalRequiredAt !== null)) {
+      return { success: false, error: 'GATE_OUT_OF_ORDER' };
+    }
 
     const result = await evaluateGate(opportunityId, gate, tenantId, userId || 'system');
 

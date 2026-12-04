@@ -13,6 +13,7 @@ export type GateReason =
   | { code: 'G0_BASE_RATE_BELOW'; values: { value: number; min: number } }
   | { code: 'G0_COUNTRY_NOT_ELIGIBLE' }
   | { code: 'G0_NO_HISTORY_NO_FILLED_SEAT' }
+  | { code: 'G0_REAPPROVAL_REQUIRED' }
   | { code: 'G1_G0_NOT_DECIDED' }
   | { code: 'G1_G0_LAST_FAILED' }
   | { code: 'G1_NO_CRITICAL_SEAT' }
@@ -20,6 +21,7 @@ export type GateReason =
   | { code: 'G1_SEAT_NOT_FILLED'; values: { role: string; status: string } }
   | { code: 'G1_NO_BACKUP'; values: { role: string } }
   | { code: 'G1_NO_LOI'; values: { role: string } }
+  | { code: 'G1_NO_AGREED_BUDGET_SHARE'; values: { role: string } }
   | { code: 'G2_OPEN_SEATS'; values: { count: number } }
   | { code: 'G3_CRITERION_BELOW'; values: { score: number; min: number } }
   | { code: 'G3_TOTAL_BELOW'; values: { score: number; min: number } }

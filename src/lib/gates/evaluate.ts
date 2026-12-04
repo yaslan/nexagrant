@@ -4,7 +4,7 @@ import { isPresentId } from '../required-id';
 import { DEFAULT_GATE_RULES } from '../scoring/defaults';
 import { clearStoredG0, computeG0ForOpportunity, g0EvidencePayload, persistG0 } from '../scoring/g0-compute';
 import type { GateReason } from './reasons';
-import { g1ConsortiumFacts, readG1Candidates, type G1Seat } from './g1-consortium';
+import { g1ConsortiumFacts, g1SeatsWithoutAgreedShare, readG1BudgetShares, readG1Candidates, type G1Seat } from './g1-consortium';
 
 export type GateEvaluationResult = {
   passed: boolean;
@@ -60,16 +60,37 @@ export async function evaluateGate(
   tenantId: string,
   decidedBy: string = 'system'
 ): Promise<GateEvaluationResult> {
-  return withTenant(tenantId, (tx) => runGate(tx, opportunityId, gateId, tenantId, decidedBy));
+  return withTenant(tenantId, (tx) => runGate(tx, opportunityId, gateId, tenantId, decidedBy, true));
 }
 
-/** The gate itself, on a client that already carries the tenant's RLS context. */
+/**
+ * NG-21: what the gate would answer now, without filing anything.
+ *
+ * The gate screens list what stands between an opportunity and a pass, and keep the approve button
+ * off while anything does. They must not keep their own copy of the rules, so they run these same
+ * rules here with every write left out: no `GateDecision`, no stage move, no stored G0 score and no
+ * re-approval flag cleared. A page view is not a decision. Approving is still `evaluateGate`, which
+ * reads everything again in its own transaction, so a preview that went stale cannot pass a gate.
+ */
+export async function previewGate(
+  opportunityId: string,
+  gateId: 'G0' | 'G1' | 'G2' | 'G3' | 'G4',
+  tenantId: string,
+): Promise<GateEvaluationResult> {
+  return withTenant(tenantId, (tx) => runGate(tx, opportunityId, gateId, tenantId, 'preview', false));
+}
+
+/**
+ * The gate itself, on a client that already carries the tenant's RLS context. `persist: false` is
+ * the preview: the same reads and the same rules, and nothing written.
+ */
 async function runGate(
   tx: TenantTx,
   opportunityId: string,
   gateId: 'G0' | 'G1' | 'G2' | 'G3' | 'G4',
   tenantId: string,
-  decidedBy: string
+  decidedBy: string,
+  persist: boolean,
 ): Promise<GateEvaluationResult> {
   // Prisma drops an `undefined` key from `where`: the read below would find the tenant's first
   // opportunity and the stage write would advance all of them (TASK-MUN2KUHP1BP18).
@@ -108,6 +129,19 @@ async function runGate(
     evaluationsCount: opp.evaluations.length,
   };
 
+  // NG-48 (spec §17.3): the linked call changed after G0 was decided. Until G0 is passed again on
+  // the new call, no later gate may pass: its grounds include a G0 decision that no longer holds.
+  // `instanceof`, not `!== null`: a row read without the column must not count as pending.
+  const reapprovalSince = opp.g0ReapprovalRequiredAt instanceof Date ? opp.g0ReapprovalRequiredAt : null;
+  const reapprovalPending = reapprovalSince !== null;
+  if (reapprovalSince !== null) {
+    inputs.g0ReapprovalRequiredAt = reapprovalSince.toISOString();
+    inputs.g0ReapprovalChangeId = opp.g0ReapprovalChangeId;
+    if (gateId !== 'G0') {
+      refuse('G0 must be re-approved: the linked call changed after G0 was decided', { code: 'G0_REAPPROVAL_REQUIRED' });
+    }
+  }
+
   switch (gateId) {
     case 'G0': {
       const rules = DEFAULT_GATE_RULES.G0;
@@ -122,7 +156,7 @@ async function runGate(
       // drawn from the `computation.decision` which was already calculated in the canonical scorer.
       const computation = await computeG0ForOpportunity(tx, tenantId, opportunityId);
 
-      if (computation) {
+      if (computation && persist) {
         inputs.g0Evidence = g0EvidencePayload(computation);
         if (computation.score !== null) {
           await persistG0(tx, computation);
@@ -244,6 +278,20 @@ async function runGate(
           refuse(`Critical role ${seat.roleKey} has no letter of intent on file`, { code: 'G1_NO_LOI', values: { role: seat.roleKey } });
         }
       }
+
+      if (rules.requireAgreedBudgetShareForCriticalSeats) {
+        // NG-33 (spec §12 G1, budget share). Same seats as the LOI rule; the share is read in this
+        // transaction under the tenant, so a share row of another tenant cannot agree a seat here.
+        const shares = await readG1BudgetShares(tx, tenantId, seats.filter((s) => s.required).map((s) => s.id));
+        const withoutShare = g1SeatsWithoutAgreedShare(seats, shares);
+        inputs.criticalRolesWithoutAgreedBudgetShare = withoutShare.map((s) => s.roleKey);
+        for (const seat of withoutShare) {
+          refuse(`Critical role ${seat.roleKey} has no agreed budget share`, {
+            code: 'G1_NO_AGREED_BUDGET_SHARE',
+            values: { role: seat.roleKey },
+          });
+        }
+      }
       break;
     }
     case 'G2': {
@@ -302,6 +350,9 @@ async function runGate(
     }
   }
 
+  // NG-21: the preview stops here, before the first write.
+  if (!persist) return reasonDetails.length > 0 ? { passed, reasons, reasonDetails } : { passed, reasons };
+
   await tx.gateDecision.create({
     data: {
       tenantId,
@@ -320,10 +371,25 @@ async function runGate(
     // advance the stage of an opportunity belonging to another tenant if the id ever reached here
     // unchecked. The read above already refuses that id, so this is the second lock on the same
     // door — the write that actually mutates another tenant's row is the one worth double-locking.
-    await tx.opportunity.updateMany({
-      where: { id: opportunityId, tenantId },
-      data: { stage: gateId }
-    });
+    //
+    // NG-48: a G0 pass is also the re-approval. It clears the flag, and on an opportunity already
+    // past G0 it leaves the stage alone: re-approving G0 confirms the later stages, it does not undo
+    // them. The flag is cleared only if it still names the change this run saw, so a call change
+    // that lands during the run stays pending.
+    const reapproved = gateId === 'G0' && reapprovalPending;
+    const keepStage = reapproved && opp.stage !== 'G0';
+    if (reapproved) {
+      await tx.opportunity.updateMany({
+        where: { id: opportunityId, tenantId, g0ReapprovalChangeId: opp.g0ReapprovalChangeId },
+        data: { g0ReapprovalRequiredAt: null, g0ReapprovalChangeId: null },
+      });
+    }
+    if (!keepStage) {
+      await tx.opportunity.updateMany({
+        where: { id: opportunityId, tenantId },
+        data: { stage: gateId }
+      });
+    }
   }
 
   return reasonDetails.length > 0 ? { passed, reasons, reasonDetails } : { passed, reasons };

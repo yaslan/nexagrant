@@ -26,6 +26,8 @@ const DB_ROW = 'value read from a non-null column of a row fetched just above, n
 const KNOWN: Record<string, string> = {
   'src/lib/billing/nexagrant/repository.ts provider: NG_TRIAL_PROVIDER':
     "a module constant ('ng-trial', src/lib/billing/nexagrant/features.ts), never undefined, never client input (NG-57)",
+  'src/lib/billing/nexagrant/usage.ts lte: at':
+    'NG-271: the check instant, `now ?? new Date()` at the top of assertNgAiQuota, a server Date, never undefined or client input; `tenantId` beside it is checked by requireActionId',
   'src/lib/billing/nexagrant/repository.ts lte: at':
     'the settle instant: `now ?? new Date()` two lines above, a server Date, never undefined or client input (NG-57)',
   'src/modules/m17/server/evaluate.ts updatedAt: claimedAt':
@@ -40,6 +42,12 @@ const KNOWN: Record<string, string> = {
   'src/lib/k5-pipeline/withdrawal.ts ...ownedByScope(scope)':
     "NG-241 (inceleme Ö-2): `ownedByScope` returns `{}` for ARCHIVE_ROLES or `{ ownerId: scope.userId }` (session user id) — it only narrows; `id` beside it is checked by isPresentId at the top and `tenantId` is the scope's, so the where never covers more than that one row",
   'src/lib/billing/plan-repository.ts planId: draft.planId': DB_ROW,
+  'src/lib/calls/call-changes.ts id: opp.id':
+    'NG-48: the id of an opportunity row read by findMany on `{ tenantId, deletedAt, status, topicId }` in the same transaction just above (primary key, never undefined); `tenantId` beside it is the run\'s tenant scope',
+  'src/lib/calls/call-changes.ts tenantId: tenantId':
+    'NG-48: the tenant scope of this run, the `tenantId` parameter of propagateInTenant (the caller opens the tenant transaction for it); it is the scope itself, never client input, and `id` beside it is the opportunity read on the same tenant above',
+  'src/lib/gates/evaluate.ts g0ReapprovalChangeId: opp.g0ReapprovalChangeId':
+    'NG-48: the nullable flag read back by the findFirst on `{ id, tenantId }` above (no select, so the scalar is always present: null or a changeId, never undefined); `null` is an IS NULL match, a value narrows; id and tenantId are in the same where',
   'src/modules/m8/server/member-stage.ts status: seat.status': 'NG-364: optimistic lock. The `seat` row `findFirst` read in the same transaction on `{ id, tenantId, opportunityId }` (ids checked by isPresentId at the top); a nullable column read back is `null`, a value Prisma keeps, never undefined, never client input',
   'src/modules/m8/server/member-stage.ts organizationId: seat.organizationId': 'same `seat` row as above (NG-364)',
   'src/modules/m8/server/member-stage.ts partnerOrgId: seat.partnerOrgId': 'same `seat` row as above (NG-364)',
@@ -48,6 +56,8 @@ const KNOWN: Record<string, string> = {
   'src/modules/m8/server/member-stage.ts loiDocumentUrl: seat.loiDocumentUrl': 'same `seat` row as above; NG-368 lock on the letter document',
   'src/modules/m8/server/seat-transitions.ts organizationId: current.organizationId':
     'NG-364: the `current` row findFirst read just above on `{ id, tenantId }` (both checked by isPresentId); a nullable column, so `null` or a string, never undefined; it only narrows a where that already has id and tenantId',
+  'src/modules/m8/server/seat-transitions.ts organizationId: seat.organizationId':
+    'NG-420: the `seat` row findFirst read just above in declineInvitedSeat on `{ id, opportunityId, tenantId }` (ids checked by isPresentId at the top); a nullable column, so `null` or a string, never undefined; the same where also pins status INVITED, so it only narrows the row that was read',
   'src/lib/billing/public-sector-plans.ts planVersionId: version.id': 'id of the row created one statement above',
   'src/lib/billing/subscription-sync.ts sku: skuStr': 'iterates the SKUs of AddOn rows read from the database',
   'src/lib/billing/subscription-sync.ts id: existing.id': DB_ROW,
@@ -68,12 +78,14 @@ const KNOWN: Record<string, string> = {
   'src/lib/k3-topic-stats/importer.ts country: p.country': 'importer row, as above',
   'src/lib/k3-topic-stats/importer.ts orgType: p.orgType': 'importer row, as above',
   'src/lib/invitations/accept.ts gt: now': 'both callers pass `input.now ?? new Date()`; a Date, never undefined',
-  'src/lib/expert-prereg/server/retention.ts where: purgeableExpertPreRegWhere(cutoff) (not an object literal)':
-    '`purgeableExpertPreRegWhere` returns `{ createdAt: { lt: cutoff } }` and throws on an invalid cutoff; cron input, no client (FO-50)',
+  'src/lib/cookie-consent-retention.ts in: ids':
+    'NG-375 B-2: `ids` is the `id` column of the batch `findMany` (take = PURGE_BATCH_SIZE) read just above in deleteInBatches; a primary key, never undefined, never client input; an empty array matches nothing',
+  'src/lib/leads/public-lead.ts in: ids':
+    'NG-375 B-2: `ids` is the `id` column of the batch `findMany` (take = PURGE_BATCH_SIZE) read just above in deleteInBatches; a primary key, never undefined, never client input; an empty array matches nothing',
+  'src/lib/expert-prereg/server/retention.ts in: ids':
+    'NG-375 B-2: `ids` is the `id` column of the batch `findMany` (take = PURGE_BATCH_SIZE) read just above in deleteInBatches; a primary key, never undefined, never client input; an empty array matches nothing',
   'src/lib/invitations/retention.ts AND: [{ tenantId }, due]':
     '`tenantId` is a `groupBy` key of Invitation rows (non-null column); `due` comes from purgeableInvitationWhere, which throws on an invalid cutoff; cron input, no client',
-  'src/lib/leads/public-lead.ts where: due (not a const object literal)':
-    '`due` comes from purgeablePublicLeadWhere, which throws on an invalid cutoff and returns `{ createdAt: { lt: cutoff } }`; cron input, no client (TASK-MULR765AR5G0C)',
   'src/lib/relationships/stale-reminder.ts lastContactAt: r.lastContactAt':
     '`lastContactAt` of a row collectTenant read with `lastContactAt: { not: null }`: a Date, never undefined; `id` beside it is guarded by isPresentId; cron input, no client',
   'src/lib/evidence-scan.ts scanAttempts: run.attempt':

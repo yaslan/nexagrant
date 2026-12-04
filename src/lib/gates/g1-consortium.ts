@@ -31,7 +31,7 @@ export type G1SeatCandidate = {
 };
 
 /** Someone sits on the seat: a CORDIS organisation or a tenant-private partner. */
-export function seatNamesMember(seat: Pick<G1Seat, 'organizationId' | 'partnerOrgId'>): boolean {
+export function seatNamesMember(seat: SeatMember): boolean {
   return Boolean(seat.organizationId || seat.partnerOrgId);
 }
 
@@ -40,11 +40,19 @@ export function isSeatFilled(seat: G1Seat): boolean {
   return seat.status === 'CONFIRMED' && seatNamesMember(seat);
 }
 
-/** A backup is someone other than whoever holds the seat; the matcher can list the holder too. */
-export function isBackupFor(candidate: G1SeatCandidate, seat: G1Seat): boolean {
+/** The two columns a seat or a candidate names its member by (the screen's rows carry them optionally). */
+export type SeatMember = { organizationId: string | null; partnerOrgId?: string | null };
+
+/**
+ * A backup is someone other than whoever holds the seat; the matcher can list the holder too.
+ * The consortium screen calls this as well (NG-20 Ö5): one rule, not a copy.
+ */
+export function isBackupFor(candidate: SeatMember, seat: SeatMember): boolean {
+  const candidateOrg = candidate.organizationId ?? null;
+  const candidatePartner = candidate.partnerOrgId ?? null;
   return (
-    (candidate.organizationId !== null && candidate.organizationId !== seat.organizationId) ||
-    (candidate.partnerOrgId !== null && candidate.partnerOrgId !== seat.partnerOrgId)
+    (candidateOrg !== null && candidateOrg !== (seat.organizationId ?? null)) ||
+    (candidatePartner !== null && candidatePartner !== (seat.partnerOrgId ?? null))
   );
 }
 
@@ -92,6 +100,28 @@ export function g1ConsortiumFacts(seats: readonly G1Seat[], candidates: readonly
   };
 }
 
+/** A PartnerBudgetShare row as G1 reads it: only whether the range was agreed (NG-33). */
+export type G1BudgetShare = { seatId: string; agreedAt: Date | null };
+
+/**
+ * Critical seats whose member has no agreed budget share (spec §12 G1, NG-33). A share that is only
+ * proposed (`agreedAt` null) does not count. A seat that names nobody is not listed: it is already in
+ * `unfilled`, and there is no member to agree a share with.
+ */
+export function g1SeatsWithoutAgreedShare(seats: readonly G1Seat[], shares: readonly G1BudgetShare[]): G1Seat[] {
+  return seats.filter(
+    (s) => s.required && seatNamesMember(s) && !shares.some((b) => b.seatId === s.id && b.agreedAt !== null),
+  );
+}
+
+/** The budget share rows of these seats, inside the tenant. */
+export function readG1BudgetShares(tx: TenantTx, tenantId: string, seatIds: string[]): Promise<G1BudgetShare[]> {
+  return tx.partnerBudgetShare.findMany({
+    where: { tenantId, seatId: { in: seatIds } },
+    select: { seatId: true, agreedAt: true },
+  });
+}
+
 /** The stored candidates of these seats, inside the tenant. */
 export function readG1Candidates(tx: TenantTx, tenantId: string, seatIds: string[]): Promise<G1SeatCandidate[]> {
   return tx.seatCandidate.findMany({
@@ -122,6 +152,23 @@ export type G1ConsortiumInputs = {
    * default (NG-364, owner decision 25.11.2026): the screen shows a missing letter, not a blocker.
    */
   letterOfIntentRequired: boolean;
+  /**
+   * NG-391: critical roles whose seated member has no agreed budget share (`g1SeatsWithoutAgreedShare`,
+   * the gate's own rule). Listed whether or not the rule is on, as the missing letters are. `null` when
+   * the caller could not read the share rows: the screen then says nothing about agreed shares.
+   */
+  criticalRolesWithoutAgreedShare: string[] | null;
+  /**
+   * The same seats, by seat id: the screen marks a seat, not a role. Two seats can share a role
+   * (`addSeat` does not forbid it), and only the one without an agreed share may carry the blocker.
+   * `null` exactly when `criticalRolesWithoutAgreedShare` is `null`.
+   */
+  criticalSeatsWithoutAgreedShare: { seatId: string; roleKey: string }[] | null;
+  /**
+   * Whether G1 refuses on `criticalRolesWithoutAgreedShare` (`requireAgreedBudgetShareForCriticalSeats`).
+   * Off by default (NG-33): the screen shows an unagreed share as information until the rule is on.
+   */
+  budgetShareRequired: boolean;
   seats: G1ConsortiumSeatView[];
 };
 
@@ -134,6 +181,12 @@ export async function loadG1ConsortiumInputs(
   tx: TenantTx,
   tenantId: string,
   opportunityId: string,
+  /**
+   * NG-391: the seats' budget share rows, as the caller read them. The consortium page reads them
+   * on their own (a failed read empties only the budget column), so they are passed in rather than
+   * read here, where a failed read would take the whole G1 band down. `null`: not read.
+   */
+  budgetShares: readonly G1BudgetShare[] | null = null,
 ): Promise<G1ConsortiumInputs | null> {
   if (!isPresentId(tenantId) || !isPresentId(opportunityId)) return null;
   const opp = await tx.opportunity.findFirst({ where: { id: opportunityId, tenantId }, select: { id: true } });
@@ -165,6 +218,13 @@ export async function loadG1ConsortiumInputs(
     criticalRolesWithoutBackup: withoutBackup.map((s) => s.roleKey),
     criticalRolesWithoutLoi: facts.withoutLetter.map((s) => s.roleKey),
     letterOfIntentRequired: DEFAULT_GATE_RULES.G1.requireLetterOfIntentForCriticalSeats,
+    criticalRolesWithoutAgreedShare:
+      budgetShares === null ? null : g1SeatsWithoutAgreedShare(seats, budgetShares).map((s) => s.roleKey),
+    criticalSeatsWithoutAgreedShare:
+      budgetShares === null
+        ? null
+        : g1SeatsWithoutAgreedShare(seats, budgetShares).map((s) => ({ seatId: s.id, roleKey: s.roleKey })),
+    budgetShareRequired: DEFAULT_GATE_RULES.G1.requireAgreedBudgetShareForCriticalSeats,
     seats: seats.map((s) => ({
       seatId: s.id,
       roleKey: s.roleKey,

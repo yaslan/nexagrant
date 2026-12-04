@@ -664,6 +664,47 @@ test.describe('NG-28 what the seat confirmation refuses', () => {
   });
 });
 
+test.describe('NG-420 the organisation refuses the invitation', () => {
+  test('the button marks the seat DECLINED and the follow-up calendar stops, no job run needed', async ({ browser }) => {
+    test.setTimeout(300_000);
+    const context = await browser.newContext({ viewport: { width: 1440, height: 2400 } });
+    const page = await context.newPage();
+    await signInAs(page, { id: PRO_USER, email: PRO_EMAIL, role: 'TENANT_OWNER', tenantId: PRO });
+
+    const opp = await createFromForm(page, PRO_SLUG, PRO, 'NG-420 ret', PLAIN_TOPIC.identifier);
+    await openConsortium(page, PRO_SLUG, opp.id);
+    const research = await addSeat(page, opp.id, 'research');
+    await findAndInvite(page, research.id, 'research');
+    await page.reload();
+
+    const card = page.getByTestId('m8-builder-seat-research');
+    const decline = card.getByTestId('m8-builder-seat-decline');
+    await expectHydrated(decline);
+    await expect(decline).toHaveText('Reddetti olarak işaretle');
+    await decline.click();
+    await expect(card.getByTestId('m8-builder-seat-decline')).toHaveCount(0, { timeout: 30_000 });
+    await shot(page, '01-ret-sonrasi');
+
+    const row = await seatRow(research.id);
+    dump('koltuk reddedildi research', row);
+    expect(row.status).toBe('DECLINED');
+    const steps = await prisma.outreachStep.findMany({
+      where: { seatId: research.id },
+      select: { day: true, status: true, outcome: true },
+      orderBy: { day: 'asc' },
+    });
+    dump('takvim adımları ret sonrası', steps);
+    expect(steps.map((s) => [s.day, s.status, s.outcome])).toEqual([
+      [1, 'CANCELLED', 'DECLINED'],
+      [5, 'CANCELLED', 'DECLINED'],
+      [10, 'CANCELLED', 'DECLINED'],
+      [14, 'CANCELLED', 'DECLINED'],
+    ]);
+
+    await context.close();
+  });
+});
+
 test.describe('NG-27 where a new user stops', () => {
   test('on the free plan only a confirmed CORDIS history clears 70, and G1 stays shut without M8', async ({ page }) => {
     test.setTimeout(360_000);
