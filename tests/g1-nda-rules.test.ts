@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_GATE_RULES } from '@/lib/scoring/defaults';
 import {
@@ -64,6 +65,19 @@ describe('withNewTenantGateRules', () => {
     expect(resolveG1Rules(off).requireNdaForCriticalSeats).toBe(false);
     expect(resolveG1Rules(off).requireAgreedBudgetShareForCriticalSeats).toBe(true);
   });
+});
+
+// NG-390 B3: every production path that creates a tenant must write the new-tenant rules. A path that
+// forgets the wrapper creates a tenant with the rules off, and no behaviour test notices (CRW C2/C3).
+// Source scan: the four production paths (the seed and calibration scripts create no real tenant).
+describe('tenant creation paths write the new-tenant G1 rules (NG-390 B3)', () => {
+  const CREATION_PATHS = ['src/lib/auth.ts', 'src/lib/oauth-registration.ts', 'scripts/beta-onboarding.ts', 'scripts/create-superadmin.ts'];
+  for (const path of CREATION_PATHS) {
+    it(`${path} sets settings with withNewTenantGateRules`, () => {
+      const source = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+      expect(source).toMatch(/settings:\s*withNewTenantGateRules\(/);
+    });
+  }
 });
 
 describe('g1SeatsWithoutNda', () => {

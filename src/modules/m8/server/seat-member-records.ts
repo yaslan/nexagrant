@@ -1,3 +1,4 @@
+import type { SeatStatus } from '@prisma/client';
 import type { TenantTx } from '@/lib/db';
 import { isPresentId } from '@/lib/required-id';
 import { seatNamesMember } from '@/lib/gates/g1-consortium';
@@ -61,6 +62,9 @@ export async function recordSeatNda(
 
 export type WithdrawSeatMemberOutcome = 'withdrawn' | 'not_found' | 'not_member' | 'changed';
 
+/** The seat statuses that hold a member who may withdraw (NG-390 B5). */
+const WITHDRAWABLE_STATUSES: readonly SeatStatus[] = ['INVITED', 'CONFIRMED'];
+
 /**
  * A member leaves the consortium: the seat reopens (OPEN), the member's columns are cleared, and the
  * withdrawal is kept on the seat (who, when, why, which organisation). The stage, the letter of intent,
@@ -87,10 +91,12 @@ export async function withdrawSeatMember(
 
   const seat = await tx.consortiumSeat.findFirst({
     where: { id: seatId, opportunityId, tenantId },
-    select: { organizationId: true, partnerOrgId: true },
+    select: { organizationId: true, partnerOrgId: true, status: true },
   });
   if (!seat) return 'not_found';
-  if (!seatNamesMember(seat)) return 'not_member';
+  // NG-390 B5: only a seat that holds a member who can still withdraw. A DECLINED seat keeps its
+  // organisation (the decline does not clear it), so the organisation alone does not make a member.
+  if (!seatNamesMember(seat) || !WITHDRAWABLE_STATUSES.includes(seat.status)) return 'not_member';
   if (expectedOrganizationId !== undefined && expectedOrganizationId !== seat.organizationId) return 'changed';
 
   const result = await tx.consortiumSeat.updateMany({
@@ -98,6 +104,7 @@ export async function withdrawSeatMember(
       id: seatId,
       opportunityId,
       tenantId,
+      status: { in: [...WITHDRAWABLE_STATUSES] },
       organizationId: seat.organizationId,
       partnerOrgId: seat.partnerOrgId,
     },

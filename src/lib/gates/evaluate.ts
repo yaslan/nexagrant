@@ -61,7 +61,31 @@ export async function evaluateGate(
   tenantId: string,
   decidedBy: string = 'system'
 ): Promise<GateEvaluationResult> {
-  return withTenant(tenantId, (tx) => runGate(tx, opportunityId, gateId, tenantId, decidedBy, true));
+  return withTenant(tenantId, (tx) => runGate(tx, opportunityId, gateId, tenantId, decidedBy, true, true));
+}
+
+/**
+ * NG-390 (CRW K1): after a consortium change that can only reopen a seat (a withdrawal), G1 is run
+ * again on the new facts, in the caller's transaction, so the change and its decision commit together.
+ *
+ * The decision is filed, the stage is not moved. A pass here is not the user's approval of G1, so it
+ * must never move an opportunity to G1 (a G2 opportunity would fall back, a G0 one would pass G1
+ * unasked). The stage moves only through `evaluateGate`, which the user triggers.
+ *
+ * Only an opportunity past G0 has a G1 outcome to refresh. At G0 the gate has not been reached and
+ * nobody has asked for it, so nothing is filed and the function returns `null`.
+ */
+export async function recheckG1IfReached(
+  tx: TenantTx,
+  opportunityId: string,
+  tenantId: string,
+  decidedBy: string,
+): Promise<GateEvaluationResult | null> {
+  if (!isPresentId(opportunityId) || !isPresentId(tenantId)) throw new GateOpportunityNotFoundError(String(opportunityId), tenantId);
+  const opp = await tx.opportunity.findFirst({ where: { id: opportunityId, tenantId }, select: { stage: true } });
+  if (!opp) throw new GateOpportunityNotFoundError(opportunityId, tenantId);
+  if (opp.stage === 'G0') return null;
+  return runGate(tx, opportunityId, 'G1', tenantId, decidedBy, true, false);
 }
 
 /**
@@ -78,12 +102,13 @@ export async function previewGate(
   gateId: 'G0' | 'G1' | 'G2' | 'G3' | 'G4',
   tenantId: string,
 ): Promise<GateEvaluationResult> {
-  return withTenant(tenantId, (tx) => runGate(tx, opportunityId, gateId, tenantId, 'preview', false));
+  return withTenant(tenantId, (tx) => runGate(tx, opportunityId, gateId, tenantId, 'preview', false, true));
 }
 
 /**
  * The gate itself, on a client that already carries the tenant's RLS context. `persist: false` is
- * the preview: the same reads and the same rules, and nothing written.
+ * the preview: the same reads and the same rules, and nothing written. `moveStage: false` files the
+ * decision and leaves the stage alone (see `recheckG1IfReached`).
  */
 async function runGate(
   tx: TenantTx,
@@ -92,6 +117,7 @@ async function runGate(
   tenantId: string,
   decidedBy: string,
   persist: boolean,
+  moveStage: boolean,
 ): Promise<GateEvaluationResult> {
   // Prisma drops an `undefined` key from `where`: the read below would find the tenant's first
   // opportunity and the stage write would advance all of them (TASK-MUN2KUHP1BP18).
@@ -399,7 +425,7 @@ async function runGate(
         data: { g0ReapprovalRequiredAt: null, g0ReapprovalChangeId: null },
       });
     }
-    if (!keepStage) {
+    if (!keepStage && moveStage) {
       await tx.opportunity.updateMany({
         where: { id: opportunityId, tenantId },
         data: { stage: gateId }

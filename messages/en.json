@@ -756,7 +756,7 @@
       "record": "Record NDA signed",
       "recorded": "NDA recorded for this member.",
       "ruleOn": "The gate requires an NDA for every seated critical member.",
-      "ruleOff": "The gate does not require an NDA yet. Turn the rule on under Settings → Gates."
+      "ruleOff": "The gate does not require an NDA yet."
     },
     "withdraw": {
       "action": "Mark as withdrawn",

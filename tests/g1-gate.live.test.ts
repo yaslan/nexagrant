@@ -22,6 +22,7 @@ const ADMIN_URL = envValue('DATABASE_URL');
 const RUN = `g1-gate-${Date.now().toString(36)}`;
 const SEATED = `${RUN}-org-seated`;
 const BACKUP = `${RUN}-org-backup`;
+const OPTIONAL = `${RUN}-org-optional`;
 
 const state = vi.hoisted(() => ({
   rls: undefined as PrismaClient | undefined,
@@ -656,6 +657,83 @@ describe('G1 on a real database: NDA and withdrawal (NG-390)', () => {
       code: 'SEAT_NOT_MEMBER',
     });
     expect((await seatRow(s)).withdrawalReason).toBe('first');
+  });
+
+  test('B2: a blank withdrawal reason is refused by the action and the seat is not changed', async () => {
+    const opp = await opportunity('blank reason');
+    const s = await seat(opp);
+    await candidate(s, SEATED, 1);
+    await fillThroughM8(opp, s);
+    const before = await seatRow(s);
+
+    expect(
+      await m8.withdrawSeatMemberAction({ seatId: s, opportunityId: opp, expectedOrganizationId: SEATED, reason: '   ' }),
+    ).toEqual({ ok: false, code: 'INVALID_INPUT' });
+    expect(await seatRow(s)).toEqual(before);
+  });
+
+  test('B5: a declined seat cannot be withdrawn: refused as not a member, nothing written', async () => {
+    const opp = await opportunity('declined withdrawal');
+    const s = await seat(opp);
+    await candidate(s, SEATED, 1);
+    // A decline keeps the organisation on the seat (seat-transitions.ts), so the seat still names one.
+    await admin!.consortiumSeat.update({ where: { id: s }, data: { status: 'DECLINED', organizationId: SEATED } });
+
+    expect(
+      await m8.withdrawSeatMemberAction({ seatId: s, opportunityId: opp, expectedOrganizationId: SEATED, reason: 'declined' }),
+    ).toEqual({ ok: false, code: 'SEAT_NOT_MEMBER' });
+    expect(await seatRow(s)).toMatchObject({ status: 'DECLINED', withdrawnAt: null, withdrawalReason: null });
+  });
+
+  // K1 (CRW NG-390): the re-run of G1 after a withdrawal files its decision but never moves the stage.
+  // The optional seat is not a critical seat, so the critical seats still carry G1 and the re-run passes.
+  async function criticalFilledWithOptionalMember(opportunityId: string): Promise<string> {
+    const s = await seat(opportunityId);
+    await candidate(s, SEATED, 1);
+    await candidate(s, BACKUP, 2);
+    await fillThroughM8(opportunityId, s);
+    await m8.recordSeatNdaAction({ seatId: s, opportunityId, expectedOrganizationId: SEATED });
+    const optional = await admin!.consortiumSeat.create({
+      data: { tenantId, opportunityId, roleKey: 'optional', required: false },
+      select: { id: true },
+    });
+    await candidate(optional.id, OPTIONAL, 1);
+    await m8.inviteCandidateToSeat(optional.id, OPTIONAL, opportunityId);
+    await m8.confirmSeatAssignment(optional.id, opportunityId);
+    return optional.id;
+  }
+
+  test('K1 a: at G2, withdrawing the optional seat member leaves the stage at G2 (it does not move back to G1)', async () => {
+    const opp = await opportunity('optional withdrawal at G2');
+    const optionalSeat = await criticalFilledWithOptionalMember(opp);
+    expect(await evaluateGate(opp, 'G1', tenantId)).toEqual({ passed: true, reasons: [] });
+    await admin!.opportunity.update({ where: { id: opp }, data: { stage: 'G2' } });
+
+    expect(
+      await m8.withdrawSeatMemberAction({
+        seatId: optionalSeat,
+        opportunityId: opp,
+        expectedOrganizationId: OPTIONAL,
+        reason: 'optional member leaves',
+      }),
+    ).toEqual({ ok: true });
+    expect(await stage(opp)).toBe('G2');
+  });
+
+  test('K1 b: at G0 (G1 never run), a withdrawal does not pass G1 for the user: stage stays G0, no G1 decision is filed', async () => {
+    const opp = await opportunity('optional withdrawal at G0');
+    const optionalSeat = await criticalFilledWithOptionalMember(opp);
+
+    expect(
+      await m8.withdrawSeatMemberAction({
+        seatId: optionalSeat,
+        opportunityId: opp,
+        expectedOrganizationId: OPTIONAL,
+        reason: 'optional member leaves',
+      }),
+    ).toEqual({ ok: true });
+    expect(await stage(opp)).toBe('G0');
+    expect(await decisions(opp)).toEqual([]);
   });
 
   const latestDecision = async (opportunityId: string) =>

@@ -18,7 +18,7 @@ import {
 } from './seat-transitions';
 import { stopOutreachForSeat } from './outreach-schedule';
 import { WITHDRAWAL_REASON_MAX, recordSeatNda, withdrawSeatMember } from './seat-member-records';
-import { evaluateGate } from '@/lib/gates/evaluate';
+import { recheckG1IfReached } from '@/lib/gates/evaluate';
 import {
   SeatConfirmConflictError,
   SeatNotConfirmableError,
@@ -345,8 +345,10 @@ export async function recordSeatNdaAction(input: unknown): Promise<SeatMemberRec
 
 /**
  * NG-390 (K-589952 = A): a member withdraws from the consortium. Reverses a confirmation, so it takes
- * the confirm role (`manage_approvals`). After the write commits, G1 is re-run for the opportunity
- * (`evaluateGate`), so the gate's latest decision reflects the seat that is open again.
+ * the confirm role (`manage_approvals`). The withdrawal and the re-run of G1 are one transaction
+ * (NG-390 B6): G1 is re-filed on the new facts, so the gate's latest decision reflects the seat that is
+ * open again, and the stage is never moved (`recheckG1IfReached`). A failing re-run rolls the
+ * withdrawal back too, so the seat is never open with a stale decision.
  */
 export async function withdrawSeatMemberAction(input: unknown): Promise<SeatMemberRecordResult> {
   const { tenantId, userId, role } = await requireTenantAction();
@@ -355,8 +357,8 @@ export async function withdrawSeatMemberAction(input: unknown): Promise<SeatMemb
   if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
   const { seatId, opportunityId, expectedOrganizationId, reason } = parsed.data;
 
-  const outcome = await withTenant(tenantId, (tx) =>
-    withdrawSeatMember(tx, {
+  const outcome = await withTenant(tenantId, async (tx) => {
+    const result = await withdrawSeatMember(tx, {
       tenantId,
       seatId,
       opportunityId,
@@ -364,14 +366,14 @@ export async function withdrawSeatMemberAction(input: unknown): Promise<SeatMemb
       reason,
       ...(expectedOrganizationId !== undefined ? { expectedOrganizationId } : {}),
       now: new Date(),
-    }),
-  );
+    });
+    if (result === 'withdrawn') await recheckG1IfReached(tx, opportunityId, tenantId, userId);
+    return result;
+  });
   if (outcome !== 'withdrawn') {
     return { ok: false, code: outcome === 'not_found' ? 'SEAT_NOT_FOUND' : outcome === 'not_member' ? 'SEAT_NOT_MEMBER' : 'SEAT_CHANGED' };
   }
 
-  // The seat is open again: the gate is re-run on the new facts and its decision is filed.
-  await evaluateGate(opportunityId, 'G1', tenantId, userId);
   revalidatePath(CONSORTIUM_PATH, 'page');
   return { ok: true };
 }

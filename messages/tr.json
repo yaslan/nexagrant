@@ -756,7 +756,7 @@
       "record": "NDA imzalandı olarak kaydet",
       "recorded": "Bu üye için NDA kaydedildi.",
       "ruleOn": "Kapı, koltuğa oturan her kritik üye için NDA şartı arar.",
-      "ruleOff": "Kapı henüz NDA şartı aramıyor. Kuralı Ayarlar → Kapılar altından açabilirsiniz."
+      "ruleOff": "Kapı henüz NDA şartı aramıyor."
     },
     "withdraw": {
       "action": "Çekildi olarak işaretle",

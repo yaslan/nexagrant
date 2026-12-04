@@ -7,8 +7,8 @@ import { DEFAULT_GATE_RULES } from '../scoring/defaults';
  * The code defaults (`DEFAULT_GATE_RULES.G1`) stay the rules of every tenant that has not chosen;
  * a tenant's choice is stored in `Tenant.settings.gateRules.G1.<key>` as a boolean. Tenants created
  * after NG-390 start with both rules on (`withNewTenantGateRules`, written by the tenant creation
- * paths); tenants created before have no key and keep the code default (off), with no backfill. A
- * tenant switches a rule on or off from Settings → Gates (`setTenantG1Rule`).
+ * paths); tenants created before have no key and keep the code default (off), with no backfill. No
+ * screen writes these keys yet (NG-390 adds no settings control); only tenant creation sets them.
  *
  * One reader for the gate (src/lib/gates/evaluate.ts) and the consortium screen
  * (`loadG1ConsortiumInputs`), so the screen cannot show a rule the gate does not apply.
