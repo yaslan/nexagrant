@@ -81,6 +81,7 @@ module-state-grandfathered.sql
 add-interreg-review.sql
 add-interreg-slot-retention.sql
 add-interreg-f2-result.sql
+agency-invite-use-limit.sql
 add-pic-lookup-budget.sql
 add-org-readiness-tables.sql
 tenant-pic-registry-status/migration.sql
@@ -114,3 +115,4 @@ add-topic-trl.sql
 add-call-change-log.sql
 add-call-document-and-ai-summary.sql
 add-outreach-step.sql
+add-agency-report-deletion-log.sql
