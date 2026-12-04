@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vit
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, isGithubActions, requireRlsTestUrl, skipOrFailInCi, usedDatabaseName } from './helpers/live-db-role';
+import { skipOrFailOnMissingDbObject } from './helpers/require-db-object';
 import { presentIds } from './helpers/teardown-guard';
 import { M17_INTERREG_TEXT_PURGE_LOCK, holdTestDbLock } from './helpers/test-db-lock';
 import type { TenantTx } from '@/lib/db';
@@ -191,7 +192,7 @@ beforeAll(async () => {
   const rubric = await admin.interregRubric.findUnique({ where: { id: SEEDED_RUBRIC }, select: { programChecks: true, criteria: { select: { criterionKey: true } } } });
   if (!rubric) {
     skipReason = `rubric ${SEEDED_RUBRIC} is not seeded. Run \`pnpm db:seed\`.`;
-    skipOrFailInCi(SUITE, skipReason);
+    skipOrFailOnMissingDbObject(SUITE, skipReason);
     return;
   }
   criterionKeys = rubric.criteria.map((c) => c.criterionKey);
@@ -262,7 +263,10 @@ describe('FO-191 — M17 security on a real database', () => {
     state.answers.push(goodAnswer());
     state.beforeAnswer = async () => {
       // the nightly job, for real: the slot is due, the purge empties it (and bumps updatedAt like any Prisma write)
-      await admin!.$executeRaw`UPDATE "InterregAnalysis" SET "projectTextExpiresAt" = now() - interval '1 second' WHERE "id" = ${id}`;
+      // raw SQL on purpose: Prisma's update would also write @updatedAt, which the claim lock (evaluate.ts) relies on
+      // and this test must leave to the purge. (now() AT TIME ZONE 'UTC') pins the column (timestamp w/o tz) to UTC,
+      // so the fixture does not depend on the DB session TimeZone.
+      await admin!.$executeRaw`UPDATE "InterregAnalysis" SET "projectTextExpiresAt" = (now() AT TIME ZONE 'UTC') - interval '1 second' WHERE "id" = ${id}`;
       const purged = await purgeExpiredInterregText(new Date());
       expect(purged.projectSlots).toBeGreaterThanOrEqual(1);
     };

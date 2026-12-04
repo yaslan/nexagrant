@@ -16,8 +16,12 @@ const mocks = vi.hoisted(() => ({
   searchSedia: vi.fn(),
   translate: vi.fn(async <T,>(topics: T[]) => ({ items: topics, untranslated: 0 })),
   topicUpsert: vi.fn(),
+  lookupTopicTrl: vi.fn(async () => new Map<string, number | null>()),
 }));
 
+// NG-250: the NexaGrant plan gate has its own tests (gate.test.ts, bindings.test.ts,
+// ng250-plan-gate.live); here it lets every caller on, as before the gate.
+vi.mock('@/lib/billing/nexagrant/route-gate', () => ({ ngGateResponse: async () => null }));
 vi.mock('@/lib/tenant', async () => {
   const { NextResponse } = await import('next/server');
   return {
@@ -35,6 +39,11 @@ vi.mock('@/lib/adapters/sedia', () => ({
 }));
 vi.mock('@/lib/translation', () => ({ translateTopicsBatch: mocks.translate }));
 vi.mock('@/lib/db', () => ({ prisma: { topic: { upsert: mocks.topicUpsert } } }));
+// NG-46: the Topic.trl read is mocked here; its own suite is tests/calls-topic-trl.test.ts.
+vi.mock('@/lib/calls-topic-trl', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/calls-topic-trl')>()),
+  lookupTopicTrl: mocks.lookupTopicTrl,
+}));
 
 import { GET, CAGRILAR_PER_USER_PER_MINUTE } from '@/app/api/cagrilar/route';
 import { cagrilarCache } from '@/lib/cagrilar-cache';
@@ -64,6 +73,21 @@ beforeEach(() => {
   mocks.searchSedia.mockReset().mockResolvedValue({ totalResults: 1, pageNumber: 1, pageSize: 20, topics: [TOPIC], errors: [] });
   mocks.translate.mockClear();
   mocks.topicUpsert.mockReset().mockResolvedValue({});
+  mocks.lookupTopicTrl.mockReset().mockResolvedValue(new Map());
+});
+
+describe('/api/cagrilar Topic.trl (NG-46)', () => {
+  test('each topic carries its stored TRL, read for the tenant of the session', async () => {
+    mocks.lookupTopicTrl.mockResolvedValue(new Map([[TOPIC.identifier, 6]]));
+    const body = await (await get('?lang=en')).json();
+    expect(body.topics[0].trl).toBe(6);
+    expect(mocks.lookupTopicTrl).toHaveBeenCalledWith('t-1', [TOPIC.identifier], expect.any(AbortSignal));
+  });
+
+  test('a topic with no stored TRL says null (shown as "unknown"), never a number', async () => {
+    const body = await (await get('?lang=en')).json();
+    expect(body.topics[0].trl).toBeNull();
+  });
 });
 
 describe('/api/cagrilar hardening', () => {

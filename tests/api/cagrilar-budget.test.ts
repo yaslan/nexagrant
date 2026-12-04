@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => ({
   translate: vi.fn(),
 }));
 
+// NG-250: the NexaGrant plan gate has its own tests (gate.test.ts, bindings.test.ts,
+// ng250-plan-gate.live); here it lets every caller on, as before the gate.
+vi.mock('@/lib/billing/nexagrant/route-gate', () => ({ ngGateResponse: async () => null }));
 vi.mock('@/lib/tenant', () => ({
   requireTenantApi: vi.fn(async () => ({
     ok: true,
@@ -27,6 +30,11 @@ vi.mock('@/lib/adapters/sedia', () => ({
   },
 }));
 vi.mock('@/lib/translation', () => ({ translateTopicsBatch: mocks.translate }));
+// NG-46: no database here; the Topic.trl read has its own suite (tests/calls-topic-trl.test.ts).
+vi.mock('@/lib/calls-topic-trl', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/calls-topic-trl')>()),
+  lookupTopicTrl: async () => new Map<string, number | null>(),
+}));
 
 import { GET, CAGRILAR_BUDGET_MS } from '@/app/api/cagrilar/route';
 import { cagrilarCache } from '@/lib/cagrilar-cache';

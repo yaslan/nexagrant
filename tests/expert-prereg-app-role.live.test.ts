@@ -4,13 +4,14 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createDbClient, prisma } from '@/lib/db';
 import type { Mailer, MailMessage } from '@/lib/email/mailer';
 import { exportExpertPreRegistrationsCsv, listExpertPreRegistrations } from '@/lib/expert-prereg/server/admin';
-import { FOUNDER_SEAT_LIMIT } from '@/lib/expert-prereg/server/constants';
+import { FOUNDER_SEAT_LIMIT, REGISTRATION_IP_LIMIT } from '@/lib/expert-prereg/server/constants';
 import { hashExpertIp, registerExpertPreRegistration } from '@/lib/expert-prereg/server/register';
 import { getRemainingFounderSeats } from '@/lib/expert-prereg/server/seats';
 import { verifyExpertPreRegistration } from '@/lib/expert-prereg/server/verify';
 import { acquireExpertPreRegLiveLock } from './helpers/expert-prereg-live-lock';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
+import { EXPERT_PREREG_ATTEMPT_LOCK, holdTestDbLock } from './helpers/test-db-lock';
 import { requireId } from './helpers/teardown-guard';
 
 /**
@@ -39,6 +40,8 @@ const reachable = rls ? await rls.$queryRaw`SELECT 1`.then(() => true).catch(() 
 if (rls && !reachable) skipOrFailInCi(SUITE, 'database unavailable');
 const ready = reachable;
 let releaseLock: (() => Promise<void>) | null = null;
+let releaseAttemptLock: (() => Promise<void>) | null = null;
+const OWNER_URL = envValue('DATABASE_URL');
 
 const address = `${PREFIX}${RUN}@example.org`;
 const failedAddress = `${PREFIX}${RUN}-mailfail@example.org`;
@@ -46,6 +49,12 @@ const failedAddress = `${PREFIX}${RUN}-mailfail@example.org`;
 const SALT = 'app-role-live-salt-0123456789abcdef';
 const IP = `198.51.100.${1 + (Number.parseInt(RUN.slice(-2), 16) % 254)}`;
 const ipHash = hashExpertIp(IP, SALT) ?? '';
+// NG-393: one IP per limit test (TEST-NET-3, TEST-NET-1), so the other cases' attempts do not count there.
+const OCTET = 1 + (Number.parseInt(RUN.slice(-2), 16) % 254);
+const MAILFAIL_IP = `203.0.113.${OCTET}`;
+const MAILOK_IP = `192.0.2.${OCTET}`;
+const mailFailIpHash = hashExpertIp(MAILFAIL_IP, SALT) ?? '';
+const mailOkIpHash = hashExpertIp(MAILOK_IP, SALT) ?? '';
 
 const valid = {
   fullName: 'App Role Expert',
@@ -80,6 +89,8 @@ function tokenFromMail(message: MailMessage): string {
 async function cleanup() {
   await prisma.expertPreRegistration.deleteMany({ where: { email: { startsWith: PREFIX } } });
   await prisma.expertPreRegAttempt.deleteMany({ where: { ipHash: requireId(ipHash, 'ipHash') } });
+  await prisma.expertPreRegAttempt.deleteMany({ where: { ipHash: requireId(mailFailIpHash, 'mailFailIpHash') } });
+  await prisma.expertPreRegAttempt.deleteMany({ where: { ipHash: requireId(mailOkIpHash, 'mailOkIpHash') } });
 }
 
 beforeAll(async () => {
@@ -87,6 +98,10 @@ beforeAll(async () => {
   // A BYPASSRLS role here would pass for the wrong reason: refuse it.
   await assertRlsSubjectRole(rls, SUITE);
   releaseLock = await acquireExpertPreRegLiveLock();
+  // NG-399: this file reads and writes ExpertPreRegAttempt directly; the intake DDL block of the
+  // policy-set file runs on that table. Taken after the expert lock (INTAKE_DDL_LOCKS order).
+  if (!OWNER_URL) throw new Error('DATABASE_URL is not set');
+  releaseAttemptLock = await holdTestDbLock(OWNER_URL, EXPERT_PREREG_ATTEMPT_LOCK);
   await cleanup();
 });
 
@@ -94,6 +109,7 @@ afterAll(async () => {
   if (ready) await cleanup();
   await rls?.$disconnect();
   await prisma.$disconnect();
+  await releaseAttemptLock?.();
   await releaseLock?.();
 });
 
@@ -170,6 +186,57 @@ describe('expert pre-registration as fabrika_app (live Postgres, RLS on)', () =>
     expect(left).toBe(0);
   });
 
+  // NG-392: under 'public-intake' the table takes no UPDATE or DELETE; the re-issue and the restore after
+  // a failed mail go through expert_prereg_reissue / expert_prereg_rollback. Measured as the app role.
+  it.skipIf(!ready)('re-issues a pending link, and a failed mail on the re-issue puts the old link back, through the RLS role', async () => {
+    if (!rls) throw new Error('setup did not run');
+    const reissueAddress = `${PREFIX}${RUN}-reissue@example.org`;
+    const first = recorder();
+    const t0 = new Date();
+    expect(
+      await registerExpertPreRegistration({ ...valid, email: reissueAddress }, { db: rls, mailer: first.mailer, baseUrl: BASE, now: t0, ip: null, salt: null })
+    ).toEqual({ kind: 'created' });
+    const oldToken = tokenFromMail(first.sent[0]!);
+    // NG-398 K2-2: the resend cooldown is the database's clock (now()), not this test's `now`. The first link is
+    // pushed six minutes back on the owner connection, so the re-issues below are past the cooldown on both clocks.
+    await prisma.expertPreRegistration.update({ where: { email: reissueAddress }, data: { lastSubmittedAt: new Date(t0.getTime() - 6 * 60_000) } });
+    const before = await prisma.expertPreRegistration.findUniqueOrThrow({ where: { email: reissueAddress } });
+
+    // Past the resend cooldown: the re-issue's mail fails, so the row's link must come back as it was.
+    // NG-398: the expiry the re-issue writes must be within 24 h of the DATABASE clock, so the re-issue time is real now.
+    // The cooldown is moved by the lastSubmittedAt update above, not by this clock.
+    const t1 = new Date();
+    const failing: Mailer = vi.fn(async () => {
+      throw new Error('smtp down');
+    });
+    expect(
+      await registerExpertPreRegistration({ ...valid, email: reissueAddress }, { db: rls, mailer: failing, baseUrl: BASE, now: t1, ip: null, salt: null })
+    ).toEqual({ kind: 'unavailable', error: 'mail_failed' });
+    const restored = await prisma.expertPreRegistration.findUniqueOrThrow({ where: { email: reissueAddress } });
+    // NG-398 K1 (sec-gnd on PR #482): the link comes back; the failed mail keeps its place in the day
+    // quota and starts the cooldown, so the rollback cannot reset either.
+    for (const k of ['verifyTokenHash', 'verifyTokenExpiresAt', 'ipHash', 'verifyMailWindowStart'] as const) {
+      expect(restored[k], k).toEqual(before[k]);
+    }
+    expect(restored.verifyMailCount, 'verifyMailCount').toBe(before.verifyMailCount + 1);
+    expect(restored.lastSubmittedAt!.getTime(), 'lastSubmittedAt').toBeGreaterThan(before.lastSubmittedAt!.getTime());
+
+    // The failed mail's cooldown is pushed back the same way, so the next re-issue is past it.
+    await prisma.expertPreRegistration.update({ where: { email: reissueAddress }, data: { lastSubmittedAt: new Date(t1.getTime() - 6 * 60_000) } });
+
+    // A re-issue whose mail goes out moves the link: the old token is dead, the new one verifies.
+    const second = recorder();
+    expect(
+      await registerExpertPreRegistration({ ...valid, email: reissueAddress }, { db: rls, mailer: second.mailer, baseUrl: BASE, now: t1, ip: null, salt: null })
+    ).toEqual({ kind: 'created' });
+    const moved = await prisma.expertPreRegistration.findUniqueOrThrow({ where: { email: reissueAddress } });
+    expect(moved.verifyTokenHash).not.toBe(before.verifyTokenHash);
+    expect(moved.verifyMailCount).toBe(before.verifyMailCount + 2);
+    expect(moved.createdAt).toEqual(before.createdAt);
+    expect(await verifyExpertPreRegistration(oldToken, { db: rls, now: t1 })).toMatchObject({ ok: false, error: 'invalid' });
+    expect(await verifyExpertPreRegistration(tokenFromMail(second.sent[0]!), { db: rls, now: t1 })).toMatchObject({ ok: true });
+  });
+
   it.skipIf(!ready)('sees no row of the table without a scope, while the owner sees the row', async () => {
     if (!rls) throw new Error('setup did not run');
     const sql = `SELECT count(*)::int AS n FROM "ExpertPreRegistration" WHERE email = $1`;
@@ -177,5 +244,53 @@ describe('expert pre-registration as fabrika_app (live Postgres, RLS on)', () =>
     const asOwner = await prisma.$queryRawUnsafe<{ n: number }[]>(sql, address);
     expect(asApp[0]?.n).toBe(0);
     expect(asOwner[0]?.n).toBe(1);
+  });
+});
+
+describe('NG-393: the per-IP limit holds when the mail fails (live Postgres, RLS on)', () => {
+  // A new row whose mail fails is removed (nobody got the link). Before NG-393 nothing else was kept,
+  // so the IP window counted 0 for it: one IP could make the server send (or try) mail without end.
+  // The attempt now stays in ExpertPreRegAttempt; the rollback undoes the row only.
+  it.skipIf(!ready)(`answers rate_limited after REGISTRATION_IP_LIMIT failed mails from one IP`, async () => {
+    if (!rls) throw new Error('setup did not run');
+    const mailer: Mailer = vi.fn(async () => {
+      throw new Error('smtp down');
+    });
+    const now = new Date();
+    const kinds: string[] = [];
+    for (let i = 0; i < REGISTRATION_IP_LIMIT + 2; i += 1) {
+      const result = await registerExpertPreRegistration(
+        { ...valid, email: `${PREFIX}${RUN}-ipfail-${i}@example.org` },
+        { db: rls, mailer, baseUrl: BASE, now, ip: MAILFAIL_IP, salt: SALT }
+      );
+      kinds.push(result.kind === 'unavailable' ? `unavailable:${result.error}` : result.kind);
+    }
+    expect(kinds).toEqual([
+      ...Array.from({ length: REGISTRATION_IP_LIMIT }, () => 'unavailable:mail_failed'),
+      'rate_limited',
+      'rate_limited',
+    ]);
+    expect(mailer).toHaveBeenCalledTimes(REGISTRATION_IP_LIMIT);
+    // The rows are gone (rollback), the attempts stay (one per failed mail).
+    expect(await prisma.expertPreRegistration.count({ where: { email: { startsWith: `${PREFIX}${RUN}-ipfail-` } } })).toBe(0);
+    expect(await prisma.expertPreRegAttempt.count({ where: { ipHash: mailFailIpHash } })).toBe(REGISTRATION_IP_LIMIT);
+  });
+
+  it.skipIf(!ready)('a series whose mails go out is limited as before: REGISTRATION_IP_LIMIT created, then rate_limited', async () => {
+    if (!rls) throw new Error('setup did not run');
+    const { mailer, sent } = recorder();
+    const now = new Date();
+    const kinds: string[] = [];
+    for (let i = 0; i < REGISTRATION_IP_LIMIT + 1; i += 1) {
+      const result = await registerExpertPreRegistration(
+        { ...valid, email: `${PREFIX}${RUN}-ipok-${i}@example.org` },
+        { db: rls, mailer, baseUrl: BASE, now, ip: MAILOK_IP, salt: SALT }
+      );
+      kinds.push(result.kind);
+    }
+    expect(kinds).toEqual([...Array.from({ length: REGISTRATION_IP_LIMIT }, () => 'created'), 'rate_limited']);
+    expect(sent).toHaveLength(REGISTRATION_IP_LIMIT);
+    // A new row counts through its own createdAt: no attempt row next to it (no double count).
+    expect(await prisma.expertPreRegAttempt.count({ where: { ipHash: mailOkIpHash } })).toBe(0);
   });
 });
