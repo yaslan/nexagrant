@@ -4,6 +4,7 @@ import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { presentIds, requireId } from './helpers/teardown-guard';
 import { DOCX_MIME, cleanDocx, eicarDocx, nestedDocx } from './helpers/eicar';
+import { bombDocxB, hiddenZip64EicarDocx } from './helpers/zip-fixtures';
 
 /**
  * NG-239 — virus scan of uploaded evidence (§18.3, K-584154 = A).
@@ -53,7 +54,7 @@ vi.mock('@/lib/db', async (importOriginal) => {
 });
 vi.mock('next/cache', () => ({ revalidatePath: () => {}, revalidateTag: () => {} }));
 
-const { createDbClient } = await import('@/lib/db');
+const { createDbClient, withTenant } = await import('@/lib/db');
 const evidence = await import('@/app/[locale]/(app)/[workspace]/evidence/actions');
 const download = await import('@/app/api/evidence/[id]/download/route');
 const mock = await import('@/app/api/evidence/mock-upload/route');
@@ -288,7 +289,13 @@ describe.skipIf(!CLAMD_HOST)(`NG-239 against a real clamd (${CLAMD_HOST || 'not 
 
     const audit = await admin!.auditEvent.findMany({ where: { tenantId: t.tenant, type: 'evidence.scan.infected', target: id } });
     expect(audit).toHaveLength(1);
-    expect(audit[0]!.data).toMatchObject({ objectDeleted: true });
+    // NG-263: the infected event is written before the removal, so it carries no objectDeleted;
+    // the removal's outcome is the second event.
+    expect(audit[0]!.data).toMatchObject({ signature: expect.stringMatching(/Eicar/i) });
+    expect(audit[0]!.data).not.toHaveProperty('objectDeleted');
+    const removed = await admin!.auditEvent.findMany({ where: { tenantId: t.tenant, type: 'evidence.scan.object_removed', target: id } });
+    expect(removed).toHaveLength(1);
+    expect(removed[0]!.data).toMatchObject({ objectDeleted: true });
 
     const alerts = await admin!.systemAlert.findMany({ where: { source: 'evidence-scan', level: 'error', createdAt: { gte: since } } });
     const mine = alerts.filter((a) => (a.meta as { evidenceId?: string } | null)?.evidenceId === id);
@@ -318,6 +325,43 @@ describe.skipIf(!CLAMD_HOST)(`NG-239 against a real clamd (${CLAMD_HOST || 'not 
 
     const res = await callDownload(id);
     console.log(`[clamd limits] D1 status ${res.status}`);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'EVIDENCE_SCAN_ERROR' });
+  });
+
+  // NG-269 (NG-265 (b), K-584606 = C): clamd cuts one ZIP member at MaxFileSize (100 MiB) and
+  // answers OK even with AlertExceedsMax. A 150 KB .docx whose one member unpacks to 150 MiB,
+  // EICAR at 140 MiB, was CLEAN and downloaded. The member check stops it before clamd.
+  test('NG-269 (b): a .docx whose member unpacks past 100 MiB is ERROR (limits_exceeded), kept, and D1 answers 409', async () => {
+    const body = bombDocxB();
+    const id = await uploadPresigned('ng269-b-150M-eicar-at-140M.docx', body);
+    await dropQueuedScans(id);
+    const key = (await rowOf(id)).r2ObjectKey!;
+    const out = await scanner.scanEvidence({ tenantId: t.tenant, evidenceId: id, attempt: 0 }, { clamd, enqueue: async () => true });
+    const row = await rowOf(id);
+    const res = await callDownload(id);
+    console.log(`[NG-269 b] ${body.length}B | scanEvidence=${JSON.stringify(out)} | row=${JSON.stringify({ scanStatus: row.scanStatus, scanSignature: row.scanSignature, scanAttempts: row.scanAttempts })} | D1 HTTP ${res.status}`);
+    expect(out).toMatchObject({ status: 'ERROR', reason: expect.stringMatching(/^limits_exceeded: zip_member_check: member_too_large/) });
+    expect(row.scanStatus).toBe('ERROR');
+    expect(row.scanSignature).toBeNull();
+    expect(await storage.statObject(key), 'not proven malware: the object is kept').not.toBeNull();
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'EVIDENCE_SCAN_ERROR' });
+  });
+
+  // NG-269 review B-1: a local entry left out of the central directory, empty name, written as
+  // ZIP64, EICAR inside. clamd reads it but does not unpack ZIP64 and answers OK; the member check
+  // asked ZIP64 only of entries with a plausible name, so the row was CLEAN and D1 answered 200.
+  test('NG-269 B-1: a .docx with a hidden, nameless ZIP64 entry holding EICAR is ERROR (zip64), and D1 answers 409', async () => {
+    const body = hiddenZip64EicarDocx();
+    const id = await uploadPresigned('ng269-b1-hidden-zip64.docx', body);
+    await dropQueuedScans(id);
+    const out = await scanner.scanEvidence({ tenantId: t.tenant, evidenceId: id, attempt: 0 }, { clamd, enqueue: async () => true });
+    const row = await rowOf(id);
+    const res = await callDownload(id);
+    console.log(`[NG-269 B-1] ${body.length}B | scanEvidence=${JSON.stringify(out)} | row=${JSON.stringify({ scanStatus: row.scanStatus, scanAttempts: row.scanAttempts })} | D1 HTTP ${res.status}`);
+    expect(out).toMatchObject({ status: 'ERROR', reason: 'limits_exceeded: zip_member_check: zip64' });
+    expect(row.scanStatus).toBe('ERROR');
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ code: 'EVIDENCE_SCAN_ERROR' });
   });
@@ -593,6 +637,409 @@ describe.runIf(process.env.NG239_CLAMD_STOPPED === '1' && CLAMD_HOST)('NG-239 wi
       const res = await callDownload(id);
       expect(res.status).toBe(409);
       expect(Buffer.from(await res.arrayBuffer()).includes(Buffer.from('EICAR-STANDARD'))).toBe(false);
+    }
+  });
+});
+
+/**
+ * NG-263 (NG-239 Ö-3): the INFECTED write is the first thing that happens after a FOUND
+ * verdict, the object is deleted after it. A failure in between must not lose the answer:
+ * the job retries, reads the object again (it is still there) and reaches the same verdict.
+ */
+describe.skipIf(!CLAMD_HOST)('NG-263: an INFECTED verdict survives a failed write, and the object is removed', () => {
+  const clamd = { host: CLAMD_HOST, port: CLAMD_PORT, timeoutMs: 60_000 };
+  const run = (id: string) => ({ tenantId: t.tenant, evidenceId: id, attempt: 0 });
+
+  /**
+   * The first auditEvent call that `match` picks throws once, inside its transaction (the row write
+   * rolls back with it). Every other call goes to the database as usual.
+   */
+  function failAuditCallOnce(match: (method: string, args: { where?: { type?: string }; data?: { type?: string } }) => boolean) {
+    let failed = false;
+    const runTenant: NonNullable<import('@/lib/evidence-scan').EvidenceScanDeps['runTenant']> = (tenantId, cb) =>
+      withTenant(tenantId, (tx) =>
+        cb(
+          new Proxy(tx, {
+            get(target, prop) {
+              if (prop !== 'auditEvent' || failed) return Reflect.get(target, prop);
+              return new Proxy(target.auditEvent, {
+                get(model, method) {
+                  const fn = Reflect.get(model, method);
+                  if (typeof fn !== 'function') return fn;
+                  return (args: { where?: { type?: string }; data?: { type?: string } }) => {
+                    if (!failed && match(String(method), args)) {
+                      failed = true;
+                      throw new Error('injected: audit call failed');
+                    }
+                    return fn.call(model, args);
+                  };
+                },
+              });
+            },
+          })
+        )
+      );
+    return { runTenant, didFail: () => failed };
+  }
+
+  test.each([
+    ['U1+U4+U2', uploadPresigned],
+    ['U3', uploadFormData],
+  ])('%s: the first INFECTED transaction fails, the retry still ends INFECTED with an AuditEvent, an alarm and no object', async (name, upload) => {
+    const since = new Date();
+    const id = await upload(`ng263-retry-${name.slice(0, 2)}.docx`, eicarDocx());
+    await dropQueuedScans(id);
+    const key = (await rowOf(id)).r2ObjectKey!;
+    const inject = failAuditCallOnce((method, args) => method === 'create' && args.data?.type === 'evidence.scan.infected');
+
+    await expect(scanner.scanEvidence(run(id), { clamd, enqueue: async () => true, runTenant: inject.runTenant })).rejects.toThrow('injected');
+    expect(inject.didFail()).toBe(true);
+    expect((await rowOf(id)).scanStatus, 'the failed transaction rolled back').toBe('PENDING');
+
+    // The job retry: same attempt, the object is still in the store, so the same verdict comes out.
+    const out = await scanner.scanEvidence(run(id), { clamd, enqueue: async () => true, runTenant: inject.runTenant });
+    expect(out).toMatchObject({ status: 'INFECTED' });
+    expect((await rowOf(id)).scanStatus).toBe('INFECTED');
+    expect(await storage.statObject(key), 'the infected object is removed').toBeNull();
+
+    const audit = await admin!.auditEvent.findMany({ where: { tenantId: t.tenant, type: 'evidence.scan.infected', target: id } });
+    expect(audit, 'exactly one infected AuditEvent').toHaveLength(1);
+    const removed = await admin!.auditEvent.findMany({ where: { tenantId: t.tenant, type: 'evidence.scan.object_removed', target: id } });
+    expect(removed).toHaveLength(1);
+    expect(removed[0]!.data).toMatchObject({ objectDeleted: true });
+
+    const alerts = await admin!.systemAlert.findMany({ where: { source: 'evidence-scan', level: 'error', createdAt: { gte: since } } });
+    const mine = alerts.filter((a) => (a.meta as { evidenceId?: string } | null)?.evidenceId === id);
+    expect(mine, 'one SystemAlert for this file').toHaveLength(1);
+    alertIds.push(...mine.map((a) => a.id));
+
+    const res = await callDownload(id);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'EVIDENCE_SCAN_INFECTED' });
+  });
+
+  test('the object delete fails: INFECTED, the object stays, the alarm says so, the download is still refused', async () => {
+    const since = new Date();
+    const id = await uploadPresigned('ng263-delete-fails.docx', eicarDocx());
+    await dropQueuedScans(id);
+    const key = (await rowOf(id)).r2ObjectKey!;
+    const out = await scanner.scanEvidence(run(id), {
+      clamd,
+      enqueue: async () => true,
+      deleteObject: async () => {
+        throw new Error('injected: delete failed');
+      },
+    });
+    expect(out).toMatchObject({ status: 'INFECTED', objectDeleted: false });
+    expect((await rowOf(id)).scanStatus).toBe('INFECTED');
+    expect(await storage.statObject(key)).not.toBeNull();
+    const removed = await admin!.auditEvent.findMany({ where: { tenantId: t.tenant, type: 'evidence.scan.object_removed', target: id } });
+    expect(removed[0]?.data).toMatchObject({ objectDeleted: false });
+    const alerts = await admin!.systemAlert.findMany({ where: { source: 'evidence-scan', level: 'error', createdAt: { gte: since } } });
+    const mine = alerts.filter((a) => (a.meta as { evidenceId?: string } | null)?.evidenceId === id);
+    expect(mine[0]?.message).toMatch(/could NOT be deleted/);
+    alertIds.push(...mine.map((a) => a.id));
+    const res = await callDownload(id);
+    expect(res.status).toBe(409);
+    expect(Buffer.from(await res.arrayBuffer()).includes(Buffer.from('EICAR-STANDARD'))).toBe(false);
+  });
+
+  test('a run that finds the row INFECTED with the object still there (crash after the write) removes it and records the outcome', async () => {
+    const id = await uploadPresigned('ng263-resume.docx', eicarDocx());
+    await dropQueuedScans(id);
+    const key = (await rowOf(id)).r2ObjectKey!;
+    // First run: the INFECTED write commits, then the run is lost before the removal starts
+    // (its check for a recorded outcome throws: the job fails, the object is still in the store).
+    const inject = failAuditCallOnce((method, args) => method === 'findMany' && args.where?.type === 'evidence.scan.object_removed');
+    await expect(scanner.scanEvidence(run(id), { clamd, enqueue: async () => true, runTenant: inject.runTenant })).rejects.toThrow('injected');
+    expect(inject.didFail()).toBe(true);
+    expect((await rowOf(id)).scanStatus).toBe('INFECTED');
+    expect(await storage.statObject(key)).not.toBeNull();
+    // The retry of that job finds INFECTED and finishes the job instead of skipping it.
+    const out = await scanner.scanEvidence(run(id), { clamd, enqueue: async () => true });
+    expect(out).toMatchObject({ status: 'INFECTED', objectDeleted: true });
+    expect(await storage.statObject(key)).toBeNull();
+    const removed = await admin!.auditEvent.findMany({ where: { tenantId: t.tenant, type: 'evidence.scan.object_removed', target: id } });
+    expect(removed).toHaveLength(1);
+    expect(removed[0]!.data).toMatchObject({ objectDeleted: true });
+    // Nothing left to do: a further run changes nothing.
+    expect(await scanner.scanEvidence(run(id), { clamd })).toEqual({ skipped: 'already_final' });
+  });
+
+  /**
+   * NG-278 (NG-263 Ö-1): two runs that both reach `finishInfectedRemoval` for one INFECTED row.
+   * Run A (real clamd: FOUND) writes INFECTED, checks for a recorded outcome, then stops inside
+   * the object delete. Run B starts only then: it finds the row INFECTED, sees no outcome yet
+   * (A has not written it) and removes the object too. Each run then writes its own
+   * `evidence.scan.object_removed` and its own `error` alarm, unless the check and the write
+   * are one locked step.
+   */
+  test('NG-278: two runs that both finish the removal of one INFECTED file record one object_removed and one alarm', async () => {
+    const id = await uploadPresigned('ng278-race.docx', eicarDocx());
+    await dropQueuedScans(id);
+    const key = (await rowOf(id)).r2ObjectKey!;
+
+    let reachedDelete!: () => void;
+    const aInDelete = new Promise<void>((resolve) => (reachedDelete = resolve));
+    let releaseDelete!: () => void;
+    const aMayDelete = new Promise<void>((resolve) => (releaseDelete = resolve));
+    let deleteCalls = 0;
+    const deleteObject = async (k: string): Promise<boolean> => {
+      deleteCalls += 1;
+      if (deleteCalls === 1) {
+        reachedDelete();
+        await aMayDelete;
+      }
+      return storage.deleteObjectBytes(k);
+    };
+
+    const runA = scanner.scanEvidence(run(id), { clamd, enqueue: async () => true, deleteObject });
+    await aInDelete;
+    // Run B: the row is INFECTED, A's check has passed, A has not written its outcome yet.
+    const runB = scanner.scanEvidence(run(id), { clamd, enqueue: async () => true, deleteObject });
+    // Give B time to finish on its own (a fixed window, not a sleep for correctness: with the
+    // fix B waits for A's lock and the counts below hold either way).
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    releaseDelete();
+    const [outA, outB] = await Promise.all([runA, runB]);
+    console.log(`[NG-278 race] A=${JSON.stringify(outA)} B=${JSON.stringify(outB)} deleteCalls=${deleteCalls}`);
+
+    expect(await storage.statObject(key), 'the infected object is removed').toBeNull();
+    const removed = await admin!.auditEvent.findMany({ where: { tenantId: t.tenant, type: 'evidence.scan.object_removed', target: id } });
+    expect(removed, 'exactly one object_removed AuditEvent').toHaveLength(1);
+    const alerts = await admin!.systemAlert.findMany({ where: { source: 'evidence-scan', level: 'error' } });
+    const mine = alerts.filter((a) => (a.meta as { evidenceId?: string } | null)?.evidenceId === id);
+    expect(mine, 'exactly one error alarm for this file').toHaveLength(1);
+    alertIds.push(...mine.map((a) => a.id));
+  });
+});
+
+/**
+ * NG-279 (NG-263 inceleme Ö-2): a removal that failed (`objectDeleted: false`) used to be the end —
+ * the sweep took only PENDING and ERROR rows, so the infected bytes stayed in the store. Each sweep
+ * tick below is run as the worker would: the runs it queues for this file are run at once, at the
+ * tick's clock. The verdict comes from the real clamd when one is configured (NG239_CLAMD_HOST);
+ * without one (CI) the scan answer is injected, the rest is the same.
+ */
+describe('NG-279: an infected object that could not be deleted is tried again by the sweep', () => {
+  type Run = import('@/lib/evidence-scan').EvidenceScanRun;
+  type Deps = import('@/lib/evidence-scan').EvidenceScanDeps;
+  const run = (id: string): Run => ({ tenantId: t.tenant, evidenceId: id, attempt: 0 });
+  const verdictDeps: Deps = CLAMD_HOST
+    ? { clamd: { host: CLAMD_HOST, port: CLAMD_PORT, timeoutMs: 60_000 } }
+    : { scan: async () => ({ verdict: 'infected', signature: 'Eicar-Test-Signature' }) };
+  const failingDelete = async (): Promise<boolean> => {
+    throw new Error('injected: delete failed');
+  };
+  const MIN = 60_000;
+  const HOUR = 60 * MIN;
+
+  /** One sweep tick at `at`; this file's queued runs are run at once with `deleteObject` (default: the real one). */
+  async function tick(id: string, at: Date, deleteObject?: Deps['deleteObject']) {
+    const queued: Run[] = [];
+    const sweep = await scanner.sweepUnscannedEvidence({
+      now: at,
+      tenantIds: [t.tenant],
+      enqueue: async (r) => {
+        queued.push(r);
+        return true;
+      },
+    });
+    const mine = queued.filter((r) => r.evidenceId === id);
+    const outs = [];
+    for (const r of mine) {
+      outs.push(await scanner.scanEvidence(r, { ...verdictDeps, enqueue: async () => true, now: () => at, ...(deleteObject ? { deleteObject } : {}) }));
+    }
+    return { queued: mine.length, outs, sweep };
+  }
+
+  const removedEvents = (id: string) =>
+    admin!.auditEvent.findMany({
+      where: { tenantId: t.tenant, type: 'evidence.scan.object_removed', target: id },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { id: true, data: true, createdAt: true },
+    });
+  async function alertsFor(id: string) {
+    const rows = await admin!.systemAlert.findMany({ where: { source: 'evidence-scan' }, orderBy: { createdAt: 'asc' } });
+    const mine = rows.filter((a) => (a.meta as { evidenceId?: string } | null)?.evidenceId === id);
+    alertIds.push(...mine.map((a) => a.id));
+    const { repeatCountOf } = await import('@/lib/observability/system-alert');
+    return mine.map((a) => ({ level: a.level, message: a.message, repeatCount: repeatCountOf(a.meta) }));
+  }
+  async function downloadRefused(id: string) {
+    const res = await callDownload(id);
+    const body = Buffer.from(await res.arrayBuffer());
+    return res.status === 409 && !body.includes(Buffer.from('EICAR-STANDARD'));
+  }
+
+  test('the first delete fails; a later sweep tick deletes the object, as a second object_removed event', async () => {
+    console.log(`[NG-279] verdict source: ${CLAMD_HOST ? `real clamd ${CLAMD_HOST}:${CLAMD_PORT}` : 'injected (no clamd configured)'}`);
+    const id = await uploadPresigned('ng279-retry.docx', eicarDocx());
+    await dropQueuedScans(id);
+    const key = (await rowOf(id)).r2ObjectKey!;
+    const t0 = new Date();
+
+    const first = await scanner.scanEvidence(run(id), { ...verdictDeps, enqueue: async () => true, deleteObject: failingDelete, now: () => t0 });
+    expect(first).toMatchObject({ status: 'INFECTED', objectDeleted: false });
+    expect(await storage.statObject(key), 'the object stayed').not.toBeNull();
+    expect(await downloadRefused(id)).toBe(true);
+    const firstEvent = (await removedEvents(id))[0]!;
+
+    // Within the first wait: nothing is queued yet.
+    const early = await tick(id, new Date(t0.getTime() + 1 * MIN));
+    // Past it: the run is queued and the removal is tried again (the real delete now works).
+    const later = await tick(id, new Date(t0.getTime() + 16 * MIN));
+    const afterRetry = {
+      earlyQueued: early.queued,
+      laterQueued: later.queued,
+      laterOut: later.outs,
+      objectInStore: (await storage.statObject(key)) !== null,
+      events: (await removedEvents(id)).map((e) => e.data),
+      status: (await rowOf(id)).scanStatus,
+      downloadRefused: await downloadRefused(id),
+    };
+    console.log('[NG-279] retry:', JSON.stringify(afterRetry));
+    expect(afterRetry).toEqual({
+      earlyQueued: 0,
+      laterQueued: 1,
+      laterOut: [expect.objectContaining({ status: 'INFECTED', objectDeleted: true })],
+      objectInStore: false,
+      events: [{ objectDeleted: false }, { objectDeleted: true }],
+      status: 'INFECTED',
+      downloadRefused: true,
+    });
+    // The first event is left as it was (a new event per try, never an update).
+    expect((await removedEvents(id))[0]).toEqual(firstEvent);
+    // Out of the set for good: a tick two days later queues nothing.
+    expect((await tick(id, new Date(t0.getTime() + 48 * HOUR))).queued).toBe(0);
+    // Alarms: the first try's error, one info for the retry that worked.
+    const alerts = await alertsFor(id);
+    expect(alerts.map((a) => a.level)).toEqual(['error', 'info']);
+    expect(alerts[0]!.message).toMatch(/could NOT be deleted/);
+  });
+
+  test('the delete keeps failing: one alarm at the limit, none per try, the download stays refused', async () => {
+    const id = await uploadPresigned('ng279-stuck.docx', eicarDocx());
+    await dropQueuedScans(id);
+    const key = (await rowOf(id)).r2ObjectKey!;
+    const t0 = new Date();
+    await scanner.scanEvidence(run(id), { ...verdictDeps, enqueue: async () => true, deleteObject: failingDelete, now: () => t0 });
+    const firstEvent = (await removedEvents(id))[0]!;
+
+    const rounds: Array<{ hour: number; queued: number; alerts: number; repeats: number[]; refused: boolean }> = [];
+    let clock = t0.getTime();
+    for (let round = 1; round <= 7; round++) {
+      clock += 25 * HOUR; // past every wait
+      const r = await tick(id, new Date(clock), failingDelete);
+      // A tick 15 minutes later (the sweep's own rhythm): nothing is due, nothing is raised.
+      const quiet = await tick(id, new Date(clock + 15 * MIN), failingDelete);
+      const now = await alertsFor(id);
+      rounds.push({
+        hour: Math.round((clock - t0.getTime()) / HOUR),
+        queued: r.queued + quiet.queued,
+        alerts: now.length,
+        // NG-369 (Ö3): a failure past the alarm limit must not raise a new alert; it is a repeat of the
+        // one row (same dedupeKey), so its counter moves and the alarm count does not. This is what
+        // catches `===` turned into `>=` at finishInfectedRemoval (mutant M2).
+        repeats: now.map((a) => a.repeatCount),
+        refused: await downloadRefused(id),
+      });
+    }
+    const events = await removedEvents(id);
+    const alerts = await alertsFor(id);
+    console.log('[NG-279] stuck rounds:', JSON.stringify(rounds));
+    console.log('[NG-279] stuck alerts:', JSON.stringify(alerts));
+
+    expect(rounds.map((r) => r.queued)).toEqual([1, 1, 1, 1, 1, 1, 1]);
+    // 1 try at upload + 7 retries = 8 failures; the alarm count only moves at the 5th failure (round 4).
+    expect(rounds.map((r) => r.alerts)).toEqual([1, 1, 1, 2, 2, 2, 2]);
+    // NG-369 (Ö3): the first alarm is one occurrence. The limit alarm is raised once, and the failures
+    // after it raise nothing, so its counter stays at 1 through rounds 4–7. Under M2 each of those
+    // rounds would repeat it (counter 2, 3, 4).
+    expect(rounds.map((r) => r.repeats)).toEqual([[1], [1], [1], [1, 1], [1, 1], [1, 1], [1, 1]]);
+    expect(rounds.every((r) => r.refused)).toBe(true);
+    expect(events.map((e) => e.data)).toEqual(Array(8).fill({ objectDeleted: false }));
+    expect(events[0]).toEqual(firstEvent);
+    expect(alerts.map((a) => a.level)).toEqual(['error', 'error']);
+    expect(alerts[1]!.message).toContain(`since ${t0.toISOString()}`);
+    expect(alerts[1]!.message).toMatch(/after 5 failed removals/);
+    expect(await storage.statObject(key), 'still there: the delete keeps failing').not.toBeNull();
+    expect((await rowOf(id)).scanStatus).toBe('INFECTED');
+  });
+
+  test('NG-369 (Ö1): a row whose object was deleted is not read by the removal sweep; one still in the store is', async () => {
+    const gone = await uploadPresigned('ng369-gone.docx', eicarDocx());
+    const stuck = await uploadPresigned('ng369-stuck.docx', eicarDocx());
+    await dropQueuedScans(gone);
+    await dropQueuedScans(stuck);
+    const t0 = new Date();
+    await scanner.scanEvidence(run(gone), { ...verdictDeps, enqueue: async () => true, now: () => t0 });
+    await scanner.scanEvidence(run(stuck), { ...verdictDeps, enqueue: async () => true, deleteObject: failingDelete, now: () => t0 });
+    expect((await removedEvents(gone))[0]!.data).toMatchObject({ objectDeleted: true });
+    expect((await removedEvents(stuck))[0]!.data).toMatchObject({ objectDeleted: false });
+
+    const page = await withTenant(t.tenant, (tx) => scanner.readInfectedPage(tx, t.tenant, ''));
+    const ids = page.rows.map((r) => r.id);
+    expect(ids, 'the deleted row is not read').not.toContain(gone);
+    expect(ids, 'the row whose delete failed is still read').toContain(stuck);
+    expect(page.events.map((e) => e.target)).not.toContain(gone);
+  });
+
+  test('NG-369 (Ö-a): a deleted event of ANOTHER tenant, or a shared one, on the same row does not hide it, on the RLS client or the owner client', async () => {
+    const id = await uploadPresigned('ng369-oa.docx', eicarDocx());
+    await dropQueuedScans(id);
+    await scanner.scanEvidence(run(id), { ...verdictDeps, enqueue: async () => true, deleteObject: failingDelete, now: () => new Date() });
+    const other = await admin!.tenant.create({
+      data: { name: `${RUN} ng369 other`, slug: `${RUN}-ng369-other`, country: 'TR', kind: 'ORGANIZATION' },
+      select: { id: true },
+    });
+    try {
+      await admin!.auditEvent.create({ data: { tenantId: other.id, type: 'evidence.scan.object_removed', target: id, data: { objectDeleted: true }, actorId: 'ng369-oa' } });
+      await admin!.auditEvent.create({ data: { tenantId: null, type: 'evidence.scan.object_removed', target: id, data: { objectDeleted: true }, actorId: 'ng369-oa' } });
+      const viaRls = await withTenant(t.tenant, (tx) => scanner.readInfectedPage(tx, t.tenant, ''));
+      const viaOwner = await admin!.$transaction((tx) => scanner.readInfectedPage(tx as never, t.tenant, ''));
+      expect(viaRls.rows.map((r) => r.id), 'RLS client').toContain(id);
+      expect(viaOwner.rows.map((r) => r.id), 'owner client (BYPASSRLS, only the SQL predicate scopes it)').toContain(id);
+    } finally {
+      await admin!.auditEvent.deleteMany({ where: { actorId: 'ng369-oa' } });
+      await admin!.tenant.delete({ where: { id: other.id } }).catch(() => {});
+    }
+  });
+
+  test('NG-369 (Ö-b): a JSON string "true" is not a deletion, in SQL and in the JS decision alike', async () => {
+    const id = await uploadPresigned('ng369-ob.docx', eicarDocx());
+    await dropQueuedScans(id);
+    await scanner.scanEvidence(run(id), { ...verdictDeps, enqueue: async () => true, deleteObject: failingDelete, now: () => new Date() });
+    await admin!.auditEvent.create({
+      data: { tenantId: t.tenant, type: 'evidence.scan.object_removed', target: id, data: { objectDeleted: 'true' }, actorId: 'ng369-ob' },
+    });
+    try {
+      const page = await withTenant(t.tenant, (tx) => scanner.readInfectedPage(tx, t.tenant, ''));
+      const sqlReads = page.rows.some((r) => r.id === id);
+      const attempts = page.events.filter((e) => e.target === id).map(scanner.attemptOf);
+      const decision = scanner.objectRemovalDecision(attempts, new Date(Date.now() + 100 * 3600_000));
+      expect({ sqlReads, jsDue: decision.due }).toEqual({ sqlReads: true, jsDue: true });
+    } finally {
+      await admin!.auditEvent.deleteMany({ where: { actorId: 'ng369-ob' } });
+    }
+  });
+
+  test('NG-374: a deleted event with target NULL in the same tenant does not empty the sweep page (RLS and owner client)', async () => {
+    // Guards the `a."target" IS NOT NULL` predicate in readInfectedPage: `e.id NOT IN (…, NULL)` is never
+    // true, so without it one NULL-target object_removed event would drop every INFECTED row of the tenant.
+    const id = await uploadPresigned('ng374-null-target.docx', eicarDocx());
+    await dropQueuedScans(id);
+    await scanner.scanEvidence(run(id), { ...verdictDeps, enqueue: async () => true, deleteObject: failingDelete, now: () => new Date() });
+    await admin!.auditEvent.create({
+      data: { tenantId: t.tenant, type: 'evidence.scan.object_removed', target: null, data: { objectDeleted: true }, actorId: 'ng374-null' },
+    });
+    try {
+      const viaRls = await withTenant(t.tenant, (tx) => scanner.readInfectedPage(tx, t.tenant, ''));
+      const viaOwner = await admin!.$transaction((tx) => scanner.readInfectedPage(tx as never, t.tenant, ''));
+      expect(viaRls.rows.map((r) => r.id), 'RLS client: the infected row is still read').toContain(id);
+      expect(viaOwner.rows.map((r) => r.id), 'owner client: the infected row is still read').toContain(id);
+    } finally {
+      await admin!.auditEvent.deleteMany({ where: { actorId: 'ng374-null' } });
     }
   });
 });

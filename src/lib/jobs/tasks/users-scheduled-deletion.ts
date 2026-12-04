@@ -62,6 +62,15 @@ export function buildPurgeFailureAlert(failures: PurgeFailure[]): {
   };
 }
 
+export interface PurgeDueUsersOptions {
+  /**
+   * Restrict the sweep to these `User.id`s. Unset = every due account (the
+   * production schedule). An empty array matches nothing, so a caller that
+   * passes an empty scope erases nothing rather than everything.
+   */
+  onlyUserIds?: readonly string[];
+}
+
 /**
  * Finds every account whose erasure grace period has expired and purges it.
  *
@@ -70,10 +79,12 @@ export function buildPurgeFailureAlert(failures: PurgeFailure[]): {
  * is only a trigger around this.
  */
 export async function purgeDueUsers(
-  gracePeriodDays: number = DEFAULT_GRACE_PERIOD_DAYS
+  gracePeriodDays: number = DEFAULT_GRACE_PERIOD_DAYS,
+  options: PurgeDueUsersOptions = {}
 ): Promise<UsersScheduledDeletionOutput> {
   const cutoff = new Date();
   cutoff.setUTCDate(cutoff.getUTCDate() - gracePeriodDays);
+  const scope = options.onlyUserIds ? { id: { in: [...options.onlyUserIds] } } : {};
 
   // Memberships are read here, before the purge: they cascade away with the
   // user row, and the audit trail needs to know which tenants were touched.
@@ -85,7 +96,7 @@ export async function purgeDueUsers(
   // not an error. Hence the system scope on a query whose own model is unpoliced.
   const dueUsers = await withSystemScope('subject-scoped', 'erasure-sweep.dueUsers', (tx) =>
     tx.user.findMany({
-      where: { deletionRequestedAt: { not: null, lte: cutoff } },
+      where: { deletionRequestedAt: { not: null, lte: cutoff }, ...scope },
       select: {
         id: true,
         deletionRequestedAt: true,

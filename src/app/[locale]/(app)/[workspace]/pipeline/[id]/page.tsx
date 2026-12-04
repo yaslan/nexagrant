@@ -28,6 +28,7 @@ type OpportunityRow = {
   status: string;
   intendedRole: string | null;
   ownerId: string | null;
+  g0ReapprovalRequiredAt: Date | null;
 };
 
 /** One `Effort` row as loaded here, before the user id is resolved to a display name. */
@@ -60,9 +61,9 @@ export default async function OpportunityDetailPage({
   params: Promise<{ locale: string; workspace: string; id: string }>;
 }) {
   const { locale, workspace, id } = await params;
+  const { tenantId, userId, role } = await requireTenantPageRole(locale, 'view_proposal');
   const locked = await moduleGate('M5', locale);
   if (locked) return locked;
-  const { tenantId, userId, role } = await requireTenantPageRole(locale, 'view_proposal');
 
   const loaded = await withTenant<{
     opp: OpportunityRow | null;
@@ -82,6 +83,7 @@ export default async function OpportunityDetailPage({
         status: true,
         intendedRole: true,
         ownerId: true,
+        g0ReapprovalRequiredAt: true,
       },
     });
     if (!opp) return { opp: null, g0: null, efforts: [], savedG0: null };
@@ -152,6 +154,7 @@ export default async function OpportunityDetailPage({
     stage: loaded.opp.stage,
     status: loaded.opp.status,
     intendedRole: loaded.opp.intendedRole,
+    g0ReapprovalRequiredAt: loaded.opp.g0ReapprovalRequiredAt?.toISOString() ?? null,
   };
 
   // Whether the archive control is offered at all. The server action re-checks it — hiding a
@@ -161,6 +164,7 @@ export default async function OpportunityDetailPage({
   // The decision log (NG-15 / NG-38): written by the withdrawal layer, read back here. Null means
   // the opportunity is not this tenant's, which the `notFound()` above has already caught.
   const decisionRows = await listDecisions({ tenantId }, id);
+  // Every kind is shown, REACTIVATE included (NG-241 Faz 2: its label is `detail.withdraw.kind.*`).
   const decisions: DecisionEntry[] = (decisionRows ?? []).map((d) => ({
     id: d.id,
     kind: d.kind,

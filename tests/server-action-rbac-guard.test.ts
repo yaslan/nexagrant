@@ -168,6 +168,8 @@ const BOOLEAN_CHECKS = new Set([
   'canArchiveOpportunity',
   // manage_approvals rule for confirming a seat, src/modules/m8/server/seat-transitions.ts.
   'canConfirmSeat',
+  // NG-420: the same manage_approvals rule, for refusing an invitation (seat-transitions.ts).
+  'canDeclineSeat',
 ]);
 
 /**
@@ -183,6 +185,7 @@ const CHECK_SOURCES: Record<string, string> = {
   isPlatformAdminSession: 'lib/tenant',
   canArchiveOpportunity: 'lib/pipeline/archive',
   canConfirmSeat: 'modules/m8/server/seat-transitions',
+  canDeclineSeat: 'modules/m8/server/seat-transitions',
 };
 
 /**
@@ -1910,8 +1913,8 @@ describe('server action RBAC guard (TASK-MUN80UOUPB2A4 / TASK-MUN4H2RL79D8B)', (
 
     it('when a readOnly action starts writing', () => {
       const mutant = source.replace(
-        'const items = await withTenant(tenantId, (tx) =>\n      tx.evidence.findMany({',
-        'await withTenant(tenantId, (tx) => tx.evidence.deleteMany({ where: { tenantId } }));\n    const items = await withTenant(tenantId, (tx) =>\n      tx.evidence.findMany({',
+        'const items = await withTenant(tenantId, async (tx) => {\n      const rows = await tx.evidence.findMany({',
+        'await withTenant(tenantId, (tx) => tx.evidence.deleteMany({ where: { tenantId } }));\n    const items = await withTenant(tenantId, async (tx) => {\n      const rows = await tx.evidence.findMany({',
       );
       expect(mutant).not.toBe(source);
       expect(findingsFor(evidence, mutant).findings).toEqual([

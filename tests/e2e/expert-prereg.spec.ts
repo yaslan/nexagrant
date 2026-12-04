@@ -43,7 +43,7 @@ async function acceptCookies(page: Page) {
   await page.addInitScript(() => {
     window.localStorage.setItem(
       'fabrika_cookie_consent',
-      JSON.stringify({ necessary: true, analytics: false, marketing: false }),
+      JSON.stringify({ necessary: true, analytics: false, marketing: false, time: new Date().toISOString(), version: 'draft-2026-11-18' }),
     );
   });
 }
@@ -129,7 +129,7 @@ async function noHorizontalScroll(page: Page) {
 }
 
 test.afterAll(async () => {
-  await withSystemScope('platform-admin', 'e2e.fo20.cleanup', async (tx) => {
+  await withSystemScope('cross-tenant-job', 'e2e.fo20.cleanup', async (tx) => {
     await tx.expertPreRegistration.deleteMany({ where: { email: { startsWith: 'fo20-e2e-' } } });
   });
 });

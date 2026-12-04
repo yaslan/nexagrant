@@ -176,9 +176,10 @@ export class SediaAdapter {
       'Untitled Topic';
 
     const status = mapSediaStatus(firstOf(meta.status));
-    const typeOfAction = firstOf(meta.typesOfAction) ?? 'Grant';
+    // A field the payload does not publish stays null: the screen says "unknown", never a default (K1-2).
+    const typeOfAction = firstOf(meta.typesOfAction) ?? null;
     const frameworkProgramme =
-      firstOf(meta.frameworkProgramme) ?? firstOf(meta.programmeDivision) ?? 'EU Funding';
+      firstOf(meta.frameworkProgramme) ?? firstOf(meta.programmeDivision) ?? null;
     const callIdentifier =
       firstOf(meta.callIdentifier) ?? identifier.split('-').slice(0, 3).join('-');
     const callTitle = firstOf(meta.callTitle) ?? '';
@@ -247,7 +248,7 @@ export class SediaAdapter {
     const isLumpSum = detectLumpSum(title, typeOfAction, firstOf(meta.typeOfMGAs), conditions);
 
     const eligibility: Eligibility = {
-      ...(inferEligibilityFromText(`${title} ${typeOfAction} ${conditions} ${description ?? ''}`) ??
+      ...(inferEligibilityFromText(`${title} ${typeOfAction ?? ''} ${conditions} ${description ?? ''}`) ??
         OPEN_ELIGIBILITY),
       // NG-52: the call's minimum consortium, read from the conditions text only.
       ...parseMinimumConsortium(conditions),
