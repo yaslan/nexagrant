@@ -6392,5 +6392,23 @@
       "GATE_OUT_OF_ORDER": "Bu kapı fırsatın şu anki aşamasında çalıştırılamaz.",
       "GATE_EVALUATION_FAILED": "Kapı değerlendirilemedi; daha sonra yeniden deneyin."
     }
+  },
+  "Expert": {
+    "assignments": {
+      "title": "Atandığım çağrılar",
+      "intro": "Yalnızca size atanmış çağrılar listelenir. Bir çağrıya atanmak, o çağrının fırsatlarını açmaz.",
+      "empty": "Size atanmış bir çağrı yok."
+    },
+    "call": {
+      "internal": "İç ön değerlendirme. Bu karar resmî bir puan veya hakem kararı değildir.",
+      "eligibilityTitle": "Uygunluk onayı",
+      "current": "Mevcut karar",
+      "none": "Henüz karar yok",
+      "approve": "Uygun",
+      "reject": "Uygun değil",
+      "disabled": "Bu kiracıda uygunluk onayı kapalı.",
+      "APPROVED": "Uygun",
+      "REJECTED": "Uygun değil"
+    }
   }
 }

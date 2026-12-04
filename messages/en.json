@@ -6392,5 +6392,23 @@
       "GATE_OUT_OF_ORDER": "This gate cannot be run at the opportunity's current stage.",
       "GATE_EVALUATION_FAILED": "The gate could not be evaluated; please try again later."
     }
+  },
+  "Expert": {
+    "assignments": {
+      "title": "Calls assigned to me",
+      "intro": "Only the calls assigned to you are listed. Being assigned to a call does not open its opportunities.",
+      "empty": "No call is assigned to you."
+    },
+    "call": {
+      "internal": "Internal pre-assessment. This decision is not an official score or a reviewer decision.",
+      "eligibilityTitle": "Eligibility approval",
+      "current": "Current decision",
+      "none": "No decision yet",
+      "approve": "Eligible",
+      "reject": "Not eligible",
+      "disabled": "Eligibility approval is off for this tenant.",
+      "APPROVED": "Eligible",
+      "REJECTED": "Not eligible"
+    }
   }
 }
