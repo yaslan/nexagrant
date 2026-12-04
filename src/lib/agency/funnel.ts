@@ -167,6 +167,18 @@ export class NotAnAgencyError extends Error {
 }
 
 /**
+ * The unit every shown number is rounded to (FO-398, K-577799). It was 5 (HUKUK-5) until the
+ * attacker of funnel.attack.test.ts showed that a step of 5 is not enough once an agency knows
+ * some of its own codes' uses exactly: with 5-30 organisations it registered itself on a fresh
+ * code it reads another code's hidden 1..4 uses back in 60 of 900 simulated tables (D = 0,
+ * several provinces), 74 of 900 with the 500 records of a limit-filled code. At 10 the raw
+ * NG-339 measurement reads 6 of 900 (SELFBURN) and 4 of 900 (CHEAPFILL) at D = 0 with several
+ * provinces; a single province and D >= 0 read 0 of 900. The threshold is now 10 (NG-339 5c,
+ * defined in small-cell.ts): a group under 10 is still masked.
+ *
+ * A shown number is within -5..+4 of the truth; a shown 10 means 5..14.
+ * The constant itself lives in small-cell.ts (re-exported above).
+ *
  * Every number shown is rounded to the nearest multiple of {@link FUNNEL_ROUND_STEP}, each on its
  * own (totals are rounded separately, so the parts need not add up to the total). The
  * rule based suppression alone left a small group readable in about one of a thousand random
