@@ -34,13 +34,13 @@ export type Action =
   | "view_tenant_branding"
   /**
    * NG-250: the call search (`/api/cagrilar`). Every role keeps it, a guest partner too, so the
-   * list keeps the audience it had before the NexaGrant plan gate; the plan narrows it
+   * list keeps the audience it had before the NexaGrant plan gate, and the plan narrows it
    * (`call_search`, src/lib/billing/nexagrant/bindings.ts), never the role.
    */
   | "search_calls"
   /**
-   * NG-61 (Uzman): read the calls and opportunities assigned to the caller. Only the role half;
-   * the row half ("assigned to this user") is `isAssigned` in src/lib/expert-assignment/server/access.ts.
+   * NG-61 (Uzman): read the calls and opportunities assigned to the caller. Only the role half,
+   * and the row half ("assigned to this user") is `isAssigned` in src/lib/expert-assignment/server/access.ts.
    */
   | "view_assigned"
   /** NG-61 (Uzman): give the call eligibility decision (APPROVED / REJECTED) on an assigned call, when the tenant setting is on. */
