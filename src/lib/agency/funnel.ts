@@ -28,18 +28,21 @@
  * in crw-fb's example (TASK-MULWCLZHRTRK5-crw-fb.md Ö-1).
  *
  * One breakdown at a time (TASK-MULZATEX4G92H, leed-fb 29.09): a response
- * carries the totals plus either one province (every type) or every type
- * (every province), never a type × province cell. Every step counts
- * organisations — steps 6-7 too — so one threshold means one unit.
+ * carries the totals plus every organisation type (every province). The
+ * province breakdown is NOT published since NG-339 (HUKUK-5 5e, 23.11.2026):
+ * an agency can register its own organisations under a second account, so no
+ * rule can take them out of a province count (see report.ts and the dashboard
+ * for the decision). The masking below still counts provinces, so the
+ * numbers shown never depend on whether a province view is published.
+ * Every step counts organisations — steps 6-7 too — so one threshold means one unit.
  *
  * Every number then goes through the small-cell rule (§3.1) with complementary
  * suppression over every breakdown at once ({@link suppressedCells}): each is
  * one request away, so no number a reader can combine with another may leave
- * a group of 1..4. src/lib/agency/funnel.attack.test.ts is the gate: an
+ * a group of 1..{@link SMALL_CELL_THRESHOLD} - 1. src/lib/agency/funnel.attack.test.ts is the gate: an
  * integer attacker joining every view. Every number shown is then rounded to
- * a multiple of 10 ({@link roundForDisplay}, {@link FUNNEL_ROUND_STEP}; 5 until
- * FO-398). Masking and rounding happen
- * here, so the browser never receives a count under 5 nor an exact count.
+ * a multiple of {@link FUNNEL_ROUND_STEP} (10). Masking and rounding happen
+ * here, so the browser never receives a count under {@link SMALL_CELL_THRESHOLD} nor an exact count.
  *
  * Not on any screen yet, and gated if it ever is (TASK-MUM1OTRM75QS2-crw-fb.md
  * Ö-2): the refused-code audit rows, `agency.invite.rejected` with `reason` and
@@ -61,8 +64,9 @@ import { countApplicationOutcomes } from '@/lib/k5-pipeline/applicationOutcome';
 import { TR_PROVINCES, type TrProvince } from '@/lib/readiness/provinces';
 import { readTenantReadiness } from '@/lib/readiness/account';
 
-/** docs/legal/agency-channel-notice-addendum.md §3.1 (HUKUK-5): one threshold for B2 and B3. */
-export const SMALL_CELL_THRESHOLD = 5;
+// The threshold and the rounding unit live in small-cell.ts (no server imports: the client reads them too).
+import { FUNNEL_ROUND_STEP, SMALL_CELL_THRESHOLD } from './small-cell';
+export { FUNNEL_ROUND_STEP, SMALL_CELL_THRESHOLD, shownRange } from './small-cell';
 
 export const ORG_TYPES: readonly OrgType[] = [
   'MUNICIPALITY',
@@ -98,28 +102,28 @@ const UNMEASURED: ReadonlySet<FunnelStep> = new Set<FunnelStep>();
 export type FunnelCell =
   | { state: 'count'; value: number }
   | { state: 'small' }
+  /** The grand total ("all organisations") of a step: never published (NG-339, K-585957 = A). */
+  | { state: 'withheld' }
   | { state: 'unmeasured' };
 
 export type FunnelView = Record<FunnelStep, FunnelCell>;
 
 /**
  * The one breakdown a response carries (TASK-MULZATEX4G92H, leed-fb 29.09):
- * none, one province (every type together) or every organisation type (every
- * province together). There is no type × province table: its cells were what
- * crw-fb's attacker read back (TASK-MULYGTXCZNCOP-crw-fb.md Kart 1 B-1).
+ * none, or every organisation type (every province together). NG-339 (HUKUK-5
+ * 5e, 23.11.2026) removed the province breakdown: an agency cannot tell its own
+ * additions from others' (auth.ts and oauth-registration.ts open a fresh user and
+ * tenant per code), so a province count could be unmasked by 1-4 own organisations
+ * (funnel.attack.test.ts, UNMASKPROBE: 7 of 184 masked provinces named exactly).
+ * There is no type × province table: its cells were what crw-fb's attacker read
+ * back (TASK-MULYGTXCZNCOP-crw-fb.md Kart 1 B-1).
  */
-export type FunnelBreakdown =
-  | { dimension: 'none' }
-  | { dimension: 'province'; province: TrProvince }
-  | { dimension: 'orgType' };
+export type FunnelBreakdown = { dimension: 'none' } | { dimension: 'orgType' };
 
 export interface AgencyFunnel {
   /** Every organisation, with or without a province. */
   all: FunnelView;
-  breakdown:
-    | { dimension: 'none' }
-    | { dimension: 'province'; province: TrProvince; view: FunnelView }
-    | { dimension: 'orgType'; byOrgType: Record<OrgType, FunnelView> };
+  breakdown: { dimension: 'none' } | { dimension: 'orgType'; byOrgType: Record<OrgType, FunnelView> };
 }
 
 type MeasuredStep = FunnelStep;
@@ -167,20 +171,18 @@ export class NotAnAgencyError extends Error {
  * code it reads another code's hidden 1..4 uses back in 60 of 900 simulated tables (D = 0,
  * several provinces), 74 of 900 with the 500 records of a limit-filled code. At 10 the raw
  * NG-339 measurement reads 6 of 900 (SELFBURN) and 4 of 900 (CHEAPFILL) at D = 0 with several
- * provinces; a single province and D >= 0 read 0 of 900. The threshold stays 5: a group under 5
- * is still masked.
+ * provinces; a single province and D >= 0 read 0 of 900. The threshold is now 10 (NG-339 5c,
+ * defined in small-cell.ts): a group under 10 is still masked.
  *
  * A shown number is within -5..+4 of the truth; a shown 10 means 5..14.
- */
-export const FUNNEL_ROUND_STEP = 10;
-
-/**
+ * The constant itself lives in small-cell.ts (re-exported above).
+ *
  * Every number shown is rounded to the nearest multiple of {@link FUNNEL_ROUND_STEP}, each on its
  * own (totals are rounded separately, so the parts need not add up to the total). The
  * rule based suppression alone left a small group readable in about one of a thousand random
  * tables (TASK-MULZATEX4G92H, leed-fb 29.09 decision 4); rounding leaves a reader an interval
- * instead of an exact number. The threshold holds: only a number of 5 or more is shown, so a
- * shown number is never under {@link SMALL_CELL_THRESHOLD}.
+ * instead of an exact number. The threshold holds: only a number of {@link SMALL_CELL_THRESHOLD}
+ * or more is shown, so a shown number is never under it.
  */
 export function roundForDisplay(value: number, step: number = FUNNEL_ROUND_STEP): number {
   return Math.round(value / step) * step;
@@ -266,24 +268,28 @@ interface Line {
  *   - across steps: a step minus a step that counts a subset of it
  *     ({@link NESTED_STEPS}).
  * So, until nothing changes:
- *   - primary: a number under 5 (0 included, so "<5" does not tell "none" from
- *     "a few") is masked;
+ *   - primary: a number under {@link SMALL_CELL_THRESHOLD} (0 included, so "<10"
+ *     does not tell "none" from "a few") is masked;
  *   - organisations without a province are always hidden;
+ *   - the grand total of every step is always withheld (NG-339, K-585957 = A):
+ *     it is never published, here or in the report, so nothing can be summed back
+ *     to it. `withholdTotal = false` exists only for the positive controls, which
+ *     check that the rules above still bite when the total is published;
  *   - across provinces and types (TASK-MULZATEX4G92H): what a visible total
  *     leaves hidden is either nothing, or at least TWO hidden parts above 0
- *     that sum to 5 or more. A zero is no cover — a reader can prove it from
+ *     that sum to {@link SMALL_CELL_THRESHOLD} or more. A zero is no cover — a reader can prove it from
  *     another line (22 = 13 + 9 proves every other type empty) — and a single
  *     hidden part is its total minus the visible ones. Otherwise the smallest
  *     visible part is masked too. Where the total is itself hidden, the same
  *     holds for the parts, so it cannot be summed back;
- *   - across steps: `parent − child` is 0 or at least 5, else the child is
+ *   - across steps: `parent − child` is 0 or at least {@link SMALL_CELL_THRESHOLD}, else the child is
  *     masked;
  *   - a group whose `registered` is masked shows no step at all.
  *
  * Returns the masked {@link cellId}s. A province nobody gave has no id here;
  * all of it is masked.
  */
-export function suppressedCells(raw: RawByProvince): Set<string> {
+export function suppressedCells(raw: RawByProvince, withholdTotal = true): Set<string> {
   const byProvince = normalizeProvinces(raw);
   // A province with no organisation is 0 everywhere and hidden everywhere: it
   // adds nothing to any sum, so only provinces that occur are walked.
@@ -308,6 +314,10 @@ export function suppressedCells(raw: RawByProvince): Set<string> {
       value.set(cellId(s, ALL, p), table ? ORG_TYPES.reduce((n, t) => n + table[t][s], 0) : 0);
     }
     hidden.add(cellId(s, ALL, NO_PROVINCE));
+    // NG-339 (K-585957 = A): the grand total of every step is never published. Its own
+    // sum is the one a reader would subtract from, so it is hidden as a whole, not rounded.
+    // `withholdTotal = false` is the mutant the positive controls run on (the total published, as before).
+    if (withholdTotal) hidden.add(cellId(s, ALL, ALL));
   }
 
   const lines: Line[] = [];
@@ -376,9 +386,10 @@ export function suppressedCells(raw: RawByProvince): Set<string> {
 export function buildAgencyFunnel(
   raw: RawByProvince,
   breakdown: FunnelBreakdown,
-  roundStep: number = FUNNEL_ROUND_STEP
+  roundStep: number = FUNNEL_ROUND_STEP,
+  withholdTotal = true
 ): AgencyFunnel {
-  return maskAgencyFunnel(raw, roundStep)(breakdown);
+  return maskAgencyFunnel(raw, roundStep, withholdTotal)(breakdown);
 }
 
 /**
@@ -389,36 +400,35 @@ export function buildAgencyFunnel(
  */
 export function maskAgencyFunnel(
   raw: RawByProvince,
-  roundStep: number = FUNNEL_ROUND_STEP
+  roundStep: number = FUNNEL_ROUND_STEP,
+  withholdTotal = true
 ): (breakdown: FunnelBreakdown) => AgencyFunnel {
   const byProvince = normalizeProvinces(raw);
-  const hidden = suppressedCells(byProvince);
+  const hidden = suppressedCells(byProvince, withholdTotal);
   const total = sumProvinces(byProvince);
-  const view = (value: (s: MeasuredStep) => number, t: OrgType | typeof ALL, p: string, known = true): FunnelView =>
+  // Only the grand total and the organisation types are ever built: NG-339 (HUKUK-5 5e) removed the
+  // province breakdown from the response, so no province cell leaves this function.
+  const view = (value: (s: MeasuredStep) => number, t: OrgType | typeof ALL): FunnelView =>
     Object.fromEntries(
       FUNNEL_STEPS.map((s) => {
         if (UNMEASURED.has(s)) return [s, { state: 'unmeasured' }];
         const m = s as MeasuredStep;
-        return [s, cell(value(m), !known || hidden.has(cellId(m, t, p)), roundStep)];
+        if (t === ALL && withholdTotal) return [s, { state: 'withheld' }];
+        return [s, cell(value(m), hidden.has(cellId(m, t, ALL)), roundStep)];
       })
     ) as FunnelView;
 
   return (breakdown) => {
-    const all = view((s) => ORG_TYPES.reduce((n, t) => n + total[t][s], 0), ALL, ALL);
-    if (breakdown.dimension === 'province') {
-      const { province } = breakdown;
-      const table = byProvince.get(province);
-      // A province nobody gave is not in the table at all: all of it is "<5".
-      const v = view((s) => (table ? ORG_TYPES.reduce((n, t) => n + table[t][s], 0) : 0), ALL, province, !!table);
-      return { all, breakdown: { dimension: 'province', province, view: v } };
-    }
+    const all = view((s) => ORG_TYPES.reduce((n, t) => n + total[t][s], 0), ALL);
     if (breakdown.dimension === 'orgType') {
-      const byOrgType = Object.fromEntries(ORG_TYPES.map((t) => [t, view((s) => total[t][s], t, ALL)])) as Record<
+      const byOrgType = Object.fromEntries(ORG_TYPES.map((t) => [t, view((s) => total[t][s], t)])) as Record<
         OrgType,
         FunnelView
       >;
       return { all, breakdown: { dimension: 'orgType', byOrgType } };
     }
+    // 'none', and anything else that reaches here at runtime (a province request from an untyped
+    // caller): the totals only. No province name is ever in the returned value.
     return { all, breakdown: { dimension: 'none' } };
   };
 }
