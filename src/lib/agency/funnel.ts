@@ -165,8 +165,10 @@ export class NotAnAgencyError extends Error {
  * attacker of funnel.attack.test.ts showed that a step of 5 is not enough once an agency knows
  * some of its own codes' uses exactly: with 5-30 organisations it registered itself on a fresh
  * code it reads another code's hidden 1..4 uses back in 60 of 900 simulated tables (D = 0,
- * several provinces), 74 of 900 with the 500 records of a limit-filled code. At 10 all three
- * ways read 0 of 900. The threshold stays 5: a group under 5 is still masked.
+ * several provinces), 74 of 900 with the 500 records of a limit-filled code. At 10 the raw
+ * NG-339 measurement reads 6 of 900 (SELFBURN) and 4 of 900 (CHEAPFILL) at D = 0 with several
+ * provinces; a single province and D >= 0 read 0 of 900. The threshold stays 5: a group under 5
+ * is still masked.
  *
  * A shown number is within -5..+4 of the truth; a shown 10 means 5..14.
  */
