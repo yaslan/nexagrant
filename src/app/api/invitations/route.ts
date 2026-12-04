@@ -45,6 +45,8 @@ const INVITABLE_ROLES = new Set([
   'WRITER',
   'MEMBER',
   'GUEST_PARTNER',
+  // NG-61: an expert is invited like any role; it takes no plan seat (billing/seat-limit.ts).
+  'EXPERT',
 ]);
 
 /**

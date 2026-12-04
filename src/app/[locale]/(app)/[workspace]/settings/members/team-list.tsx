@@ -36,7 +36,7 @@ type Target = { kind: 'member' | 'invitation'; id: string; label: string };
 
 // Role names live in `settings.members.teamList.roles.*`; refusal codes of
 // `DELETE /api/team/*` live in `settings.members.teamList.actionErrors.*` (CLAUDE.md rule 8).
-const ROLE_KEYS = ['TENANT_OWNER', 'TENANT_ADMIN', 'PIPELINE_MANAGER', 'WRITER', 'MEMBER', 'GUEST_PARTNER'] as const;
+const ROLE_KEYS = ['TENANT_OWNER', 'TENANT_ADMIN', 'PIPELINE_MANAGER', 'WRITER', 'MEMBER', 'GUEST_PARTNER', 'EXPERT'] as const;
 const ACTION_ERROR_CODES = ['FORBIDDEN_ROLE', 'CANNOT_REMOVE_SELF', 'CANNOT_REMOVE_OWNER', 'LAST_OWNER', 'NOT_FOUND'] as const;
 
 export default function TeamList({ isTr, refreshKey }: { isTr: boolean; refreshKey: number }) {

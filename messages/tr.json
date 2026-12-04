@@ -962,7 +962,8 @@
       "PIPELINE_MANAGER": "süreç yöneticisi",
       "WRITER": "yazar",
       "MEMBER": "üye",
-      "GUEST_PARTNER": "misafir ortak"
+      "GUEST_PARTNER": "misafir ortak",
+      "EXPERT": "uzman"
     }
   },
   "GDPR": {
@@ -1442,7 +1443,8 @@
           "PIPELINE_MANAGER": "Pipeline Yöneticisi",
           "WRITER": "Teklif Yazarı",
           "MEMBER": "Üye",
-          "GUEST_PARTNER": "Konuk Ortak"
+          "GUEST_PARTNER": "Konuk Ortak",
+          "EXPERT": "Uzman"
         },
         "actionErrors": {
           "FORBIDDEN_ROLE": "Bu işlem için yetkiniz yok.",

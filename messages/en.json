@@ -962,7 +962,8 @@
       "PIPELINE_MANAGER": "pipeline manager",
       "WRITER": "writer",
       "MEMBER": "member",
-      "GUEST_PARTNER": "guest partner"
+      "GUEST_PARTNER": "guest partner",
+      "EXPERT": "expert"
     }
   },
   "GDPR": {
@@ -1442,7 +1443,8 @@
           "PIPELINE_MANAGER": "Pipeline Manager",
           "WRITER": "Writer",
           "MEMBER": "Member",
-          "GUEST_PARTNER": "Guest Partner"
+          "GUEST_PARTNER": "Guest Partner",
+          "EXPERT": "Expert"
         },
         "actionErrors": {
           "FORBIDDEN_ROLE": "You do not have permission for this.",
