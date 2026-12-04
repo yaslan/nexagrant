@@ -1,0 +1,4 @@
+# Git hook'ları ve hook yardımcıları sh ile çalışır: Windows checkout'unda
+# (core.autocrlf=true) CRLF'e dönerse shebang ve satır sonu bozulur (NG-433).
+githooks/* text eol=lf
+scripts/git-core-bare.sh text eol=lf
