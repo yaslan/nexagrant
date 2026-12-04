@@ -201,6 +201,9 @@ const PAGE_DOORS: Record<string, Action> = {
   'musteri-hatti/leads/[id]/page.tsx': 'client_pipeline_read',
   'musteri-hatti/pipeline/page.tsx': 'client_pipeline_read',
   'musteri-hatti/tasks/page.tsx': 'client_pipeline_read',
+  // NG-61 (Uzman): the assigned-call list and one assigned call; both are role-gated by view_assigned.
+  'uzman/atamalar/page.tsx': 'view_assigned',
+  'uzman/cagri/[id]/page.tsx': 'view_assigned',
 };
 
 describe('each gated page names its door', () => {
