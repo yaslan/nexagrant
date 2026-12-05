@@ -37,7 +37,12 @@ export type Action =
    * list keeps the audience it had before the NexaGrant plan gate; the plan narrows it
    * (`call_search`, src/lib/billing/nexagrant/bindings.ts), never the role.
    */
-  | "search_calls";
+  | "search_calls"
+  /**
+   * NG-440: the agency panel `/ajans` (funnel, region reports and their download, invite-code list).
+   * Read = MEMBER+. A guest partner (and an expert, when it lands) does not see the agency's internal data.
+   */
+  | "agency_read";
 
 const rolePermissions: Record<Role, Action[]> = {
   TENANT_OWNER: [
@@ -57,6 +62,7 @@ const rolePermissions: Record<Role, Action[]> = {
     "client_pipeline_write",
     "client_pipeline_admin",
     "view_tenant_branding",
+    "agency_read",
     "search_calls",
   ],
   TENANT_ADMIN: [
@@ -74,6 +80,7 @@ const rolePermissions: Record<Role, Action[]> = {
     "client_pipeline_write",
     "client_pipeline_admin",
     "view_tenant_branding",
+    "agency_read",
     "search_calls",
   ],
   PIPELINE_MANAGER: [
@@ -88,6 +95,7 @@ const rolePermissions: Record<Role, Action[]> = {
     "client_pipeline_read",
     "client_pipeline_write",
     "view_tenant_branding",
+    "agency_read",
     "search_calls",
   ],
   WRITER: [
@@ -99,6 +107,7 @@ const rolePermissions: Record<Role, Action[]> = {
     "client_pipeline_read",
     "client_pipeline_write",
     "view_tenant_branding",
+    "agency_read",
     "search_calls",
   ],
   MEMBER: [
@@ -108,6 +117,7 @@ const rolePermissions: Record<Role, Action[]> = {
     "view_partner_search",
     "client_pipeline_read",
     "view_tenant_branding",
+    "agency_read",
     "search_calls",
   ],
   GUEST_PARTNER: [
