@@ -13,7 +13,8 @@
 -- user sees only the rows assigned to them) is in the app layer (isAssigned), not in the database:
 -- S1 decision 4 (app.user_id does not exist; DB-level protection is card NG-432, S2).
 -- Integrity: (opportunityId, tenantId) → Opportunity(id, tenantId) keeps a row inside its tenant;
--- an FK check does not go through RLS.
+-- an FK check does not go through RLS. The Call FK is ON DELETE RESTRICT: a shared Call that
+-- still has assignment or decision rows in any tenant cannot be deleted (revoke/export first).
 --
 -- Idempotency: table/indexes IF NOT EXISTS, FKs and CHECKs guarded by pg_constraint, the column
 -- ADD COLUMN IF NOT EXISTS, policy DROP-then-CREATE. A second run, or a run after
@@ -58,9 +59,17 @@ DO $$ BEGIN
     ALTER TABLE "ExpertAssignment" ADD CONSTRAINT "ExpertAssignment_userId_fkey"
       FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
   END IF;
+  -- RESTRICT, not CASCADE (CRW-NG D1): Call is shared by every tenant and an FK action bypasses
+  -- RLS, so a cascade would drop all tenants' seats and eligibility decisions with the call. A
+  -- database that ran the first draft of this file (CASCADE) is brought to RESTRICT here; that
+  -- swap only touches the constraint, never a row.
+  IF EXISTS (SELECT 1 FROM pg_constraint
+             WHERE conname = 'ExpertAssignment_callId_fkey' AND confdeltype <> 'r') THEN
+    ALTER TABLE "ExpertAssignment" DROP CONSTRAINT "ExpertAssignment_callId_fkey";
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ExpertAssignment_callId_fkey') THEN
     ALTER TABLE "ExpertAssignment" ADD CONSTRAINT "ExpertAssignment_callId_fkey"
-      FOREIGN KEY ("callId") REFERENCES "Call"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+      FOREIGN KEY ("callId") REFERENCES "Call"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ExpertAssignment_opportunityId_tenantId_fkey') THEN
     ALTER TABLE "ExpertAssignment" ADD CONSTRAINT "ExpertAssignment_opportunityId_tenantId_fkey"

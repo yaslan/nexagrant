@@ -3139,7 +3139,9 @@ model ExpertAssignment {
   eligibilityNote      String?
   tenant               Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   user                 User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  call                 Call?        @relation(fields: [callId], references: [id], onDelete: Cascade)
+  /// Restrict (NG-61 design §2, CRW-NG D1): a shared Call with assignment or decision rows cannot be
+  /// deleted from under them; FK actions bypass RLS and would drop every tenant's record.
+  call                 Call?        @relation(fields: [callId], references: [id], onDelete: Restrict)
   opportunity          Opportunity? @relation(fields: [opportunityId, tenantId], references: [id, tenantId], onDelete: Cascade)
 
   @@index([tenantId, userId])

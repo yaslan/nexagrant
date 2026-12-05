@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { describe, expect, test } from 'vitest';
 import { Role } from '@prisma/client';
 
@@ -54,6 +57,38 @@ describe('the EXPERT role table', () => {
     expect(canRoleApprove(Role.EXPERT, Role.MEMBER)).toBe(false);
     expect(canRoleApprove(Role.EXPERT, Role.TENANT_OWNER)).toBe(false);
   });
+});
+
+describe('the panel asks the expert opportunity gate (CRW-NG O1)', () => {
+  // The gate itself is measured on the database (tests/m6-expert-panel-gate.live.test.ts); a page
+  // cannot be rendered here, so its call is pinned in source, before the first tenant read.
+  test('panel page: passesExpertOpportunityGate on the route id, before the opportunity read', () => {
+    const source = readFileSync(
+      path.join(process.cwd(), 'src/app/[locale]/(app)/[workspace]/opportunities/[id]/evaluations/panel/page.tsx'),
+      'utf8'
+    );
+    const gate = source.indexOf('passesExpertOpportunityGate(tx, { tenantId, userId, role, opportunity: id })');
+    const read = source.indexOf('tx.opportunity.findFirst(');
+    expect(gate, 'gate call present').toBeGreaterThan(-1);
+    expect(read, 'opportunity read present').toBeGreaterThan(-1);
+    expect(gate).toBeLessThan(read);
+  });
+});
+
+describe('the two expert actions stay with EXPERT only (CRW-NG D3)', () => {
+  // Every other Role value, read from the enum, so a role added later is covered too.
+  const others = Object.values(Role).filter((r) => r !== Role.EXPERT);
+
+  test('the enum still has other roles to check', () => {
+    expect(others.length).toBeGreaterThan(0);
+  });
+
+  for (const r of others) {
+    test(`${r} has neither view_assigned nor approve_call_eligibility`, () => {
+      expect(can(r, 'view_assigned')).toBe(false);
+      expect(can(r, 'approve_call_eligibility')).toBe(false);
+    });
+  }
 });
 
 describe('an EXPERT is not a plan seat', () => {

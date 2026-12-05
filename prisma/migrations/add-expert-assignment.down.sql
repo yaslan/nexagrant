@@ -22,5 +22,8 @@ BEGIN
   END IF;
 END $$;
 
+-- The ON DELETE RESTRICT FK to the shared "Call" (CRW-NG D1) is dropped first, by name, so the
+-- rollback says what it removes from Call's side; no Call row is touched.
+ALTER TABLE IF EXISTS "ExpertAssignment" DROP CONSTRAINT IF EXISTS "ExpertAssignment_callId_fkey";
 DROP TABLE IF EXISTS "ExpertAssignment";
 ALTER TABLE "TenantProfile" DROP COLUMN IF EXISTS "expertEligibilityApprovalEnabled";

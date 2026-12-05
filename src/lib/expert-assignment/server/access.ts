@@ -51,6 +51,30 @@ export async function isAssigned(
 }
 
 /**
+ * The panel door for an expert (NG-61 design §2.3, CRW-NG O1). A panel Reviewer seat is not enough
+ * for an EXPERT: the opportunity needs its own live ExpertAssignment. Every other role passes
+ * unchanged (GUEST_PARTNER and the rest keep the seat-only rule), and for them `opportunity` is
+ * never read, so a caller may hand a lookup that costs a query only for an expert.
+ *
+ * `opportunity` is the opportunity id, or a lookup that resolves it (null = no such opportunity,
+ * which refuses the expert).
+ */
+export async function passesExpertOpportunityGate(
+  tx: TenantTx,
+  input: {
+    tenantId: string;
+    userId: string;
+    role: string;
+    opportunity: string | (() => Promise<string | null>);
+  }
+): Promise<boolean> {
+  if (input.role !== Role.EXPERT) return true;
+  const opportunityId = typeof input.opportunity === 'string' ? input.opportunity : await input.opportunity();
+  if (!opportunityId) return false;
+  return isAssigned(tx, input.tenantId, input.userId, { opportunityId });
+}
+
+/**
  * The call ids an expert is seated on in this tenant (live rows only). Empty when the user is not an
  * EXPERT member any more. Used by the assigned-calls list.
  */
