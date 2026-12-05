@@ -66,6 +66,8 @@ export const WORKSPACE_ROUTE_CATALOG = [
   'settings/privacy',
   'settings/profile',
   'tto',
+  'uzman/atamalar',
+  'uzman/cagri/[id]',
 ] as const;
 
 export type WorkspaceRoutePath = (typeof WORKSPACE_ROUTE_CATALOG)[number];

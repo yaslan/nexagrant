@@ -6,8 +6,8 @@ import { Role } from '@prisma/client';
  * `src/lib/rbac.ts`; this file only records which code role stands for which
  * specification role, and where the two differ.
  *
- * Denetçi and Uzman have no code role. Their lists stay empty on purpose: a
- * caller must not treat MEMBER or GUEST_PARTNER as a stand-in for them.
+ * Denetçi has no code role; its list stays empty on purpose: a caller must not
+ * treat MEMBER or GUEST_PARTNER as a stand-in for it. Uzman maps to EXPERT (NG-61).
  */
 
 export const SPEC_ROLES = ['ADMIN', 'KOORDINATOR', 'ORTAK', 'UZMAN', 'DENETCI'] as const;
@@ -49,12 +49,13 @@ export const SPEC_ROLE_MAPPING: Record<SpecRole, SpecRoleMapping> = {
     ],
   },
   UZMAN: {
-    codeRoles: [],
-    status: 'none',
+    codeRoles: [Role.EXPERT],
+    status: 'partial',
     gaps: [
-      'No code role. ExpertPreRegistration has no account and no Role.',
-      'A Reviewer seat with contribute_assigned covers the internal evaluation only; no role scopes reading to assigned calls.',
-      'The specification gives it approvals (call eligibility, internal evaluation), so it is not read-only.',
+      'The call catalogue is open to every EXPERT; of the tenant data it reads only what it is assigned to (ExpertAssignment, isAssigned). In S1 the narrowing is in the app layer: there is no per-user database policy (K-patron 04.12.2026; DB-level protection is NG-432, S2).',
+      'Call eligibility approval exists only when the tenant switches expertEligibilityApprovalEnabled on (default off).',
+      'The internal evaluation runs through a panel Reviewer seat (contribute_assigned). For an EXPERT the seat is not enough: the panel page and saveEvaluation also require a live opportunity assignment (passesExpertOpportunityGate); a call assignment does not open it.',
+      'ExpertPreRegistration has no account. A User becomes EXPERT only through an invitation; linking a pre-registration to an account is S2.',
     ],
   },
   DENETCI: {

@@ -2,6 +2,7 @@ import React from 'react';
 import { withTenant } from '@/lib/db';
 import { requireTenantPageRole } from '@/lib/page-role';
 import { getEntitlements } from '@/lib/billing';
+import { seatMembershipWhere } from '@/lib/billing/seat-limit';
 import { BillingClient } from './BillingClient';
 import { BillingIdentityForm, type BillingIdentityValuesOnFile } from './BillingIdentityForm';
 import { errorMessage } from '@/lib/errors';
@@ -157,7 +158,7 @@ export default async function BillingSettingsPage({
       const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
 
       const [memberCount, workspaceCount, creditUsage] = await Promise.all([
-        tx.membership.count({ where: { tenantId } }),
+        tx.membership.count({ where: seatMembershipWhere(tenantId) }),
         tx.workspace.count({ where: { tenantId } }),
         tx.creditLedger.aggregate({
           where: {

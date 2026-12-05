@@ -34,10 +34,17 @@ export type Action =
   | "view_tenant_branding"
   /**
    * NG-250: the call search (`/api/cagrilar`). Every role keeps it, a guest partner too, so the
-   * list keeps the audience it had before the NexaGrant plan gate; the plan narrows it
+   * list keeps the audience it had before the NexaGrant plan gate, and the plan narrows it
    * (`call_search`, src/lib/billing/nexagrant/bindings.ts), never the role.
    */
-  | "search_calls";
+  | "search_calls"
+  /**
+   * NG-61 (Uzman): read the calls and opportunities assigned to the caller. Only the role half,
+   * and the row half ("assigned to this user") is `isAssigned` in src/lib/expert-assignment/server/access.ts.
+   */
+  | "view_assigned"
+  /** NG-61 (Uzman): give the call eligibility decision (APPROVED / REJECTED) on an assigned call, when the tenant setting is on. */
+  | "approve_call_eligibility";
 
 const rolePermissions: Record<Role, Action[]> = {
   TENANT_OWNER: [
@@ -111,6 +118,14 @@ const rolePermissions: Record<Role, Action[]> = {
     "search_calls",
   ],
   GUEST_PARTNER: [
+    "contribute_assigned",
+    "search_calls",
+  ],
+  // NG-61: no view_proposal, so every tenant-wide proposal gate refuses it. It reads and decides
+  // only what it is assigned to (view_assigned + isAssigned); it is not a seat (billing/seat-limit.ts).
+  EXPERT: [
+    "view_assigned",
+    "approve_call_eligibility",
     "contribute_assigned",
     "search_calls",
   ],
@@ -211,6 +226,8 @@ export { DUAL_APPROVAL_DOCUMENT_KINDS, documentKindRequiresDualApproval } from '
  */
 export function canRoleApprove(userRole: Role, requiredRole: Role): boolean {
   const hierarchy: Record<Role, number> = {
+    // NG-61: an expert never reaches a two-person approval threshold (level with GUEST_PARTNER).
+    EXPERT: 0,
     GUEST_PARTNER: 0,
     MEMBER: 1,
     WRITER: 2,
