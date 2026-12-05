@@ -46,6 +46,7 @@ import fs from 'fs';
 import { issueSecretToken } from '../src/lib/secret-token';
 
 import { prisma } from '../src/lib/db';
+import { withNewTenantGateRules } from '../src/lib/gates/g1-rules';
 import { parseBetaRoster, isPlaceholderEmail, type BetaPartner } from '../src/lib/beta/roster';
 import { renderBetaInviteEmail } from '../src/lib/beta/invite-email';
 import {
@@ -185,7 +186,8 @@ async function applyPartner(
       orgType: partner.orgType,
       locale: partner.locale,
       timezone: partner.timezone,
-      settings: { betaCohort: 'E11', segment: partner.segment },
+      // NG-390 (K-589949 = A): created here = a new tenant; the update branch leaves an existing one alone.
+      settings: withNewTenantGateRules({ betaCohort: 'E11', segment: partner.segment }),
     },
   });
 

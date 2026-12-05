@@ -160,6 +160,8 @@ model User {
   interregAnalyses   InterregAnalysis[]
   internalApprovals  InternalApproval[]
   agreedBudgetShares PartnerBudgetShare[]
+  ndaSignedSeats     ConsortiumSeat[] @relation("SeatNdaSignedBy")
+  withdrawnSeats     ConsortiumSeat[] @relation("SeatWithdrawnBy")
   createdProjectIdeas ProjectIdea[]
   decisions          DecisionLog[]
   @@index([deletionRequestedAt])
@@ -1495,11 +1497,28 @@ model ConsortiumSeat {
   memberStageAt  DateTime?
   loiReceivedAt  DateTime?
   loiDocumentUrl String?
+  // NG-390 (K-589950 = A): the seated member's NDA. Recorded through
+  // src/modules/m8/server/seat-member-records.ts; cleared when another organisation takes the seat
+  // or the member withdraws. G1 refuses a critical seat without it (G1_NO_NDA) when the tenant's
+  // `requireNdaForCriticalSeats` is on (src/lib/gates/g1-rules.ts).
+  ndaSignedAt    DateTime?
+  ndaSignedById  String?
+  ndaSignedBy    User?    @relation("SeatNdaSignedBy", fields: [ndaSignedById], references: [id], onDelete: SetNull)
+  // NG-390 (K-589952 = A): the last withdrawal of a member from this seat. The withdrawal reopens
+  // the seat (status OPEN, member cleared); these columns keep who left, when and why.
+  withdrawnAt             DateTime?
+  withdrawalReason        String?
+  withdrawnById           String?
+  withdrawnBy             User?    @relation("SeatWithdrawnBy", fields: [withdrawnById], references: [id], onDelete: SetNull)
+  withdrawnOrganizationId String?
+  withdrawnPartnerOrgId   String?
   opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
   budgetShare   PartnerBudgetShare?
   outreachSteps OutreachStep[]
   @@unique([id, tenantId])
   @@index([tenantId, opportunityId])
+  @@index([ndaSignedById])
+  @@index([withdrawnById])
 }
 
 /// NG-53 (BE-12, spec §6): the follow-up calendar of one seat invitation. An invite opens a
@@ -1663,6 +1682,10 @@ enum SeatStatus {
   INVITED
   CONFIRMED
   DECLINED
+  // NG-390 (K-589952 = A): a member that left the consortium. The withdrawal action reopens the seat
+  // (OPEN) and keeps the record on the seat's withdrawal columns; a WITHDRAWN seat is never filled for
+  // G1 and may be offered again by an invite.
+  WITHDRAWN
 }
 
 // NG-364: the four member stages of the consortium screen (NG-20 F1), in order.

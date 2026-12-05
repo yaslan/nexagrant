@@ -510,6 +510,7 @@
     "G1_NO_BACKUP": "Kritik rolün yedek adayı yok ({role}).",
     "G1_NO_LOI": "Kritik rol için niyet mektubu kayıtlı değil ({role}).",
     "G1_NO_AGREED_BUDGET_SHARE": "Kritik rol ({role}) için onaylı bir bütçe payı kayıtlı değil.",
+    "G1_NO_NDA": "Kritik rol ({role}) için kayıtlı bir gizlilik sözleşmesi (NDA) yok.",
     "G2_OPEN_SEATS": "Konsorsiyum kilitlenemedi: {count, plural, other {# koltuk}} hâlâ açık.",
     "G3_CRITERION_BELOW": "Kriter puanı {score}; asgari {min} gerekiyor.",
     "G3_TOTAL_BELOW": "Toplam değerlendirme puanı {score}; asgari {min} gerekiyor.",
@@ -748,6 +749,24 @@
     "seatConfirmConflict": "Bu kurum aynı çağrıda başka bir etkin fırsatta zaten onaylı olduğu için bu koltukta onaylanamadı. Koltuk davet durumunda kaldı.",
     "seatNotDeclinable": "Bu koltuğun durumu değişti, ret kaydedilmedi. Güncel durumu görmek için sayfayı yenileyin.",
     "seatNotConfirmable": "Bu koltuğun durumu değişti, onay kaydedilmedi. Güncel durumu görmek için sayfayı yenileyin.",
+    "nda": {
+      "label": "NDA",
+      "signedOn": "NDA imzalandı: {date}",
+      "missing": "NDA kayıtlı değil",
+      "record": "NDA imzalandı olarak kaydet",
+      "recorded": "Bu üye için NDA kaydedildi.",
+      "ruleOn": "Kapı, koltuğa oturan her kritik üye için NDA şartı arar.",
+      "ruleOff": "Kapı henüz NDA şartı aramıyor."
+    },
+    "withdraw": {
+      "action": "Çekildi olarak işaretle",
+      "reasonLabel": "Çekilme gerekçesi",
+      "reasonRequired": "Çekilme için bir gerekçe girin.",
+      "done": "Üye konsorsiyumdan çekildi. Koltuk yeniden açıldı ve G1 yeniden kontrol edildi.",
+      "cancel": "Vazgeç",
+      "seatNotWithdrawable":"Bu koltukta çekilecek bir üye yok, bir şey değişmedi. Durumu görmek için sayfayı yenileyin."
+    },
+    "actionFailed": "Değişiklik kaydedilemedi. Sayfayı yenileyip tekrar deneyin.",
     "queryFailed": "Konsorsiyum verisi okunamadı. Sorun kaydedildi; lütfen birazdan tekrar deneyin.",
     "conflict": "Çakışma Uyarısı",
     "addRoleToConsortium": "KONSORSİYUMA ROL EKLE",
@@ -761,6 +780,7 @@
       "INVITED": "DAVET EDİLDİ",
       "CONFIRMED": "ONAYLANDI",
       "DECLINED": "REDDEDİLDİ",
+      "WITHDRAWN": "ÇEKİLDİ",
       "unknown": "BİLİNMİYOR",
       "label": "Durum"
     },

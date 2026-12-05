@@ -1396,7 +1396,17 @@ Kaynak: NG-244 §6.1, `06-Fiyat-Politikasi.md` §1/§4/§7; kararlar K-584182 = 
 - **RLS:** `prisma/rls.sql` dizisinde; migration aynı bloğu taşır. `fabrika_app`: `SELECT, INSERT, UPDATE, DELETE`.
 - **Migration:** `prisma/migrations/add-outreach-step.sql` (korumalı `CREATE TYPE`, `IF NOT EXISTS` tablo/indeks, `pg_constraint` korumalı FK, DROP-then-CREATE politika; iki kez koşmak güvenli). Geri alma: `add-outreach-step.down.sql` (`scripts/apply-migrations.sh --down`; kayıplı: takip takvimleri silinir, koltukların durumu kalır).
 
-## 39. Uzman rolü ve atamaları: `Role.EXPERT`, `ExpertAssignment`, `TenantProfile.expertEligibilityApprovalEnabled` (NG-61 · K-patron 04.12.2026)
+## 39. Koltuk NDA kaydı ve ortak çekilmesi: `ConsortiumSeat.ndaSignedAt`, `ndaSignedById`, `withdrawnAt`, `withdrawalReason`, `withdrawnById`, `withdrawnOrganizationId`, `withdrawnPartnerOrgId`, `SeatStatus.WITHDRAWN` (NG-390 · K-589949 = A · K-589950 = A · K-589952 = A)
+
+- **Yeni alanlar (`ConsortiumSeat`, kiracıya özel, mevcut RLS `tenant_isolation`):** `ndaSignedAt?`, `ndaSignedById?` (→ `User`), `withdrawnAt?`, `withdrawalReason?` (en çok 500 karakter), `withdrawnById?` (→ `User`), `withdrawnOrganizationId?`, `withdrawnPartnerOrgId?`. Hepsi nullable; mevcut satırlar değişmez.
+- **`SeatStatus.WITHDRAWN`:** enum değeri eklendi, ancak henüz hiçbir yol yazmaz (rezerv). Çekilme koltuğu `OPEN` yapar.
+- **NDA kaydı (`recordSeatNda`, `src/modules/m8/server/seat-member-records.ts`):** yalnız koltuk üyesi varken yazılır; `expectedOrganizationId` verilirse üye değişmişse `changed` döner. Yazım `updateMany` ile `id, opportunityId, tenantId, organizationId` koşuluyla yapılır. Yetki: `manage_approvals` (`canConfirmSeat`).
+- **Üye değişince NDA temizlenir:** `inviteSeatCandidate` yeni kuruma geçişte `ndaSignedAt`/`ndaSignedById` alanlarını `null` yapar; aynı kurum yeniden davet edilirse NDA korunur.
+- **Çekilme (`withdrawSeatMember`):** koltuğu `OPEN` yapar; `organizationId`, `partnerOrgId`, `memberStage`, `loi*` ve `nda*` temizlenir; `withdrawn*` alanları ve gerekçe (zorunlu, en çok 500 karakter) yazılır; koltuğun bütçe payı anlaşması (`PartnerBudgetShare.agreedAt`/`agreedById`) temizlenir. Çekilmeden sonra G1 kapısı yeniden koşar.
+- **G1 kuralı (`requireNdaForCriticalSeats`, varsayılan kapalı):** açıksa kritik rolde üyesi olup NDA'sı olmayan koltuklar G1'i `G1_NO_NDA` ile durdurur. Kural `Tenant.settings.gateRules.G1` içinde kiracı başına okunur (`src/lib/gates/g1-rules.ts`). **Mevcut kiracılar için backfill yoktur:** kural yalnız yeni kiracılarda (`withNewTenantGateRules`) açık gelir, mevcut kiracıların ayarı değişmez.
+- **Migration:** `prisma/migrations/add-consortium-seat-nda-withdrawal.sql` (`IF NOT EXISTS` kolon, korumalı enum değeri ve FK; iki kez koşmak güvenli). Geri alma: `add-consortium-seat-nda-withdrawal.down.sql` (kolonları düşürür; kayıp: NDA kayıtları ile çekilme gerekçe/tarih kayıtları silinir, koltuk durumu korunur).
+
+## 40. Uzman rolü ve atamaları: `Role.EXPERT`, `ExpertAssignment`, `TenantProfile.expertEligibilityApprovalEnabled` (NG-61 · K-patron 04.12.2026)
 
 - **`Role.EXPERT`:** `Membership.role` ve `Invitation.role` değeri. Migration `add-role-expert.sql` (`ADD VALUE IF NOT EXISTS`); geri alma `add-role-expert.down.sql` yalnız EXPERT satırı yoksa çalışır. Yetki tablosu (`src/lib/rbac.ts`): `view_assigned`, `approve_call_eligibility`, `contribute_assigned`, `search_calls`. `view_proposal` yok.
 - **Koltuk değil (karar 1):** `EXPERT` üyelik ve davetleri plan koltuğu sayılmaz. Tüm sayımlar tek filtreden geçer: `seatMembershipWhere` / `seatInvitationRole` (`src/lib/billing/seat-limit.ts`).

@@ -948,6 +948,8 @@ describe('G1 gate: the letter-of-intent rule ships off (NG-364, owner decision 2
       opportunity: { findFirst: async () => ({ id: 'opp-1' }) },
       consortiumSeat: { findMany: async () => [seat] },
       seatCandidate: { findMany: async () => [] },
+      // NG-390: the loader reads the tenant's G1 choices (Tenant.settings); none here = the code defaults.
+      tenant: { findUnique: async () => ({ settings: null }) },
     } as unknown as TenantTx;
 
     expect(await loadG1ConsortiumInputs(tx, 'tenant-1', 'opp-1')).toMatchObject({
@@ -971,6 +973,8 @@ describe('G1 gate: the letter-of-intent rule ships off (NG-364, owner decision 2
       opportunity: { findFirst: async () => ({ id: 'opp-1' }) },
       consortiumSeat: { findMany: async () => [seat] },
       seatCandidate: { findMany: async () => [] },
+      // NG-390: the loader reads the tenant's G1 choices (Tenant.settings); none here = the code defaults.
+      tenant: { findUnique: async () => ({ settings: null }) },
     } as unknown as TenantTx;
 
     expect(await loadG1ConsortiumInputs(tx, 'tenant-1', 'opp-1', [{ seatId: 's-1', agreedAt: null }])).toMatchObject({
