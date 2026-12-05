@@ -1,6 +1,6 @@
 # NG-440 — Ajans paneli ve rapor indirme rol kapısı (sec-gnd)
 
-**Hüküm:** Açık canlı olarak üretildi ve kapatıldı. GUEST_PARTNER artık `/ajans` ve `/api/agency/reports/[id]` için 403 alıyor; MEMBER ve üstü 200 alıyor. Tam `pnpm gate` bu oturumda henüz GEÇMEDİ (aşağıda neden var); PR draft olarak açılacak, CI ve gate sonucu beklenecek.
+**Hüküm:** Açık canlı olarak üretildi ve kapatıldı. GUEST_PARTNER artık `/ajans` ve `/api/agency/reports/[id]` için 403 alıyor; MEMBER ve üstü 200 alıyor. Pre-push tam gate geçti, push `task/ng-440` dalına yapıldı (commit `4b140b8d`), draft PR #518 (base `dev`) açıldı; CI tüm kontroller yeşil. PR merge edilmedi.
 
 ## Ne yapıldı
 
@@ -46,13 +46,12 @@ Kapılar geri konunca: `Tests 304 passed (304)`.
 
 **Lint ve typecheck:** `pnpm lint` → çıkış 0 (`$ eslint`); `pnpm typecheck` → çıkış 0 (`$ tsc --noEmit`).
 
-**Tam gate (`E2E_PORT=5623 pnpm gate`) — GEÇMEDİ, henüz koşmadı:**
-```
-tam gate: çalışma ağacı kirli
-⏳ Gate sırası: #1 (önünde 0 iş). Kilit meşgul: .../coe-gnd-ng433 [task/ng-433] — pnpm run gate:core ...
-[ELIFECYCLE] Command failed.
-```
-İki neden: (a) gate kirli ağaçta başlamıyor (commit'lenmemiş değişiklikler ve aşağıdaki mod farkı); (b) makine çapı gate kilidi başka bir oturumun (`coe-gnd-ng433`) gate'indeydi, bekleme ~28 dk'ydi ve 1800 sn bekleme süresi dolunca düştü. Kilit başka oturuma aittir, zorla kaldırılmadı.
+**Tam gate — ilk iki deneme geçmedi, üçüncü (pre-push) geçti:**
+- Deneme 1 (`E2E_PORT=5623 pnpm gate`, commit öncesi): "çalışma ağacı kirli" + başka oturumun (`coe-gnd-ng433`) gate kilidi; 1800 sn sonra düştü. Kilit zorla kaldırılmadı.
+- Deneme 2 (`git push`, pre-push): tek başarısız suite `tests/jobs-enqueue-force.live.test.ts`; DB adı `ng440` koruma kuralını karşılamadı ("shared dev database is fabrika", beklenen `fabrika_test_ng<sayı>`). Diğer 9882 test geçti. Düzeltme: izole DB `fabrika_test_ng440` olarak yeniden kuruldu (`pnpm db:setup` çıkış 0), `.env` güncellendi.
+- Deneme 3 (`git push`, pre-push): geçti; push tamamlandı (`* [new branch] task/ng-440 -> task/ng-440`).
+
+**CI (PR #518):** build-and-test pass (6m34s), cordis-worker pass, e2e (1) pass, e2e (2) pass, e2e (3) pass, e2e (4) pass, e2e (heavy) pass, e2e-gate pass, i18n-audit pass, lighthouse-a11y pass.
 
 ## Değişen dosyalar
 
@@ -78,13 +77,12 @@ Commit'e girmeyen, bilerek bırakılan: `tests/seed-st6-backup-restore.test.ts` 
 
 ## Açık sorular
 
-- Gate kilidini tutan `coe-gnd-ng433` oturumu bitince gate'in yeniden koşması onaylanacak mı? Bu oturum kilidi zorla kaldırmadı.
+- Yok. (Gate kilidi sorunu çözüldü: diğer oturumun gate'i bitti, bu oturum kilidi zorla kaldırmadı.)
 
 ## Sonraki adım
 
-1. Değişen dosyaları commit'le (`git commit -- <yollar>`), seed dosyasının mod farkını dışarıda bırak.
-2. `E2E_PORT=5623 git push -u origin task/ng-440` (pre-push tam gate koşar; `--no-verify` yok).
-3. Draft PR (base `dev`), CI yeşil olunca bırak; **merge etme**.
+1. Reviewer incelemesi (PR #518). **Merge edilmeyecek**; karar insana ait.
+2. Kart TASK-MXAC6I6ZVL5LL: DoD işaretlenip `review`'a alınacak.
 
 ## Platform beyanı
 
