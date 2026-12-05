@@ -17,6 +17,8 @@ import {
   inviteSeatCandidate,
 } from './seat-transitions';
 import { stopOutreachForSeat } from './outreach-schedule';
+import { WITHDRAWAL_REASON_MAX, recordSeatNda, withdrawSeatMember } from './seat-member-records';
+import { recheckG1IfReached } from '@/lib/gates/evaluate';
 import {
   SeatConfirmConflictError,
   SeatNotConfirmableError,
@@ -292,6 +294,88 @@ export async function setSeatMemberStage(input: unknown): Promise<SetSeatMemberS
     loiReceivedAt: result.data.loiReceivedAt?.toISOString() ?? null,
     loiDocumentUrl: result.data.loiDocumentUrl,
   };
+}
+
+/**
+ * NG-390: the NDA and withdrawal inputs. A reason is required for a withdrawal (plain text, the
+ * screen shows it as is); the seat and the opportunity are addressed by id, as in the other actions.
+ */
+const SeatMemberInput = z.object({
+  seatId: z.string().trim().min(1).max(64),
+  opportunityId: z.string().trim().min(1).max(64),
+  expectedOrganizationId: z.string().trim().min(1).max(64).optional(),
+});
+const WithdrawSeatMemberInput = SeatMemberInput.extend({
+  reason: z.string().trim().min(1).max(WITHDRAWAL_REASON_MAX),
+});
+
+export type SeatMemberRecordResult =
+  | { ok: true }
+  | { ok: false; code: 'INVALID_INPUT' | 'SEAT_NOT_FOUND' | 'SEAT_NOT_MEMBER' | 'SEAT_CHANGED' };
+
+/**
+ * NG-390 (K-589950 = A): records that the seated member signed the NDA. The confirm role
+ * (`manage_approvals`), as the withdrawal: the NDA is part of confirming a member; the rule itself is
+ * `recordSeatNda`'s.
+ */
+export async function recordSeatNdaAction(input: unknown): Promise<SeatMemberRecordResult> {
+  const { tenantId, userId, role } = await requireTenantAction();
+  if (!canConfirmSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  const parsed = SeatMemberInput.safeParse(input);
+  if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
+  const { seatId, opportunityId, expectedOrganizationId } = parsed.data;
+
+  const outcome = await withTenant(tenantId, (tx) =>
+    recordSeatNda(tx, {
+      tenantId,
+      seatId,
+      opportunityId,
+      userId,
+      ...(expectedOrganizationId !== undefined ? { expectedOrganizationId } : {}),
+      now: new Date(),
+    }),
+  );
+  if (outcome !== 'recorded') {
+    return { ok: false, code: outcome === 'not_found' ? 'SEAT_NOT_FOUND' : outcome === 'not_member' ? 'SEAT_NOT_MEMBER' : 'SEAT_CHANGED' };
+  }
+
+  revalidatePath(CONSORTIUM_PATH, 'page');
+  return { ok: true };
+}
+
+/**
+ * NG-390 (K-589952 = A): a member withdraws from the consortium. Reverses a confirmation, so it takes
+ * the confirm role (`manage_approvals`). The withdrawal and the re-run of G1 are one transaction
+ * (NG-390 B6): G1 is re-filed on the new facts, so the gate's latest decision reflects the seat that is
+ * open again, and the stage is never moved (`recheckG1IfReached`). A failing re-run rolls the
+ * withdrawal back too, so the seat is never open with a stale decision.
+ */
+export async function withdrawSeatMemberAction(input: unknown): Promise<SeatMemberRecordResult> {
+  const { tenantId, userId, role } = await requireTenantAction();
+  if (!canConfirmSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  const parsed = WithdrawSeatMemberInput.safeParse(input);
+  if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
+  const { seatId, opportunityId, expectedOrganizationId, reason } = parsed.data;
+
+  const outcome = await withTenant(tenantId, async (tx) => {
+    const result = await withdrawSeatMember(tx, {
+      tenantId,
+      seatId,
+      opportunityId,
+      userId,
+      reason,
+      ...(expectedOrganizationId !== undefined ? { expectedOrganizationId } : {}),
+      now: new Date(),
+    });
+    if (result === 'withdrawn') await recheckG1IfReached(tx, opportunityId, tenantId, userId);
+    return result;
+  });
+  if (outcome !== 'withdrawn') {
+    return { ok: false, code: outcome === 'not_found' ? 'SEAT_NOT_FOUND' : outcome === 'not_member' ? 'SEAT_NOT_MEMBER' : 'SEAT_CHANGED' };
+  }
+
+  revalidatePath(CONSORTIUM_PATH, 'page');
+  return { ok: true };
 }
 
 /**

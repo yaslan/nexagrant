@@ -48,7 +48,8 @@ describe('inviteSeatCandidate — only the current matcher’s rows (K-580035=A)
 });
 
 describe('inviteSeatCandidate — the member stage belongs to the organisation (NG-364)', () => {
-  const CLEARED = { memberStage: null, memberStageAt: null, loiReceivedAt: null, loiDocumentUrl: null };
+  // NG-390: the NDA is the member's too, so a new organisation starts without one.
+  const CLEARED = { memberStage: null, memberStageAt: null, loiReceivedAt: null, loiDocumentUrl: null, ndaSignedAt: null, ndaSignedById: null };
   type Call = { where: Record<string, unknown>; data: Record<string, unknown> };
   const written = (updateMany: ReturnType<typeof vi.fn>) => (updateMany.mock.calls[0] as [Call])[0];
 

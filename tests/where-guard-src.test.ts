@@ -56,6 +56,10 @@ const KNOWN: Record<string, string> = {
   'src/modules/m8/server/member-stage.ts loiDocumentUrl: seat.loiDocumentUrl': 'same `seat` row as above; NG-368 lock on the letter document',
   'src/modules/m8/server/seat-transitions.ts organizationId: current.organizationId':
     'NG-364: the `current` row findFirst read just above on `{ id, tenantId }` (both checked by isPresentId); a nullable column, so `null` or a string, never undefined; it only narrows a where that already has id and tenantId',
+  'src/modules/m8/server/seat-member-records.ts organizationId: seat.organizationId':
+    'NG-390: the `seat` row findFirst read just above on `{ id, opportunityId, tenantId }` (ids checked by isPresentId at the top); a nullable column, so `null` or a string, never undefined; the same where also pins id, opportunityId and tenantId, so it only narrows the row that was read',
+  'src/modules/m8/server/seat-member-records.ts partnerOrgId: seat.partnerOrgId':
+    'NG-390: the same `seat` row as above; a nullable column read back (null or a string, never undefined), and the where also pins the id and tenantId',
   'src/modules/m8/server/seat-transitions.ts organizationId: seat.organizationId':
     'NG-420: the `seat` row findFirst read just above in declineInvitedSeat on `{ id, opportunityId, tenantId }` (ids checked by isPresentId at the top); a nullable column, so `null` or a string, never undefined; the same where also pins status INVITED, so it only narrows the row that was read',
   'src/lib/billing/public-sector-plans.ts planVersionId: version.id': 'id of the row created one statement above',

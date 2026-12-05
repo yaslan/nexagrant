@@ -2,7 +2,8 @@
 
 import React, { useState, useSyncExternalStore, useTransition } from 'react';
 import { useFormatter, useLocale, useTranslations } from 'next-intl';
-import { addSeat, findCandidates, assignSeat, confirmSeat, declineSeat, getConflicts } from './actions';
+import { useRouter } from 'next/navigation';
+import { addSeat, findCandidates, assignSeat, confirmSeat, declineSeat, getConflicts, recordNdaForSeat, withdrawMemberFromSeat } from './actions';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { useGateReasonText } from '@/lib/hooks/use-gate-reason-text';
 import { seatBreakdownWriter, seatScoreDimensionScale } from '@/lib/scoring/seat-dimension-scale';
@@ -347,6 +348,27 @@ function G1Band({
             <p className="mt-2 text-xs text-muted">{t('g1.shareInfoNote')}</p>
           </div>
         ))}
+      {/* NG-390: the NDA of each critical seat with a member and none on file. Blocks only with the rule on. */}
+      {(g1.criticalSeatsWithoutNda ?? []).length > 0 && (
+        <div
+          data-testid={g1.ndaRequired ? 'consortium-g1-nda-blocker' : 'consortium-g1-nda-info'}
+          className={`rounded-xl border p-4 text-sm ${g1.ndaRequired ? 'border-bad/30 bg-bad/10 text-bad-ink' : 'border-border bg-ground text-ink-2'}`}
+        >
+          <p className="font-bold">
+            {g1.ndaRequired && <span aria-hidden="true">⚠ </span>}
+            {t('nda.missing')}
+          </p>
+          <ul className="mt-1 list-disc list-inside space-y-0.5">
+            {(g1.criticalSeatsWithoutNda ?? []).map((s) => (
+              <li key={s.seatId} data-testid="consortium-g1-nda-reason">
+                {reasonText({ code: 'G1_NO_NDA', values: { role: s.roleKey } })}
+                <span className="block text-xs text-muted">{seatTag(s.seatId)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs">{g1.ndaRequired ? t('nda.ruleOn') : t('nda.ruleOff')}</p>
+        </div>
+      )}
       <p data-testid="consortium-g1-source" className="text-xs text-muted">
         {t('g1.source')}
       </p>
@@ -370,6 +392,8 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
   // NG-391: keyed by seat id, not role: an agreed seat must not carry the blocker of another seat in its role.
   const noShareSeats = new Set((g1?.criticalSeatsWithoutAgreedShare ?? []).map((s) => s.seatId));
   const shareRequired = g1?.budgetShareRequired === true;
+  // NG-390: critical seats with a member and no NDA on file (the rule is `ndaRequired`, shown in the band).
+  const noNdaSeats = new Set((g1?.criticalSeatsWithoutNda ?? []).map((s) => s.seatId));
   const shareBySeat = new Map((budgetShares ?? []).map((s) => [s.seatId, s]));
   const [seats, setSeats] = useState(initSeats);
   const [candidateMap, setCandidateMap] = useState<Record<string, SeatCandidate[]>>(() => {
@@ -387,6 +411,10 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
   const [isPending, startTransition] = useTransition();
   const [expandedSeat, setExpandedSeat] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // NG-390: the seat whose withdrawal form is open, and the reason typed in it.
+  const [withdrawSeatId, setWithdrawSeatId] = useState<string | null>(null);
+  const [withdrawReason, setWithdrawReason] = useState('');
+  const router = useRouter();
   const errorText = useActionErrorText();
 
   /** NG-401 K3-4: the organisation of a seat, else its place among the seats of the same role. */
@@ -508,6 +536,56 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
         return;
       }
       setSeats(prev => prev.map(s => (s.id === seatId ? { ...s, status: 'DECLINED' } : s)));
+    });
+  };
+
+  // NG-390 (K-589950 = A): the NDA of a seated member. The server decides; the G1 band is read again
+  // from the page on its ok, so the band and the seat agree.
+  const handleRecordNda = (seatId: string, orgId: string) => {
+    setActionError(null);
+    startTransition(async () => {
+      let answer: Awaited<ReturnType<typeof recordNdaForSeat>>;
+      try {
+        answer = await recordNdaForSeat(seatId, opportunityId, orgId);
+      } catch (err) {
+        refuse(err);
+        return;
+      }
+      if (!answer.ok) {
+        setActionError(t('actionFailed'));
+        return;
+      }
+      router.refresh();
+    });
+  };
+
+  // NG-390 (K-589952 = A): the member withdraws. The seat reopens on screen only on the server's ok; the
+  // G1 band is read again because the withdrawal re-ran G1 on the server.
+  const handleWithdraw = (seatId: string, orgId: string) => {
+    const reason = withdrawReason.trim();
+    if (reason === '') {
+      setActionError(t('withdraw.reasonRequired'));
+      return;
+    }
+    setActionError(null);
+    startTransition(async () => {
+      let answer: Awaited<ReturnType<typeof withdrawMemberFromSeat>>;
+      try {
+        answer = await withdrawMemberFromSeat(seatId, opportunityId, orgId, reason);
+      } catch (err) {
+        refuse(err);
+        return;
+      }
+      if (!answer.ok) {
+        setActionError(answer.code === 'SEAT_NOT_MEMBER' ? t('withdraw.seatNotWithdrawable') : t('actionFailed'));
+        return;
+      }
+      setSeats(prev =>
+        prev.map(s => (s.id === seatId ? { ...s, status: 'OPEN', organizationId: null } : s))
+      );
+      setWithdrawSeatId(null);
+      setWithdrawReason('');
+      router.refresh();
     });
   };
 
@@ -640,6 +718,61 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                     >
                       {t('declineInvitation')}
                     </button>
+                  )}
+                  {canConfirm && seat.organizationId && critical && noNdaSeats.has(seat.id) && (
+                    <button
+                      data-testid="m8-builder-seat-record-nda"
+                      onClick={() => handleRecordNda(seat.id, seat.organizationId as string)}
+                      disabled={isPending}
+                      className="text-xs border border-border text-ink font-semibold px-3 py-1.5 rounded-lg hover:bg-ground disabled:opacity-50 transition"
+                    >
+                      {t('nda.record')}
+                    </button>
+                  )}
+                  {canConfirm && seat.organizationId && (seat.status === 'INVITED' || seat.status === 'CONFIRMED') && (
+                    <button
+                      data-testid="m8-builder-seat-withdraw"
+                      onClick={() => {
+                        setActionError(null);
+                        setWithdrawReason('');
+                        setWithdrawSeatId(withdrawSeatId === seat.id ? null : seat.id);
+                      }}
+                      disabled={isPending}
+                      className="text-xs border border-bad/30 text-bad font-semibold px-3 py-1.5 rounded-lg hover:bg-bad/10 disabled:opacity-50 transition"
+                    >
+                      {t('withdraw.action')}
+                    </button>
+                  )}
+                  {withdrawSeatId === seat.id && seat.organizationId && (
+                    <div data-testid="m8-builder-seat-withdraw-form" className="w-full flex flex-col gap-2">
+                      <label className="text-xs font-semibold text-ink" htmlFor={`withdraw-reason-${seat.id}`}>
+                        {t('withdraw.reasonLabel')}
+                      </label>
+                      <input
+                        id={`withdraw-reason-${seat.id}`}
+                        data-testid="m8-builder-seat-withdraw-reason"
+                        value={withdrawReason}
+                        maxLength={500}
+                        onChange={(e) => setWithdrawReason(e.target.value)}
+                        className="text-xs border border-border rounded-lg px-3 py-1.5 bg-surface text-ink"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          data-testid="m8-builder-seat-withdraw-submit"
+                          onClick={() => handleWithdraw(seat.id, seat.organizationId as string)}
+                          disabled={isPending}
+                          className="text-xs bg-bad text-white font-semibold px-3 py-1.5 rounded-lg hover:opacity-90 disabled:opacity-50 transition"
+                        >
+                          {t('withdraw.action')}
+                        </button>
+                        <button
+                          onClick={() => setWithdrawSeatId(null)}
+                          className="text-xs border border-border text-ink-2 font-semibold px-3 py-1.5 rounded-lg hover:bg-ground transition"
+                        >
+                          {t('withdraw.cancel')}
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </div>
               </div>

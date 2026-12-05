@@ -114,3 +114,4 @@ add-topic-trl.sql
 add-call-change-log.sql
 add-call-document-and-ai-summary.sql
 add-outreach-step.sql
+add-consortium-seat-nda-withdrawal.sql

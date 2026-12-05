@@ -17,6 +17,7 @@ import {
 import { clearRegistrationProvinceCookie, readRegistrationProvince } from './registration-province-cookie';
 import { clearRegistrationReadinessCookie, readRegistrationReadiness } from './registration-readiness-cookie';
 import { readinessSettings, toReadinessCode } from './readiness/account';
+import { withNewTenantGateRules } from './gates/g1-rules';
 import { toTenantProvince } from './province';
 import { recordAlert } from './observability/system-alert';
 import {
@@ -489,7 +490,8 @@ export const authConfig = {
                   orgType: demoProfile?.orgType || "SME",
                   province,
                   // B6 — the scorecard result, only with the person's tick.
-                  settings: readinessSettings(readiness),
+                  // NG-390 (K-589949 = A): a new tenant starts with the NDA and budget-share G1 rules on.
+                  settings: withNewTenantGateRules(readinessSettings(readiness)),
                   // No plan is written: a tenant without a subscription is on
                   // Discover (FALLBACK_PLAN_ID), which is what a code grants.
                   agencyId,
