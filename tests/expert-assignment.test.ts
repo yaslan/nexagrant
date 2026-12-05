@@ -6,9 +6,19 @@ import { Role } from '@prisma/client';
 
 import { assignmentTargetWhere, isLiveExpertGrant } from '@/lib/expert-assignment/server/access';
 import { seatInvitationRole, seatMembershipWhere } from '@/lib/billing/seat-limit';
-import { can, canRoleApprove } from '@/lib/rbac';
+import { can, canRoleApprove, type Action } from '@/lib/rbac';
 
 /** NG-61 (Uzman): the pure rules behind the expert's reads, decisions and seat count. */
+
+/**
+ * Every Action name, read from the `export type Action` union in rbac.ts. The union is a type
+ * only (no runtime list), so the source text is the list; rbac.ts itself is not touched.
+ */
+function allActions(): Action[] {
+  const source = readFileSync(path.join(process.cwd(), 'src/lib/rbac.ts'), 'utf8');
+  const union = /export type Action =([\s\S]*?);/.exec(source)?.[1] ?? '';
+  return [...union.matchAll(/"([a-z_]+)"/g)].map((m) => m[1] as Action);
+}
 
 describe('assignmentTargetWhere', () => {
   test('a call target filters on callId only', () => {
@@ -46,11 +56,14 @@ describe('the EXPERT role table', () => {
     expect(can(Role.EXPERT, 'approve_call_eligibility')).toBe(true);
   });
 
-  test('has no tenant-wide proposal read or admin action', () => {
-    expect(can(Role.EXPERT, 'view_proposal')).toBe(false);
-    expect(can(Role.EXPERT, 'manage_users')).toBe(false);
-    expect(can(Role.EXPERT, 'manage_approvals')).toBe(false);
-    expect(can(Role.EXPERT, 'approve_dual_approval')).toBe(false);
+  // NG-61 B2 (SEC-NG): an exact set, not a list of "no"s. A new action granted to EXPERT by
+  // mistake (e.g. manage_workspaces) fails here, whatever its name.
+  test('of every Action in rbac.ts, EXPERT is granted exactly four', () => {
+    const actions = allActions();
+    // The parse must see the union: a silent empty list would make the check below pass vacuously.
+    expect(actions).toEqual(expect.arrayContaining(['manage_workspaces', 'view_assigned', 'view_proposal']));
+    const granted = actions.filter((a) => can(Role.EXPERT, a)).sort();
+    expect(granted).toEqual(['approve_call_eligibility', 'contribute_assigned', 'search_calls', 'view_assigned']);
   });
 
   test('never reaches a two-person approval threshold', () => {
