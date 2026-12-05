@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
-import { presentIds } from './helpers/teardown-guard';
+import { presentIds, requireId } from './helpers/teardown-guard';
 
 /**
  * NG-61 design §2.3 (CRW-NG O1): a panel Reviewer seat is not enough for an EXPERT. The opportunity
@@ -226,7 +226,11 @@ describe('saveEvaluation: an EXPERT scores only with an opportunity assignment',
   test('the assignment revoked: the same EXPERT is refused again', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     await admin!.expertAssignment.updateMany({
-      where: { tenantId: fx.tenantId, userId: fx.assigned.userId, opportunityId: fx.oppId },
+      where: {
+        tenantId: requireId(fx.tenantId, 'fx.tenantId'),
+        userId: requireId(fx.assigned.userId, 'fx.assigned.userId'),
+        opportunityId: requireId(fx.oppId, 'fx.oppId'),
+      },
       data: { revokedAt: new Date() },
     });
     await expect(score(fx.assigned)).rejects.toBeInstanceOf(EvaluationNotFoundError);
