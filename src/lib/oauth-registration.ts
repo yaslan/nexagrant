@@ -26,6 +26,7 @@ import type { InvitationSignInView } from './invitations/accept';
 import { acknowledgementMatchesCurrent } from './legal/consent-documents';
 import { bindTransactionToTenant, writeRegistrationConsent } from './legal/registration-consent';
 import { readinessSettings } from './readiness/account';
+import { withNewTenantGateRules } from './gates/g1-rules';
 import { startNgTrialAtRegistration } from './billing/nexagrant/repository';
 
 /** Query values the registration screen turns into one message each. */
@@ -273,7 +274,8 @@ export async function bootstrapOAuthTenant(
       country: 'TR',
       orgType: 'SME',
       province: input.province,
-      settings: readinessSettings(input.readiness),
+      // NG-390 (K-589949 = A): a new tenant starts with the NDA and budget-share G1 rules on.
+      settings: withNewTenantGateRules(readinessSettings(input.readiness)),
       // No plan: a tenant without a subscription is on Discover, which is what a code grants.
       agencyId: input.agencyId,
     },
