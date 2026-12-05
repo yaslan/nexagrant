@@ -15,6 +15,8 @@ const h = vi.hoisted(() => ({
   tx: {
     opportunity: { findFirst: vi.fn() },
     consortiumSeat: { findMany: vi.fn() },
+    // NG-390: the G1 loader reads the tenant's G1 choices from Tenant.settings; none = the code defaults.
+    tenant: { findUnique: vi.fn().mockResolvedValue({ settings: null }) },
     seatCandidate: { findMany: vi.fn() },
     cordisOrganization: { findMany: vi.fn() },
     partnerSearchAnnouncement: { findMany: vi.fn() },

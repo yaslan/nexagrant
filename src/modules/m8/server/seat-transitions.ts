@@ -133,7 +133,10 @@ export async function inviteSeatCandidate(
     data: {
       organizationId,
       status: 'INVITED',
-      ...(memberChanges ? { memberStage: null, memberStageAt: null, loiReceivedAt: null, loiDocumentUrl: null } : {}),
+      // NG-390: the NDA is the member's too; the next organisation signs its own.
+      ...(memberChanges
+        ? { memberStage: null, memberStageAt: null, loiReceivedAt: null, loiDocumentUrl: null, ndaSignedAt: null, ndaSignedById: null }
+        : {}),
     },
   });
   // NG-33 B-1: the budget share is keyed to the seat, not to the member. An agreement the former

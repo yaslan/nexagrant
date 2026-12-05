@@ -13,7 +13,13 @@ import {
   canDeclineSeat,
   inviteSeatCandidate,
 } from '@/modules/m8/server/seat-transitions';
-import { confirmSeatAssignment, declineSeatInvitation } from '@/modules/m8/server/actions';
+import {
+  confirmSeatAssignment,
+  declineSeatInvitation,
+  recordSeatNdaAction,
+  withdrawSeatMemberAction,
+  type SeatMemberRecordResult,
+} from '@/modules/m8/server/actions';
 import {
   SEAT_CONFIRM_CONFLICT_CODE,
   SEAT_NOT_CONFIRMABLE_CODE,
@@ -177,4 +183,36 @@ export async function getConflicts(opportunityId: string) {
     console.warn(`[getConflicts] error for ${opportunityId}: ${errorMessage(e)}`);
     return [];
   }
+}
+
+/**
+ * NG-390 (K-589950 = A): the "NDA imzalandı" button of a seated member. The role line asks the same
+ * `canConfirmSeat` as the action; the rule is the action's (m8 seat-member-records.ts). The organisation
+ * the button names must still be the seat's member (`expectedOrganizationId`).
+ */
+export async function recordNdaForSeat(
+  seatId: string,
+  opportunityId: string,
+  organizationId: string,
+): Promise<SeatMemberRecordResult> {
+  const { role } = await requireTenantAction();
+  if (!canConfirmSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  return recordSeatNdaAction({ seatId, opportunityId, expectedOrganizationId: organizationId });
+}
+
+/**
+ * NG-390 (K-589952 = A): the "Çekildi olarak işaretle" action. Takes the reason the member gave; the
+ * rules (seat reopens, withdrawal kept, G1 re-run) are the m8 action's.
+ */
+export async function withdrawMemberFromSeat(
+  seatId: string,
+  opportunityId: string,
+  organizationId: string,
+  reason: string,
+): Promise<SeatMemberRecordResult> {
+  const { role } = await requireTenantAction();
+  if (!canConfirmSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  const answer = await withdrawSeatMemberAction({ seatId, opportunityId, expectedOrganizationId: organizationId, reason });
+  if (answer.ok) revalidatePath(PIPELINE_PATH, 'page');
+  return answer;
 }
