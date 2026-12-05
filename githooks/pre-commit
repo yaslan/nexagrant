@@ -92,7 +92,7 @@ TSC_RC=0
 $TSC_BIN --noEmit > "$TSC_OUT" 2>&1 || TSC_RC=$?
 # tsc tip hatasında 2 döner (bu normal, aşağıda satır-bazlı süzülür). Hata
 # satırı yoksa ama çıkış kodu sıfır değilse tsc hiç çalışamamıştır: kapıyı geçirme.
-if [ "$TSC_RC" -ne 0 ] && ! grep -q 'error TS' "$TSC_OUT"; then
+if [ "$TSC_RC" -ne 0 ] && ! grep -q -E '\.tsx?\([0-9]+,[0-9]+\): error' "$TSC_OUT"; then
   echo "✗ Commit durduruldu: tsc çalışmadı (çıkış kodu $TSC_RC), typecheck yapılamadı:"
   head -5 "$TSC_OUT"
   exit 1
