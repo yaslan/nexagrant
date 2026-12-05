@@ -5,6 +5,8 @@ import ts from 'typescript';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Role } from '@prisma/client';
 
+import { Role as RoleEnum } from '@prisma/client';
+
 import { can, type Action } from '@/lib/rbac';
 import { NG_PLAN_VIEW_ACTION } from '@/lib/billing/nexagrant/access';
 
@@ -43,13 +45,21 @@ vi.mock('@/lib/tenant', () => ({
 }));
 vi.mock('@/lib/auth', () => ({ auth: vi.fn(async () => m.session) }));
 vi.mock('@/lib/db', () => ({ withTenant: m.withTenant }));
+// NG-440: the agency report route. Only its role door and its read are under test here.
+vi.mock('@/lib/agency/funnel', () => ({ isAgencyTenant: vi.fn(async () => true) }));
+vi.mock('@/lib/agency/report', () => ({
+  readAgencyReportIn: vi.fn(async () => ({ period: '2026-11' })),
+  agencyReportCsv: () => 'csv-body',
+  agencyReportHtml: () => '<html></html>',
+}));
 
 import { requireTenantPageRole } from '@/lib/page-role';
 import { GET as exportConceptNote } from '@/app/api/concept-notes/[id]/export/route';
 import { GET as exportDocument } from '@/app/api/documents/export/route';
 import { GET as exportInvoice } from '@/app/api/billing/invoices/[id]/export/route';
+import { GET as agencyReport } from '@/app/api/agency/reports/[id]/route';
 
-const ROLES: Role[] = ['TENANT_OWNER', 'TENANT_ADMIN', 'PIPELINE_MANAGER', 'WRITER', 'MEMBER', 'GUEST_PARTNER'];
+const ROLES: Role[] = ['TENANT_OWNER', 'TENANT_ADMIN', 'PIPELINE_MANAGER', 'WRITER', 'MEMBER', 'GUEST_PARTNER', 'EXPERT'];
 const ACTIONS: Action[] = [
   'view_proposal',
   'view_partner_search',
@@ -956,6 +966,75 @@ describe('round 4 fixtures: decorators, comment look-alikes, shadowed allowlist,
       const body = `{\n  ${line}\n  const x = await ${DOOR};\n}`;
       const stripped = stripComments(body);
       expect(preDoorViolations(stripped, stripped.indexOf(DOOR)), line).toContain('leakHelper');
+    }
+  });
+});
+
+/**
+ * NG-440: the agency panel `/ajans` and its region report download stand behind `agency_read`
+ * (MEMBER and up). The panel sits outside the `[workspace]` segment, so the door tables above
+ * do not walk it; it is checked here with the same parser scan. Before the fix both were open
+ * to every seated role, a GUEST_PARTNER included (review B1).
+ */
+describe('NG-440: the agency panel stands behind agency_read', () => {
+  const panel = path.join(process.cwd(), 'src/app/[locale]/(app)/ajans/page.tsx');
+
+  test('ajans/page.tsx names its door and no longer calls the plain tenant lookup', () => {
+    const source = readFileSync(panel, 'utf8');
+    expect(source).toContain("requireTenantPageRole(locale, 'agency_read')");
+    expect(source).toMatch(/import \{[^}]*\brequireTenantPageRole\b[^}]*\} from '@\/lib\/page-role';/);
+    expect(source).not.toMatch(/\brequireTenantPage\(/);
+  });
+
+  test('no call or DB token runs before the agency_read door in the panel body', () => {
+    const code = stripComments(readFileSync(panel, 'utf8'));
+    const { body, door } = scopeOf(code, 'agency_read');
+    expect(door, 'role door is a direct statement of the body').toBeGreaterThan(-1);
+    expect(preDoorViolations(body, door, allowedFor(code))).toEqual([]);
+  });
+
+  test('agency_read is MEMBER and up across the whole Role enum; GUEST_PARTNER and EXPERT are refused', () => {
+    const memberAndUp = new Set<Role>(['TENANT_OWNER', 'TENANT_ADMIN', 'PIPELINE_MANAGER', 'WRITER', 'MEMBER']);
+    for (const role of Object.values(RoleEnum)) {
+      expect(can(role, 'agency_read'), role).toBe(memberAndUp.has(role));
+    }
+    expect(can('GUEST_PARTNER', 'agency_read')).toBe(false);
+    expect(can('EXPERT', 'agency_read')).toBe(false);
+  });
+
+  test('EXPERT (Uzman) is refused the agency panel door: it sees no agency internals', () => {
+    expect(can('EXPERT', 'agency_read')).toBe(false);
+    expect(can(null, 'agency_read')).toBe(false);
+  });
+
+  test('the agency panel page refuses an EXPERT scope at its door before any read', async () => {
+    m.scope = { tenantId: 't1', userId: 'u1', role: 'EXPERT', workspaceIds: [], isPlatformAdmin: false };
+    await expect(requireTenantPageRole('tr', 'agency_read')).rejects.toBeInstanceOf(Forbidden);
+    expect(m.withTenant).not.toHaveBeenCalled();
+  });
+
+  describe('the region report download (/api/agency/reports/[id])', () => {
+    const call = (format = 'csv') =>
+      agencyReport(new Request(`http://x/api/agency/reports/r1?format=${format}`), { params: Promise.resolve({ id: 'r1' }) });
+
+    for (const role of ROLES) {
+      const allowed = can(role, 'agency_read');
+      test(`${role} ${allowed ? 'downloads the report' : 'gets 403 before any tenant read'}`, async () => {
+        m.scope = { tenantId: 't1', userId: 'u1', role, workspaceIds: [], isPlatformAdmin: false };
+        if (allowed) {
+          m.withTenant.mockImplementation(async (_t: string, cb: (tx: unknown) => unknown) =>
+            cb({ tenant: { findFirst: async () => ({ name: 'Ajans' }) } }),
+          );
+          const res = await call();
+          expect(res.status).toBe(200);
+          expect(await res.text()).toBe('csv-body');
+          return;
+        }
+        const res = await call();
+        expect(res.status).toBe(403);
+        expect(await res.json()).toEqual({ error: 'Forbidden', code: 'FORBIDDEN_ROLE' });
+        expect(m.withTenant).not.toHaveBeenCalled();
+      });
     }
   });
 });
