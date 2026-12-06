@@ -50,6 +50,7 @@ const ROLE_LABELS: Record<string, string> = {
   WRITER: 'Yazar',
   MEMBER: 'Üye',
   GUEST_PARTNER: 'Misafir Ortak',
+  EXPERT: 'Uzman',
 };
 
 /** Exactly the `Membership` columns this module reads (see the `select` below). */

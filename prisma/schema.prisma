@@ -16,6 +16,7 @@ datasource db {
 // ───────────────────────── Tenancy & identity ─────────────────────────
 
 model Tenant {
+  expertAssignments ExpertAssignment[]
   id            String   @id @default(cuid())
   name          String
   slug          String   @unique
@@ -131,6 +132,7 @@ enum OrgType {
 }
 
 model User {
+  expertAssignments ExpertAssignment[]
   id            String   @id @default(cuid())
   email         String   @unique
   emailVerified DateTime?
@@ -231,6 +233,8 @@ enum Role {
   WRITER
   MEMBER
   GUEST_PARTNER
+  /// NG-61: spec Uzman. Not a seat (billing/seat-limit.ts); reads and approves only what it is assigned (ExpertAssignment).
+  EXPERT
 }
 
 model Workspace {
@@ -258,6 +262,8 @@ model TenantProfile {
   embedding     Unsupported("vector(1536)")?
   embeddingHash String?  // sha256 of the text `embedding` was made from (src/lib/scoring/embeddings.ts)
   updatedAt     DateTime @updatedAt
+  /// NG-61 (K-patron 04.12.2026): tenant opt-in for the Uzman call-eligibility approval. Default off.
+  expertEligibilityApprovalEnabled Boolean @default(false)
   tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 }
 
@@ -667,6 +673,7 @@ model Programme {
 }
 
 model Call {
+  expertAssignments ExpertAssignment[]
   id           String   @id @default(cuid())
   programmeId  String
   callIdentifier String @unique   // e.g. HORIZON-CL5-2026-09
@@ -1396,6 +1403,7 @@ model PartnerSearchQuotaUsage {
 // ───────────────────────── K5 Pipeline (tenant-scoped) ─────────────────────────
 
 model Opportunity {
+  expertAssignments ExpertAssignment[]
   id           String   @id @default(cuid())
   tenantId     String
   workspaceId  String
@@ -3111,4 +3119,32 @@ model LeadEligibilityReport {
   @@index([tenantId, organizationId, createdAt])
   @@index([callId])
   @@index([deletedAt])
+}
+
+/// NG-61: one expert (Role EXPERT) seated on one shared Call or one tenant Opportunity.
+/// Exactly one of callId / opportunityId is set (CHECK in add-expert-assignment.sql).
+/// Under tenant_isolation only; the per-user narrowing is in the app layer (isAssigned), S1 decision 4.
+model ExpertAssignment {
+  id                   String       @id @default(cuid())
+  tenantId             String
+  userId               String
+  callId               String?
+  opportunityId        String?
+  assignedById         String?
+  assignedAt           DateTime     @default(now())
+  revokedAt            DateTime?
+  revokedById          String?
+  eligibilityDecision  String?      // APPROVED | REJECTED; call rows only (CHECK)
+  eligibilityDecidedAt DateTime?
+  eligibilityNote      String?
+  tenant               Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user                 User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Restrict (NG-61 design §2, CRW-NG D1): a shared Call with assignment or decision rows cannot be
+  /// deleted from under them; FK actions bypass RLS and would drop every tenant's record.
+  call                 Call?        @relation(fields: [callId], references: [id], onDelete: Restrict)
+  opportunity          Opportunity? @relation(fields: [opportunityId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@index([tenantId, userId])
+  @@index([tenantId, callId])
+  @@index([tenantId, opportunityId])
 }

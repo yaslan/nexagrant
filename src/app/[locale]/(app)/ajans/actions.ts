@@ -94,5 +94,7 @@ export async function revokeInviteCode(id: string): Promise<{ ok: true; revoked:
 /** B-1 (TASK-MUM17YBJVAHRR): each code's status, never its use count. */
 export async function listInviteCodes(): Promise<InviteCodeSummary[]> {
   const scope = await requireTenantAction({ readOnly: true });
+  // NG-440: the code list is the agency panel's data; MEMBER and up (`agency_read`).
+  if (!can(asRole(scope.role), 'agency_read')) throw new AgencyPermissionError();
   return withTenant(scope.tenantId, (tx) => listInviteCodesIn(tx, scope.tenantId));
 }
