@@ -98,6 +98,22 @@ if [ "$TSC_RC" -ne 0 ] && ! grep -q -E '\.tsx?\([0-9]+,[0-9]+\): error' "$TSC_OU
   exit 1
 fi
 
+# Dosya-satır öneki olmayan hata (ör. "error TS5058: ..." config hatası) hangi
+# dosyaya ait olduğu belli olmadığından HER ajanın kapısını durdurur. Tanınan
+# satırlar: dosya-satır hatası, girintili devam satırı (tsc çok satırlı hatada
+# 2 boşlukla girer), "Found N error(s)" özeti ve boş satır. Geri kalan her
+# satır sınıflandırılamayan hatadır → fail-closed.
+UNATTRIBUTED=$(grep -v -E '^[[:space:]]*$' "$TSC_OUT" \
+  | grep -v -E '\.tsx?\([0-9]+,[0-9]+\): error' \
+  | grep -v -E '^[[:space:]]' \
+  | grep -v -E '^Found [0-9]+ errors?' || true)
+if [ -n "$UNATTRIBUTED" ]; then
+  echo
+  echo "✗ Commit durduruldu: tsc dosya-satır öneki OLMAYAN hata üretti (config/genel hata; hangi dosyaya ait olduğu belirsiz):"
+  printf '%s\n' "$UNATTRIBUTED" | head -5
+  exit 1
+fi
+
 MINE=$(grep -F -f "$TMP/staged.txt" "$TSC_OUT" || true)
 THEIRS=$(grep -E '\.tsx?\([0-9]+,[0-9]+\): error' "$TSC_OUT" | grep -v -F -f "$TMP/staged.txt" || true)
 
