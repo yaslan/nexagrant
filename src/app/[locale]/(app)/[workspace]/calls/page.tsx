@@ -10,6 +10,7 @@ import { SEDIA_RESULT_WINDOW, CALLS_SEARCH_MAX_LENGTH, clampSearchText, hasNextP
 import { budgetDisplay, effectiveTopicStatus } from '@/lib/call-display';
 import { isEmptyPageWithMoreAhead } from '@/lib/calls-status-filter';
 import { deadlineDisplay } from '@/lib/deadline-display';
+import { getWorkspaceRoute } from '@/lib/routes';
 
 interface SediaTopic {
   identifier: string;
@@ -1030,8 +1031,12 @@ export default function CallsPage({
             )}
 
             <div className="flex justify-between items-center pt-4 border-t border-border">
+              {/* NG-454: opens the new-opportunity form filled from this topic (was the call detail
+                  page, which answered 404 for a topic not stored yet). Only the code travels in the
+                  URL; the pipeline page reads title, deadline and budget from the topic record. */}
               <Link
-                href={`/${locale}/${workspace}/cagrilar/${selectedTopic.identifier}`}
+                href={`${getWorkspaceRoute('pipeline', locale, workspace)}?fromCall=${encodeURIComponent(selectedTopic.identifier)}`}
+                data-testid="call-convert-to-opportunity"
                 className="px-4 py-2 bg-accent text-white font-semibold text-xs rounded-lg hover:bg-accent/90 transition"
               >
                 {t('convertToOpportunity')}

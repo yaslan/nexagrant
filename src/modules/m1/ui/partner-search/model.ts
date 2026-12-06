@@ -200,6 +200,8 @@ export function readListResponse(status: number, body: unknown): ListResult {
           pageSize: isCount(meta.pageSize) ? meta.pageSize : data.length,
           total: meta.total,
           ...(quota ? { quota } : {}),
+          // NG-458: only a real boolean counts; anything else is "unknown" and keeps the plain empty state.
+          ...(typeof meta.ingestionEnabled === 'boolean' ? { ingestionEnabled: meta.ingestionEnabled } : {}),
         },
         data,
       },

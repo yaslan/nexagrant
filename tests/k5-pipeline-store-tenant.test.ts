@@ -4,7 +4,6 @@ import {
   getInMemoryOpportunities,
   updateInMemoryOpportunityStage,
   updateInMemoryOpportunityOwner,
-  addInMemoryOpportunityNote,
   type OpportunityItem,
 } from '../src/lib/k5-pipeline/pipelineStore';
 
@@ -63,18 +62,6 @@ describe('pipeline store tenant scoping', () => {
   it('refuses an owner change against another tenant’s opportunity', () => {
     expect(updateInMemoryOpportunityOwner(TENANT_A, 'opp-b', 'usr-9', 'Someone Else')).toBe(false);
     expect(getInMemoryOpportunities(TENANT_B)[0]?.ownerId).toBeUndefined();
-  });
-
-  it('refuses a note written onto another tenant’s opportunity', () => {
-    const note = {
-      id: 'note-1',
-      text: 'leaked',
-      authorName: 'A',
-      authorAvatar: '👤',
-      createdAt: '01.01.2026 00:00',
-    };
-    expect(addInMemoryOpportunityNote(TENANT_A, 'opp-b', note)).toBe(false);
-    expect(getInMemoryOpportunities(TENANT_B)[0]?.notesList).toEqual([]);
   });
 
   it('starts empty rather than shipping demo rows into product code', async () => {

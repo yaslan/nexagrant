@@ -40,6 +40,7 @@ import {
   type PartnerSearchAccess,
   type PartnerSearchActor,
 } from './api';
+import { isPartnerSearchIngestionEnabled } from './flag';
 
 const M1 = 'M1' as const;
 
@@ -151,7 +152,12 @@ async function listed(
         data: rows.map(toAnnouncementDto),
       };
     });
-    return NextResponse.json(body);
+    // NG-458: the ingestion switch, read-only and only for an admitted caller. Read after the
+    // transaction, not inside it: the flag is a global row on the app's own client, and asking
+    // for a second pool connection while the tenant transaction holds one could starve the pool.
+    // A failed read is OFF (flag.ts), the same answer the ingestor acts on.
+    const ingestionEnabled = await isPartnerSearchIngestionEnabled();
+    return NextResponse.json({ ...body, meta: { ...body.meta, ingestionEnabled } } satisfies PartnerSearchAnnouncementPage);
   } catch (error) {
     if (error instanceof Refusal) return error.response;
     return failed(where, error);

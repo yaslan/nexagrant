@@ -382,6 +382,15 @@
       "STAGE_MOVE_FAILED": "The stage could not be changed. The opportunity stayed where it was; please try again."
     },
     "board": {
+      "fromCall": {
+        "heading": "Filled from the call",
+        "code": "Call code",
+        "deadline": "Deadline",
+        "budget": "Budget per project",
+        "unknown": "Not published",
+        "notFound": "No call found with code {code}. You can still create the opportunity with this code.",
+        "unavailable": "The details of call {code} could not be loaded right now (the Funding & Tenders portal did not answer). You can create the opportunity with this code and see the details later."
+      },
       "gateSubtitle": {
         "G0": "Strategic Fit & Filter",
         "G1": "Concept Note & Architecture",
@@ -393,7 +402,8 @@
       "assignFailed": "Could not assign the opportunity.",
       "membersNotLoaded": "The user list has not loaded yet. Please try again.",
       "noteAdded": "Note added for {author}.",
-      "noteFailed": "Could not add the note.",
+      "noteFailed": "The note was not saved. Reload the page and try again.",
+      "noteUnknownAuthor": "Unknown author",
       "createdToast": "Opportunity \"{title}\" created and assigned to {owner}.",
       "createFailed": "Could not create the opportunity.",
       "unassigned": "Unassigned",
@@ -5376,6 +5386,8 @@
       "results": "{count, plural, =0 {No announcements} one {# announcement} other {# announcements}}",
       "resultsThisWeek": "Published this week: {count, plural, =0 {none} one {# announcement} other {# announcements}}",
       "empty": "No announcements match these filters. Try widening them.",
+      "ingestionOffTitle": "Live announcement ingestion is currently off",
+      "ingestionOffBody": "New partner announcements are not being collected from the Funding & Tenders Portal right now, so this list may be empty. They will appear here once ingestion is switched on. Meanwhile you can browse them on the portal.",
       "loading": "Loading…",
       "loadMore": "Show more",
       "error": "Announcements could not be loaded. Please try again shortly.",
