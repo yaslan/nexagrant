@@ -247,6 +247,24 @@ describe('m2 actions — phantom relation regression', () => {
       });
     });
 
+    it('marks the draft grounded when background search finds a document (B1)', async () => {
+      vi.mocked(prisma.opportunity.findFirst).mockResolvedValue(
+        partialRow<Opportunity>({ id: 'opp_1', title: 'T', topicId: null })
+      );
+      vi.mocked(prisma.conceptTemplate.findFirst).mockResolvedValue(
+        partialRow<ConceptTemplate>({
+          id: 'tpl_1',
+          schema: [{ key: 'summary', labelKey: 'Summary', maxWords: 100, promptKey: 'Write a summary' }],
+        })
+      );
+      vi.mocked(prisma.conceptNote.create).mockResolvedValue(partialRow<ConceptNote>({ id: 'note_g' }));
+      vi.mocked(retrieveChunks).mockResolvedValueOnce([{ text: 'Pilot on 40 farms.' }] as never);
+
+      const result = await generateConceptNoteDraft('opp_1', 'tpl_1', {});
+
+      expect(result).toMatchObject({ ok: true, noteId: 'note_g', grounded: true });
+    });
+
     it.each([
       // a key that vanished mid-run still answers a code rather than a throw
       ['an embedding key rejected as unset', 'retrieval', new Error('OPENAI_API_KEY not set'), 'AI_NOT_CONFIGURED'],

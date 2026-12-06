@@ -99,7 +99,9 @@ test.describe.serial('concept note AI draft — sections, Save, back link, list'
     await expect(page.getByTestId('concept-note-back')).toHaveAttribute('href', `/tr/main/pipeline/${OPP_ID}`);
 
     await page.getByRole('button', { name: 'YZ ile Taslak Üret' }).click();
-    await expect(page.getByTestId('concept-note-result')).toContainText('Taslak oluşturuldu ve kaydedildi');
+    // The e2e fixture has no background documents, so the draft is ungrounded (B1):
+    // the editor says its figures need checking instead of the plain success text.
+    await expect(page.getByTestId('concept-note-result')).toContainText('arka plan belgesi yoktu');
     await expect(page.getByTestId('concept-note-error')).toHaveCount(0);
 
     const editors = page.locator('textarea');
