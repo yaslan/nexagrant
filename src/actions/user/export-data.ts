@@ -70,6 +70,7 @@ export async function exportUserData(): Promise<ExportResult> {
       budgetShares,
       projectIdeas,
       decisions,
+      opportunityNotes,
     ] = await withSystemScope('subject-scoped', 'gdpr-export.subjectRows', (tx) =>
       Promise.all([
         tx.user.findUnique({
@@ -262,6 +263,14 @@ export async function exportUserData(): Promise<ExportResult> {
           select: { id: true, tenantId: true, opportunityId: true, kind: true, decidedAt: true },
           orderBy: { decidedAt: 'asc' },
         }),
+        // NG-467 (NG-455 O-1): the notes the subject posted on a pipeline card, in every tenant.
+        // Keyed by the author link, not by the opportunity: a note on a colleague's card is
+        // still the subject's own text, and `text` is what they wrote, so it is included.
+        tx.opportunityNote.findMany({
+          where: { authorUserId: userId },
+          select: { id: true, tenantId: true, opportunityId: true, text: true, createdAt: true },
+          orderBy: { createdAt: 'asc' },
+        }),
       ])
     );
 
@@ -309,6 +318,7 @@ export async function exportUserData(): Promise<ExportResult> {
       PartnerBudgetShare: budgetShares,
       ProjectIdea: projectIdeas,
       DecisionLog: decisions,
+      OpportunityNote: opportunityNotes,
     };
 
     await recordAccessAudit(userId, tenantId, tables);

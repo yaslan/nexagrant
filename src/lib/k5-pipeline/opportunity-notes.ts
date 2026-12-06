@@ -26,8 +26,13 @@ const NOTE_SELECT = {
 
 type NoteRow = Prisma.OpportunityNoteGetPayload<{ select: typeof NOTE_SELECT }>;
 
-/** Oldest first: the order they were posted in, the id breaking a same-millisecond tie. */
-const NOTE_ORDER = [{ createdAt: 'asc' }, { id: 'asc' }] satisfies Prisma.OpportunityNoteOrderByWithRelationInput[];
+/**
+ * NG-467 (NG-455 O-3): the board loads only the newest N notes of each card, so a card with a long
+ * history does not inflate every board load. The query takes the newest N (descending) and the
+ * result is reversed back to oldest-first. Older notes stay in the table and in the GDPR export.
+ */
+const BOARD_NOTES_PER_OPPORTUNITY = 50;
+const NOTE_ORDER_NEWEST_FIRST = [{ createdAt: 'desc' }, { id: 'desc' }] satisfies Prisma.OpportunityNoteOrderByWithRelationInput[];
 
 /**
  * A stored note as the board draws it.
@@ -58,11 +63,19 @@ export async function findBoardOpportunities(tx: TenantTx, tenantId: string): Pr
   const rows = await tx.opportunity.findMany({
     where: { tenantId, deletedAt: null },
     orderBy: { updatedAt: 'desc' },
-    include: { noteEntries: { where: { tenantId }, orderBy: NOTE_ORDER, select: NOTE_SELECT } },
+    include: {
+      noteEntries: {
+        where: { tenantId },
+        orderBy: NOTE_ORDER_NEWEST_FIRST,
+        take: BOARD_NOTES_PER_OPPORTUNITY,
+        select: NOTE_SELECT,
+      },
+    },
   });
   return rows.map(({ noteEntries, ...opp }) => ({
     ...opp,
-    notesList: noteEntries.map(toNoteEntry),
+    // Newest-first from the query; the board draws oldest-first.
+    notesList: [...noteEntries].reverse().map(toNoteEntry),
   }));
 }
 

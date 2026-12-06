@@ -168,6 +168,32 @@ describe('addOpportunityNote', () => {
     expect(await admin!.opportunityNote.count({ where: { opportunityId: gone.id } })).toBe(0);
   });
 
+  test('the board loads only the newest 50 notes of a card, still oldest first (NG-467 O-3)', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const busy = await admin!.opportunity.create({
+      data: { tenantId: a.tenantId, workspaceId: a.workspaceId, title: `${RUN} busy` },
+      select: { id: true },
+    });
+    const base = Date.now() + 60_000;
+    await admin!.opportunityNote.createMany({
+      data: Array.from({ length: 52 }, (_, i) => ({
+        tenantId: a.tenantId,
+        opportunityId: busy.id,
+        authorUserId: a.userId,
+        text: `bulk-${i}`,
+        createdAt: new Date(base + i),
+      })),
+    });
+
+    const board = await withTenantOn(state.rls!, a.tenantId, (tx) => findBoardOpportunities(tx, a.tenantId));
+    const texts = board.find((o) => o.id === busy.id)?.notesList?.map((n) => n.text);
+    expect(texts).toHaveLength(50);
+    // bulk-0 and bulk-1 are the two oldest and fall out; the rest stay in posting order.
+    expect(texts).toEqual(Array.from({ length: 50 }, (_, i) => `bulk-${i + 2}`));
+    // The notes are not deleted: the cap is a read limit, not a retention rule.
+    expect(await admin!.opportunityNote.count({ where: { opportunityId: busy.id } })).toBe(52);
+  });
+
   test('another tenant can neither read, post on, nor write a row into the first tenant', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     signIn(b);
