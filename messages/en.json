@@ -5363,6 +5363,8 @@
       "results": "{count, plural, =0 {No announcements} one {# announcement} other {# announcements}}",
       "resultsThisWeek": "Published this week: {count, plural, =0 {none} one {# announcement} other {# announcements}}",
       "empty": "No announcements match these filters. Try widening them.",
+      "ingestionOffTitle": "Live announcement ingestion is currently off",
+      "ingestionOffBody": "New partner announcements are not being collected from the Funding & Tenders Portal right now, so this list may be empty. They will appear here once ingestion is switched on. Meanwhile you can browse them on the portal.",
       "loading": "Loading…",
       "loadMore": "Show more",
       "error": "Announcements could not be loaded. Please try again shortly.",

@@ -5363,6 +5363,8 @@
       "results": "{count, plural, =0 {İlan yok} other {# ilan}}",
       "resultsThisWeek": "Bu hafta yayınlanan: {count, plural, =0 {ilan yok} other {# ilan}}",
       "empty": "Bu filtrelere uyan ilan yok. Filtreleri genişletmeyi deneyin.",
+      "ingestionOffTitle": "Canlı ilan alımı şu anda kapalı",
+      "ingestionOffBody": "Funding & Tenders Portalı’ndan yeni partner ilanları şu an alınmıyor; bu yüzden liste boş olabilir. Alım açıldığında ilanlar burada görünür. İlanlara şimdilik portaldan bakabilirsiniz.",
       "loading": "Yükleniyor…",
       "loadMore": "Daha fazla göster",
       "error": "İlanlar yüklenemedi. Biraz sonra tekrar deneyin.",
