@@ -27,7 +27,7 @@ export default async function ExpertAssignmentsPage({
       select: { id: true, title: true, callIdentifier: true },
       orderBy: { callIdentifier: 'asc' },
     });
-  });
+  }, { userId: scope.userId });
 
   return (
     <main>

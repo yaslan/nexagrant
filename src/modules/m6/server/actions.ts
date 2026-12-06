@@ -321,7 +321,8 @@ export async function saveEvaluation(data: {
       select: { avgScore: true },
     });
     return refreshed?.avgScore ?? null;
-  });
+    // NG-432: app.user_id, so the expert_self policies narrow an EXPERT here even without the gate.
+  }, { userId });
 
   revalidateQuietly(PROPOSAL_PATH);
   // NG-64 review 3 E-1 (K-577556): the recomputed average is built from every seated

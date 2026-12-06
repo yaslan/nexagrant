@@ -52,7 +52,7 @@ export const SPEC_ROLE_MAPPING: Record<SpecRole, SpecRoleMapping> = {
     codeRoles: [Role.EXPERT],
     status: 'partial',
     gaps: [
-      'An EXPERT sees only the calls it is assigned to (ExpertAssignment, isAssigned) and only the tenant data of those assignments; an unassigned call is hidden (404). Opening the whole call catalogue to EXPERT is a separate job (NG-441). In S1 the narrowing is in the app layer: there is no per-user database policy (K-patron 04.12.2026; DB-level protection is NG-432, S2).',
+      'An EXPERT sees only the calls it is assigned to (ExpertAssignment, isAssigned) and only the tenant data of those assignments; an unassigned call is hidden (404). Opening the whole call catalogue to EXPERT is a separate job (NG-441). The narrowing is in the app layer (isAssigned) and, since NG-432 (S2), also in the database: the expert_self RLS policies read app.user_id and keep an EXPERT session to its own ExpertAssignment rows and its assigned opportunities and proposals.',
       'Call eligibility approval exists only when the tenant switches expertEligibilityApprovalEnabled on (default off).',
       'The internal evaluation runs through a panel Reviewer seat (contribute_assigned). For an EXPERT the seat is not enough: the panel page and saveEvaluation also require a live opportunity assignment (passesExpertOpportunityGate); a call assignment does not open it.',
       'ExpertPreRegistration has no account. A User becomes EXPERT only through an invitation; linking a pre-registration to an account is S2.',

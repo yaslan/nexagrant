@@ -39,7 +39,7 @@ export default async function ExpertCallPage({
       eligibilityEnabled: profile?.expertEligibilityApprovalEnabled === true,
       decision: row?.eligibilityDecision ?? null,
     };
-  });
+  }, { userId: scope.userId });
 
   if (!view) notFound();
 

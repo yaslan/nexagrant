@@ -304,12 +304,20 @@ export async function withTenantOn<T>(
   // caller, not a request for an unscoped one.
   assertTenantScope(tenantId, 'withTenantOn');
 
+  const { userId, ...txOptions } = options ?? {};
+  // NG-432: '' (never NULL) when no user is named, so the expert_self policies read "no user" the
+  // same way on a fresh pooled connection and on one that ran a user-scoped transaction before.
+  const userScope = typeof userId === 'string' ? userId.trim() : '';
+
   return client.$transaction(async (tx) => {
     // Set the tenant context for this transaction.
     // `SET LOCAL app.tenant_id = $1` is a syntax error in Postgres — SET does not take
     // bind parameters. set_config(..., is_local => true) is the parameterisable
     // equivalent, so the tenant id stays a bound value and is never interpolated.
-    await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantId}, true)`;
+    // NG-432: app.user_id rides in the same statement (one round trip, tenant first). It only
+    // narrows: the expert_self policies in prisma/rls.sql read it when the user is an EXPERT
+    // member of this tenant; an empty value narrows nothing (jobs, system scope, other roles).
+    await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantId}, true), set_config('app.user_id', ${userScope}, true)`;
 
     // Execute the callback with the transactional client.
     // tx is a Prisma.TransactionClient; casting to TenantTx mints the nominal brand
@@ -318,8 +326,8 @@ export async function withTenantOn<T>(
   }, {
     // maxWait: the env value (DB_TX_MAX_WAIT_MS, default 2000) unless the caller set one.
     // timeout is left to the caller or Prisma's default (5 s).
-    ...options,
-    maxWait: options?.maxWait ?? dbTxMaxWaitMs,
+    ...txOptions,
+    maxWait: txOptions.maxWait ?? dbTxMaxWaitMs,
   });
 }
 
@@ -328,7 +336,17 @@ export async function withTenantOn<T>(
  * transaction must outlive the 5 s default (evidence confirm holds a lock
  * across an object-store copy). Everything else keeps the default.
  */
-export type TenantTxOptions = { maxWait?: number; timeout?: number };
+export type TenantTxOptions = {
+  maxWait?: number;
+  timeout?: number;
+  /**
+   * NG-432: the signed-in user, set as `app.user_id` for this transaction. Pass it on every path
+   * that serves an EXPERT (the /uzman pages and actions, the evaluation panel): the database then
+   * narrows ExpertAssignment, Opportunity and Proposal to that expert's own live assignments even
+   * if an application check is missing. Omitted = '' = no narrowing (jobs, system scope).
+   */
+  userId?: string;
+};
 
 /**
  * Executes a transaction where the PostgreSQL session variable `app.tenant_id`

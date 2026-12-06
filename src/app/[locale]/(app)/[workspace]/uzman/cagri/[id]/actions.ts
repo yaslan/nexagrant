@@ -41,7 +41,8 @@ export async function decideEligibilityAction(formData: FormData): Promise<void>
         callId: parsed.data.callId,
         decision: parsed.data.decision,
         note: parsed.data.note ?? null,
-      })
+      }),
+      { userId: scope.userId }
     );
   } catch (error) {
     if (error instanceof EligibilityNotEnabledError || error instanceof NotAssignedError) return;
