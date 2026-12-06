@@ -253,6 +253,9 @@ type Case = [string, (id: string) => Promise<unknown>, (answer: unknown) => bool
 const refused = (a: unknown) =>
   a === null ||
   (Array.isArray(a) && a.length === 0) ||
+  // NG-457: findCandidates answers { candidates, reason }; a refused id ran nothing, so reason is null.
+  (typeof a === 'object' && a !== null && Array.isArray((a as { candidates?: unknown }).candidates) &&
+    (a as { candidates: unknown[] }).candidates.length === 0 && (a as { reason?: unknown }).reason === null) ||
   (typeof a === 'object' &&
     a !== null &&
     ('threw' in a || (a as { success?: unknown }).success === false || (a as { ok?: unknown }).ok === false));

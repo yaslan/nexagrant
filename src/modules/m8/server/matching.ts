@@ -414,6 +414,24 @@ export async function runSeatMatch(
   return created;
 }
 
+/**
+ * Why a match pass found nobody (NG-457). `NO_CORDIS_DATA`: the partner graph the matcher reads
+ * was never imported, so no seat can get a candidate until a platform admin runs the K2 import.
+ * `NO_MATCH`: the graph is there and nobody fits this seat (topic, coordinator rule, minimum
+ * partners). The screen used to get `[]` for both and draw nothing.
+ */
+export type SeatMatchEmptyReason = 'NO_CORDIS_DATA' | 'NO_MATCH';
+
+/**
+ * Asked only after a pass came back empty. `CordisParticipation` is the table the topic
+ * experience is built from (see {@link runSeatMatch}); with no row there no seat can match.
+ * One row is enough to answer, so it is a `findFirst`, not a count of a large table.
+ */
+export async function emptySeatMatchReason(tx: TenantTx): Promise<SeatMatchEmptyReason> {
+  const any = await tx.cordisParticipation.findFirst({ select: { projectId: true } });
+  return any ? 'NO_MATCH' : 'NO_CORDIS_DATA';
+}
+
 export async function generateSeatCandidates(
   opportunityId: string,
   seatId: string,

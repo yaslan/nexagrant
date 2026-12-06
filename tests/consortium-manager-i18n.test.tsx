@@ -47,9 +47,12 @@ const seat = {
 
 async function openCandidates(locale: 'tr' | 'en') {
   const messages = locale === 'tr' ? trMessages : enMessages;
-  vi.mocked(findCandidates).mockResolvedValueOnce([
+  vi.mocked(findCandidates).mockResolvedValueOnce({
+  candidates: [
     { organizationId: 'org-1', rank: 1, score: { total: 61.5 } },
-  ] as unknown as Awaited<ReturnType<typeof findCandidates>>);
+  ],
+  reason: null,
+  } as unknown as Awaited<ReturnType<typeof findCandidates>>);
   vi.mocked(getConflicts).mockResolvedValueOnce(['org-1']);
   render(
     <NextIntlClientProvider locale={locale} messages={messages}>

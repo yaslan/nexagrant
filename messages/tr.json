@@ -810,6 +810,11 @@
     "seatNotFound": "Bu koltuk ya da fırsat bu çalışma alanında bulunamadı. Sayfayı yenileyip tekrar deneyin.",
     "noCandidatesYet": "Bu koltuk için henüz aday hesaplanmadı. \"Aday Bul\"a basın.",
     "partnerDataMissing": "Ortak veritabanı (CORDIS) henüz içe aktarılmadı, bu yüzden aday üretilemiyor. Yöneticinizden K2 içe aktarımını çalıştırmasını isteyin.",
+    "emptyState": {
+      "noCordisDataAdmin": "Ortak veritabanı (CORDIS) henüz içe aktarılmadı, bu yüzden aday üretilemiyor. İçe aktarımı Yönetici Konsolu'ndaki CORDIS sayfasından kuyruğa alabilirsiniz.",
+      "openCordisAdmin": "CORDIS içe aktarma sayfasını aç",
+      "noMatch": "CORDIS verisinde bu koltuğa uyan aday bulunamadı. Fırsatın konu kodunu ve koltuğun rolünü kontrol edin."
+    },
     "dimension": {
       "topicExperience": "Konu deneyimi",
       "geographicBalance": "Coğrafi denge",
@@ -4365,6 +4370,14 @@
       "importSuccess": "İçe Aktarım ve M1 Profilleri Başarıyla Güncellendi!",
       "importSkipped": "ℹ️ Veri kümesi zaten güncel (File hash eşleşti, aktarım atlandı).",
       "importCounts": "İşlenen: {projects} Proje, {organizations} Kuruluş, {participations} Katılım. Süre: {durationMs}ms.",
+      "queueTitle": "Tam içe aktarımı kuyruğa al",
+      "queueBody": "Aylık K2 işini (Horizon Europe tam döküm + M1 ortak profilleri) iş kuyruğuna ekler; içe aktarımı iş işleyicisi (worker) arka planda çalıştırır. Bitince yukarıdaki durum ve sayılar güncellenir; sayfayı yenileyin.",
+      "queueImport": "İçe aktarımı kuyruğa al",
+      "queueImportBusy": "Kuyruğa ekleniyor...",
+      "queued": "İş kuyruğa alındı ({month}). İş işleyicisi çalıştırdığında sayılar güncellenecek.",
+      "alreadyQueued": "Bekleyen ya da çalışan bir K2 içe aktarımı zaten var; yeni iş eklenmedi.",
+      "queueFailed": "İş kuyruğa eklenemedi. Ayrıntı sunucu günlüğünde.",
+      "testImportTitle": "Sınırlı deneme içe aktarımı (istek içinde çalışır)",
       "m1DependencyTitle": "M1 Partner Intelligence Modülü Bağımlılığı",
       "m1DependencyBody": "M1 \"Ortak Arama\" ekranları doğrudan K2 CORDIS katmanının türettiği <code>cordis_partner_profile</code> tablosunu kullanır. K2 verisi aktarılmadığında M1 modülü \"K2 bağımlılığı kapalı\" uyarısı verir."
     },
@@ -5881,6 +5894,8 @@
     "footerVersionLabel": "v1.1.0"
   },
   "adminNav": {
+    "cordisLabel": "CORDIS Ortak Verisi",
+    "cordisDesc": "K2 içe aktarma durumu ve kuyruğa alma",
     "modulesLabel": "Modül Yönetimi",
     "modulesDesc": "OFF, DEV, PILOT, ON geçişleri",
     "tenantsLabel": "Kiracı Hesapları",
