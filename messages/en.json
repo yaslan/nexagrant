@@ -25,7 +25,9 @@
       "DEV": "Dev"
     },
     "homeLink": "Home",
-    "planAndTrial": "Plan and trial"
+    "planAndTrial": "Plan and trial",
+    "expertAssignments": "My assignments",
+    "experts": "Experts"
   },
   "Common": {
     "loading": "Loading...",
@@ -1503,6 +1505,59 @@
           "SEAT_LIMIT_REACHED_NO_COUNT": "Your plan's seat limit is reached. Add seats or upgrade your plan to send a new invitation.",
           "INTERNAL_ERROR": "The invitation could not be sent because of a server error. Please try again in a moment."
         }
+      }
+    },
+    "experts": {
+      "title": "Expert assignments",
+      "intro": "Assign a member with the Expert role to a call or an opportunity. An expert sees only what is assigned to them; removing the assignment closes their access at once.",
+      "breadcrumbLabel": "Breadcrumb",
+      "breadcrumbMembers": "Members",
+      "assign": {
+        "title": "New assignment",
+        "expert": "Expert",
+        "expertPlaceholder": "Choose an expert",
+        "noExperts": "This tenant has no member with the Expert role. Invite one with the Expert role from the Members page first.",
+        "targetKind": "Assign to",
+        "kindCall": "Call",
+        "kindOpportunity": "Opportunity",
+        "call": "Call identifier",
+        "callPlaceholder": "e.g. HORIZON-CL5-2026-09",
+        "callHint": "Start typing; calls from the catalogue are suggested. Any call identifier in the catalogue is accepted.",
+        "opportunity": "Opportunity",
+        "opportunityPlaceholder": "Choose an opportunity",
+        "noOpportunities": "This tenant has no opportunity to assign.",
+        "submit": "Assign",
+        "submitting": "Assigning…",
+        "done": "Assignment made.",
+        "errors": {
+          "invalid": "Choose the expert and the target.",
+          "notExpert": "The chosen person does not have the Expert role in this tenant.",
+          "targetNotFound": "That call or opportunity was not found.",
+          "alreadyAssigned": "This expert is already assigned to it."
+        }
+      },
+      "list": {
+        "title": "Current assignments",
+        "empty": "No assignments yet.",
+        "kindCall": "Call",
+        "kindOpportunity": "Opportunity",
+        "assignedAt": "Assigned: {date}",
+        "decision": {
+          "APPROVED": "Eligibility: eligible (internal pre-assessment)",
+          "REJECTED": "Eligibility: not eligible (internal pre-assessment)"
+        },
+        "revoke": "Remove assignment",
+        "revokeLabel": "Remove assignment: {expert}, {target}"
+      },
+      "eligibility": {
+        "title": "Call eligibility approval",
+        "intro": "When on, an expert can record an \"eligible / not eligible\" decision on a call assigned to them. The decision is an internal pre-assessment, not an official score or a reviewer decision.",
+        "current": "Status:",
+        "on": "On",
+        "off": "Off",
+        "turnOn": "Turn on",
+        "turnOff": "Turn off",
+        "noProfile": "This setting is stored with the organisation profile. Fill in the <link>organisation profile</link> first."
       }
     }
   },

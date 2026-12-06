@@ -1,0 +1,226 @@
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import type { PrismaClient } from '@prisma/client';
+import { envValue } from './helpers/dotenv';
+import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
+import { presentIds } from './helpers/teardown-guard';
+import type { TenantTx } from '@/lib/db';
+
+/**
+ * NG-439 — the tenant admin's assignment functions on a real database, over `fabrika_app`
+ * (NOBYPASSRLS, asserted):
+ *
+ *  - assign to a call (by identifier) and to an opportunity: one live row each + an AuditEvent;
+ *    the expert's own read path (`isAssigned`, `assignedCallIds`) then sees it;
+ *  - refusals write nothing: a non-EXPERT member, an unknown call, another tenant's opportunity,
+ *    a second live seat on the same target;
+ *  - revoke keeps the row as history (revokedAt, revokedById), closes the expert's access, and a
+ *    second revoke (or another tenant's id) changes nothing and writes no second audit row;
+ *  - after a revoke the same seat can be given again (the partial unique index counts live rows);
+ *  - the eligibility switch: changed / unchanged / noProfile, audit only on a change.
+ *
+ * `.live`: needs the docker-compose Postgres, `pnpm db:setup` and `pnpm db:rls-role`.
+ */
+
+const SUITE = 'expert-assignment-admin.live';
+const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
+const ADMIN_URL = envValue('DATABASE_URL');
+const RUN = `ng439-${Date.now().toString(36)}`;
+
+const { createDbClient, withTenantOn } = await import('@/lib/db');
+const { isAssigned, assignedCallIds } = await import('@/lib/expert-assignment/server/access');
+const { assignExpert, revokeExpertAssignment, setExpertEligibilityApproval, listLiveAssignments, listTenantExperts, AssignmentRefusedError } =
+  await import('@/lib/expert-assignment/server/admin');
+
+let rlsClient: PrismaClient | undefined;
+let admin: PrismaClient | undefined;
+let ready = false;
+let skipReason = '';
+const tenants: string[] = [];
+const users: string[] = [];
+const programmes: string[] = [];
+
+type Fx = { tenantId: string; adminId: string; expertId: string; memberId: string; callIdentifier: string; callId: string; oppId: string };
+let a: Fx;
+let b: Fx;
+let noProfileTenant = '';
+
+function rls<T>(tenantId: string, cb: (tx: TenantTx) => Promise<T>): Promise<T> {
+  return withTenantOn(rlsClient!, tenantId, cb);
+}
+
+async function user(key: string): Promise<string> {
+  const u = await admin!.user.create({ data: { email: `${RUN}-${key}@example.com`, name: key } });
+  users.push(u.id);
+  return u.id;
+}
+
+async function tenant(key: string): Promise<string> {
+  const t = await admin!.tenant.create({
+    data: { name: `${RUN} ${key}`, slug: `${RUN}-${key}`, country: 'TR', kind: 'ORGANIZATION' },
+    select: { id: true },
+  });
+  tenants.push(t.id);
+  return t.id;
+}
+
+async function makeFixture(key: string): Promise<Fx> {
+  const tenantId = await tenant(key);
+  const workspace = await admin!.workspace.create({ data: { tenantId, name: key, slug: `ws-${key}` } });
+  await admin!.tenantProfile.create({
+    data: { tenantId, capabilities: 'x', keywords: [], trlRange: [], naceCodes: [], preferredRoles: [] },
+  });
+  const programmeId = `${RUN}-${key}-pr`;
+  await admin!.programme.create({ data: { id: programmeId, name: key, sourceKey: `${RUN}-${key}` } });
+  programmes.push(programmeId);
+  const callIdentifier = `${RUN}-${key}-c`;
+  const call = await admin!.call.create({ data: { programmeId, callIdentifier, title: `${key} call` } });
+  const opp = await admin!.opportunity.create({ data: { tenantId, workspaceId: workspace.id, title: `${key} opp` } });
+  const adminId = await user(`${key}-admin`);
+  await admin!.membership.create({ data: { tenantId, userId: adminId, role: 'TENANT_ADMIN' } });
+  const expertId = await user(`${key}-expert`);
+  await admin!.membership.create({ data: { tenantId, userId: expertId, role: 'EXPERT' } });
+  const memberId = await user(`${key}-member`);
+  await admin!.membership.create({ data: { tenantId, userId: memberId, role: 'MEMBER' } });
+  return { tenantId, adminId, expertId, memberId, callIdentifier, callId: call.id, oppId: opp.id };
+}
+
+function auditCount(tenantId: string, type: string): Promise<number> {
+  return admin!.auditEvent.count({ where: { tenantId, type } });
+}
+
+beforeAll(async () => {
+  const rlsUrl = requireRlsTestUrl(RLS_URL, SUITE);
+  if (!ADMIN_URL) skipOrFailInCi(SUITE, 'DATABASE_URL is not set');
+  if (!rlsUrl || !ADMIN_URL) {
+    skipReason = 'DATABASE_URL_RLS_TEST / DATABASE_URL not set. Run `pnpm db:rls-role`.';
+    return;
+  }
+  rlsClient = createDbClient(rlsUrl);
+  admin = createDbClient(ADMIN_URL);
+  try {
+    await rlsClient.$connect();
+  } catch (e) {
+    skipReason = `database unavailable: ${e instanceof Error ? e.message : String(e)}`;
+    skipOrFailInCi(SUITE, skipReason);
+    return;
+  }
+  await assertRlsSubjectRole(rlsClient, SUITE);
+  a = await makeFixture('a');
+  b = await makeFixture('b');
+  noProfileTenant = await tenant('noprofile');
+  ready = true;
+});
+
+afterAll(async () => {
+  if (admin) {
+    await admin.tenant.deleteMany({ where: { id: { in: presentIds(tenants) } } });
+    await admin.user.deleteMany({ where: { id: { in: presentIds(users) } } });
+    await admin.call.deleteMany({ where: { callIdentifier: { startsWith: RUN } } });
+    await admin.programme.deleteMany({ where: { id: { in: presentIds(programmes) } } });
+    await admin.$disconnect();
+  }
+  await rlsClient?.$disconnect();
+});
+
+describe('assign', () => {
+  test('lists only the EXPERT members as assignable', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const experts = await rls(a.tenantId, (tx) => listTenantExperts(tx, a.tenantId));
+    expect(experts.map((e) => e.userId)).toEqual([a.expertId]);
+  });
+
+  test('a call seat by identifier: one live row, an audit row, and the expert now sees the call', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const id = await rls(a.tenantId, (tx) =>
+      assignExpert(tx, { tenantId: a.tenantId, actorId: a.adminId, userId: a.expertId, target: { kind: 'call', callIdentifier: ` ${a.callIdentifier} ` } })
+    );
+    const row = await admin!.expertAssignment.findUniqueOrThrow({ where: { id } });
+    expect(row).toMatchObject({ tenantId: a.tenantId, userId: a.expertId, callId: a.callId, opportunityId: null, assignedById: a.adminId, revokedAt: null });
+    expect(await auditCount(a.tenantId, 'expert.assignment.created')).toBe(1);
+    expect(await rls(a.tenantId, (tx) => assignedCallIds(tx, a.tenantId, a.expertId))).toEqual([a.callId]);
+  });
+
+  test('an opportunity seat: the expert passes isAssigned on it', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    await rls(a.tenantId, (tx) =>
+      assignExpert(tx, { tenantId: a.tenantId, actorId: a.adminId, userId: a.expertId, target: { kind: 'opportunity', opportunityId: a.oppId } })
+    );
+    expect(await rls(a.tenantId, (tx) => isAssigned(tx, a.tenantId, a.expertId, { opportunityId: a.oppId }))).toBe(true);
+    const live = await rls(a.tenantId, (tx) => listLiveAssignments(tx, a.tenantId));
+    expect(live).toHaveLength(2);
+    expect(live.find((r) => r.opportunity)?.opportunity?.id).toBe(a.oppId);
+  });
+
+  test.for([
+    ['a MEMBER', () => ({ userId: a.memberId, target: { kind: 'call' as const, callIdentifier: a.callIdentifier } }), 'notExpert'],
+    ["another tenant's expert", () => ({ userId: b.expertId, target: { kind: 'call' as const, callIdentifier: a.callIdentifier } }), 'notExpert'],
+    ['an unknown call', () => ({ userId: a.expertId, target: { kind: 'call' as const, callIdentifier: `${RUN}-nope` } }), 'targetNotFound'],
+    ["another tenant's opportunity", () => ({ userId: a.expertId, target: { kind: 'opportunity' as const, opportunityId: b.oppId } }), 'targetNotFound'],
+    ['a second live seat on the same call', () => ({ userId: a.expertId, target: { kind: 'call' as const, callIdentifier: a.callIdentifier } }), 'alreadyAssigned'],
+  ] as const)('refuses %s and writes nothing', async ([, input, reason], ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const rowsBefore = await admin!.expertAssignment.count();
+    const auditsBefore = await auditCount(a.tenantId, 'expert.assignment.created');
+    const error = await rls(a.tenantId, (tx) => assignExpert(tx, { tenantId: a.tenantId, actorId: a.adminId, ...input() })).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AssignmentRefusedError);
+    expect((error as InstanceType<typeof AssignmentRefusedError>).reason).toBe(reason);
+    expect(await admin!.expertAssignment.count()).toBe(rowsBefore);
+    expect(await auditCount(a.tenantId, 'expert.assignment.created')).toBe(auditsBefore);
+  });
+});
+
+describe('revoke', () => {
+  test("another tenant's admin cannot revoke the row (RLS + tenant in the where)", async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const row = await admin!.expertAssignment.findFirstOrThrow({ where: { tenantId: a.tenantId, callId: a.callId, revokedAt: null } });
+    expect(await rls(b.tenantId, (tx) => revokeExpertAssignment(tx, { tenantId: b.tenantId, actorId: b.adminId, assignmentId: row.id }))).toBe(false);
+    expect((await admin!.expertAssignment.findUniqueOrThrow({ where: { id: row.id } })).revokedAt).toBeNull();
+  });
+
+  test('keeps the row as history, closes the access; a second revoke writes nothing', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const row = await admin!.expertAssignment.findFirstOrThrow({ where: { tenantId: a.tenantId, callId: a.callId, revokedAt: null } });
+    const now = new Date('2026-12-06T10:00:00Z');
+    expect(await rls(a.tenantId, (tx) => revokeExpertAssignment(tx, { tenantId: a.tenantId, actorId: a.adminId, assignmentId: row.id, now }))).toBe(true);
+    const after = await admin!.expertAssignment.findUniqueOrThrow({ where: { id: row.id } });
+    expect(after.revokedAt?.toISOString()).toBe(now.toISOString());
+    expect(after.revokedById).toBe(a.adminId);
+    expect(await rls(a.tenantId, (tx) => isAssigned(tx, a.tenantId, a.expertId, { callId: a.callId }))).toBe(false);
+    expect(await rls(a.tenantId, (tx) => assignedCallIds(tx, a.tenantId, a.expertId))).toEqual([]);
+    expect(await auditCount(a.tenantId, 'expert.assignment.revoked')).toBe(1);
+
+    expect(await rls(a.tenantId, (tx) => revokeExpertAssignment(tx, { tenantId: a.tenantId, actorId: a.adminId, assignmentId: row.id }))).toBe(false);
+    expect(await auditCount(a.tenantId, 'expert.assignment.revoked')).toBe(1);
+  });
+
+  test('after a revoke the same seat can be given again', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    await rls(a.tenantId, (tx) =>
+      assignExpert(tx, { tenantId: a.tenantId, actorId: a.adminId, userId: a.expertId, target: { kind: 'call', callIdentifier: a.callIdentifier } })
+    );
+    expect(await rls(a.tenantId, (tx) => assignedCallIds(tx, a.tenantId, a.expertId))).toEqual([a.callId]);
+  });
+});
+
+describe('eligibility approval switch', () => {
+  test('changed, then unchanged; audit only on the change', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const type = 'expert.eligibility_approval.changed';
+    expect(await rls(a.tenantId, (tx) => setExpertEligibilityApproval(tx, { tenantId: a.tenantId, actorId: a.adminId, enabled: true }))).toBe('changed');
+    expect((await admin!.tenantProfile.findUniqueOrThrow({ where: { tenantId: a.tenantId } })).expertEligibilityApprovalEnabled).toBe(true);
+    expect(await rls(a.tenantId, (tx) => setExpertEligibilityApproval(tx, { tenantId: a.tenantId, actorId: a.adminId, enabled: true }))).toBe('unchanged');
+    expect(await auditCount(a.tenantId, type)).toBe(1);
+    expect(await rls(a.tenantId, (tx) => setExpertEligibilityApproval(tx, { tenantId: a.tenantId, actorId: a.adminId, enabled: false }))).toBe('changed');
+    expect(await auditCount(a.tenantId, type)).toBe(2);
+    // The other tenant's switch is untouched.
+    expect((await admin!.tenantProfile.findUniqueOrThrow({ where: { tenantId: b.tenantId } })).expertEligibilityApprovalEnabled).toBe(false);
+  });
+
+  test('a tenant with no profile gets noProfile and no row is invented', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    expect(
+      await rls(noProfileTenant, (tx) => setExpertEligibilityApproval(tx, { tenantId: noProfileTenant, actorId: a.adminId, enabled: true }))
+    ).toBe('noProfile');
+    expect(await admin!.tenantProfile.count({ where: { tenantId: noProfileTenant } })).toBe(0);
+  });
+});

@@ -29,23 +29,30 @@ export default async function ExpertAssignmentsPage({
     });
   });
 
+  // A div, not <main>: the app shell already renders the page's one main landmark (NG-439).
   return (
-    <main>
-      <h1>{t('title')}</h1>
-      <p>{t('intro')}</p>
+    <div className="max-w-4xl mx-auto py-8 sm:px-6">
+      <h1 className="text-3xl font-bold font-heading text-ink mb-2">{t('title')}</h1>
+      <p className="text-sm text-ink-2 mb-6">{t('intro')}</p>
       {calls.length === 0 ? (
-        <p>{t('empty')}</p>
+        <p data-testid="expert-assigned-calls-empty" className="text-sm text-ink-2 bg-surface border border-border rounded-2xl p-6">
+          {t('empty')}
+        </p>
       ) : (
-        <ul>
+        <ul data-testid="expert-assigned-calls" className="bg-surface border border-border rounded-2xl divide-y divide-border">
           {calls.map((call) => (
             <li key={call.id}>
-              <Link href={`/${locale}/${workspace}/uzman/cagri/${call.id}`}>
-                {call.callIdentifier} · {call.title}
+              <Link
+                href={`/${locale}/${workspace}/uzman/cagri/${call.id}`}
+                className="block px-6 py-4 min-h-[44px] text-sm text-ink hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-2xl"
+              >
+                <span className="font-mono text-xs text-muted mr-2">{call.callIdentifier}</span>
+                <span className="font-semibold">{call.title}</span>
               </Link>
             </li>
           ))}
         </ul>
       )}
-    </main>
+    </div>
   );
 }
