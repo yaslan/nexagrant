@@ -35,9 +35,22 @@ const h = vi.hoisted(() => ({
   m1Status: 'ON' as string | null,
   rows: [] as FakeRow[],
   failRead: false,
+  /** NG-458: the PlatformSetting ingestion switch, as `isPartnerSearchIngestionEnabled` reads it. */
+  ingestion: false,
   /** Committed quota rows, `${tenantId}|${month}` → count. */
   quota: new Map<string, number>(),
-  calls: { reads: 0, quota: 0, findManyWhere: [] as Record<string, unknown>[] },
+  calls: { reads: 0, quota: 0, flagReads: 0, findManyWhere: [] as Record<string, unknown>[] },
+}));
+
+// NG-458: the flag is a global PlatformSetting row read on the app's own client; replaced here
+// so the list answer can be checked with the switch both ways (its own read is tested in
+// tests/partner-search-flag.test.ts).
+vi.mock('@/modules/m1/server/partner-search/flag', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/modules/m1/server/partner-search/flag')>()),
+  isPartnerSearchIngestionEnabled: async () => {
+    h.calls.flagReads += 1;
+    return h.ingestion;
+  },
 }));
 
 // NG-250: the NexaGrant plan gate has its own tests (gate.test.ts, bindings.test.ts,
@@ -161,8 +174,9 @@ beforeEach(() => {
   h.m1Status = 'ON';
   h.rows = [row(1), row(2), row(3, { withdrawnAt: new Date('2026-10-20T00:00:00Z') })];
   h.failRead = false;
+  h.ingestion = false;
   h.quota = new Map();
-  h.calls = { reads: 0, quota: 0, findManyWhere: [] };
+  h.calls = { reads: 0, quota: 0, flagReads: 0, findManyWhere: [] };
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
@@ -324,5 +338,38 @@ describe('B5: an export cut at its row cap says so', () => {
   it('JSON: truncated false when every match fits', async () => {
     const body = await (await exportAs('json')).json();
     expect(body).toMatchObject({ count: 2, truncated: false });
+  });
+});
+
+describe('NG-458: the list says whether ingestion is on (read-only)', () => {
+  it('flag off: meta.ingestionEnabled is false, so an empty list can say why', async () => {
+    h.rows = [];
+    const res = await list();
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.meta).toMatchObject({ total: 0, ingestionEnabled: false });
+    expect(body.data).toEqual([]);
+  });
+
+  it('flag on: meta.ingestionEnabled is true', async () => {
+    h.ingestion = true;
+    const body = await (await list()).json();
+    expect(body.meta.ingestionEnabled).toBe(true);
+    expect(body.meta.total).toBe(2);
+  });
+
+  it('the organisation list carries the same field', async () => {
+    h.ingestion = true;
+    expect((await (await orgList()).json()).meta.ingestionEnabled).toBe(true);
+    h.ingestion = false;
+    expect((await (await orgList()).json()).meta.ingestionEnabled).toBe(false);
+  });
+
+  it('a refused caller is not told: no field on the 403 and the flag is not read', async () => {
+    h.m1Status = 'OFF';
+    const res = await list();
+    expect(res.status).toBe(403);
+    expect(await res.json()).not.toHaveProperty('meta');
+    expect(h.calls.flagReads).toBe(0);
   });
 });

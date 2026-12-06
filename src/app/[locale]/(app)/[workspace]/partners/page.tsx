@@ -609,7 +609,7 @@ export default async function PartnersPage({
       )}
 
       {/* Results Table */}
-      <div className="bg-surface border border-border rounded-2xl shadow-xs overflow-hidden">
+      <div className="bg-surface border border-border rounded-2xl shadow-xs overflow-hidden" data-testid="partners-cordis-results">
         <div className="px-5 py-3 border-b border-border bg-ground/50 flex justify-between items-center text-xs">
           <span className="font-bold text-ink">
             {isInterregOnly

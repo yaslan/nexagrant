@@ -77,6 +77,12 @@ export interface PartnerSearchAnnouncementPage {
     total: number;
     /** Present only for a metered plan; absent means unlimited. */
     quota?: PartnerSearchQuotaState;
+    /**
+     * NG-458: whether the platform's ingestor is switched on (`partner_search_ingestion_enabled`),
+     * read-only, so an empty list can say "ingestion is off" instead of "no match". Sent by every
+     * list route; a reader treats an absent or non-boolean value as unknown, never as "off".
+     */
+    ingestionEnabled?: boolean;
   };
   data: PartnerSearchAnnouncementDto[];
 }
