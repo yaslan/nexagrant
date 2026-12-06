@@ -6415,9 +6415,10 @@
   },
   "Expert": {
     "assignments": {
-      "title": "Calls assigned to me",
-      "intro": "Only the calls assigned to you are listed. Being assigned to a call does not open its opportunities.",
-      "empty": "No call is assigned to you."
+      "title": "Expert calls",
+      "intro": "The calls assigned to you. The eligibility decision is given only on these. Being assigned to a call does not open its opportunities.",
+      "empty": "No call is assigned to you.",
+      "assignedTitle": "Calls assigned to me"
     },
     "call": {
       "internal": "Internal pre-assessment. This decision is not an official score or a reviewer decision.",
@@ -6428,7 +6429,16 @@
       "reject": "Not eligible",
       "disabled": "Eligibility approval is off for this tenant.",
       "APPROVED": "Eligible",
-      "REJECTED": "Not eligible"
+      "REJECTED": "Not eligible",
+      "notAssigned": "You are not assigned to this call. The eligibility decision is given only on calls assigned to you."
+    },
+    "catalog": {
+      "title": "Call catalogue",
+      "intro": "Every call, assigned or not. On a call you are not assigned to, the tenant’s evaluation data is not shown.",
+      "empty": "The catalogue has no calls.",
+      "pages": "Catalogue pages",
+      "previous": "Previous page",
+      "next": "Next page"
     }
   }
 }
