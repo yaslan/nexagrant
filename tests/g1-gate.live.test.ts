@@ -27,6 +27,8 @@ const OPTIONAL = `${RUN}-org-optional`;
 const state = vi.hoisted(() => ({
   rls: undefined as PrismaClient | undefined,
   scope: { tenantId: '', userId: '', role: 'PIPELINE_MANAGER', workspaceIds: [] as string[], isPlatformAdmin: false },
+  // NG-437: when set, the G1 re-run after a withdrawal throws (see the atomicity test below).
+  failRecheck: false,
 }));
 
 vi.mock('@/lib/tenant', async (importOriginal) => {
@@ -44,6 +46,18 @@ vi.mock('@/lib/db', async (importOriginal) => {
   return { ...actual, withTenant };
 });
 vi.mock('next/cache', () => ({ revalidatePath: () => {}, revalidateTag: () => {} }));
+// NG-437: the M8 withdrawal calls the G1 re-run from its own transaction. The wrapper passes through
+// unless `state.failRecheck` is set, so only the atomicity test sees a failing re-run.
+vi.mock('@/lib/gates/evaluate', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/gates/evaluate')>();
+  return {
+    ...actual,
+    recheckG1IfReached: (...args: Parameters<typeof actual.recheckG1IfReached>) => {
+      if (state.failRecheck) return Promise.reject(new Error('NG-437 injected G1 re-run failure'));
+      return actual.recheckG1IfReached(...args);
+    },
+  };
+});
 
 const { createDbClient } = await import('@/lib/db');
 const { evaluateGate } = await import('@/lib/gates/evaluate');
@@ -734,6 +748,36 @@ describe('G1 on a real database: NDA and withdrawal (NG-390)', () => {
     ).toEqual({ ok: true });
     expect(await stage(opp)).toBe('G0');
     expect(await decisions(opp)).toEqual([]);
+  });
+
+  // NG-437 (NG-390 follow-up, B6): the withdrawal and the G1 re-run share one `withTenant` transaction.
+  // If the re-run fails, the whole withdrawal must roll back: no seat change, no NDA clear, no new
+  // decision. A re-run moved out of the transaction would leave the withdrawal committed and fail here.
+  test('NG-437: a failing G1 re-run rolls the withdrawal back as a whole (seat, decisions and stage unchanged)', async () => {
+    const opp = await opportunity('withdrawal rollback when recheck fails');
+    const s = await seat(opp);
+    await candidate(s, SEATED, 1);
+    await candidate(s, BACKUP, 2);
+    await fillThroughM8(opp, s);
+    await m8.recordSeatNdaAction({ seatId: s, opportunityId: opp, expectedOrganizationId: SEATED });
+    expect(await evaluateGate(opp, 'G1', tenantId)).toEqual({ passed: true, reasons: [] });
+    const seatBefore = await seatRow(s);
+    const decisionsBefore = await decisions(opp);
+    const stageBefore = await stage(opp);
+    expect(seatBefore).toMatchObject({ status: 'CONFIRMED', withdrawnAt: null, ndaSignedAt: expect.any(Date) });
+
+    state.failRecheck = true;
+    try {
+      await expect(
+        m8.withdrawSeatMemberAction({ seatId: s, opportunityId: opp, expectedOrganizationId: SEATED, reason: 'recheck fails' }),
+      ).rejects.toThrow('NG-437 injected G1 re-run failure');
+    } finally {
+      state.failRecheck = false;
+    }
+
+    expect(await seatRow(s)).toEqual(seatBefore);
+    expect(await decisions(opp)).toEqual(decisionsBefore);
+    expect(await stage(opp)).toBe(stageBefore);
   });
 
   const latestDecision = async (opportunityId: string) =>

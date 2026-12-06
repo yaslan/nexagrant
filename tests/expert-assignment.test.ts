@@ -5,6 +5,7 @@ import { describe, expect, test } from 'vitest';
 import { Role } from '@prisma/client';
 
 import { assignmentTargetWhere, isLiveExpertGrant } from '@/lib/expert-assignment/server/access';
+import { catalogPageNumber } from '@/lib/expert-assignment/server/catalog';
 import { seatInvitationRole, seatMembershipWhere } from '@/lib/billing/seat-limit';
 import { can, canRoleApprove, type Action } from '@/lib/rbac';
 
@@ -111,5 +112,18 @@ describe('an EXPERT is not a plan seat', () => {
 
   test('an EXPERT invitation takes no seat', () => {
     expect(seatInvitationRole()).toEqual({ role: { not: Role.EXPERT } });
+  });
+});
+
+describe('NG-441: catalogPageNumber (the ?sayfa= of the expert call catalogue)', () => {
+  test('a positive integer is that page', () => {
+    expect(catalogPageNumber('3')).toBe(3);
+    expect(catalogPageNumber(['2', '9'])).toBe(2);
+  });
+
+  test('anything else is page 1', () => {
+    for (const raw of [undefined, '', '0', '-1', '1.5', 'abc', '1e3', '9999999', []]) {
+      expect(catalogPageNumber(raw as string | string[] | undefined)).toBe(1);
+    }
   });
 });

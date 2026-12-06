@@ -25,6 +25,12 @@ const SUITE = 'm18-ai.live';
 const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
 const ADMIN_URL = envValue('DATABASE_URL');
 const RUN = `ng136-${Date.now().toString(36)}`;
+/**
+ * NG-438: this run's own Programme. Calls are attached HERE, never to whatever `programme.findFirst()`
+ * returns in the shared DB: a foreign Call on a shared Programme blocks other suites' cleanup
+ * (g0-rescore-on-pic deletes its programme; Call_programmeId_fkey) and its Deal is set null.
+ */
+const PROGRAMME_ID = `${RUN}-pr`;
 
 const state = vi.hoisted(() => ({
   rls: undefined as PrismaClient | undefined,
@@ -119,10 +125,8 @@ function expectRefundedPair(rows: { reason: string; delta: number; refId: string
 }
 
 async function makeCall(key: string, data: { eligibleApplicantTypes?: string[] } = {}) {
-  const programme = await admin!.programme.findFirst({ select: { id: true } });
-  expect(programme, 'seeded Programme').toBeTruthy();
   const call = await admin!.call.create({
-    data: { programmeId: programme!.id, callIdentifier: `${RUN}-${key}`, title: `Call ${key}`, ...data },
+    data: { programmeId: PROGRAMME_ID, callIdentifier: `${RUN}-${key}`, title: `Call ${key}`, ...data },
     select: { id: true },
   });
   calls.push(call.id);
@@ -146,6 +150,7 @@ beforeAll(async () => {
     return;
   }
   await assertRlsSubjectRole(state.rls, SUITE);
+  await admin.programme.create({ data: { id: PROGRAMME_ID, name: `NG-438 ${RUN}`, sourceKey: RUN } });
   ready = true;
 });
 
@@ -154,6 +159,8 @@ afterAll(async () => {
     for (const id of presentIds(tenants)) await admin.tenant.delete({ where: { id } }).catch(() => {});
     await admin.user.deleteMany({ where: { id: { in: presentIds(users) } } }).catch(() => {});
     await admin.call.deleteMany({ where: { id: { in: presentIds(calls) } } }).catch(() => {});
+    // Only this run's programme, and only after its Calls are gone (Call_programmeId_fkey).
+    await admin.programme.deleteMany({ where: { id: PROGRAMME_ID } }).catch(() => {});
   }
   vi.unstubAllGlobals();
   await Promise.all([state.rls, admin].map((c) => c?.$disconnect().catch(() => {})));
@@ -235,10 +242,8 @@ describe('M18 AI actions through the real llm.ts (NG-136)', () => {
     const price = aiCreditEntry('M18', 'eligibility-pre-report')!.credits;
     const owner = await makeTenant('elig', 10);
     const other = await makeTenant('elig-other', 10);
-    const programme = await admin!.programme.findFirst({ select: { id: true } });
-    expect(programme, 'seeded Programme').toBeTruthy();
     const call = await admin!.call.create({
-      data: { programmeId: programme!.id, callIdentifier: `${RUN}-CALL`, title: 'Digital SMEs', eligibleApplicantTypes: ['SME'], cofinancingRateBp: 5000 },
+      data: { programmeId: PROGRAMME_ID, callIdentifier: `${RUN}-CALL`, title: 'Digital SMEs', eligibleApplicantTypes: ['SME'], cofinancingRateBp: 5000 },
       select: { id: true },
     });
     calls.push(call.id);
@@ -286,9 +291,8 @@ describe('M18 AI actions through the real llm.ts (NG-136)', () => {
     if (!ready) return;
     const owner = await makeTenant('elig-poor', 1);
     stubProvider();
-    const programme = await admin!.programme.findFirst({ select: { id: true } });
     const call = await admin!.call.create({
-      data: { programmeId: programme!.id, callIdentifier: `${RUN}-CALL2`, title: 'Other' },
+      data: { programmeId: PROGRAMME_ID, callIdentifier: `${RUN}-CALL2`, title: 'Other' },
       select: { id: true },
     });
     calls.push(call.id);
@@ -377,4 +381,13 @@ describe('M18 AI actions through the real llm.ts (NG-136)', () => {
     expect((await moves(owner.tenantId)).map((r) => [r.reason, r.delta])).toEqual([['usage:M18', -price]]);
     expect(await admin!.leadEligibilityReport.count({ where: { tenantId: owner.tenantId } })).toBe(1);
   }, 30_000);
+
+  test('NG-438: every Call this run created sits on its own programme (foreign Calls = 0)', async () => {
+    if (!ready) return;
+    const ours = await admin!.call.findMany({ where: { callIdentifier: { startsWith: RUN } }, select: { programmeId: true } });
+    const foreign = ours.filter((c) => c.programmeId !== PROGRAMME_ID).length;
+    console.log(`[NG-438] calls_of_run=${ours.length} foreign_programme_calls=${foreign} programme=${PROGRAMME_ID}`);
+    expect(ours.length).toBeGreaterThan(0);
+    expect(foreign).toBe(0);
+  });
 });
