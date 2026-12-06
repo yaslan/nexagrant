@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
-import { presentIds } from './helpers/teardown-guard';
+import { presentIds, requireId } from './helpers/teardown-guard';
 
 /**
  * NG-464 — tasks on a pipeline card, on a real database, over `fabrika_app` (NOBYPASSRLS,
@@ -267,7 +267,7 @@ describe('createOpportunityTaskAction', () => {
     ).rejects.toThrow();
     // RLS on update: B names A's task directly.
     const { count } = await withTenantOn(state.rls!, b.tenantId, (tx) =>
-      tx.opportunityTask.updateMany({ where: { id: task.id }, data: { title: 'sızma' } }),
+      tx.opportunityTask.updateMany({ where: { id: requireId(task.id, 'task.id') }, data: { title: 'sızma' } }),
     );
     expect(count).toBe(0);
     // Composite foreign key: B's own tenantId on A's opportunity.
@@ -293,7 +293,7 @@ describe('createOpportunityTaskAction', () => {
     });
     expect(res.success).toBe(true);
     const id = res.success ? res.task.id : '';
-    await admin!.membership.deleteMany({ where: { userId: temp } });
+    await admin!.membership.deleteMany({ where: { userId: requireId(temp, 'temp') } });
     await admin!.user.delete({ where: { id: temp } });
     expect(await admin!.opportunityTask.findUniqueOrThrow({ where: { id } })).toMatchObject({ assigneeUserId: null });
   });

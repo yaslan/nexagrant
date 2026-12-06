@@ -1,5 +1,6 @@
 import type { OpportunityTaskStatus, Prisma } from '@prisma/client';
 import type { TenantTx } from '@/lib/db';
+import { isPresentId } from '@/lib/required-id';
 
 /**
  * NG-464 — tasks on a pipeline card live in `OpportunityTask`, and this file is their one reader
@@ -188,15 +189,21 @@ export async function updateOpportunityTask(
     now?: Date;
   },
 ): Promise<TaskEntry | TaskWriteRefusal> {
+  // An `undefined` id drops out of a Prisma `where` and the updateMany below would cover every
+  // task of the tenant (src/lib/required-id.ts, tests/where-guard-src.test.ts).
+  const tenantId = input.tenantId;
+  if (!isPresentId(tenantId) || !isPresentId(input.taskId)) return 'TASK_NOT_FOUND';
   const task = await tx.opportunityTask.findFirst({
-    where: { id: input.taskId, tenantId: input.tenantId, opportunity: { deletedAt: null } },
+    where: { id: input.taskId, tenantId, opportunity: { deletedAt: null } },
     select: { id: true, doneAt: true, opportunity: { select: { workspaceId: true } } },
   });
   if (!task) return 'TASK_NOT_FOUND';
+  const taskId = task.id;
+  if (!isPresentId(taskId)) return 'TASK_NOT_FOUND';
 
   if (
     input.assigneeUserId &&
-    !(await isAssignableMember(tx, input.tenantId, task.opportunity.workspaceId, input.assigneeUserId))
+    !(await isAssignableMember(tx, tenantId, task.opportunity.workspaceId, input.assigneeUserId))
   ) {
     return 'ASSIGNEE_NOT_MEMBER';
   }
@@ -209,9 +216,9 @@ export async function updateOpportunityTask(
   if (input.assigneeUserId !== undefined) data.assigneeUserId = input.assigneeUserId;
 
   // updateMany + tenantId, never update by a guessable id alone.
-  const { count } = await tx.opportunityTask.updateMany({ where: { id: task.id, tenantId: input.tenantId }, data });
+  const { count } = await tx.opportunityTask.updateMany({ where: { id: taskId, tenantId }, data });
   if (count !== 1) return 'TASK_NOT_FOUND';
 
-  const row = await tx.opportunityTask.findFirst({ where: { id: task.id, tenantId: input.tenantId }, select: TASK_SELECT });
+  const row = await tx.opportunityTask.findFirst({ where: { id: taskId, tenantId }, select: TASK_SELECT });
   return row ? toTaskEntry(row) : 'TASK_NOT_FOUND';
 }
