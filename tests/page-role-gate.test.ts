@@ -59,7 +59,7 @@ import { GET as exportDocument } from '@/app/api/documents/export/route';
 import { GET as exportInvoice } from '@/app/api/billing/invoices/[id]/export/route';
 import { GET as agencyReport } from '@/app/api/agency/reports/[id]/route';
 
-const ROLES: Role[] = ['TENANT_OWNER', 'TENANT_ADMIN', 'PIPELINE_MANAGER', 'WRITER', 'MEMBER', 'GUEST_PARTNER'];
+const ROLES: Role[] = ['TENANT_OWNER', 'TENANT_ADMIN', 'PIPELINE_MANAGER', 'WRITER', 'MEMBER', 'GUEST_PARTNER', 'EXPERT'];
 const ACTIONS: Action[] = [
   'view_proposal',
   'view_partner_search',
@@ -211,6 +211,9 @@ const PAGE_DOORS: Record<string, Action> = {
   'musteri-hatti/leads/[id]/page.tsx': 'client_pipeline_read',
   'musteri-hatti/pipeline/page.tsx': 'client_pipeline_read',
   'musteri-hatti/tasks/page.tsx': 'client_pipeline_read',
+  // NG-61 (Uzman): the assigned-call list and one assigned call; both are role-gated by view_assigned.
+  'uzman/atamalar/page.tsx': 'view_assigned',
+  'uzman/cagri/[id]/page.tsx': 'view_assigned',
 };
 
 describe('each gated page names its door', () => {
@@ -990,16 +993,24 @@ describe('NG-440: the agency panel stands behind agency_read', () => {
     expect(preDoorViolations(body, door, allowedFor(code))).toEqual([]);
   });
 
-  test('agency_read is MEMBER and up across the whole Role enum; a GUEST_PARTNER is refused', () => {
+  test('agency_read is MEMBER and up across the whole Role enum; GUEST_PARTNER and EXPERT are refused', () => {
+    const memberAndUp = new Set<Role>(['TENANT_OWNER', 'TENANT_ADMIN', 'PIPELINE_MANAGER', 'WRITER', 'MEMBER']);
     for (const role of Object.values(RoleEnum)) {
-      expect(can(role, 'agency_read'), role).toBe(role !== 'GUEST_PARTNER');
+      expect(can(role, 'agency_read'), role).toBe(memberAndUp.has(role));
     }
     expect(can('GUEST_PARTNER', 'agency_read')).toBe(false);
+    expect(can('EXPERT', 'agency_read')).toBe(false);
   });
 
-  test('a role outside the enum (EXPERT, not in dev yet) is refused', () => {
-    expect(can('EXPERT' as unknown as Role, 'agency_read')).toBe(false);
+  test('EXPERT (Uzman) is refused the agency panel door: it sees no agency internals', () => {
+    expect(can('EXPERT', 'agency_read')).toBe(false);
     expect(can(null, 'agency_read')).toBe(false);
+  });
+
+  test('the agency panel page refuses an EXPERT scope at its door before any read', async () => {
+    m.scope = { tenantId: 't1', userId: 'u1', role: 'EXPERT', workspaceIds: [], isPlatformAdmin: false };
+    await expect(requireTenantPageRole('tr', 'agency_read')).rejects.toBeInstanceOf(Forbidden);
+    expect(m.withTenant).not.toHaveBeenCalled();
   });
 
   describe('the region report download (/api/agency/reports/[id])', () => {

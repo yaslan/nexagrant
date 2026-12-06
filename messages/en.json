@@ -982,7 +982,8 @@
       "PIPELINE_MANAGER": "pipeline manager",
       "WRITER": "writer",
       "MEMBER": "member",
-      "GUEST_PARTNER": "guest partner"
+      "GUEST_PARTNER": "guest partner",
+      "EXPERT": "expert"
     }
   },
   "GDPR": {
@@ -1462,7 +1463,8 @@
           "PIPELINE_MANAGER": "Pipeline Manager",
           "WRITER": "Writer",
           "MEMBER": "Member",
-          "GUEST_PARTNER": "Guest Partner"
+          "GUEST_PARTNER": "Guest Partner",
+          "EXPERT": "Expert"
         },
         "actionErrors": {
           "FORBIDDEN_ROLE": "You do not have permission for this.",
@@ -6409,6 +6411,24 @@
       "OPPORTUNITY_NOT_FOUND": "Opportunity not found.",
       "GATE_OUT_OF_ORDER": "This gate cannot be run at the opportunity's current stage.",
       "GATE_EVALUATION_FAILED": "The gate could not be evaluated; please try again later."
+    }
+  },
+  "Expert": {
+    "assignments": {
+      "title": "Calls assigned to me",
+      "intro": "Only the calls assigned to you are listed. Being assigned to a call does not open its opportunities.",
+      "empty": "No call is assigned to you."
+    },
+    "call": {
+      "internal": "Internal pre-assessment. This decision is not an official score or a reviewer decision.",
+      "eligibilityTitle": "Eligibility approval",
+      "current": "Current decision",
+      "none": "No decision yet",
+      "approve": "Eligible",
+      "reject": "Not eligible",
+      "disabled": "Eligibility approval is off for this tenant.",
+      "APPROVED": "Eligible",
+      "REJECTED": "Not eligible"
     }
   }
 }

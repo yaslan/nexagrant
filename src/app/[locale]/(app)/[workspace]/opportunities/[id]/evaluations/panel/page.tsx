@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 
 import { withTenant } from '@/lib/db';
+import { passesExpertOpportunityGate } from '@/lib/expert-assignment/server/access';
 import { requireTenantPageRole } from '@/lib/page-role';
 import { asRole, can } from '@/lib/rbac';
 import { moduleGate } from '@/lib/modules/guard';
@@ -47,6 +48,13 @@ export default async function EvaluationPanelPage({
     opportunity: { id: string } | null;
     proposal: SeatedProposal | null;
   }>(tenantId, async (tx) => {
+    // NG-61 design §2.3: an EXPERT reaches the panel only on an opportunity assigned to it.
+    // Asked before any read, so an unassigned expert gets the same 404 as a missing id and
+    // cannot tell "no such opportunity" from "no proposal yet". Other roles pass untouched.
+    if (!(await passesExpertOpportunityGate(tx, { tenantId, userId, role, opportunity: id }))) {
+      return { opportunity: null, proposal: null };
+    }
+
     // Tenant-matched, not `findUnique`: the id is guessable and must not cross tenants.
     const opportunity = await tx.opportunity.findFirst({
       where: { id, tenantId },

@@ -26,7 +26,7 @@
  */
 import type { TenantTx } from '@/lib/db';
 import { env } from '@/lib/env';
-import { lockTenantSeats } from '@/lib/billing/seat-limit';
+import { lockTenantSeats, seatInvitationRole, seatMembershipWhere } from '@/lib/billing/seat-limit';
 import { EMBEDDING_MODEL_PREFIX } from '@/lib/llm-embedding-model';
 import { requireActionId } from '@/lib/required-id';
 import { NG_PLAN_LIMIT_REACHED } from './codes';
@@ -104,13 +104,14 @@ function counterLimit(l: NgFeatureLimit): number | null {
 
 async function countSeats(tx: TenantTx, tenantId: string, at: Date, exceptEmail?: string): Promise<number> {
   // Sequential: one connection holds this transaction.
-  const members = await tx.membership.count({ where: { tenantId } });
+  const members = await tx.membership.count({ where: seatMembershipWhere(tenantId) });
   const pending = await tx.invitation.count({
     where: {
       tenantId,
       expires: { gt: at },
       acceptedAt: null,
       ...(exceptEmail ? { NOT: { email: exceptEmail } } : {}),
+      ...seatInvitationRole(),
     },
   });
   return members + pending;
