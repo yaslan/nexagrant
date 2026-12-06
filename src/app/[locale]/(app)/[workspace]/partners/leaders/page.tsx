@@ -134,7 +134,7 @@ export default async function LeadersPage({
           {t('topicSubmit')}
         </button>
         {topicRaw ? (
-          <Link href="?" className="px-2 py-2 text-xs font-semibold text-accent hover:underline">
+          <Link href="?" prefetch={false} className="px-2 py-2 text-xs font-semibold text-accent hover:underline">
             {t('topicClear')}
           </Link>
         ) : null}

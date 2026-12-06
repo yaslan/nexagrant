@@ -92,12 +92,12 @@ export default async function ExpertAssignmentsPage({
         )}
         <nav aria-label={tc('pages')} className="mt-4 flex flex-wrap gap-3">
           {catalog.page > 1 ? (
-            <Link href={`${base}/atamalar?sayfa=${catalog.page - 1}`} className={pageLink}>
+            <Link href={`${base}/atamalar?sayfa=${catalog.page - 1}`} prefetch={false} className={pageLink}>
               {tc('previous')}
             </Link>
           ) : null}
           {catalog.hasNext ? (
-            <Link href={`${base}/atamalar?sayfa=${catalog.page + 1}`} className={pageLink}>
+            <Link href={`${base}/atamalar?sayfa=${catalog.page + 1}`} prefetch={false} className={pageLink}>
               {tc('next')}
             </Link>
           ) : null}
