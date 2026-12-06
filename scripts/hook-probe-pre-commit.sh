@@ -39,6 +39,8 @@ case "$FAKE_TSC" in
   ts5058)    echo "error TS5058: The specified path does not exist: 'tsconfig.x.json'."; exit 1 ;;
   silent127) exit 127 ;;
   fileerr)   echo "src/a.ts(1,1): error TS2322: Type 'number' is not assignable to type 'string'."; echo "Found 1 error in src/a.ts:1"; exit 2 ;;
+  othersmulti) echo "src/other.ts(1,1): error TS2322: Type 'number' is not assignable to type 'string'."; echo "  Type 'number' is not assignable to type 'string'."; echo "Found 1 error in src/other.ts:1"; exit 2 ;;
+  mixed)     echo "src/other.ts(1,1): error TS2322: Type 'number' is not assignable to type 'string'."; echo "error TS5058: The specified path does not exist: 'tsconfig.x.json'."; echo "Found 2 errors."; exit 2 ;;
 esac
 exit 0
 EOF
@@ -104,6 +106,22 @@ reset_state
 echo 'export const a = 2;' > src/a.ts
 git add src/a.ts
 run_hook ok; check S7-tsc-temiz 0 "$HOOK_RC"
+reset_state
+
+# S8 (N1): tsc çıktısında staged OLMAYAN dosyada dosya-satır hatası + dosyasız
+# config hatası (TS5058) karışık -> BLOK. Eski kanca yalnız dosya hatasını
+# "başkasının" diye uyarıp rc=0 veriyordu (ihlal).
+echo 'export const a = 2;' > src/a.ts
+git add src/a.ts
+run_hook mixed; check S8-karisik-dosya-ve-ts5058 1 "$HOOK_RC"
+echo "    son satır: $(tail -1 "$T/out")"
+reset_state
+
+# S9 (regresyon koruması): staged OLMAYAN dosyada girintili devam satırlı
+# dosya hatası -> GEÇER (yalnız başkasının hatası; uyarı basılır, bloklanmaz).
+echo 'export const a = 2;' > src/a.ts
+git add src/a.ts
+run_hook othersmulti; check S9-baskasinin-cok-satirli-hatasi 0 "$HOOK_RC"
 reset_state
 
 if [ "$FAIL" = 0 ]; then echo "SONUÇ: tüm senaryolar beklenen kodu verdi"; exit 0; fi
