@@ -638,14 +638,28 @@
       "saving": "Saving...",
       "export": "Export DOCX",
       "exporting": "Exporting...",
-      "generated": "Draft generated. Refresh the page to see the generated text.",
+      "generated": "Draft generated and saved. You can edit the sections and save again.",
       "saved": "Draft saved.",
       "failed": "Action failed: {message}",
       "sectionLabel": "{label} (max {max} words)",
       "placeholder": "Write the {label} section...",
       "words": "Words: {count} / {max}",
       "noTemplate": "No concept note template found in the system. Run the seed.",
-      "invalidSection": "The draft could not be generated: section \"{section}\" of the template has an invalid word limit. Fix the template and try again. No credits were used."
+      "invalidSection": "The draft could not be generated: section \"{section}\" of the template has an invalid word limit. Fix the template and try again. No credits were used.",
+      "backToOpportunity": "← Back to opportunity",
+      "draftErrors": {
+        "AI_NOT_CONFIGURED": "The draft could not be generated: the AI service is not configured in this environment. Tell your administrator. No credits were used.",
+        "INSUFFICIENT_CREDITS": "The draft could not be generated: not enough AI credits. Add credits or upgrade your plan.",
+        "PLAN_LIMIT": "The draft could not be generated: your plan's AI allowance for this month is used up.",
+        "RETRIEVAL_FAILED": "The draft could not be generated: background information cannot be retrieved right now. Try again in a few minutes.",
+        "NOT_FOUND": "The draft could not be generated: the opportunity or template was not found. Refresh the page and try again.",
+        "UNKNOWN": "The draft could not be generated. Please try again; if it keeps failing, tell your administrator."
+      },
+      "saveErrors": {
+        "NOT_FOUND": "Could not save: the note, opportunity or template was not found. Refresh the page and try again.",
+        "INVALID": "Could not save: the content sent is not valid.",
+        "UNKNOWN": "Could not save. Please try again."
+      }
     },
     "status": {
       "draft": "Draft",

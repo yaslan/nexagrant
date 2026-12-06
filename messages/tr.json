@@ -638,14 +638,28 @@
       "saving": "Kaydediliyor...",
       "export": "DOCX Olarak Dışa Aktar",
       "exporting": "Dışa aktarılıyor...",
-      "generated": "Taslak oluşturuldu. Üretilen metni görmek için sayfayı yenileyin.",
+      "generated": "Taslak oluşturuldu ve kaydedildi. Bölümleri düzenleyip yeniden kaydedebilirsiniz.",
       "saved": "Taslak kaydedildi.",
       "failed": "İşlem başarısız: {message}",
       "sectionLabel": "{label} (en fazla {max} kelime)",
       "placeholder": "{label} bölümünü yazın...",
       "words": "Kelime: {count} / {max}",
       "noTemplate": "Sistemde konsept notu şablonu bulunamadı. Seed verisini yükleyin.",
-      "invalidSection": "Taslak üretilemedi: şablondaki \"{section}\" bölümünün kelime sınırı geçersiz. Şablonu düzeltip yeniden deneyin. Kredi harcanmadı."
+      "invalidSection": "Taslak üretilemedi: şablondaki \"{section}\" bölümünün kelime sınırı geçersiz. Şablonu düzeltip yeniden deneyin. Kredi harcanmadı.",
+      "backToOpportunity": "← Fırsata dön",
+      "draftErrors": {
+        "AI_NOT_CONFIGURED": "Taslak üretilemedi: bu ortamda yapay zekâ hizmeti yapılandırılmamış. Yöneticinize bildirin. Kredi harcanmadı.",
+        "INSUFFICIENT_CREDITS": "Taslak üretilemedi: yapay zekâ krediniz yetersiz. Kredi ekleyin ya da planınızı yükseltin.",
+        "PLAN_LIMIT": "Taslak üretilemedi: planınızın bu ayki yapay zekâ kullanım hakkı doldu.",
+        "RETRIEVAL_FAILED": "Taslak üretilemedi: arka plan bilgileri şu anda alınamıyor. Birkaç dakika sonra yeniden deneyin.",
+        "NOT_FOUND": "Taslak üretilemedi: fırsat ya da şablon bulunamadı. Sayfayı yenileyip yeniden deneyin.",
+        "UNKNOWN": "Taslak üretilemedi. Lütfen yeniden deneyin; sorun sürerse yöneticinize bildirin."
+      },
+      "saveErrors": {
+        "NOT_FOUND": "Kaydedilemedi: not, fırsat ya da şablon bulunamadı. Sayfayı yenileyip yeniden deneyin.",
+        "INVALID": "Kaydedilemedi: gönderilen içerik geçersiz.",
+        "UNKNOWN": "Kaydedilemedi. Lütfen yeniden deneyin."
+      }
     },
     "status": {
       "draft": "Taslak",

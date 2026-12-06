@@ -113,11 +113,25 @@ export function templateSections(schema: unknown): ConceptTemplateSection[] {
  */
 export function sectionsWithWordLimit(sections: ConceptTemplateSection[]): ConceptTemplateSection[] {
   return sections.map((section) => {
-    const stored: unknown = section.maxWords;
-    const maxWords = typeof stored === 'string' && /^\d+$/.test(stored) ? Number(stored) : stored;
+    const maxWords = storedWordLimit(section);
     if (!isInstructionCount(maxWords)) throw new InvalidTemplateSectionError(section.key);
     return { ...section, maxWords };
   });
+}
+
+/**
+ * The key of the first section `sectionsWithWordLimit` would refuse, or `null`.
+ * For a caller that answers instead of throwing (NG-456: the AI draft action
+ * returns a code, and the key comes from the template, not from a caught error).
+ */
+export function firstInvalidSectionKey(sections: ConceptTemplateSection[]): string | null {
+  return sections.find((section) => !isInstructionCount(storedWordLimit(section)))?.key ?? null;
+}
+
+/** A limit stored as digits still works. */
+function storedWordLimit(section: ConceptTemplateSection): unknown {
+  const stored: unknown = section.maxWords;
+  return typeof stored === 'string' && /^\d+$/.test(stored) ? Number(stored) : stored;
 }
 
 /**

@@ -1,12 +1,12 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { generateConceptNoteDraft, saveConceptNoteDraft, exportToDocx } from '../server/actions';
+import { generateConceptNoteDraft, saveConceptNote, exportToDocx } from '../server/actions';
 import { errorMessage } from '@/lib/errors';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
-import { invalidTemplateSectionKey } from '../invalid-section';
 
 // We'll use standard HTML elements if UI components are missing for brevity, but let's assume they exist
 // from shadcn or base-ui per package.json. If they don't, standard works.
@@ -24,6 +24,8 @@ interface ConceptNoteEditorProps {
   schema: SchemaItem[];
   initialContent?: Record<string, string>;
   noteId?: string;
+  /** NG-456: the opportunity this note belongs to — the editor's way back. */
+  backHref: string;
 }
 
 export default function ConceptNoteEditor({
@@ -31,7 +33,8 @@ export default function ConceptNoteEditor({
   templateId,
   schema,
   initialContent = {},
-  noteId
+  noteId,
+  backHref
 }: ConceptNoteEditorProps) {
   const [content, setContent] = useState<Record<string, string>>(initialContent);
   const [currentNoteId, setCurrentNoteId] = useState<string | undefined>(noteId);
@@ -44,37 +47,54 @@ export default function ConceptNoteEditor({
   const t = useTranslations('ConceptNote.editor');
   const errorText = useActionErrorText();
 
+  // NG-456: the draft action answers with a code instead of throwing; a thrown
+  // error reaches a production browser as "Minified React error #441", so its
+  // message is never printed — only the module gate / role refusals still
+  // throw, and they carry a digest `errorText` reads.
   const handleGenerate = async () => {
     setIsGenerating(true);
     setNotice(null);
     try {
       // The action reads the tenant and user from the session.
-      const newNoteId = await generateConceptNoteDraft(opportunityId, templateId, {});
-      setCurrentNoteId(newNoteId);
-      setNotice({ kind: 'ok', text: t('generated') });
+      const result = await generateConceptNoteDraft(opportunityId, templateId, {});
+      if (result.ok) {
+        setCurrentNoteId(result.noteId);
+        setContent(result.content);
+        setNotice({ kind: 'ok', text: t('generated') });
+      } else if (result.code === 'INVALID_SECTION') {
+        const section = result.section ?? '';
+        setNotice({
+          kind: 'error',
+          text: t('invalidSection', { section: schema.find((item) => item.key === section)?.labelKey || section }),
+        });
+      } else {
+        setNotice({
+          kind: 'error',
+          text: errorText({ digest: result.digest }, () => t(`draftErrors.${result.code}`)),
+        });
+      }
     } catch (err) {
-      const section = invalidTemplateSectionKey(err);
-      setNotice({
-        kind: 'error',
-        text:
-          section !== null
-            ? t('invalidSection', { section: schema.find((item) => item.key === section)?.labelKey || section })
-            : errorText(err, () => t('failed', { message: errorMessage(err) })),
-      });
+      setNotice({ kind: 'error', text: errorText(err, () => t('draftErrors.UNKNOWN')) });
     } finally {
       setIsGenerating(false);
     }
   };
 
+  // NG-456: Save is always offered; with no note yet the action creates one,
+  // which is what puts it on the concept-note list.
   const handleSave = async () => {
-    if (!currentNoteId) return;
     setIsSaving(true);
     setNotice(null);
     try {
-      await saveConceptNoteDraft(currentNoteId, content);
-      setNotice({ kind: 'ok', text: t('saved') });
+      const result = await saveConceptNote({ noteId: currentNoteId, opportunityId, templateId, content });
+      if (result.ok) {
+        setCurrentNoteId(result.noteId);
+        setNotice({ kind: 'ok', text: t('saved') });
+      } else {
+        setNotice({ kind: 'error', text: t(`saveErrors.${result.code}`) });
+      }
     } catch (err) {
-      setNotice({ kind: 'error', text: errorText(err, () => t('failed', { message: errorMessage(err) })) });
+      setNotice({ kind: 'error', text: errorText(err, () => t('saveErrors.UNKNOWN')) });
     } finally {
       setIsSaving(false);
     }
@@ -99,39 +119,43 @@ export default function ConceptNoteEditor({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <Link href={backHref} className="inline-block text-sm text-blue-700 hover:underline" data-testid="concept-note-back">
+        {t('backToOpportunity')}
+      </Link>
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-2xl font-bold">{t('title')}</h2>
-        <div className="space-x-2">
+        <div className="flex flex-wrap gap-2">
           {!currentNoteId && (
-            <button 
-              onClick={handleGenerate} 
-              disabled={isGenerating}
+            <button
+              type="button"
+              onClick={handleGenerate}
+              disabled={isGenerating || isSaving}
               className="bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 disabled:opacity-50"
             >
               {isGenerating ? t('generating') : t('generate')}
             </button>
           )}
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={isSaving || isGenerating}
+            data-testid="concept-note-save"
+            className="border border-border bg-surface text-ink-2 px-4 py-2 rounded-md hover:bg-ground disabled:opacity-50"
+          >
+            {isSaving ? t('saving') : t('save')}
+          </button>
           {currentNoteId && (
-            <>
-              <button 
-                onClick={handleSave} 
-                disabled={isSaving}
-                className="border border-border bg-surface text-ink-2 px-4 py-2 rounded-md hover:bg-ground disabled:opacity-50 mx-2"
-              >
-                {isSaving ? t('saving') : t('save')}
-              </button>
-              <button 
-                onClick={handleExport} 
-                disabled={isExporting}
-                className="bg-green-600 text-white px-4 py-2 rounded-md hover:bg-green-700 disabled:opacity-50"
-              >
-                {isExporting ? t('exporting') : t('export')}
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={handleExport}
+              disabled={isExporting}
+              className="bg-green-600 text-white px-4 py-2 rounded-md hover:bg-green-700 disabled:opacity-50"
+            >
+              {isExporting ? t('exporting') : t('export')}
+            </button>
           )}
         </div>
       </div>
-
       {notice && (
         <div
           role={notice.kind === 'error' ? 'alert' : 'status'}

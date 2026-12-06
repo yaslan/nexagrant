@@ -69,6 +69,7 @@ export default async function OpportunityM2Page({
         schema={templateSections(template?.schema) as Parameters<typeof ConceptNoteEditor>[0]['schema']}
         initialContent={(note?.content as unknown as Record<string, string>) || {}}
         noteId={note?.id}
+        backHref={`/${locale}/${workspace}/pipeline/${opp.id}`}
       />
     </div>
   );
