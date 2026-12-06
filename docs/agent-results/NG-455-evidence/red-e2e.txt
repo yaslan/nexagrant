@@ -1,0 +1,182 @@
+[WebServer] [e2e-server-diag] started supervisor=692410 server=692418 runner=692298 port=3455
+[WebServer] (node:692418) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] $ next dev --port 3455
+[WebServer] (node:692432) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:692450) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:692889) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:693648) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] [WARN] BILLING_ACTIVE_TIER is unset; selling at list price with no campaign discount {"default":"NONE","hint":"Set BILLING_ACTIVE_TIER to a tier code (e.g. ILK5) to run a campaign.","knownTiers":"ILK5,SONRAKI10,LANSMAN50,KURUCU40,GROWTH30,SCALE20,PROMO10"}
+[e2e-gate] Dev server info: PID=46057
+[e2e-gate] Test data: INVOICE_SUPPLIER_NAME loaded
+
+Running 3 tests using 1 worker
+
+(node:693910) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:695289) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:695966) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:692450) DeprecationWarning: Calling client.query() when the client is already executing a query is deprecated and will be removed in pg@9.0. Use async/await or an external async flow control mechanism instead.
+[WebServer] (node:696287) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:697264) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:698067) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  1 [chromium] › tests/e2e/pipeline-note-persist.spec.ts:108:5 › a posted note, its author and the count are still there after a reload (11.6s)
+(node:699942) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:700845) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:700864) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:702143) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:703002) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  2 [chromium] › tests/e2e/pipeline-note-persist.spec.ts:139:5 › the first note typed into the create form is the card note after a reload (4.8s)
+(node:704313) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:704899) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:705015) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:706071) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:706242) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  3 [chromium] › tests/e2e/pipeline-note-persist.spec.ts:166:5 › a note the server cannot save shows an error, never the success toast (23.9s)
+
+
+  1) [chromium] › tests/e2e/pipeline-note-persist.spec.ts:108:5 › a posted note, its author and the count are still there after a reload 
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 7
+    + Received  + 1
+
+    - Array [
+    -   Object {
+    -     "authorUserId": "ng455-note-e2e-user",
+    -     "tenantId": "ng455-note-e2e-tenant",
+    -     "text": "NG-455 notu — yenilemeden sonra da burada",
+    -   },
+    - ]
+    + Array []
+
+      121 |   // The row is in the database, under the session user.
+      122 |   const rows = await prisma.opportunityNote.findMany({ where: { opportunityId: F.oppId } });
+    > 123 |   expect(rows.map((r) => ({ text: r.text, authorUserId: r.authorUserId, tenantId: r.tenantId }))).toEqual([
+          |                                                                                                   ^
+      124 |     { text: NOTE_TEXT, authorUserId: F.userId, tenantId: F.tenantId },
+      125 |   ]);
+      126 |
+        at /home/aslan/alan/FONBRIDGE-ng455/tests/e2e/pipeline-note-persist.spec.ts:123:99
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results/pipeline-note-persist-a-po-9664d--still-there-after-a-reload-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/pipeline-note-persist-a-po-9664d--still-there-after-a-reload-chromium/error-context.md
+
+    Error Context: test-results/pipeline-note-persist-a-po-9664d--still-there-after-a-reload-chromium/error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/pipeline-note-persist-a-po-9664d--still-there-after-a-reload-chromium/trace.zip
+    Usage:
+
+        pnpm exec playwright show-trace test-results/pipeline-note-persist-a-po-9664d--still-there-after-a-reload-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  2) [chromium] › tests/e2e/pipeline-note-persist.spec.ts:139:5 › the first note typed into the create form is the card note after a reload 
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 6
+    + Received  + 1
+
+    - Array [
+    -   Object {
+    -     "authorUserId": "ng455-note-e2e-user",
+    -     "text": "NG-455 ilk not — formdaki strateji",
+    -   },
+    - ]
+    + Array []
+
+      153 |   });
+      154 |   const rows = await prisma.opportunityNote.findMany({ where: { opportunityId: created.id } });
+    > 155 |   expect(rows.map((r) => ({ text: r.text, authorUserId: r.authorUserId }))).toEqual([
+          |                                                                             ^
+      156 |     { text: FIRST_NOTE_TEXT, authorUserId: F.userId },
+      157 |   ]);
+      158 |
+        at /home/aslan/alan/FONBRIDGE-ng455/tests/e2e/pipeline-note-persist.spec.ts:155:77
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results/pipeline-note-persist-the--c0d12-he-card-note-after-a-reload-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/pipeline-note-persist-the--c0d12-he-card-note-after-a-reload-chromium/error-context.md
+
+    Error Context: test-results/pipeline-note-persist-the--c0d12-he-card-note-after-a-reload-chromium/error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/pipeline-note-persist-the--c0d12-he-card-note-after-a-reload-chromium/trace.zip
+    Usage:
+
+        pnpm exec playwright show-trace test-results/pipeline-note-persist-the--c0d12-he-card-note-after-a-reload-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  3) [chromium] › tests/e2e/pipeline-note-persist.spec.ts:166:5 › a note the server cannot save shows an error, never the success toast 
+
+    Error: expect(locator).toHaveAttribute(expected) failed
+
+    Locator: getByTestId('pipeline-toast')
+    Expected: "error"
+    Timeout: 20000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toHaveAttribute" with timeout 20000ms
+      - waiting for getByTestId('pipeline-toast')
+        7 × locator resolved to <div role="status" data-toast-type="success" data-testid="pipeline-toast" class="px-4 py-3 rounded-xl shadow-lg border text-sm font-semibold flex items-center gap-2 bg-ok/15 text-ok-ink border-ok/30">…</div>
+          - unexpected value "success"
+
+
+      176 |
+      177 |   const toast = page.getByTestId('pipeline-toast');
+    > 178 |   await expect(toast).toHaveAttribute('data-toast-type', 'error', { timeout: 20_000 });
+          |                       ^
+      179 |   await expect(toast).toHaveAttribute('role', 'alert');
+      180 |   await expect(toast).toContainText('Not kaydedilemedi');
+      181 |   await expect(toast).not.toContainText('notu eklendi');
+        at /home/aslan/alan/FONBRIDGE-ng455/tests/e2e/pipeline-note-persist.spec.ts:178:23
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results/pipeline-note-persist-a-no-06fa4-ror-never-the-success-toast-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/pipeline-note-persist-a-no-06fa4-ror-never-the-success-toast-chromium/error-context.md
+
+    Error Context: test-results/pipeline-note-persist-a-no-06fa4-ror-never-the-success-toast-chromium/error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/pipeline-note-persist-a-no-06fa4-ror-never-the-success-toast-chromium/trace.zip
+    Usage:
+
+        pnpm exec playwright show-trace test-results/pipeline-note-persist-a-no-06fa4-ror-never-the-success-toast-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  3 failed
+    [chromium] › tests/e2e/pipeline-note-persist.spec.ts:108:5 › a posted note, its author and the count are still there after a reload 
+    [chromium] › tests/e2e/pipeline-note-persist.spec.ts:139:5 › the first note typed into the create form is the card note after a reload 
+    [chromium] › tests/e2e/pipeline-note-persist.spec.ts:166:5 › a note the server cannot save shows an error, never the success toast 
