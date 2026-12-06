@@ -2,6 +2,7 @@ import { withTenant } from '@/lib/db';
 import { requireTenantPageRole } from '@/lib/page-role';
 import KanbanBoard from './board';
 import { getInMemoryOpportunities, type OpportunityItem } from '@/lib/k5-pipeline/pipelineStore';
+import { findBoardOpportunities } from '@/lib/k5-pipeline/opportunity-notes';
 import { errorMessage } from '@/lib/errors';
 import { moduleGate } from '@/lib/modules/guard';
 import { latestG0PassedByOpportunity } from '@/lib/gates/latest-g0-decision';
@@ -91,15 +92,10 @@ export default async function PipelinePage({
 
   let dbOpportunities: OpportunityItem[] = [];
   try {
-    const rows = await withTenant(tenantId, (tx) =>
-      tx.opportunity.findMany({
-        // `deletedAt: null`: a soft-deleted (KVKK/GDPR erasure) opportunity must leave the board,
-        // not linger on it as a card nobody can get rid of.
-        where: { tenantId, deletedAt: null },
-        orderBy: { updatedAt: 'desc' }
-      })
-    );
-    dbOpportunities = rows as unknown as OpportunityItem[];
+    // Live opportunities only (a soft-deleted one must leave the board), each with its notes from
+    // `OpportunityNote` (NG-455): the card's note list and its count are what the database holds,
+    // so a note posted before a reload is still there after it.
+    dbOpportunities = await withTenant<OpportunityItem[]>(tenantId, (tx) => findBoardOpportunities(tx, tenantId));
   } catch (e) {
     console.warn(`[Pipeline] DB query bypassed: ${errorMessage(e)}`);
   }

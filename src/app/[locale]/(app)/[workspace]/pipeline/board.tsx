@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useTransition, useMemo, useEffect } from 'react';
+import React, { useState, useTransition, useMemo, useEffect, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { Gate } from '@prisma/client';
@@ -70,6 +70,27 @@ export function g0BadgeTone(g0Passed: boolean | null | undefined): 'ok' | 'amber
  */
 export function clearNoteText(prev: Record<string, NoteInput>, oppId: string): Record<string, NoteInput> {
   return { ...prev, [oppId]: { text: '' } };
+}
+
+// The viewer's zone never changes during a page view, so there is nothing to subscribe to.
+const noSubscribe = () => () => {};
+const readViewerTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
+
+/**
+ * When a note was posted, in the viewer's own time zone (CLAUDE.md rule 10). A stored note carries
+ * an ISO instant; the server and the hydration pass render it in UTC, so the first client render
+ * matches the server markup, and the viewer's zone applies right after. Anything that is not an
+ * ISO instant is shown as it is: `new Date('06.12.2026 21:00')` would read it as June.
+ */
+export function NoteTime({ iso, locale, className }: { iso: string; locale: string; className?: string }) {
+  const timeZone = useSyncExternalStore(noSubscribe, readViewerTz, () => 'UTC');
+  const date = /^\d{4}-\d{2}-\d{2}T/.test(iso) ? new Date(iso) : null;
+  if (!date || Number.isNaN(date.getTime())) return <span className={className}>{iso}</span>;
+  return (
+    <time dateTime={iso} className={className}>
+      {new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short', timeZone }).format(date)}
+    </time>
+  );
 }
 
 export default function KanbanBoard({
@@ -424,6 +445,10 @@ export default function KanbanBoard({
       {toast && (
         <div className="fixed top-5 right-5 z-50 animate-in slide-in-from-top-2">
           <div
+            // Announced by screen readers: an error interrupts, a confirmation waits its turn.
+            role={toast.type === 'error' ? 'alert' : 'status'}
+            data-testid="pipeline-toast"
+            data-toast-type={toast.type}
             className={`px-4 py-3 rounded-xl shadow-lg border text-sm font-semibold flex items-center gap-2 ${
               toast.type === 'success'
                 ? 'bg-ok/15 text-ok-ink border-ok/30'
@@ -619,7 +644,8 @@ export default function KanbanBoard({
                           {notesList.length > 0 && (
                             <span
                               className="text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded-full flex items-center gap-0.5"
-                              title={`${notesList.length} Not Var`}
+                              title={t('board.noteCount', { count: notesList.length })}
+                              data-testid={`pipeline-note-count-${opp.id}`}
                             >
                               <span>💬</span>
                               <span>{notesList.length}</span>
@@ -743,9 +769,9 @@ export default function KanbanBoard({
                                     <div className="flex items-center justify-between text-[10px] text-muted font-medium">
                                       <span className="font-bold text-ink flex items-center gap-1">
                                         <span>{note.authorAvatar || '👤'}</span>
-                                        <span>{note.authorName}</span>
+                                        <span>{note.authorName || t('board.noteUnknownAuthor')}</span>
                                       </span>
-                                      <span className="font-mono text-[9px]">{note.createdAt}</span>
+                                      <NoteTime iso={note.createdAt} locale={locale} className="font-mono text-[9px]" />
                                     </div>
                                     <p className="text-ink-2 leading-tight">{note.text}</p>
                                   </div>
@@ -1000,9 +1026,9 @@ export default function KanbanBoard({
                                           <div className="flex items-center justify-between text-[11px] text-muted">
                                             <span className="font-bold text-ink flex items-center gap-1.5">
                                               <span className="text-sm">{note.authorAvatar || '👤'}</span>
-                                              <span>{note.authorName}</span>
+                                              <span>{note.authorName || t('board.noteUnknownAuthor')}</span>
                                             </span>
-                                            <span className="font-mono text-[10px]">{note.createdAt}</span>
+                                            <NoteTime iso={note.createdAt} locale={locale} className="font-mono text-[10px]" />
                                           </div>
                                           <p className="text-ink-2 leading-relaxed">{note.text}</p>
                                         </div>
@@ -1345,10 +1371,12 @@ export default function KanbanBoard({
 
               {/* Initial Note */}
               <div>
-                <label className="block text-xs font-bold text-ink mb-1">
+                <label htmlFor="pipeline-create-notes" className="block text-xs font-bold text-ink mb-1">
                   {t('board.initialNoteLabel')}
                 </label>
                 <textarea
+                  id="pipeline-create-notes"
+                  data-testid="pipeline-create-notes"
                   rows={2}
                   placeholder={t('board.initialNotePlaceholder')}
                   value={formData.notes}

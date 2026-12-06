@@ -199,11 +199,6 @@ export function updateInMemoryOpportunityScore(tenantId: string, id: string, g0S
   return true;
 }
 
-export function addInMemoryOpportunityNote(tenantId: string, id: string, note: NoteEntry): boolean {
-  const found = findScoped(tenantId, id);
-  if (!found) return false;
-  if (!found.notesList) found.notesList = [];
-  found.notesList.push(note);
-  found.updatedAt = new Date();
-  return true;
-}
+// No note writer here (NG-455): notes are rows in `OpportunityNote`
+// (src/lib/k5-pipeline/opportunity-notes.ts). A note written to this buffer was answered as saved
+// and was gone on the next page load; during an outage the note action now reports the failure.

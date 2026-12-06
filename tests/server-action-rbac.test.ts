@@ -64,7 +64,6 @@ vi.mock('@/lib/k5-pipeline/pipelineStore', () => ({
   addInMemoryOpportunity: vi.fn(reached),
   updateInMemoryOpportunityStage: vi.fn(reached),
   updateInMemoryOpportunityOwner: vi.fn(reached),
-  addInMemoryOpportunityNote: vi.fn(reached),
 }));
 // The approvals actions write through src/lib/approval-requests.ts (AKTAR-MURBCJ0A-1).
 vi.mock('@/lib/approval-requests', async (importOriginal) => {

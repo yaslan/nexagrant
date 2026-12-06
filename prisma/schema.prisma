@@ -164,6 +164,7 @@ model User {
   withdrawnSeats     ConsortiumSeat[] @relation("SeatWithdrawnBy")
   createdProjectIdeas ProjectIdea[]
   decisions          DecisionLog[]
+  opportunityNotes   OpportunityNote[]
   @@index([deletionRequestedAt])
   @@index([deletedAt])
 }
@@ -1441,6 +1442,7 @@ model Opportunity {
   meetingBriefs MeetingBrief[]
   internalApproval InternalApproval?
   decisionLog  DecisionLog[]
+  noteEntries  OpportunityNote[]
   @@unique([id, tenantId])
   @@index([deletedAt])
 }
@@ -1668,6 +1670,25 @@ model DecisionLog {
   @@index([opportunityId, tenantId, decidedAt])
   @@index([tenantId])
   @@index([decidedById])
+}
+
+// NG-455 — the notes posted on a pipeline card. Append-only: the one writer is
+// src/lib/k5-pipeline/opportunity-notes.ts (addOpportunityNote, and createOpportunity for the
+// first note). `authorUserId` is the session user, never a value from the browser (NG-450); NULL
+// on a note backfilled from Opportunity.notes (its author was never recorded) or whose author
+// account was erased. The composite key is the tenant boundary: a foreign key check does not go
+// through RLS. `Opportunity.notes` stays as the creation-time text; the board reads this table.
+model OpportunityNote {
+  id            String      @id @default(cuid())
+  tenantId      String
+  opportunityId String
+  authorUserId  String?
+  text          String
+  createdAt     DateTime    @default(now())
+  opportunity   Opportunity @relation(fields: [opportunityId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  author        User?       @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
+  @@index([tenantId, opportunityId, createdAt])
+  @@index([authorUserId])
 }
 
 enum DecisionKind {

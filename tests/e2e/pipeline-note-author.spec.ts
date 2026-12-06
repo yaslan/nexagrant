@@ -148,8 +148,8 @@ test('a note is written under the signed-in user and the draft is cleared', asyn
   await page.screenshot({ path: `${SHOTS}/02-note-posted-author-session.png`, fullPage: true });
 
   // The posted note carries the session user's name, and not the other member's.
-  // (Notes are held in the in-memory pipeline store, not a table, so the screen
-  // is where this is observable.)
+  // (The stored row and its persistence across a reload are checked in
+  // pipeline-note-persist.spec.ts, NG-455.)
   const postedNote = page.getByTestId(`pipeline-note-item-${F.oppId}`);
   await expect(postedNote).toHaveCount(1);
   await expect(postedNote).toContainText(NOTE_TEXT);
