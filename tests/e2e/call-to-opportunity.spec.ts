@@ -21,7 +21,7 @@ import tr from '../../messages/tr.json';
  * tests/calls-resolve-topic.test.ts (red on the old free-text lookup) and was checked by hand
  * against the live portal with HORIZON-CL2-2027-01-HERITAGE-03 (docs/agent-results/NG-454-coe-gnd.md).
  */
-const SHOTS = shotsDir('NG-454-screenshots');
+const SHOTS = shotsDir('NG-454-evidence');
 
 const F = {
   tenantId: 'ng454-e2e-tenant',
