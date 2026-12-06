@@ -8,6 +8,7 @@ import { ngRefusalCodeOf, type NgRefusalCode } from '@/lib/billing/nexagrant/cod
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { SEDIA_RESULT_WINDOW, CALLS_SEARCH_MAX_LENGTH, clampSearchText, hasNextPage, lastReachablePage } from '@/lib/calls-paging';
 import { budgetDisplay, effectiveTopicStatus } from '@/lib/call-display';
+import { sortByRelevance } from '@/lib/calls-relevance';
 import { isEmptyPageWithMoreAhead } from '@/lib/calls-status-filter';
 import { deadlineDisplay } from '@/lib/deadline-display';
 import { getWorkspaceRoute } from '@/lib/routes';
@@ -183,13 +184,23 @@ export default function CallsPage({
   const [savedSearches, setSavedSearches] = useState<SavedSearchEntry[]>([]);
   const [savedSearchesLoaded, setSavedSearchesLoaded] = useState(false);
 
-  type SortField = 'status' | 'title' | 'action' | 'budget' | 'deadline';
+  type SortField = 'status' | 'title' | 'action' | 'budget' | 'deadline' | 'relevance';
   type SortOrder = 'asc' | 'desc';
 
   const [sortField, setSortField] = useState<SortField>('deadline');
   const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
+  // False until the user picks a column or relevance. While it is false and a search text is set,
+  // the rows are ranked by relevance (NG-462); a picked sort stays until "relevance" is chosen again.
+  const [sortTouched, setSortTouched] = useState(false);
+  const activeSort: SortField = !sortTouched && debouncedSearch.trim() !== '' ? 'relevance' : sortField;
 
   const handleSort = (field: SortField) => {
+    if (field === 'relevance') {
+      // Back to relevance: the same as a fresh search, so the default rule applies again.
+      setSortTouched(false);
+      return;
+    }
+    setSortTouched(true);
     if (sortField === field) {
       setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
@@ -207,6 +218,14 @@ export default function CallsPage({
     );
 
   const sortedTopics = React.useMemo(() => {
+    if (activeSort === 'relevance') {
+      return sortByRelevance(topics, debouncedSearch, (call) => ({
+        identifier: call.identifier,
+        callIdentifier: call.callIdentifier,
+        title: call.title,
+        description: call.description,
+      }));
+    }
     return [...topics].sort((a, b) => {
       let comparison = 0;
 
@@ -231,7 +250,7 @@ export default function CallsPage({
 
       return sortOrder === 'asc' ? comparison : -comparison;
     });
-  }, [topics, sortField, sortOrder]);
+  }, [topics, sortField, sortOrder, activeSort, debouncedSearch]);
 
   const renderSortIcon = (field: SortField) => {
     if (sortField !== field) {
@@ -710,6 +729,19 @@ export default function CallsPage({
           </div>
         </div>
       </div>
+
+      {debouncedSearch.trim() !== '' && activeSort !== 'relevance' && (
+        <div className="mb-2 flex justify-end">
+          <button
+            type="button"
+            data-testid="calls-sort-relevance"
+            onClick={() => handleSort('relevance')}
+            className="text-xs text-accent hover:underline"
+          >
+            {t('sortRelevanceReset')}
+          </button>
+        </div>
+      )}
 
       {/* Main Table Area */}
       <div className="bg-surface rounded-xl shadow-xs border border-border overflow-hidden">
