@@ -111,7 +111,14 @@ export default async function ExpertSettingsPage({
                   className="py-3 flex flex-col sm:flex-row sm:items-center gap-3 justify-between"
                 >
                   <div className="min-w-0 text-sm">
-                    <p className="font-semibold text-ink break-words">{expertLabel(a.expertName, a.expertEmail)}</p>
+                    <p className="font-semibold text-ink break-words">
+                      {expertLabel(a.expertName, a.expertEmail)}
+                      {a.isActiveExpert ? null : (
+                        <span data-testid="expert-assignment-inactive" className="ml-2 text-xs font-semibold text-bad">
+                          {t('list.inactive')}
+                        </span>
+                      )}
+                    </p>
                     <p className="text-ink-2 break-words">
                       <span className="text-xs font-semibold uppercase tracking-wide text-muted mr-2">
                         {t(a.call ? 'list.kindCall' : 'list.kindOpportunity')}
