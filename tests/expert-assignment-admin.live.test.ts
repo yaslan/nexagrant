@@ -159,12 +159,13 @@ describe('assign', () => {
     ['a second live seat on the same call', () => ({ userId: a.expertId, target: { kind: 'call' as const, callIdentifier: a.callIdentifier } }), 'alreadyAssigned'],
   ] as const)('refuses %s and writes nothing', async ([, input, reason], ctx) => {
     if (!ready) return ctx.skip(skipReason);
-    const rowsBefore = await admin!.expertAssignment.count();
+    // Count this tenant's rows only: other live suites share this DB and write in parallel.
+    const rowsBefore = await admin!.expertAssignment.count({ where: { tenantId: a.tenantId } });
     const auditsBefore = await auditCount(a.tenantId, 'expert.assignment.created');
     const error = await rls(a.tenantId, (tx) => assignExpert(tx, { tenantId: a.tenantId, actorId: a.adminId, ...input() })).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(AssignmentRefusedError);
     expect((error as InstanceType<typeof AssignmentRefusedError>).reason).toBe(reason);
-    expect(await admin!.expertAssignment.count()).toBe(rowsBefore);
+    expect(await admin!.expertAssignment.count({ where: { tenantId: a.tenantId } })).toBe(rowsBefore);
     expect(await auditCount(a.tenantId, 'expert.assignment.created')).toBe(auditsBefore);
   });
 });
