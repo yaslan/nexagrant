@@ -25,7 +25,9 @@
       "DEV": "Geliştirme"
     },
     "homeLink": "Ana Sayfa",
-    "planAndTrial": "Plan ve deneme"
+    "planAndTrial": "Plan ve deneme",
+    "expertAssignments": "Atamalarım",
+    "experts": "Uzmanlar"
   },
   "Common": {
     "loading": "Yükleniyor...",
@@ -1503,6 +1505,59 @@
           "SEAT_LIMIT_REACHED_NO_COUNT": "Planınızın koltuk sınırına ulaşıldı. Yeni davet için koltuk ekleyin ya da planınızı yükseltin.",
           "INTERNAL_ERROR": "Sunucu hatası nedeniyle davet gönderilemedi. Lütfen biraz sonra tekrar deneyin."
         }
+      }
+    },
+    "experts": {
+      "title": "Uzman atamaları",
+      "intro": "Uzman rolündeki bir üyeyi bir çağrıya ya da bir fırsata atayın. Uzman yalnız kendisine atananları görür; atamayı kaldırdığınızda erişimi hemen kapanır.",
+      "breadcrumbLabel": "Konum",
+      "breadcrumbMembers": "Üyeler",
+      "assign": {
+        "title": "Yeni atama",
+        "expert": "Uzman",
+        "expertPlaceholder": "Uzman seçin",
+        "noExperts": "Bu kiracıda uzman rolünde üye yok. Önce Üyeler sayfasından Uzman rolüyle davet gönderin.",
+        "targetKind": "Atama türü",
+        "kindCall": "Çağrı",
+        "kindOpportunity": "Fırsat",
+        "call": "Çağrı kodu",
+        "callPlaceholder": "örn. HORIZON-CL5-2026-09",
+        "callHint": "Yazmaya başlayın; katalogdaki çağrılar önerilir. Katalogdaki her çağrı kodu kabul edilir.",
+        "opportunity": "Fırsat",
+        "opportunityPlaceholder": "Fırsat seçin",
+        "noOpportunities": "Bu kiracıda atanabilecek fırsat yok.",
+        "submit": "Ata",
+        "submitting": "Atanıyor…",
+        "done": "Atama yapıldı.",
+        "errors": {
+          "invalid": "Uzmanı ve hedefi seçin.",
+          "notExpert": "Seçilen kişi bu kiracıda uzman rolünde değil.",
+          "targetNotFound": "Bu çağrı ya da fırsat bulunamadı.",
+          "alreadyAssigned": "Bu uzman buna zaten atanmış."
+        }
+      },
+      "list": {
+        "title": "Geçerli atamalar",
+        "empty": "Henüz atama yok.",
+        "kindCall": "Çağrı",
+        "kindOpportunity": "Fırsat",
+        "assignedAt": "Atanma: {date}",
+        "decision": {
+          "APPROVED": "Uygunluk: uygun (iç ön değerlendirme)",
+          "REJECTED": "Uygunluk: uygun değil (iç ön değerlendirme)"
+        },
+        "revoke": "Atamayı kaldır",
+        "revokeLabel": "Atamayı kaldır: {expert}, {target}"
+      },
+      "eligibility": {
+        "title": "Çağrı uygunluk onayı",
+        "intro": "Açıkken uzman, atandığı çağrı için \"uygun / uygun değil\" kararı verebilir. Bu karar bir iç ön değerlendirmedir; resmî puan ya da hakem kararı değildir.",
+        "current": "Durum:",
+        "on": "Açık",
+        "off": "Kapalı",
+        "turnOn": "Aç",
+        "turnOff": "Kapat",
+        "noProfile": "Bu ayar kurum profiliyle saklanır. Önce <link>kurum profilini</link> doldurun."
       }
     }
   },

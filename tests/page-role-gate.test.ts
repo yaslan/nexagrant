@@ -194,6 +194,7 @@ const PAGE_DOORS: Record<string, Action> = {
   'settings/api-keys/page.tsx': 'view_partner_search',
   'approvals/page.tsx': 'request_dual_approval',
   'settings/members/page.tsx': 'manage_users',
+  'settings/experts/page.tsx': 'manage_users',
   // NG-64 review B-1/B-2 (K-577543: existing actions only, rbac.ts unchanged).
   'settings/billing/page.tsx': 'manage_billing',
   'settings/gates/page.tsx': 'evaluate_gates',
