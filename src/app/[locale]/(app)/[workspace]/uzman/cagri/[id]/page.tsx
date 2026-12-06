@@ -23,8 +23,10 @@ export default async function ExpertCallPage({
   const scope = await requireTenantPageRole(locale, 'view_assigned');
   const t = await getTranslations('Expert.call');
 
-  const view = await withTenant(scope.tenantId, (tx) =>
-    expertCallView(tx, { tenantId: scope.tenantId, userId: scope.userId, callId: id })
+  const view = await withTenant(
+    scope.tenantId,
+    (tx) => expertCallView(tx, { tenantId: scope.tenantId, userId: scope.userId, callId: id }),
+    { userId: scope.userId }
   );
 
   if (!view) notFound();
