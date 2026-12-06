@@ -2,7 +2,9 @@
 
 **Ajan:** sec-gnd · **Kart:** TASK-MXBQU0Z7PNO2F (NG-446) · **Dal:** `task/ng-446` (origin/dev `f41ad88e` üzerinden) · **Kaynak:** NG-432 / CRW Öneri 1
 
-**hüküm:** Kısmen bitti: statik test ve mutant kanıtı tamam (6/6 yeşil, mutant kırmızı); gate, PR CI ve CRW ONAY henüz yapılmadı.
+**hüküm:** Kısmen bitti: statik test, mutant kanıtı, lint/typecheck ve PR #527 (draft, base dev) CI'si yeşil; `pnpm gate` yerelde koşturulmadı ve CRW ONAY henüz alınmadı.
+
+**PR:** https://github.com/yaslan/nexagrant/pull/527 · CI run 47671742534: build-and-test, cordis-worker, e2e (1–4), e2e (heavy), e2e-gate hepsi `pass`.
 
 ## Ne yapıldı
 
@@ -32,7 +34,9 @@ AssertionError: expected [ Array(1) ] to deeply equal []
 
 Mutant geri alındı; aynı dosya yeniden 6/6 yeşil. `atamalar/page.tsx` git'te değişmemiş durumda.
 
-Diğer kontroller: `eslint tests/expert-tenant-userid.test.ts` → exit 0; `pnpm typecheck` (önce `pnpm db:generate`) → exit 0, 0 TS hatası.
+Diğer kontroller: `eslint tests/expert-tenant-userid.test.ts` → exit 0; `pnpm lint` → rc=0; `pnpm typecheck` → rc=0.
+
+Tam `pnpm test` (WSL): `Test Files 4 failed | 602 passed`, `Tests 11 failed | 8456 passed`. Başarısız dosyalar: `tests/api/cagrilar-cache.test.ts` (SEDIA önbellek testleri, 9 test) ve `src/modules/m8/server/schema-contract.test.ts` ("reads the git index" testi). Bu PR bu dosyalara dokunmuyor; dev baseline'ı karşılaştırılmadı, ilişki kanıtlanmadı. Not: pnpm test rc=0 döndü ama 11 test kırmızı; rc'ye güvenilmemeli.
 
 ## Değişen dosyalar
 
@@ -47,8 +51,10 @@ Diğer kontroller: `eslint tests/expert-tenant-userid.test.ts` → exit 0; `pnpm
 - **Yanlış pozitif:** bilinen yok. Kapsamdaki mevcut 3 çağrı noktası (atamalar/page.tsx, cagri/[id]/actions.ts, cagri/[id]/page.tsx) `{ userId }` veriyor; test bunu doğruluyor. Meşru bir spread ya da değişken üzerinden seçenek geçişi olursa ihlal sayılır; çözüm istisna değil, literal `{ userId }` yazmaktır.
 - **Yapılmadı (kapsam dışı / açık):**
   - `pnpm gate` (pre-push) — DB, Mailpit ve e2e gerektiriyor; burada koşturulmadı.
-  - PR açılmadı, CI yok, merge yok.
+  - Merge yapılmadı (draft PR #527, CLAUDE.md ve kart kuralı gereği).
   - CRW ONAY alınmadı.
+  - Git kancaları: `githooks/pre-commit` çalıştırılabilir değildi ("ignored" uyarısı); pre-push gate'i koşmadı.
+  - Worktree `FONBRIDGE-ng446` silinmedi: PR açık; birleşince/kapanınca silinecek. `.git` dosyasındaki gitdir UNC yolu (`//wsl.localhost/...`) yüzünden WSL'de `git`/`gh` doğrudan çalışmadı; `--git-dir` ile ve `gh --repo` ile çalıştırıldı.
   - CRW Öneri 2 (`Opportunity`/`Proposal` `expert_self` için WITH CHECK) — isteğe bağlı, ayrı commit gerektirir; bu iş kapsamında yapılmadı.
 
 ## Açık sorular
@@ -57,8 +63,8 @@ Diğer kontroller: `eslint tests/expert-tenant-userid.test.ts` → exit 0; `pnpm
 
 ## Sonraki adım
 
-1. `pnpm gate` izole DB ile (CLAUDE.md "Worktree'de gate") koşulup sonucu eklenecek.
-2. Draft PR `task/ng-446` → `dev` açılacak; CRW incelemesi istenecek.
+1. `pnpm gate` izole DB ile (CLAUDE.md "Worktree'de gate", `.env` yok, docker mevcut) koşulup sonucu eklenecek.
+2. CRW incelemesi (ONAY) istenecek; PR #527 draft → ready sonrası birleşecek.
 3. Dosya adı ve yol kararı lider tarafından onaylanacak.
 
 ## Platform beyanı
