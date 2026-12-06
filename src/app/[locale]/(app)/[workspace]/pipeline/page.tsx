@@ -1,4 +1,10 @@
-import { withTenant } from '@/lib/db';
+import { prisma, withTenant } from '@/lib/db';
+import { parseTopicCode, resolveTopicByCode } from '@/lib/calls/resolve-topic';
+import {
+  prefillFromLiveTopic,
+  prefillFromStoredTopic,
+  type OpportunityPrefill,
+} from '@/lib/calls/opportunity-prefill';
 import { requireTenantPageRole } from '@/lib/page-role';
 import KanbanBoard from './board';
 import { getInMemoryOpportunities, type OpportunityItem } from '@/lib/k5-pipeline/pipelineStore';
@@ -75,15 +81,50 @@ async function withEvidenceBackedScores(
   }
 }
 
+/**
+ * NG-454 — the create form's starting values when the board is opened from a call
+ * (`?fromCall=<topic code>`). The code is Zod-validated (`parseTopicCode`); anything else is ignored
+ * and never echoed. Title, deadline and budget come from the `Topic` row (stored now by exact-code
+ * lookup when K1 has not stored it yet), never from the URL.
+ */
+async function prefillFromCall(raw: string | string[] | undefined): Promise<OpportunityPrefill | null> {
+  if (raw === undefined) return null;
+  const code = parseTopicCode(raw);
+  if (!code) return null;
+  try {
+    const resolved = await resolveTopicByCode(code);
+    if (resolved.kind === 'live') return prefillFromLiveTopic(resolved.topic);
+    if (resolved.kind !== 'stored') return { status: resolved.kind, code };
+    const topic = await prisma.topic.findFirst({
+      where: { identifier: resolved.identifier },
+      select: {
+        identifier: true,
+        title: true,
+        nextDeadlineAt: true,
+        deadlines: true,
+        budgetPerProjectCents: true,
+        call: { select: { currency: true } },
+      },
+    });
+    return topic ? prefillFromStoredTopic(topic) : { status: 'not_found', code };
+  } catch (e) {
+    console.warn(`[Pipeline] call prefill for ${code} bypassed: ${errorMessage(e)}`);
+    return { status: 'unavailable', code };
+  }
+}
+
 export default async function PipelinePage({
-  params
+  params,
+  searchParams,
 }: {
-  params: Promise<{ locale: string; workspace: string }>
+  params: Promise<{ locale: string; workspace: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { locale, workspace } = await params;
   const { tenantId } = await requireTenantPageRole(locale, 'view_proposal');
   const locked = await moduleGate('M5', locale);
   if (locked) return locked;
+  const prefill = await prefillFromCall((await searchParams)?.fromCall);
 
   // No `findFirst()` tenant fallback: an empty `where` on Opportunity returns
   // every tenant's pipeline, and `findFirst()` on Tenant hands the session an
@@ -132,6 +173,7 @@ export default async function PipelinePage({
         opportunities={opportunities}
         workspace={workspace}
         locale={locale}
+        prefill={prefill}
       />
     </div>
   );

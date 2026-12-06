@@ -16,6 +16,9 @@ import type { NoteEntry, OpportunityItem, WorkspaceMember } from '@/lib/k5-pipel
 import { errorMessage } from '@/lib/errors';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { useGateReasonText } from '@/lib/hooks/use-gate-reason-text';
+import type { OpportunityPrefill } from '@/lib/calls/opportunity-prefill';
+import { formatMinorWhole } from '@/lib/money';
+import { ZonedDateTime } from '@/components/calls/ZonedDateTime';
 
 interface KanbanBoardProps {
   /**
@@ -26,6 +29,11 @@ interface KanbanBoardProps {
   opportunities: OpportunityItem[];
   workspace?: string;
   locale?: string;
+  /**
+   * NG-454: set when the page is reached from a call's "Proje Fırsatına Dönüştür" (`?fromCall=`).
+   * Built on the server from the topic record; the create form opens with it.
+   */
+  prefill?: OpportunityPrefill | null;
 }
 
 /**
@@ -94,6 +102,7 @@ export default function KanbanBoard({
   opportunities: initialOpps,
   workspace = 'default',
   locale = 'tr',
+  prefill = null,
 }: KanbanBoardProps) {
   const t = useTranslations('pipeline');
   const tBoard = useTranslations('pipelineBoard');
@@ -142,8 +151,28 @@ export default function KanbanBoard({
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
   const [ownerFilter, setOwnerFilter] = useState<string>('all');
 
-  // Modal State
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  // Modal State. Opened on arrival when the page came from a call (NG-454).
+  const [isModalOpen, setIsModalOpen] = useState(prefill !== null);
+  const [callPrefill, setCallPrefill] = useState<OpportunityPrefill | null>(prefill);
+
+  // The `?fromCall=` query only seeds the form once: dropped from the address after a save or a
+  // cancel, so a reload does not open the form again. `history` rather than the router: a router
+  // navigation would re-render the page on the server and resolve the call again. The state
+  // argument must be null: Next syncs its router only then; with its own state object passed back
+  // it keeps the old URL and restores `?fromCall` on the next refresh (seen in the NG-454 e2e).
+  const dismissCallPrefill = () => {
+    if (!callPrefill) return;
+    setCallPrefill(null);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('fromCall')) {
+      url.searchParams.delete('fromCall');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
+  };
+  const closeCreateModal = () => {
+    setIsModalOpen(false);
+    dismissCallPrefill();
+  };
 
   // Full-Window Modal State
   const [selectedOppId, setSelectedOppId] = useState<string | null>(null);
@@ -191,8 +220,8 @@ export default function KanbanBoard({
 
   // New Opportunity Form
   const [formData, setFormData] = useState({
-    title: '',
-    topicId: '',
+    title: prefill?.status === 'found' ? prefill.title : '',
+    topicId: prefill?.code ?? '',
     intendedRole: 'coordinator',
     ownerId: '',
     notes: '',
@@ -360,7 +389,7 @@ export default function KanbanBoard({
         if (res.success && res.opportunity) {
           setOpps((prev) => [res.opportunity, ...prev]);
           setExpandedCardIds((prev) => ({ ...prev, [res.opportunity.id]: true }));
-          setIsModalOpen(false);
+          closeCreateModal();
           setFormData({
             title: '',
             topicId: '',
@@ -1286,7 +1315,7 @@ export default function KanbanBoard({
                 </p>
               </div>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={closeCreateModal}
                 className="text-muted hover:text-ink text-lg font-bold p-1 transition-colors"
               >
                 ✕
@@ -1310,6 +1339,50 @@ export default function KanbanBoard({
                   className="w-full text-xs bg-ground border border-border rounded-xl p-3 text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent"
                 />
               </div>
+
+              {/* NG-454: the call this opportunity comes from. Deadline and budget are the topic
+                  record's (shown, not copied into the opportunity: the record stays the source). */}
+              {callPrefill?.status === 'found' && (
+                <div
+                  data-testid="pipeline-create-from-call"
+                  className="rounded-xl border border-accent/30 bg-accent/5 p-3 text-xs space-y-1.5"
+                >
+                  <div className="font-bold text-accent">{t('board.fromCall.heading')}</div>
+                  <div className="flex gap-2">
+                    <span className="text-muted min-w-24">{t('board.fromCall.code')}</span>
+                    <span className="font-mono text-ink" data-testid="pipeline-create-call-code">{callPrefill.code}</span>
+                  </div>
+                  <div className="flex gap-2">
+                    <span className="text-muted min-w-24">{t('board.fromCall.deadline')}</span>
+                    <span className="text-ink" data-testid="pipeline-create-call-deadline">
+                      {callPrefill.deadlineAt ? (
+                        <ZonedDateTime iso={callPrefill.deadlineAt} locale={locale} zone={callPrefill.deadlineTz} />
+                      ) : (
+                        t('board.fromCall.unknown')
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex gap-2">
+                    <span className="text-muted min-w-24">{t('board.fromCall.budget')}</span>
+                    <span className="text-ink font-semibold" data-testid="pipeline-create-call-budget">
+                      {callPrefill.budgetPerProjectCents !== null
+                        ? formatMinorWhole(callPrefill.budgetPerProjectCents, callPrefill.currency, locale)
+                        : t('board.fromCall.unknown')}
+                    </span>
+                  </div>
+                </div>
+              )}
+              {callPrefill && callPrefill.status !== 'found' && (
+                <div
+                  data-testid="pipeline-create-call-notice"
+                  role="status"
+                  className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-ink"
+                >
+                  {callPrefill.status === 'unavailable'
+                    ? t('board.fromCall.unavailable', { code: callPrefill.code })
+                    : t('board.fromCall.notFound', { code: callPrefill.code })}
+                </div>
+              )}
 
               {/* Assigned Responsible User */}
               <div>
@@ -1340,6 +1413,7 @@ export default function KanbanBoard({
                 </div>
                 <input
                   type="text"
+                  data-testid="pipeline-create-topic"
                   placeholder={t('board.topicPlaceholder')}
                   value={formData.topicId}
                   onChange={(e) => setFormData({ ...formData, topicId: e.target.value })}
@@ -1400,7 +1474,7 @@ export default function KanbanBoard({
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-border">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={closeCreateModal}
                   className="px-4 py-2.5 text-xs font-semibold border border-border rounded-xl hover:bg-surface-hover text-ink-2 transition"
                 >
                   {t('board.cancel')}
