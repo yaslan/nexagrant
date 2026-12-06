@@ -2,11 +2,14 @@ import { test, expect } from '@playwright/test';
 
 import { prisma } from '../../src/lib/db';
 import { withSystemScope } from '../../src/lib/system-scope';
+import { EXPERT_CATALOG_PAGE_SIZE } from '../../src/lib/expert-assignment/server/catalog';
 import { cleanupIdentity, seedIdentity, signInAs } from './fixtures/session';
 
 /**
  * NG-61 (Uzman) happy path, in a real browser on a real session: an EXPERT sees the one call
- * assigned to it and nothing else. The unassigned call answers 404, the same as a missing one.
+ * assigned to it under "assigned to me". NG-441 (K-590184): the call catalogue is open to every
+ * expert, so an unassigned call is listed in the catalogue and its page answers 200, without the
+ * eligibility form (the tenant data stays behind the assignment). A call that does not exist is 404.
  *
  * Not covered here: the tenant admin's invitation and its acceptance. The EXPERT identity is seeded
  * directly (the same way every role spec does), so the invitation path is not exercised by this file.
@@ -74,18 +77,33 @@ test.afterAll(async () => {
   await prisma.tenant.deleteMany({ where: { id: TENANT } });
 });
 
-test('an expert sees the call assigned to it, and only that one', async ({ page }) => {
+test('assigned to me lists only the assigned call; the catalogue lists the unassigned one too', async ({ page }) => {
   await signInAs(page, { id: EXPERT.userId, email: EXPERT.email, tenantId: TENANT, role: EXPERT.role });
-  await page.goto(`/tr/${WS.slug}/uzman/atamalar`);
-  await expect(page.getByText(ASSIGNED_TITLE)).toBeVisible();
-  await expect(page.getByText(OTHER_TITLE)).toHaveCount(0);
+  // The catalogue is paged by identifier; open the page that holds NG61-E2E-B (the e2e DB has other calls).
+  const before = await prisma.call.count({ where: { callIdentifier: { lt: 'NG61-E2E-B' } } });
+  const sayfa = Math.floor(before / EXPERT_CATALOG_PAGE_SIZE) + 1;
+  const response = await page.goto(`/tr/${WS.slug}/uzman/atamalar?sayfa=${sayfa}`);
+  expect(response?.status()).toBe(200);
+  const assigned = page.locator('section[aria-labelledby="expert-assigned"]');
+  const catalog = page.locator('section[aria-labelledby="expert-catalog"]');
+  await expect(assigned.getByText(ASSIGNED_TITLE)).toBeVisible();
+  await expect(assigned.getByText(OTHER_TITLE)).toHaveCount(0);
+  await expect(catalog.getByText(OTHER_TITLE)).toBeVisible();
 });
 
-test('an unassigned call answers 404, as a missing call does', async ({ page }) => {
+test('an unassigned call opens (200) with the call, and without the eligibility form', async ({ page }) => {
   await signInAs(page, { id: EXPERT.userId, email: EXPERT.email, tenantId: TENANT, role: EXPERT.role });
   const response = await page.goto(`/tr/${WS.slug}/uzman/cagri/${otherCallId}`);
+  expect(response?.status()).toBe(200);
+  await expect(page.getByText(OTHER_TITLE)).toBeVisible();
+  await expect(page.getByText('Bu çağrıya atanmadınız', { exact: false })).toBeVisible();
+  await expect(page.locator('form button[name="decision"]')).toHaveCount(0);
+});
+
+test('a call that does not exist answers 404', async ({ page }) => {
+  await signInAs(page, { id: EXPERT.userId, email: EXPERT.email, tenantId: TENANT, role: EXPERT.role });
+  const response = await page.goto(`/tr/${WS.slug}/uzman/cagri/ng441-no-such-call`);
   expect(response?.status()).toBe(404);
-  await expect(page.getByText(OTHER_TITLE)).toHaveCount(0);
 });
 
 test('the assigned call opens and shows the internal pre-assessment note', async ({ page }) => {

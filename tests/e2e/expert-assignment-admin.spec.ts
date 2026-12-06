@@ -8,7 +8,7 @@ import { cleanupIdentity, seedIdentity, signInAs } from './fixtures/session';
  * NG-439 happy path with real clicks, two real sessions:
  *   admin opens Settings → Experts from the sidebar, seats the expert on a call →
  *   the expert opens "My assignments" from its sidebar and sees the call →
- *   admin removes the seat → the expert's list is empty and the call answers 404.
+ *   admin removes the seat → the expert's assigned list is empty and the call has no decision form.
  * Plus the eligibility switch: admin turns it on, the expert's call page shows the decision form.
  *
  * Nothing is seeded into ExpertAssignment: the only row comes from the admin's click.
@@ -74,6 +74,10 @@ function sidebar(page: Page) {
   return page.locator('aside');
 }
 
+function assignedSection(page: Page) {
+  return page.locator('section[aria-labelledby="expert-assigned"]');
+}
+
 test('admin assigns, expert sees it from the menu, admin removes it, expert no longer sees it', async ({ browser, baseURL }) => {
   test.setTimeout(180_000);
   const adminCtx = await browser.newContext();
@@ -113,7 +117,8 @@ test('admin assigns, expert sees it from the menu, admin removes it, expert no l
   await expect(sidebar(expertPage).getByTestId('sidebar-nav-experts')).toHaveCount(0);
   await sidebar(expertPage).getByTestId('sidebar-nav-expertAssignments').click();
   await expect(expertPage).toHaveURL(new RegExp(`/tr/${WS.slug}/uzman/atamalar$`));
-  await expertPage.getByRole('link', { name: new RegExp(CALL_TITLE) }).click();
+  // The catalogue below lists every call (NG-441); the seat shows in the "assigned" section.
+  await assignedSection(expertPage).getByRole('link', { name: new RegExp(CALL_TITLE) }).click();
   await expect(expertPage).toHaveURL(new RegExp(`/uzman/cagri/${callId}$`));
   await expect(expertPage.getByText('Bu kiracıda uygunluk onayı kapalı.')).toBeVisible();
 
@@ -128,13 +133,15 @@ test('admin assigns, expert sees it from the menu, admin removes it, expert no l
   await row.getByRole('button', { name: 'Atamayı kaldır' }).click();
   await expect(adminPage.getByTestId('expert-assignments-empty')).toBeVisible();
 
-  // 5. Expert: the list is empty and the call answers 404.
+  // 5. Expert: the assigned list is empty; the call is still readable from the catalogue (NG-441),
+  // but the tenant's eligibility form is gone.
   await expertPage.goto(`/tr/${WS.slug}/bildirimler`);
   await sidebar(expertPage).getByTestId('sidebar-nav-expertAssignments').click();
   await expect(expertPage.getByTestId('expert-assigned-calls-empty')).toBeVisible();
-  await expect(expertPage.getByText(CALL_TITLE)).toHaveCount(0);
-  const response = await expertPage.goto(`/tr/${WS.slug}/uzman/cagri/${callId}`);
-  expect(response?.status()).toBe(404);
+  await expect(assignedSection(expertPage).getByText(CALL_TITLE)).toHaveCount(0);
+  await expertPage.goto(`/tr/${WS.slug}/uzman/cagri/${callId}`);
+  await expect(expertPage.getByText('Bu çağrıya atanmadınız', { exact: false })).toBeVisible();
+  await expect(expertPage.locator('form button[name="decision"]')).toHaveCount(0);
 
   // The row is history, not deleted; each change left one audit row.
   await withSystemScope('platform-admin', 'ng439.e2e.check', async (tx) => {

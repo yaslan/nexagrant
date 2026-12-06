@@ -6470,9 +6470,10 @@
   },
   "Expert": {
     "assignments": {
-      "title": "Atandığım çağrılar",
-      "intro": "Yalnızca size atanmış çağrılar listelenir. Bir çağrıya atanmak, o çağrının fırsatlarını açmaz.",
-      "empty": "Size atanmış bir çağrı yok."
+      "title": "Uzman çağrıları",
+      "intro": "Size atanmış çağrılar. Uygunluk kararı yalnızca bunlarda verilir. Bir çağrıya atanmak, o çağrının fırsatlarını açmaz.",
+      "empty": "Size atanmış bir çağrı yok.",
+      "assignedTitle": "Atandığım çağrılar"
     },
     "call": {
       "internal": "İç ön değerlendirme. Bu karar resmî bir puan veya hakem kararı değildir.",
@@ -6483,7 +6484,16 @@
       "reject": "Uygun değil",
       "disabled": "Bu kiracıda uygunluk onayı kapalı.",
       "APPROVED": "Uygun",
-      "REJECTED": "Uygun değil"
+      "REJECTED": "Uygun değil",
+      "notAssigned": "Bu çağrıya atanmadınız. Uygunluk kararı yalnızca size atanmış çağrılarda verilir."
+    },
+    "catalog": {
+      "title": "Çağrı kataloğu",
+      "intro": "Tüm çağrılar, atanmış olsun olmasın. Atanmadığınız bir çağrıda kiracının değerlendirme verisi gösterilmez.",
+      "empty": "Katalogda çağrı yok.",
+      "pages": "Katalog sayfaları",
+      "previous": "Önceki sayfa",
+      "next": "Sonraki sayfa"
     }
   }
 }

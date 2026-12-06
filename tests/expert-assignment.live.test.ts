@@ -17,7 +17,9 @@ import type { TenantTx } from '@/lib/db';
  *  - a call assignment does not open the call's opportunities;
  *  - a role change (EXPERT → MEMBER) keeps the old row, and that row grants nothing;
  *  - another tenant's expert reads none of these rows (RLS);
- *  - an EXPERT is not counted in the seats.
+ *  - an EXPERT is not counted in the seats;
+ *  - NG-441: the call catalogue (list and detail) shows every call to an expert, but the tenant
+ *    data on a call (setting, decision) only on an assigned one, and opens no opportunity.
  *
  * `.live`: needs the docker-compose Postgres, `pnpm db:setup` and `pnpm db:rls-role`.
  */
@@ -39,7 +41,10 @@ vi.mock('@/lib/db', async (importOriginal) => {
 });
 
 const { createDbClient, withTenantOn } = await import('@/lib/db');
-const { isAssigned, assignedCallIds } = await import('@/lib/expert-assignment/server/access');
+const { isAssigned, assignedCallIds, passesExpertOpportunityGate } = await import(
+  '@/lib/expert-assignment/server/access'
+);
+const { expertCallCatalog, expertCallView } = await import('@/lib/expert-assignment/server/catalog');
 const { decideCallEligibility, EligibilityNotEnabledError, NotAssignedError } = await import(
   '@/lib/expert-assignment/server/eligibility'
 );
@@ -398,5 +403,108 @@ describe('a shared Call with assignment rows is not deleted from under them (CRW
     await expect(admin!.call.delete({ where: { id: a.otherCallId } })).rejects.toThrow();
     expect(await admin!.call.count({ where: { id: a.otherCallId } })).toBe(1);
     expect(await admin!.expertAssignment.count({ where: { callId: a.otherCallId } })).toBe(rows);
+  });
+});
+
+describe('NG-441: the call catalogue is open to every expert, the tenant data is not', () => {
+  // State at this point: expert holds a.callId (decision APPROVED, setting on) and a.oppId;
+  // expert2 holds a.otherCallId and a.otherOppId; the expert is an EXPERT member again.
+  async function wholeCatalogue(tenantId: string): Promise<Array<Record<string, unknown>>> {
+    const out: Array<Record<string, unknown>> = [];
+    for (let page = 1; page <= 500; page += 1) {
+      const p = await rls(tenantId, (tx) => expertCallCatalog(tx, page));
+      out.push(...(p.calls as unknown as Array<Record<string, unknown>>));
+      if (!p.hasNext) break;
+    }
+    return out;
+  }
+
+  test('the catalogue lists unassigned calls too, its own tenant’s and every other’s, with catalogue columns only', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const rows = await wholeCatalogue(a.tenantId);
+    const ids = rows.map((r) => r.id);
+    expect(ids).toContain(a.callId);
+    expect(ids).toContain(a.otherCallId);
+    expect(ids).toContain(b.callId);
+    for (const r of rows) expect(Object.keys(r).sort()).toEqual(['callIdentifier', 'id', 'title']);
+  });
+
+  test('an unassigned call: the call is shown, its tenant data is not (expert2’s decision stays hidden)', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const seat = await admin!.expertAssignment.findFirstOrThrow({
+      where: { tenantId: a.tenantId, userId: a.expert2Id, callId: a.otherCallId },
+      select: { id: true },
+    });
+    await admin!.expertAssignment.update({ where: { id: seat.id }, data: { eligibilityDecision: 'REJECTED' } });
+    const view = await rls(a.tenantId, (tx) =>
+      expertCallView(tx, { tenantId: a.tenantId, userId: a.expertId, callId: a.otherCallId })
+    );
+    expect(view).toEqual({
+      call: { id: a.otherCallId, title: 'a', callIdentifier: `${RUN}-a-c2` },
+      assigned: false,
+      eligibilityEnabled: false,
+      decision: null,
+    });
+    const own = await rls(a.tenantId, (tx) =>
+      expertCallView(tx, { tenantId: a.tenantId, userId: a.expert2Id, callId: a.otherCallId })
+    );
+    expect(own?.assigned).toBe(true);
+    expect(own?.decision).toBe('REJECTED');
+  });
+
+  test('an assigned call: the tenant setting and the expert’s own decision are shown', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const view = await rls(a.tenantId, (tx) =>
+      expertCallView(tx, { tenantId: a.tenantId, userId: a.expertId, callId: a.callId })
+    );
+    expect(view?.assigned).toBe(true);
+    expect(view?.eligibilityEnabled).toBe(true);
+    expect(view?.decision).toBe('APPROVED');
+  });
+
+  test('another tenant’s expert reads the call but none of tenant A’s decision on it', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const view = await rls(b.tenantId, (tx) =>
+      expertCallView(tx, { tenantId: b.tenantId, userId: b.expertId, callId: a.callId })
+    );
+    expect(view).toEqual({
+      call: { id: a.callId, title: 'a', callIdentifier: `${RUN}-a-c` },
+      assigned: false,
+      eligibilityEnabled: false,
+      decision: null,
+    });
+  });
+
+  test('a call that does not exist is still null (the page answers 404)', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const view = await rls(a.tenantId, (tx) =>
+      expertCallView(tx, { tenantId: a.tenantId, userId: a.expertId, callId: `${RUN}-missing` })
+    );
+    expect(view).toBeNull();
+  });
+
+  test('the opportunity door is unchanged: reading the catalogue opens no opportunity', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const gate = (opportunity: string) =>
+      rls(a.tenantId, (tx) =>
+        passesExpertOpportunityGate(tx, { tenantId: a.tenantId, userId: a.expertId, role: 'EXPERT', opportunity })
+      );
+    expect(await gate(a.otherOppId)).toBe(false);
+    expect(await gate(a.oppId)).toBe(true);
+    expect(await rls(a.tenantId, (tx) => isAssigned(tx, a.tenantId, a.expertId, { opportunityId: a.otherOppId }))).toBe(false);
+  });
+
+  test('a decision on an unassigned catalogue call is still refused and writes nothing', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    await expect(
+      rls(a.tenantId, (tx) =>
+        decideCallEligibility(tx, { tenantId: a.tenantId, userId: a.expertId, callId: b.callId, decision: 'APPROVED' })
+      )
+    ).rejects.toBeInstanceOf(NotAssignedError);
+    expect(
+      await admin!.auditEvent.count({
+        where: { tenantId: a.tenantId, type: 'expert.call.eligibility.decided', target: b.callId },
+      })
+    ).toBe(0);
   });
 });
