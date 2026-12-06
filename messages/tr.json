@@ -1547,7 +1547,8 @@
           "REJECTED": "Uygunluk: uygun değil (iç ön değerlendirme)"
         },
         "revoke": "Atamayı kaldır",
-        "revokeLabel": "Atamayı kaldır: {expert}, {target}"
+        "revokeLabel": "Atamayı kaldır: {expert}, {target}",
+        "inactive": "Pasif: bu kişi artık uzman üyesi değil; koltuğu yeniden kullanılamaz"
       },
       "eligibility": {
         "title": "Çağrı uygunluk onayı",

@@ -3,6 +3,11 @@ import { Role } from '@prisma/client';
 import type { TenantTx } from '@/lib/db';
 import { requireActionId } from '@/lib/required-id';
 
+import { isLiveExpertGrant } from './access';
+
+/** AuditEvent type written when a member's removal closes live seats (NG-449). */
+export const SEATS_REVOKED_ON_REMOVAL = 'expert.assignment.revoked_on_member_removal';
+
 /**
  * NG-439: the tenant admin's half of NG-61. Seats an EXPERT member on a shared Call or on one of
  * the tenant's Opportunities, withdraws a seat, and switches the call eligibility approval on or
@@ -56,9 +61,15 @@ export interface LiveAssignmentRow {
   call: { id: string; callIdentifier: string; title: string } | null;
   opportunity: { id: string; title: string } | null;
   eligibilityDecision: string | null;
+  /** NG-449: false when the person is no longer an EXPERT member here (removed, or role changed). */
+  isActiveExpert: boolean;
 }
 
-/** Every live seat of the tenant, newest first. Revoked rows are history and are not listed. */
+/**
+ * Every live seat of the tenant, newest first. Revoked rows are history and are not listed. A seat
+ * whose holder is no longer an EXPERT member is still listed (the admin can withdraw it) but comes
+ * back with `isActiveExpert: false`, so the screen can mark it as inactive (NG-449, defence in depth).
+ */
 export async function listLiveAssignments(tx: TenantTx, tenantId: string): Promise<LiveAssignmentRow[]> {
   const rows = await tx.expertAssignment.findMany({
     where: { tenantId, revokedAt: null },
@@ -73,6 +84,15 @@ export async function listLiveAssignments(tx: TenantTx, tenantId: string): Promi
     },
     orderBy: { assignedAt: 'desc' },
   });
+  const userIds = [...new Set(rows.map((r) => r.userId))];
+  const memberships =
+    userIds.length === 0
+      ? []
+      : await tx.membership.findMany({
+          where: { tenantId, userId: { in: userIds } },
+          select: { userId: true, role: true },
+        });
+  const roleByUser = new Map(memberships.map((m) => [m.userId, m.role]));
   return rows.map((r) => ({
     id: r.id,
     userId: r.userId,
@@ -82,6 +102,7 @@ export async function listLiveAssignments(tx: TenantTx, tenantId: string): Promi
     call: r.call,
     opportunity: r.opportunity,
     eligibilityDecision: r.eligibilityDecision,
+    isActiveExpert: isLiveExpertGrant({ revokedAt: null, membershipRole: roleByUser.get(r.userId) }),
   }));
 }
 
@@ -159,6 +180,37 @@ export async function revokeExpertAssignment(
     data: { tenantId, actorId: input.actorId, type: 'expert.assignment.revoked', target: assignmentId },
   });
   return true;
+}
+
+/**
+ * NG-449: closes every live seat `userId` holds in this tenant, because the membership that made
+ * the seat valid is going away (member removal). Same transaction as the caller's membership delete.
+ * Rows are kept as history (revokedAt, revokedById = the actor); nothing is deleted. Writes one
+ * AuditEvent, against the membership id, only when at least one seat closed; the audit row carries
+ * the count and never the person's name or e-mail. Returns the number of seats closed.
+ */
+export async function revokeAllSeatsOf(
+  tx: TenantTx,
+  input: { tenantId: string; actorId: string; userId: string; membershipId: string; now?: Date }
+): Promise<number> {
+  const tenantId = requireActionId(input.tenantId, 'tenantId');
+  const userId = requireActionId(input.userId, 'userId');
+  const membershipId = requireActionId(input.membershipId, 'membershipId');
+  const updated = await tx.expertAssignment.updateMany({
+    where: { tenantId, userId, revokedAt: null },
+    data: { revokedAt: input.now ?? new Date(), revokedById: input.actorId },
+  });
+  if (updated.count === 0) return 0;
+  await tx.auditEvent.create({
+    data: {
+      tenantId,
+      actorId: input.actorId,
+      type: SEATS_REVOKED_ON_REMOVAL,
+      target: membershipId,
+      data: { count: updated.count },
+    },
+  });
+  return updated.count;
 }
 
 export type EligibilitySettingResult = 'changed' | 'unchanged' | 'noProfile';
