@@ -20,8 +20,9 @@ export default async function ExpertAssignmentsPage({
   searchParams: Promise<{ sayfa?: string | string[] }>;
 }) {
   const { locale, workspace } = await params;
-  const page = catalogPageNumber((await searchParams).sayfa);
   const scope = await requireTenantPageRole(locale, 'view_assigned');
+  const { sayfa } = await searchParams;
+  const page = catalogPageNumber(sayfa);
   const t = await getTranslations('Expert.assignments');
   const tc = await getTranslations('Expert.catalog');
 

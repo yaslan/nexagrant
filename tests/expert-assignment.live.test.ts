@@ -431,10 +431,11 @@ describe('NG-441: the call catalogue is open to every expert, the tenant data is
 
   test('an unassigned call: the call is shown, its tenant data is not (expert2’s decision stays hidden)', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
-    await admin!.expertAssignment.updateMany({
+    const seat = await admin!.expertAssignment.findFirstOrThrow({
       where: { tenantId: a.tenantId, userId: a.expert2Id, callId: a.otherCallId },
-      data: { eligibilityDecision: 'REJECTED' },
+      select: { id: true },
     });
+    await admin!.expertAssignment.update({ where: { id: seat.id }, data: { eligibilityDecision: 'REJECTED' } });
     const view = await rls(a.tenantId, (tx) =>
       expertCallView(tx, { tenantId: a.tenantId, userId: a.expertId, callId: a.otherCallId })
     );
