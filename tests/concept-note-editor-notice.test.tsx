@@ -70,13 +70,23 @@ describe('ConceptNoteEditor — result band instead of alert()', () => {
   });
 
   test('a generated draft shows a status band, no dialog', async () => {
-    actions.generateConceptNoteDraft.mockResolvedValue({ ok: true, noteId: 'note-1', content: { summary: 'x' } });
+    actions.generateConceptNoteDraft.mockResolvedValue({ ok: true, noteId: 'note-1', content: { summary: 'x' }, grounded: true });
     renderEditor('tr');
     fireEvent.click(screen.getByRole('button', { name: trMessages.ConceptNote.editor.generate }));
 
     const band = await screen.findByRole('status');
     expect(band.textContent).toBe(trMessages.ConceptNote.editor.generated);
     expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  // B1: a draft with no background documents says its figures need checking.
+  test('a draft without background documents shows the ungrounded warning', async () => {
+    actions.generateConceptNoteDraft.mockResolvedValue({ ok: true, noteId: 'note-1', content: { summary: 'x' }, grounded: false });
+    renderEditor('tr');
+    fireEvent.click(screen.getByRole('button', { name: trMessages.ConceptNote.editor.generate }));
+
+    const band = await screen.findByRole('status');
+    expect(band.textContent).toBe(trMessages.ConceptNote.editor.generatedUngrounded);
   });
 
   test.each([

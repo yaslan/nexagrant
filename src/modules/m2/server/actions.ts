@@ -147,6 +147,7 @@ async function draftConceptNote(
     console.warn('[M2] embedding key not set; drafting the concept note without background search');
   }
 
+  let grounded = false;
   for (const section of schema) {
     let contextStr = '';
     if (useRetrieval) {
@@ -157,6 +158,7 @@ async function draftConceptNote(
         contextStr = ragResults.map(r => r.text).join('\n\n');
       }
     }
+    if (contextStr.trim() !== '') grounded = true;
 
     // `String(...)` keeps what the template literal printed for a missing topic or
     // promptKey ("undefined"). `section` comes from a template a tenant can own, so
@@ -205,7 +207,22 @@ async function draftConceptNote(
     })
   );
 
-  return { ok: true, noteId: note.id, content };
+  // `grounded: false` means the model had no background documents for this
+  // draft: its numbers and names are not from the tenant's sources (B1).
+  return { ok: true, noteId: note.id, content, grounded };
+}
+
+/**
+ * The note content restricted to the template's section keys (missing ones start
+ * empty). Shared by the create and update paths so a client cannot store keys the
+ * template does not have.
+ */
+function sectionContentFor(schema: unknown, content: Record<string, string>): ConceptNoteContent {
+  const sectionContent: ConceptNoteContent = {};
+  for (const section of templateSections(schema)) {
+    sectionContent[section.key] = content[section.key] ?? '';
+  }
+  return sectionContent;
 }
 
 const saveConceptNoteInput = z.object({
@@ -241,11 +258,18 @@ export async function saveConceptNote(input: unknown): Promise<ConceptSaveResult
     if (noteId !== undefined) {
       // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18).
       if (!isPresentId(noteId)) return { ok: false, code: 'INVALID' };
+      // The note's own template decides which keys it keeps, same as the create path.
+      const existing = await withTenant(tenantId, (tx) =>
+        tx.conceptNote.findFirst({ where: { id: noteId, tenantId }, select: { templateId: true } })
+      );
+      if (!existing) return { ok: false, code: 'NOT_FOUND' };
+      const template = await findAccessibleTemplate(existing.templateId, tenantId);
+      if (!template) return { ok: false, code: 'NOT_FOUND' };
       // `updateMany` keeps tenantId in the WHERE clause (see saveConceptNoteDraft).
       const updated = await withTenant(tenantId, (tx) =>
         tx.conceptNote.updateMany({
           where: { id: noteId, tenantId },
-          data: { content, updatedAt: new Date() },
+          data: { content: sectionContentFor(template.schema, content), updatedAt: new Date() },
         })
       );
       return updated.count > 0 ? { ok: true, noteId } : { ok: false, code: 'NOT_FOUND' };
@@ -257,10 +281,7 @@ export async function saveConceptNote(input: unknown): Promise<ConceptSaveResult
     const template = await findAccessibleTemplate(templateId, tenantId);
     if (!opportunity || !template) return { ok: false, code: 'NOT_FOUND' };
 
-    const sectionContent: ConceptNoteContent = {};
-    for (const section of templateSections(template.schema)) {
-      sectionContent[section.key] = content[section.key] ?? '';
-    }
+    const sectionContent = sectionContentFor(template.schema, content);
 
     const note = await withTenant(tenantId, (tx) =>
       tx.conceptNote.create({

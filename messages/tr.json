@@ -639,6 +639,7 @@
       "export": "DOCX Olarak Dışa Aktar",
       "exporting": "Dışa aktarılıyor...",
       "generated": "Taslak oluşturuldu ve kaydedildi. Bölümleri düzenleyip yeniden kaydedebilirsiniz.",
+      "generatedUngrounded": "Taslak oluşturuldu, ancak arka plan belgesi yoktu: rakamları, ortak adlarını ve tutarları kaynaklarla doğrulayın. Kaydetmeden önce kontrol edin.",
       "saved": "Taslak kaydedildi.",
       "failed": "İşlem başarısız: {message}",
       "sectionLabel": "{label} (en fazla {max} kelime)",

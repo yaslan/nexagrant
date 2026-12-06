@@ -639,6 +639,7 @@
       "export": "Export DOCX",
       "exporting": "Exporting...",
       "generated": "Draft generated and saved. You can edit the sections and save again.",
+      "generatedUngrounded": "Draft generated, but there were no background documents: check its figures, partner names and amounts against your sources before you save.",
       "saved": "Draft saved.",
       "failed": "Action failed: {message}",
       "sectionLabel": "{label} (max {max} words)",

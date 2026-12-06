@@ -97,7 +97,13 @@ describe('m2 actions — phantom relation regression', () => {
       const result = await generateConceptNoteDraft('opp_1', 'tpl_1', {});
 
       // NG-456: the drafted sections come back with the id, so the editor can fill them.
-      expect(result).toEqual({ ok: true, noteId: 'note_1', content: { summary: 'generated section text' } });
+      // retrieveChunks is mocked to [], so the draft has no background documents.
+      expect(result).toEqual({
+        ok: true,
+        noteId: 'note_1',
+        content: { summary: 'generated section text' },
+        grounded: false,
+      });
 
       const findFirstArgs = vi.mocked(prisma.opportunity.findFirst).mock.calls[0]?.[0];
       expect(findFirstArgs).not.toHaveProperty('include');
@@ -237,6 +243,7 @@ describe('m2 actions — phantom relation regression', () => {
         ok: true,
         noteId: 'note_1',
         content: { summary: 'S text', objectives: 'O text', impact: 'I text' },
+        grounded: false,
       });
     });
 
@@ -284,6 +291,7 @@ describe('m2 actions — phantom relation regression', () => {
         ok: true,
         noteId: 'note_1',
         content: { summary: 'S text', objectives: 'O text', impact: 'I text' },
+        grounded: false,
       });
       expect(retrieveChunks).not.toHaveBeenCalled();
       expect(generateText).toHaveBeenCalledTimes(3);
@@ -338,6 +346,8 @@ describe('m2 actions — phantom relation regression', () => {
     });
 
     it('updates an existing note within the tenant', async () => {
+      vi.mocked(prisma.conceptNote.findFirst).mockResolvedValue(partialRow<ConceptNote>({ templateId: 'tpl_1' }));
+      vi.mocked(prisma.conceptTemplate.findFirst).mockResolvedValue(template);
       vi.mocked(prisma.conceptNote.updateMany).mockResolvedValue({ count: 1 });
 
       const result = await saveConceptNote({
@@ -353,6 +363,23 @@ describe('m2 actions — phantom relation regression', () => {
         tenantId: 'tenant_1',
       });
       expect(prisma.conceptNote.create).not.toHaveBeenCalled();
+    });
+
+    it('update keeps only the note template sections (ghost keys dropped, missing ones empty)', async () => {
+      vi.mocked(prisma.conceptNote.findFirst).mockResolvedValue(partialRow<ConceptNote>({ templateId: 'tpl_1' }));
+      vi.mocked(prisma.conceptTemplate.findFirst).mockResolvedValue(template);
+      vi.mocked(prisma.conceptNote.updateMany).mockResolvedValue({ count: 1 });
+
+      await saveConceptNote({
+        noteId: 'note_1',
+        opportunityId: 'opp_1',
+        templateId: 'tpl_1',
+        content: { summary: 'edited', ghost: 'injected' },
+      });
+
+      expect(vi.mocked(prisma.conceptNote.updateMany).mock.calls[0]?.[0].data).toMatchObject({
+        content: { summary: 'edited', impact: '' },
+      });
     });
 
     it("another tenant's note id, or an opportunity outside the tenant, is NOT_FOUND", async () => {

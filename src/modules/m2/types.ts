@@ -57,7 +57,9 @@ export type ConceptDraftErrorCode =
 export type ConceptDraftFailure = { ok: false; code: ConceptDraftErrorCode; section?: string; digest?: string };
 
 /** `generateConceptNoteDraft`'s answer: the saved note and its sections, or why there is none. */
-export type ConceptDraftResult = { ok: true; noteId: string; content: ConceptNoteContent } | ConceptDraftFailure;
+export type ConceptDraftResult =
+  | { ok: true; noteId: string; content: ConceptNoteContent; grounded: boolean }
+  | ConceptDraftFailure;
 
 /** `saveConceptNote`'s answer: the note written (created when there was none), or why not. */
 export type ConceptSaveResult =

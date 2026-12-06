@@ -60,7 +60,9 @@ export default function ConceptNoteEditor({
       if (result.ok) {
         setCurrentNoteId(result.noteId);
         setContent(result.content);
-        setNotice({ kind: 'ok', text: t('generated') });
+        // B1: without background documents the numbers and names are the model's
+        // own, so the editor says so next to the success message.
+        setNotice({ kind: 'ok', text: result.grounded ? t('generated') : t('generatedUngrounded') });
       } else if (result.code === 'INVALID_SECTION') {
         const section = result.section ?? '';
         setNotice({
