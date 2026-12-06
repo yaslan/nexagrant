@@ -1,7 +1,7 @@
-# Fabrika — İş Modeli ve Gelir Modeli
+# NexaGrant — İş Modeli ve Gelir Modeli
 
 > Sürüm 1.0 · 2 Eylül 2026 · Para birimi EUR (TL gösterimi isteğe bağlı)
-> Ürün kod adı **Fabrika** (çalışma adı; marka kararı ayrıca verilecek). Türkçe ve İngilizce arayüz.
+> Ürün adı **NexaGrant** (31.10.2026, FO-275; önceki çalışma adları Fabrika ve FonBridge). Bu belgede geçen "Fabrika" ürünü kasteder. Türkçe ve İngilizce arayüz.
 
 ## 1. Tek cümlelik konum
 

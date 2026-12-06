@@ -1,9 +1,10 @@
-# CLAUDE.md — Fabrika çalışma kuralları
+# CLAUDE.md — NexaGrant çalışma kuralları
 
 Sen bu depoda çalışan Claude Code'sun. Önce `PROJECT.md`'yi oku; sonra görevle ilgili `docs/` dosyasını. Bu dosya kısa tutulur: kurallar, komutlar, tuzaklar.
 
 ## Proje kimliği
-- Ürün: **NexaGrant** — Avrupa fonları için çok kiracılı proje pipeline SaaS'ı (Next.js 15 + TS + Prisma + Postgres/pgvector; Python worker).
+- Ürün: **NexaGrant** — Avrupa fonları için çok kiracılı proje pipeline SaaS'ı (Next.js 16 + TS + Prisma 7 + Postgres/pgvector; graphile-worker iş kuyruğu; Python CORDIS worker).
+- Ürün adı kodda tek yerde: `src/lib/brand.ts` → `PRODUCT_NAME`; metin kataloğunda `{brand}`. Adı elle yazma. `fabrika` DB/rol/konteyner adları ve `fonbridge-gate.lock` gibi eski adlı kimlikler kalıcıdır, yeniden adlandırma.
 - Diller: UI Türkçe (varsayılan) + İngilizce (`next-intl`). Kod, şema, commit: İngilizce.
 - Tek doğruluk kaynağı: `PROJECT.md` → `docs/*.md`. Çelişki görürsen `docs/ROADMAP.md` "Açık kararlar"a yaz, devam etmeden sor.
 
@@ -32,7 +33,9 @@ pnpm rls:verify          # DB gercekten kiraci izolasyonu uyguluyor mu (canli ol
 pnpm alerts:check        # acik SystemAlert satirlari silinmis kiracilari mi gosteriyor (oksuz alarm kapisi)
 pnpm hooks:install       # githooks/ dizinini etkinlestir (pre-commit + pre-push). Kurulu değilse push kapılanmaz (NG-331); kontrol: git config --get core.hooksPath → githooks. Kanca push edilen commit HEAD değilse durur (B1); DB adı tam `fabrika` ise kod push'unu kapıdan önce durdurur (K-585866); silme push'u muaf (docs/GATE.md)
 # Kapı çıkış kodu gerçek alt süreçten gelir (NG-331). Log için boru değil yönlendirme: pnpm gate > log 2>&1; echo $?  (`| tee` kodu maskeler; docs/GATE.md)
-pnpm worker:dev          # workers/ (python -m uvicorn app:app --reload)
+pnpm jobs:worker         # zamanlanmış işler (graphile-worker, ADR-0008; src/lib/jobs/schedule.ts)
+pnpm jobs:enqueue -- <job-id>   # bir işi elle kuyruğa ekle
+(cd workers/cordis && python -m uvicorn main:app --reload --port 8000)   # Python CORDIS worker (workers/README.md)
 pnpm jobs:k1             # K1 çağrı toplama işini elle tetikle
 pnpm jobs:k2 -- --month 2026-09
 ```
