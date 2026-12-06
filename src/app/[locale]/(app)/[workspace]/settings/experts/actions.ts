@@ -37,8 +37,20 @@ const AssignForm = z.discriminatedUnion('targetKind', [
   }),
 ]);
 
-function isUniqueViolation(error: unknown): boolean {
-  return (error as { code?: unknown } | null)?.code === 'P2002';
+const REFUSALS: readonly AssignmentRefusal[] = ['notExpert', 'targetNotFound', 'alreadyAssigned'];
+
+/**
+ * A refusal becomes one of the fixed codes the form translates; anything else is rethrown.
+ * Two admins seating the same expert at once: the partial unique index refuses the second (P2002).
+ * The code is looked up in a closed list, so no text of the caught error reaches the client.
+ */
+function refusalOf(error: unknown): AssignmentRefusal {
+  if (error instanceof AssignmentRefusedError) {
+    const code = REFUSALS.find((r) => r === error.reason);
+    if (code) return code;
+  }
+  if ((error as { code?: unknown } | null)?.code === 'P2002') return 'alreadyAssigned';
+  throw error;
 }
 
 export async function assignExpertAction(_prev: AssignFormState, formData: FormData): Promise<AssignFormState> {
@@ -52,24 +64,18 @@ export async function assignExpertAction(_prev: AssignFormState, formData: FormD
   if (!parsed.success) return { status: 'error', code: 'invalid' };
   const data = parsed.data;
 
-  try {
-    await withTenant(scope.tenantId, (tx) =>
-      assignExpert(tx, {
-        tenantId: scope.tenantId,
-        actorId: scope.userId,
-        userId: data.userId,
-        target:
-          data.targetKind === 'call'
-            ? { kind: 'call', callIdentifier: data.callIdentifier }
-            : { kind: 'opportunity', opportunityId: data.opportunityId },
-      })
-    );
-  } catch (error) {
-    if (error instanceof AssignmentRefusedError) return { status: 'error', code: error.reason };
-    // Two admins seating the same expert at once: the partial unique index refuses the second.
-    if (isUniqueViolation(error)) return { status: 'error', code: 'alreadyAssigned' };
-    throw error;
-  }
+  const refusal = await withTenant(scope.tenantId, (tx) =>
+    assignExpert(tx, {
+      tenantId: scope.tenantId,
+      actorId: scope.userId,
+      userId: data.userId,
+      target:
+        data.targetKind === 'call'
+          ? { kind: 'call', callIdentifier: data.callIdentifier }
+          : { kind: 'opportunity', opportunityId: data.opportunityId },
+    })
+  ).then(() => null, refusalOf);
+  if (refusal) return { status: 'error', code: refusal };
   revalidatePath('/', 'layout');
   return { status: 'ok' };
 }
