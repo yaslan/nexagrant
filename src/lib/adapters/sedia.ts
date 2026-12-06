@@ -61,6 +61,12 @@ export interface SediaSearchOptions {
   /** First SEDIA page to read; the pages run from here for `maxPages`. Defaults to 1. */
   startPage?: number;
   statuses?: string[];
+  /**
+   * Exact topic identifiers (`terms` on `identifier`; case-sensitive on SEDIA's side). A code sent as
+   * free `text` is split into tokens and matches unrelated topics (NG-454), so a lookup by code goes
+   * through here, via {@link SediaAdapter.findTopicByIdentifier}.
+   */
+  identifiers?: string[];
   frameworkProgrammes?: string[];
   types?: string[];
   languages?: string[];
@@ -81,6 +87,16 @@ export interface SediaSearchOptions {
    */
   signal?: AbortSignal;
 }
+
+/**
+ * Outcome of {@link SediaAdapter.findTopicByIdentifier}. `unavailable` (SEDIA did not answer) is kept
+ * apart from `not_found` (SEDIA answered, no such topic), so a caller never tells a user that a call
+ * does not exist because the portal was down.
+ */
+export type SediaExactLookup =
+  | { status: 'found'; topic: SediaTopic }
+  | { status: 'not_found' }
+  | { status: 'unavailable'; reason: string };
 
 export interface SediaSearchResult {
   totalResults: number;
@@ -287,6 +303,7 @@ export class SediaAdapter {
       maxPages = 10,
       startPage = 1,
       statuses = [SEDIA_STATUS_CODES.FORTHCOMING, SEDIA_STATUS_CODES.OPEN],
+      identifiers = [],
       frameworkProgrammes = [],
       types = ['1'],
       languages = ['en'],
@@ -301,6 +318,7 @@ export class SediaAdapter {
 
     if (types.length > 0) mustConditions.push({ terms: { type: types } });
     if (statuses.length > 0) mustConditions.push({ terms: { status: statuses } });
+    if (identifiers.length > 0) mustConditions.push({ terms: { identifier: identifiers } });
     if (frameworkProgrammes.length > 0) {
       mustConditions.push({ terms: { frameworkProgramme: frameworkProgrammes } });
     }
@@ -440,6 +458,45 @@ export class SediaAdapter {
     );
 
     return { totalResults, pageNumber: startPage, pageSize, topics, schemaDrift, errors };
+  }
+
+  /**
+   * One topic by its portal code, exact match (NG-454).
+   *
+   * The call detail page used to send the code as free text with `pageSize: 5`. SEDIA tokenises it,
+   * and with the stable `identifier ASC` sort the first five of 892 hits were CREA-* topics, so the
+   * topic itself was never among them (measured live 2026-12-06 for HORIZON-CL2-2027-01-HERITAGE-03;
+   * a `terms.identifier` query returned exactly that one topic). No status filter: a closed call
+   * still resolves. SEDIA's terms match is case-sensitive, so the portal's upper-case spelling is
+   * sent alongside the code as given. Never throws.
+   */
+  async findTopicByIdentifier(
+    identifier: string,
+    options: Pick<SediaSearchOptions, 'timeoutMs' | 'signal'> = {}
+  ): Promise<SediaExactLookup> {
+    const code = identifier.trim();
+    if (!code) return { status: 'not_found' };
+    const spellings = [...new Set([code, code.toUpperCase()])];
+    try {
+      const result = await this.searchSedia({
+        ...options,
+        text: `"${code}"`,
+        identifiers: spellings,
+        statuses: [],
+        pageSize: 5,
+        maxPages: 1,
+      });
+      await reportSchemaDrift(SEDIA_SOURCE, result.schemaDrift);
+      const wanted = code.toUpperCase();
+      const topic = result.topics.find((t) => t.identifier.toUpperCase() === wanted);
+      if (topic) return { status: 'found', topic };
+      if (result.errors.length > 0) {
+        return { status: 'unavailable', reason: result.errors[0] ?? 'SEDIA error' };
+      }
+      return { status: 'not_found' };
+    } catch (e) {
+      return { status: 'unavailable', reason: errorMessage(e) };
+    }
   }
 
   /** Back-compatible plain list. Never throws; an empty array means "nothing usable". */

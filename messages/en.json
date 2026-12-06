@@ -382,6 +382,15 @@
       "STAGE_MOVE_FAILED": "The stage could not be changed. The opportunity stayed where it was; please try again."
     },
     "board": {
+      "fromCall": {
+        "heading": "Filled from the call",
+        "code": "Call code",
+        "deadline": "Deadline",
+        "budget": "Budget per project",
+        "unknown": "Not published",
+        "notFound": "No call found with code {code}. You can still create the opportunity with this code.",
+        "unavailable": "The details of call {code} could not be loaded right now (the Funding & Tenders portal did not answer). You can create the opportunity with this code and see the details later."
+      },
       "gateSubtitle": {
         "G0": "Strategic Fit & Filter",
         "G1": "Concept Note & Architecture",

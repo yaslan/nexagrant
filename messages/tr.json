@@ -382,6 +382,15 @@
       "STAGE_MOVE_FAILED": "Aşama değiştirilemedi. Fırsat yerinde kaldı; lütfen tekrar deneyin."
     },
     "board": {
+      "fromCall": {
+        "heading": "Çağrıdan dolduruldu",
+        "code": "Çağrı kodu",
+        "deadline": "Son başvuru",
+        "budget": "Proje başına bütçe",
+        "unknown": "Belirtilmemiş",
+        "notFound": "{code} kodlu çağrı bulunamadı. Fırsatı yine de bu kodla oluşturabilirsiniz.",
+        "unavailable": "{code} çağrısının bilgileri şu an alınamadı (Funding & Tenders portalı yanıt vermedi). Fırsatı bu kodla oluşturabilir, ayrıntıları sonra görebilirsiniz."
+      },
       "gateSubtitle": {
         "G0": "Stratejik Uygunluk & Filtre",
         "G1": "Konsept Notu & Mimari",
