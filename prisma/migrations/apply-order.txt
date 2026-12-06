@@ -117,3 +117,4 @@ add-outreach-step.sql
 add-consortium-seat-nda-withdrawal.sql
 add-role-expert.sql
 add-expert-assignment.sql
+add-expert-self-rls.sql

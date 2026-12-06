@@ -37,7 +37,7 @@ export default async function ExpertAssignmentsPage({
             orderBy: { callIdentifier: 'asc' },
           });
     return { calls: assigned, catalog: await expertCallCatalog(tx, page) };
-  });
+  }, { userId: scope.userId });
 
   const base = `/${locale}/${workspace}/uzman`;
 
