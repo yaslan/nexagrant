@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
-import { presentIds } from './helpers/teardown-guard';
+import { presentIds, requireId } from './helpers/teardown-guard';
 import type { TenantTx } from '@/lib/db';
 
 /**
@@ -261,7 +261,9 @@ describe('assignment racing a member removal (NG-449 O-1)', () => {
     // Removal runs the same steps as DELETE /api/team/members/[id] (membership delete, then seat close).
     await seatWriteReached;
     const removing = rls(a.tenantId, async (tx) => {
-      const { count } = await tx.membership.deleteMany({ where: { tenantId: a.tenantId, userId: expertId } });
+      const { count } = await tx.membership.deleteMany({
+        where: { tenantId: requireId(a.tenantId, 'tenantId'), userId: requireId(expertId, 'expertId') },
+      });
       const closed = await revokeAllSeatsOf(tx, {
         tenantId: a.tenantId,
         actorId: a.adminId,
