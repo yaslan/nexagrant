@@ -12,6 +12,7 @@ import {
   updateInMemoryOpportunityOwner,
   addInMemoryOpportunityNote,
   getWorkspaceMembers,
+  type NoteEntry,
   type OpportunityItem,
   type WorkspaceMember
 } from '@/lib/k5-pipeline/pipelineStore';
@@ -108,16 +109,21 @@ const DeclareInput = z.object({
  * it has no server context — so this is the round trip that stands in for the
  * literal member array it used to import directly.
  */
-export async function getOpportunityFormMembers(): Promise<{ success: boolean; members: WorkspaceMember[] }> {
+export async function getOpportunityFormMembers(): Promise<{
+  success: boolean;
+  members: WorkspaceMember[];
+  /** The signed-in user's own member row, or null when they have none in this tenant. */
+  currentMember: WorkspaceMember | null;
+}> {
   const scope = await sessionScope();
-  if (!scope) return { success: false, members: [] };
+  if (!scope) return { success: false, members: [], currentMember: null };
 
   try {
     const members = await getWorkspaceMembers(scope.tenantId);
-    return { success: true, members };
+    return { success: true, members, currentMember: members.find((m) => m.id === scope.userId) ?? null };
   } catch (err) {
     console.warn(`[getOpportunityFormMembers] query bypassed: ${errorMessage(err)}`);
-    return { success: false, members: [] };
+    return { success: false, members: [], currentMember: null };
   }
 }
 
@@ -398,24 +404,47 @@ export async function assignOpportunityOwner({
   return { success: true, ownerId, ownerName };
 }
 
+/**
+ * A note's text and target, validated on the server. Any other field a caller sends (an
+ * `authorName`, an `authorAvatar`) is not in the signature and zod strips it: the author is the
+ * signed-in user, never a value from the browser (TASK-NG-450).
+ */
+const AddNoteInput = z.object({
+  opportunityId: z.string().min(1),
+  text: text(2000).refine((v) => v.trim().length > 0),
+});
+
 export async function addOpportunityNote({
   opportunityId,
   text,
-  authorName,
-  authorAvatar,
 }: {
   opportunityId: string;
   text: string;
-  authorName: string;
-  authorAvatar: string;
-}) {
+}): Promise<
+  | { success: true; note: NoteEntry }
+  | { success: false; error: 'TENANT_SCOPE_REQUIRED' | 'INVALID_INPUT' | 'AUTHOR_UNRESOLVED' }
+> {
   const scope = await sessionScope();
   if (!scope) return NO_TENANT;
   // Read-only once a free pilot has ended (src/lib/billing/pilot.ts).
   await assertTenantActionWritable(scope.tenantId);
   // The role half (rbac.ts; TASK-MUN80UOUPB2A4, FB GÜVENLİK Y-3).
   assertTenantActionRole(scope, 'edit_proposal');
-  const { tenantId } = scope;
+  const { tenantId, userId } = scope;
+
+  const parsed = AddNoteInput.safeParse({ opportunityId, text });
+  if (!parsed.success) return INVALID_INPUT;
+
+  // The author is the member row of the session user, looked up in this tenant. A session with
+  // no membership here has no name to write under, so the note is refused rather than attributed
+  // to someone else.
+  let author: WorkspaceMember | undefined;
+  try {
+    author = (await getWorkspaceMembers(tenantId)).find((m) => m.id === userId);
+  } catch (err) {
+    console.warn(`[addOpportunityNote] author lookup failed: ${errorMessage(err)}`);
+  }
+  if (!author) return { success: false, error: 'AUTHOR_UNRESOLVED' };
 
   const nowFormatted = new Date().toLocaleString('tr-TR', {
     day: '2-digit',
@@ -425,15 +454,16 @@ export async function addOpportunityNote({
     minute: '2-digit',
   });
 
-  const noteObj = {
+  const noteObj: NoteEntry = {
     id: `note-${Date.now()}`,
-    text,
-    authorName,
-    authorAvatar,
+    text: parsed.data.text.trim(),
+    authorId: author.id,
+    authorName: author.name,
+    authorAvatar: author.avatar,
     createdAt: nowFormatted,
   };
 
-  addInMemoryOpportunityNote(tenantId, opportunityId, noteObj);
+  addInMemoryOpportunityNote(tenantId, parsed.data.opportunityId, noteObj);
 
   try {
     revalidatePath('/[locale]/(app)/[workspace]/pipeline', 'page');

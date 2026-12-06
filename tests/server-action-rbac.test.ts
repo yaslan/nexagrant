@@ -113,7 +113,7 @@ const ACTIONS: [string, Action, () => Promise<unknown>][] = [
   ['pipeline.assignOpportunityOwner', 'manage_workspaces', () => pipeline.assignOpportunityOwner({ opportunityId: 'opp-1', ownerId: 'u', ownerName: 'n' })],
   ['pipeline.moveOpportunityStage', 'manage_workspaces', () => pipeline.moveOpportunityStage('opp-1', 'G1')],
   ['pipeline.evaluateOpportunityGate', 'evaluate_gates', () => pipeline.evaluateOpportunityGate({ opportunityId: 'opp-1', gate: 'G1' })],
-  ['pipeline.addOpportunityNote', 'edit_proposal', () => pipeline.addOpportunityNote({ opportunityId: 'opp-1', text: 't', authorName: 'a', authorAvatar: 'a' })],
+  ['pipeline.addOpportunityNote', 'edit_proposal', () => pipeline.addOpportunityNote({ opportunityId: 'opp-1', text: 't' })],
   ['pipeline.logEffort', 'edit_proposal', () => pipeline.logEffort({ opportunityId: 'opp-1', date: '2026-09-30', hours: 2 })],
   // consortium seats
   ['consortium.addSeat', 'manage_workspaces', () => consortium.addSeat('opp-1', 'coordinator')],

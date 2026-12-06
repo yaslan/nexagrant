@@ -6,27 +6,21 @@ import { expectHydrated } from './fixtures/hydration';
 import { signInAs } from './fixtures/session';
 
 /**
- * TASK-MTVPOR2CMV1RT — posting a note from a pipeline card, in a real browser.
+ * Posting a note from a pipeline card, in a real browser (TASK-MTVPOR2CMV1RT, then
+ * TASK-NG-450).
  *
- * The updater that clears a card's draft after the note is posted used to be
- * `{ ...prev[oppId], text: '' }`. Under `noUncheckedIndexedAccess` that is
- * `NoteInput | undefined` being spread, so the missing-entry case wrote back
- * `{ text: '' }` — a record with no `authorId` — into state whose type says
- * `authorId: string`.
+ * TASK-NG-450: the author is the signed-in user. The author picker is gone; the card shows
+ * the signed-in user's name read-only, and the server writes the note under that same user.
+ * This run proves, against Chromium and Postgres, that the name shown is the session user's,
+ * that the posted note carries it, and that the draft box is cleared.
  *
- * Why this spec exists even though the unit test carries the red/green proof:
- * `clearNoteText` is now on the live path at board.tsx, and the author `<select>`
- * next to the note box is CONTROLLED on exactly the field that used to go
- * missing. So this run proves, against Chromium and Postgres, that after a real
- * note is posted the select still holds the author the user chose (it does not
- * snap back to the first member), the draft box really is cleared, and React
- * never logs the controlled→uncontrolled downgrade that a missing `authorId`
- * would cause.
+ * Two members are seeded with the first one signed in, so "the author is the session user"
+ * is distinguishable from "the author is the second member" or "the first member by default".
  *
  * The fixture is created and removed here rather than in `scripts/`: that
  * directory belongs to another agent's slice in this tree.
  */
-const SHOTS = shotsDir('TASK-MTVPOR2CMV1RT-screenshots');
+const SHOTS = shotsDir('NG-450-screenshots');
 
 const F = {
   tenantId: 'nuia-note-e2e-tenant',
@@ -34,8 +28,7 @@ const F = {
   workspaceSlug: 'nuia-note-e2e',
   oppId: 'nuia-note-e2e-opportunity',
   oppTitle: 'NUIA Note E2E — kart notu',
-  // Two members, so "the author survived" is distinguishable from "fell back to
-  // members[0]". `getWorkspaceMembers` orders by membership createdAt asc.
+  // `getWorkspaceMembers` orders by membership createdAt asc.
   firstUserId: 'nuia-note-e2e-user-1',
   firstEmail: 'nuia-note-e2e-1@fabrika.test',
   firstName: 'Ada Birinci',
@@ -45,7 +38,7 @@ const F = {
 } as const;
 
 const BOARD_URL = `/tr/${F.workspaceSlug}/pipeline`;
-const NOTE_TEXT = 'NUIA regresyon notu — yazar korunmali';
+const NOTE_TEXT = 'NUIA regresyon notu — yazar oturumdaki kullanıcı';
 
 test.beforeAll(async () => {
   await prisma.tenant.upsert({
@@ -62,7 +55,7 @@ test.beforeAll(async () => {
   await prisma.moduleState.upsert({
     where: { tenantId_moduleId: { tenantId: F.tenantId, moduleId: 'M5' } },
     update: { status: 'ON' },
-    create: { tenantId: F.tenantId, moduleId: 'M5', status: 'ON', changedBy: 'TASK-MTVPOR2CMV1RT e2e' },
+    create: { tenantId: F.tenantId, moduleId: 'M5', status: 'ON', changedBy: 'NG-450 e2e' },
   });
 
   for (const [i, u] of [
@@ -77,8 +70,7 @@ test.beforeAll(async () => {
     await prisma.membership.upsert({
       where: { tenantId_userId: { tenantId: F.tenantId, userId: u.id } },
       update: { role: 'TENANT_OWNER', workspaceIds: [F.workspaceId] },
-      // Fixed, ordered createdAt: the member list is ordered by it, and this spec
-      // asserts on "the second member", not on whatever the clock produced.
+      // Fixed, ordered createdAt: the member list is ordered by it.
       create: {
         userId: u.id,
         tenantId: F.tenantId,
@@ -113,15 +105,7 @@ test.afterAll(async () => {
   await prisma.$disconnect();
 });
 
-test('posting a note keeps the chosen author and clears only the text', async ({ page }) => {
-  // React logs the controlled→uncontrolled downgrade as a console error. A
-  // missing `authorId` on the select is exactly what raises it, so it is
-  // collected rather than ignored.
-  const consoleErrors: string[] = [];
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') consoleErrors.push(msg.text());
-  });
-
+test('a note is written under the signed-in user and the draft is cleared', async ({ page }) => {
   // Sign in with JWT fixture pattern
   await signInAs(page, {
     id: F.firstUserId,
@@ -142,16 +126,14 @@ test('posting a note keeps the chosen author and clears only the text', async ({
 
   // Addressed by test id, not by position: an expanded card also carries the
   // "Atanan" owner select, and that one comes first in the DOM.
-  const authorSelect = page.getByTestId(`pipeline-note-author-${F.oppId}`);
+  const authorLabel = page.getByTestId(`pipeline-note-author-${F.oppId}`);
   const noteBox = page.getByTestId(`pipeline-note-text-${F.oppId}`);
   const addButton = page.getByTestId(`pipeline-note-add-${F.oppId}`);
 
-  // Members arrive from a server action after mount.
-  await expect(authorSelect.locator('option')).toHaveCount(2, { timeout: 20_000 });
+  // The author is the signed-in user, shown read-only, once the member list has arrived.
+  await expect(authorLabel).toContainText(F.firstName, { timeout: 20_000 });
+  await expect(authorLabel.locator('select')).toHaveCount(0);
 
-  // Choose the SECOND member — not the default — so a silent fallback to
-  // members[0] is visible rather than indistinguishable from success.
-  await authorSelect.selectOption(F.secondUserId);
   await noteBox.fill(NOTE_TEXT);
   await page.screenshot({ path: `${SHOTS}/01-note-drafted.png`, fullPage: true });
 
@@ -161,24 +143,16 @@ test('posting a note keeps the chosen author and clears only the text', async ({
   await expect(card.getByText(NOTE_TEXT)).toBeVisible({ timeout: 20_000 });
   // ...the draft box was cleared...
   await expect(noteBox).toHaveValue('');
-  // ...and the author the user picked is STILL the one selected. This is the
-  // assertion the old updater put at risk: dropping `authorId` left the select
-  // with `value={undefined}` and re-attributed the next note to members[0].
-  await expect(authorSelect).toHaveValue(F.secondUserId);
-  await page.screenshot({ path: `${SHOTS}/02-note-posted-author-kept.png`, fullPage: true });
+  // ...and the author label still names the signed-in user.
+  await expect(authorLabel).toContainText(F.firstName);
+  await page.screenshot({ path: `${SHOTS}/02-note-posted-author-session.png`, fullPage: true });
 
-  // The posted note is attributed to the member the user chose. `handleAddNote`
-  // resolves the author with `members.find((m) => m.id === cardInput.authorId)
-  // || members[0]`, so a dropped `authorId` shows up right here as the FIRST
-  // member's name on the note — which is why the fixture has two of them.
+  // The posted note carries the session user's name, and not the other member's.
   // (Notes are held in the in-memory pipeline store, not a table, so the screen
   // is where this is observable.)
   const postedNote = page.getByTestId(`pipeline-note-item-${F.oppId}`);
   await expect(postedNote).toHaveCount(1);
   await expect(postedNote).toContainText(NOTE_TEXT);
-  await expect(postedNote).toContainText(F.secondName);
-  await expect(postedNote).not.toContainText(F.firstName);
-
-  const controlledWarnings = consoleErrors.filter((e) => /uncontrolled|controlled input/i.test(e));
-  expect(controlledWarnings).toEqual([]);
+  await expect(postedNote).toContainText(F.firstName);
+  await expect(postedNote).not.toContainText(F.secondName);
 });

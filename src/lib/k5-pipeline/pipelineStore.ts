@@ -4,6 +4,8 @@ import type { OppStatus } from '@prisma/client';
 export interface NoteEntry {
   id: string;
   text: string;
+  /** Session user id of the author, set by the server; never taken from the browser. */
+  authorId?: string;
   authorName: string;
   authorAvatar: string;
   createdAt: string;

@@ -48,13 +48,10 @@ const GATES: { key: Gate; color: string }[] = [
 ];
 
 /**
- * One card's note draft. `authorId` is REQUIRED, deliberately: the author
- * `<select>` below is controlled on this field, and React downgrades a
- * controlled select to an uncontrolled one the moment its `value` is
- * `undefined`. Making the field optional would legalise that; keeping it total
- * pushes the burden onto whoever writes the record — which is where it belongs.
+ * One card's note draft. Only the text: the author is the signed-in user, set by
+ * the server, so the draft has nothing else to carry (TASK-NG-450).
  */
-export type NoteInput = { text: string; authorId: string };
+export type NoteInput = { text: string };
 
 /**
  * Colour of the card's G0 score badge, decided by the latest G0 gate decision (NG-69).
@@ -68,26 +65,11 @@ export function g0BadgeTone(g0Passed: boolean | null | undefined): 'ok' | 'amber
 }
 
 /**
- * Clear a card's note text after the note has been posted, without dropping who
- * was writing it.
- *
- * This used to be `{ ...prev[oppId], text: '' }` inline. `prev[oppId]` is
- * `NoteInput | undefined`, and spreading the undefined case produced
- * `{ text: '' }` with no `authorId`. That object is truthy, so the
- * `noteInputs[opp.id] || { text: '', authorId: ... }` repair further down never
- * fired; the missing field reached the controlled select as `value={undefined}`
- * and made the card's next note fall back to `members[0]` — silently posting it
- * under the wrong name.
+ * Clear a card's draft after its note has been posted. Other cards' drafts are
+ * left as they are.
  */
-export function clearNoteText(
-  prev: Record<string, NoteInput>,
-  oppId: string,
-  fallbackAuthorId: string
-): Record<string, NoteInput> {
-  return {
-    ...prev,
-    [oppId]: { text: '', authorId: prev[oppId]?.authorId ?? fallbackAuthorId },
-  };
+export function clearNoteText(prev: Record<string, NoteInput>, oppId: string): Record<string, NoteInput> {
+  return { ...prev, [oppId]: { text: '' } };
 }
 
 export default function KanbanBoard({
@@ -105,11 +87,16 @@ export default function KanbanBoard({
   // Real tenant members and live call topics — fetched once on mount, since this
   // client component has no server context of its own to read them with.
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
+  // The signed-in user's own row: the only author a note can have (TASK-NG-450).
+  const [currentMember, setCurrentMember] = useState<WorkspaceMember | null>(null);
   const [suggestedTopics, setSuggestedTopics] = useState<{ identifier: string; title: string }[]>([]);
 
   useEffect(() => {
     getOpportunityFormMembers().then((res) => {
-      if (res.success) setMembers(res.members);
+      if (res.success) {
+        setMembers(res.members);
+        setCurrentMember(res.currentMember);
+      }
     });
     getSuggestedTopics().then((res) => {
       if (res.success) setSuggestedTopics(res.topics);
@@ -121,7 +108,7 @@ export default function KanbanBoard({
   const [allExpanded, setAllExpanded] = useState(false);
 
   // New Note Input State per Card
-  const [noteInputs, setNoteInputs] = useState<Record<string, { text: string; authorId: string }>>({});
+  const [noteInputs, setNoteInputs] = useState<Record<string, NoteInput>>({});
 
   const toggleExpand = (oppId: string) => {
     setExpandedCardIds((prev) => ({ ...prev, [oppId]: !prev[oppId] }));
@@ -299,8 +286,8 @@ export default function KanbanBoard({
     const cardInput = noteInputs[oppId];
     if (!cardInput || !cardInput.text.trim()) return;
 
-    const author = members.find((m) => m.id === cardInput.authorId) || members[0];
-    if (!author) {
+    // The author is the signed-in user; the server sets it again from the session.
+    if (!currentMember) {
       showToast(t('board.membersNotLoaded'), 'error');
       return;
     }
@@ -308,28 +295,26 @@ export default function KanbanBoard({
 
     startTransition(async () => {
       try {
-        const res = await addOpportunityNote({
-          opportunityId: oppId,
-          text,
-          authorName: author.name,
-          authorAvatar: author.avatar,
-        });
+        const res = await addOpportunityNote({ opportunityId: oppId, text });
 
-        if (res.success && res.note) {
+        if (res.success) {
+          const note = res.note;
           setOpps((prev) =>
             prev.map((o) => {
               if (o.id === oppId) {
                 const existingNotes = o.notesList || [];
-                return { ...o, notesList: [...existingNotes, res.note] };
+                return { ...o, notesList: [...existingNotes, note] };
               }
               return o;
             })
           );
 
           // Clear note input text for this card
-          setNoteInputs((prev) => clearNoteText(prev, oppId, author.id));
+          setNoteInputs((prev) => clearNoteText(prev, oppId));
 
-          showToast(t('board.noteAdded', { author: author.name }), 'success');
+          showToast(t('board.noteAdded', { author: note.authorName }), 'success');
+        } else {
+          showToast(t('board.noteFailed'), 'error');
         }
       } catch (err) {
         console.error(err);
@@ -580,7 +565,7 @@ export default function KanbanBoard({
                   const isSelected = selectedOppId === opp.id;
 
                   const notesList: NoteEntry[] = opp.notesList || [];
-                  const cardNoteInput = noteInputs[opp.id] || { text: '', authorId: members[0]?.id ?? '' };
+                  const cardNoteInput: NoteInput = noteInputs[opp.id] || { text: '' };
 
                   return (
                     <div
@@ -776,26 +761,14 @@ export default function KanbanBoard({
                             <div className="bg-ground border border-border rounded-xl p-2 space-y-2">
                               <div className="flex items-center justify-between gap-1 text-[10px]">
                                 <span className="text-muted font-semibold">{t('board.noteAuthor')}</span>
-                                <select
+                                {/* Read-only: the author is the signed-in user (TASK-NG-450). */}
+                                <span
                                   data-testid={`pipeline-note-author-${opp.id}`}
-                                  value={cardNoteInput.authorId}
-                                  onChange={(e) =>
-                                    setNoteInputs((prev) => ({
-                                      ...prev,
-                                      [opp.id]: {
-                                        ...cardNoteInput,
-                                        authorId: e.target.value,
-                                      },
-                                    }))
-                                  }
-                                  className="bg-surface border border-border rounded px-1.5 py-0.5 text-ink font-bold focus:outline-none"
+                                  className="font-bold text-ink flex items-center gap-1"
                                 >
-                                  {members.map((m) => (
-                                    <option key={m.id} value={m.id}>
-                                      {m.avatar} {m.name}
-                                    </option>
-                                  ))}
-                                </select>
+                                  <span>{currentMember?.avatar ?? '👤'}</span>
+                                  <span>{currentMember?.name ?? t('board.membersLoading')}</span>
+                                </span>
                               </div>
 
                               <div className="flex items-center gap-1.5">
@@ -1045,26 +1018,14 @@ export default function KanbanBoard({
                                   <div className="bg-ground border border-border rounded-xl p-3 space-y-2.5">
                                     <div className="flex items-center justify-between text-xs">
                                       <span className="text-muted font-semibold">{t('modal.noteAuthor')}:</span>
-                                      <select
+                                      {/* Read-only: the author is the signed-in user (TASK-NG-450). */}
+                                      <span
                                         data-testid={`pipeline-note-author-${opp.id}`}
-                                        value={cardNoteInput.authorId}
-                                        onChange={(e) =>
-                                          setNoteInputs((prev) => ({
-                                            ...prev,
-                                            [opp.id]: {
-                                              ...cardNoteInput,
-                                              authorId: e.target.value,
-                                            },
-                                          }))
-                                        }
-                                        className="bg-surface border border-border rounded-lg px-2 py-1 text-xs text-ink font-bold focus:outline-none"
+                                        className="font-bold text-ink flex items-center gap-1.5"
                                       >
-                                        {members.map((m) => (
-                                          <option key={m.id} value={m.id}>
-                                            {m.avatar} {m.name}
-                                          </option>
-                                        ))}
-                                      </select>
+                                        <span>{currentMember?.avatar ?? '👤'}</span>
+                                        <span>{currentMember?.name ?? t('board.membersLoading')}</span>
+                                      </span>
                                     </div>
 
                                     <div className="flex items-center gap-2">
