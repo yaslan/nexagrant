@@ -6,6 +6,7 @@ import { withTenant } from '@/lib/db';
 import { requireTenantAction } from '@/lib/tenant';
 import { asRole, can } from '@/lib/rbac';
 import { assertModuleAccess } from '@/lib/modules/access';
+import { passesExpertOpportunityGate } from '@/lib/expert-assignment/server/access';
 import { generateText } from '@/lib/llm';
 import { separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
@@ -260,6 +261,24 @@ export async function saveEvaluation(data: {
       (r: typeof evaluation.reviewers[0]) => r.userId === userId,
     );
     if (!reviewer) {
+      throw new EvaluationNotFoundError('You are not seated as a reviewer on this evaluation.');
+    }
+
+    // NG-61 design §2.3: an EXPERT scores only on an opportunity assigned to it; the seat alone
+    // does not do. Other roles pass untouched and cost no extra query.
+    const mayScore = await passesExpertOpportunityGate(tx, {
+      tenantId,
+      userId,
+      role,
+      opportunity: async () =>
+        (
+          await tx.proposal.findFirst({
+            where: { id: input.proposalId, tenantId },
+            select: { opportunityId: true },
+          })
+        )?.opportunityId ?? null,
+    });
+    if (!mayScore) {
       throw new EvaluationNotFoundError('You are not seated as a reviewer on this evaluation.');
     }
 
