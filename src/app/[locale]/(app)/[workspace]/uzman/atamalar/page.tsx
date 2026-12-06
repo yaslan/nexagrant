@@ -37,23 +37,34 @@ export default async function ExpertAssignmentsPage({
             orderBy: { callIdentifier: 'asc' },
           });
     return { calls: assigned, catalog: await expertCallCatalog(tx, page) };
-  });
+  }, { userId: scope.userId });
 
   const base = `/${locale}/${workspace}/uzman`;
 
+  const card = 'bg-surface border border-border rounded-2xl p-6 shadow-2xs';
+  const link =
+    'block py-3 min-h-[44px] text-sm text-ink hover:text-accent-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-lg';
+  const pageLink =
+    'inline-flex items-center px-4 min-h-[44px] rounded-xl text-sm font-semibold border border-border text-ink hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent';
+
+  // A div, not <main>: the app shell already renders the page's one main landmark (NG-439).
   return (
-    <main>
-      <h1>{t('title')}</h1>
-      <section aria-labelledby="expert-assigned">
-        <h2 id="expert-assigned">{t('assignedTitle')}</h2>
-        <p>{t('intro')}</p>
+    <div className="max-w-4xl mx-auto py-8 sm:px-6 space-y-6">
+      <h1 className="text-3xl font-bold font-heading text-ink">{t('title')}</h1>
+      <section aria-labelledby="expert-assigned" className={card}>
+        <h2 id="expert-assigned" className="text-xl font-semibold text-ink mb-1">
+          {t('assignedTitle')}
+        </h2>
+        <p className="text-sm text-ink-2 mb-3">{t('intro')}</p>
         {calls.length === 0 ? (
-          <p>{t('empty')}</p>
+          <p data-testid="expert-assigned-calls-empty" className="text-sm text-ink-2">
+            {t('empty')}
+          </p>
         ) : (
-          <ul>
+          <ul data-testid="expert-assigned-calls" className="divide-y divide-border">
             {calls.map((call) => (
               <li key={call.id}>
-                <Link href={`${base}/cagri/${call.id}`}>
+                <Link href={`${base}/cagri/${call.id}`} className={link}>
                   {call.callIdentifier} · {call.title}
                 </Link>
               </li>
@@ -61,29 +72,37 @@ export default async function ExpertAssignmentsPage({
           </ul>
         )}
       </section>
-      <section aria-labelledby="expert-catalog">
-        <h2 id="expert-catalog">{tc('title')}</h2>
-        <p>{tc('intro')}</p>
+      <section aria-labelledby="expert-catalog" className={card}>
+        <h2 id="expert-catalog" className="text-xl font-semibold text-ink mb-1">
+          {tc('title')}
+        </h2>
+        <p className="text-sm text-ink-2 mb-3">{tc('intro')}</p>
         {catalog.calls.length === 0 ? (
-          <p>{tc('empty')}</p>
+          <p className="text-sm text-ink-2">{tc('empty')}</p>
         ) : (
-          <ul>
+          <ul className="divide-y divide-border">
             {catalog.calls.map((call) => (
               <li key={call.id}>
-                <Link href={`${base}/cagri/${call.id}`}>
+                <Link href={`${base}/cagri/${call.id}`} className={link}>
                   {call.callIdentifier} · {call.title}
                 </Link>
               </li>
             ))}
           </ul>
         )}
-        <nav aria-label={tc('pages')}>
+        <nav aria-label={tc('pages')} className="mt-4 flex flex-wrap gap-3">
           {catalog.page > 1 ? (
-            <Link href={`${base}/atamalar?sayfa=${catalog.page - 1}`}>{tc('previous')}</Link>
-          ) : null}{' '}
-          {catalog.hasNext ? <Link href={`${base}/atamalar?sayfa=${catalog.page + 1}`}>{tc('next')}</Link> : null}
+            <Link href={`${base}/atamalar?sayfa=${catalog.page - 1}`} className={pageLink}>
+              {tc('previous')}
+            </Link>
+          ) : null}
+          {catalog.hasNext ? (
+            <Link href={`${base}/atamalar?sayfa=${catalog.page + 1}`} className={pageLink}>
+              {tc('next')}
+            </Link>
+          ) : null}
         </nav>
       </section>
-    </main>
+    </div>
   );
 }

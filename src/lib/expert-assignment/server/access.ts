@@ -6,9 +6,10 @@ import type { TenantTx } from '@/lib/db';
  * NG-61 (Uzman, S1): the row half of "an expert reads and decides only what is assigned to them".
  * The role half is `can(role, 'view_assigned')` in src/lib/rbac.ts; this file never widens it.
  *
- * S1 decision 4 (K-patron 04.12.2026): there is no `app.user_id` setting and no per-user RLS
- * policy in S1, so this check is the only thing that narrows an expert to their rows. Every read
+ * S1 decision 4 (K-patron 04.12.2026): this check narrows an expert to their rows, and every read
  * path that serves an expert must call it (tests/expert-assignment.live.test.ts keeps that honest).
+ * NG-432 (S2) adds a second, independent layer in the database: the expert_self RLS policies in
+ * prisma/rls.sql, active when the transaction names the user (`withTenant(..., { userId })`).
  */
 
 /** One seat: a shared Call, or one tenant Opportunity. Exactly one of the two. */

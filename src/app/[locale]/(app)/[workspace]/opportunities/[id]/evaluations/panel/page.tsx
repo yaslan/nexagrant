@@ -80,7 +80,8 @@ export default async function EvaluationPanelPage({
       },
     });
     return { opportunity, proposal };
-  });
+    // NG-432: app.user_id, so the expert_self policies narrow an EXPERT here even without the gate.
+  }, { userId });
 
   // No such opportunity in this workspace — 404 is the honest answer here.
   if (!found.opportunity) notFound();

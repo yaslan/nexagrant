@@ -64,6 +64,7 @@ describe('SidebarNav — module entries from manifest nav[]', () => {
     expect(sidebarLabels()).toEqual([
       'Panel',
       'Çağrılar',
+      'Atamalarım',
       'Fırsatlar',
       'Ortaklar',
       'Ortak Arama Kaynakları',
@@ -73,6 +74,7 @@ describe('SidebarNav — module entries from manifest nav[]', () => {
       'Onay Merkezi (4-Eyes)',
       'Partner REST API',
       'Üyeler',
+      'Uzmanlar',
       'Ayarlar',
     ]);
     expect(screen.queryByText(/TTO/)).toBeNull();
@@ -82,7 +84,7 @@ describe('SidebarNav — module entries from manifest nav[]', () => {
   it('adds TTO once M7 is open, at its manifest position', () => {
     shell(['M5', 'M7'], <SidebarNav locale="en" />, 'en');
     // M1 is off, so Partner REST API (an M1 feature) is locked rather than linked.
-    expect(sidebarLabels()).toEqual(['Dashboard', 'Calls', 'Pipeline', expect.stringContaining('TTO'), 'Approvals (4-Eyes)', 'Settings']);
+    expect(sidebarLabels()).toEqual(['Dashboard', 'Calls', 'My assignments', 'Pipeline', expect.stringContaining('TTO'), 'Approvals (4-Eyes)', 'Settings']);
     expect(screen.getByTestId('sidebar-nav-apiKeys').getAttribute('data-locked')).toBe('true');
   });
 
@@ -123,7 +125,7 @@ describe('SidebarNav — module entries from manifest nav[]', () => {
 
   it('shows only the core items when no module is open', () => {
     shell([], <SidebarNav locale="tr" />);
-    expect(sidebarLabels()).toEqual(['Panel', 'Çağrılar', 'Ayarlar']);
+    expect(sidebarLabels()).toEqual(['Panel', 'Çağrılar', 'Atamalarım', 'Ayarlar']);
   });
 });
 
@@ -154,6 +156,7 @@ describe('SidebarNav — preview badge and plan lock', () => {
     expect(sidebarLabels()).toEqual([
       'Panel',
       'Çağrılar',
+      'Atamalarım',
       'Fırsatlar',
       'Ortaklar',
       'Ortak Arama Kaynakları',
