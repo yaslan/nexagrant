@@ -116,11 +116,14 @@ export async function assignExpert(tx: TenantTx, input: AssignExpertInput): Prom
   const tenantId = requireActionId(input.tenantId, 'tenantId');
   const userId = requireActionId(input.userId, 'userId');
 
-  const membership = await tx.membership.findUnique({
-    where: { tenantId_userId: { tenantId, userId } },
-    select: { role: true },
-  });
-  if (membership?.role !== Role.EXPERT) throw new AssignmentRefusedError('notExpert');
+  // NG-449 O-1: lock the membership row until this transaction ends. A member removal deletes the
+  // same row (FOR UPDATE-class lock) and then closes live seats. With FOR SHARE, a removal that
+  // commits first leaves no row here (refusal); a removal that comes later waits for this commit
+  // and then closes the seat created below. A plain read would let the new seat survive the removal.
+  const locked = await tx.$queryRaw<Array<{ role: Role }>>`
+    SELECT "role" FROM "Membership" WHERE "tenantId" = ${tenantId} AND "userId" = ${userId} FOR SHARE
+  `;
+  if (locked[0]?.role !== Role.EXPERT) throw new AssignmentRefusedError('notExpert');
 
   let target: { callId: string } | { opportunityId: string };
   if (input.target.kind === 'call') {

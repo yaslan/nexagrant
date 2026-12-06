@@ -28,8 +28,16 @@ const RUN = `ng439-${Date.now().toString(36)}`;
 
 const { createDbClient, withTenantOn } = await import('@/lib/db');
 const { isAssigned, assignedCallIds } = await import('@/lib/expert-assignment/server/access');
-const { assignExpert, revokeExpertAssignment, setExpertEligibilityApproval, listLiveAssignments, listTenantExperts, AssignmentRefusedError } =
-  await import('@/lib/expert-assignment/server/admin');
+const {
+  assignExpert,
+  revokeExpertAssignment,
+  revokeAllSeatsOf,
+  setExpertEligibilityApproval,
+  listLiveAssignments,
+  listTenantExperts,
+  AssignmentRefusedError,
+  SEATS_REVOKED_ON_REMOVAL,
+} = await import('@/lib/expert-assignment/server/admin');
 
 let rlsClient: PrismaClient | undefined;
 let admin: PrismaClient | undefined;
@@ -200,6 +208,83 @@ describe('revoke', () => {
       assignExpert(tx, { tenantId: a.tenantId, actorId: a.adminId, userId: a.expertId, target: { kind: 'call', callIdentifier: a.callIdentifier } })
     );
     expect(await rls(a.tenantId, (tx) => assignedCallIds(tx, a.tenantId, a.expertId))).toEqual([a.callId]);
+  });
+});
+
+/**
+ * NG-449 O-1: the seat write waits at its last step (after the membership check, before the INSERT)
+ * and reports through `onReached`, so a member removal can run in the meantime. Only `expertAssignment.create`
+ * is wrapped; everything else goes straight to the transaction.
+ */
+function pauseBeforeSeatWrite(tx: TenantTx, onReached: () => void, ms: number): TenantTx {
+  const bind = (target: object, prop: string | symbol) => {
+    const v = Reflect.get(target, prop, target);
+    return typeof v === 'function' ? v.bind(target) : v;
+  };
+  const delegate = new Proxy(tx.expertAssignment, {
+    get(target, prop) {
+      if (prop !== 'create') return bind(target, prop);
+      return async (args: unknown) => {
+        onReached();
+        await new Promise((resolve) => setTimeout(resolve, ms));
+        return (target.create as (a: unknown) => Promise<unknown>).call(target, args);
+      };
+    },
+  });
+  return new Proxy(tx, {
+    get(target, prop) {
+      if (prop === 'expertAssignment') return delegate;
+      return bind(target, prop);
+    },
+  }) as TenantTx;
+}
+
+describe('assignment racing a member removal (NG-449 O-1)', () => {
+  test('a seat written while the member is being removed does not survive the removal', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const expertId = await user('race-expert');
+    const membership = await admin!.membership.create({ data: { tenantId: a.tenantId, userId: expertId, role: 'EXPERT' } });
+
+    let reached!: () => void;
+    const seatWriteReached = new Promise<void>((resolve) => (reached = resolve));
+
+    // Assignment: membership read (FOR SHARE in the fixed code), then pauses before the INSERT.
+    const assigning = rls(a.tenantId, (tx) =>
+      assignExpert(pauseBeforeSeatWrite(tx, reached, 400), {
+        tenantId: a.tenantId,
+        actorId: a.adminId,
+        userId: expertId,
+        target: { kind: 'call', callIdentifier: a.callIdentifier },
+      })
+    );
+
+    // Removal runs the same steps as DELETE /api/team/members/[id] (membership delete, then seat close).
+    await seatWriteReached;
+    const removing = rls(a.tenantId, async (tx) => {
+      const { count } = await tx.membership.deleteMany({ where: { tenantId: a.tenantId, userId: expertId } });
+      const closed = await revokeAllSeatsOf(tx, {
+        tenantId: a.tenantId,
+        actorId: a.adminId,
+        userId: expertId,
+        membershipId: membership.id,
+      });
+      return { count, closed };
+    });
+
+    // The assignment already holds the membership lock when the removal starts, so it commits first;
+    // the removal then deletes the membership and closes the seat that was just written.
+    const assignedOk = await assigning;
+    expect(typeof assignedOk).toBe('string');
+    const removal = await removing;
+    expect(removal.count).toBe(1);
+    expect(removal.closed).toBe(1);
+
+    const live = await admin!.expertAssignment.count({ where: { tenantId: a.tenantId, userId: expertId, revokedAt: null } });
+    expect(live).toBe(0);
+    expect(await admin!.membership.count({ where: { tenantId: a.tenantId, userId: expertId } })).toBe(0);
+    expect(
+      await admin!.auditEvent.count({ where: { tenantId: a.tenantId, type: SEATS_REVOKED_ON_REMOVAL, target: membership.id } })
+    ).toBe(1);
   });
 });
 
