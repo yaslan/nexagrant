@@ -515,9 +515,14 @@ export default async function PartnersPage({
           {tLinks('personDays')}
         </ModuleLink>
       </nav>
-      <nav aria-label={tSignal('tabs.label')} className="flex gap-1 border-b border-border" data-testid="partners-tabs">
+      {/* NG-458: prefetch off. On a production build the client router answered a click on the
+          rewritten /tr/<ws>/ortaklar?tab=live from its prefetch cache without any request, so the
+          address changed and the CORDIS content stayed (nexagrant.com, 6 Dec 2026). Held by
+          tests/partners-tab-prefetch.test.ts; `next dev` does not prefetch. */}
+      <nav aria-label={tSignal('tabs.label')}className="flex gap-1 border-b border-border" data-testid="partners-tabs">
         <Link
           href={partnersHref}
+          prefetch={false}
           aria-current={liveTab ? undefined : 'page'}
           className={`-mb-px inline-flex min-h-10 items-center border-b-2 px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-accent ${liveTab ? 'border-transparent text-ink-2 hover:text-ink' : 'border-accent text-accent'}`}
           data-testid="partners-tab-cordis"
@@ -526,6 +531,7 @@ export default async function PartnersPage({
         </Link>
         <Link
           href={`${partnersHref}?tab=live`}
+          prefetch={false}
           aria-current={liveTab ? 'page' : undefined}
           className={`-mb-px inline-flex min-h-10 items-center border-b-2 px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-accent ${liveTab ? 'border-accent text-accent' : 'border-transparent text-ink-2 hover:text-ink'}`}
           data-testid="partners-tab-live"

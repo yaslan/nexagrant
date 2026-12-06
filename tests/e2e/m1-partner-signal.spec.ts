@@ -286,6 +286,8 @@ test.describe('FO-62 Partner Search UI', () => {
 
   // NG-458 (P0 #5): on nexagrant.com the "Canlı Partner İlanları" tab kept the CORDIS content, and an
   // empty list said "no announcement matches these filters" while ingestion was simply switched off.
+  // The tab half only fails on a production build: `E2E_WEB_SERVER=start` without the tabs'
+  // prefetch={false} stops at `partners-live` (no request on click, see tests/partners-tab-prefetch.test.ts).
   test('pro (tr): the live tab replaces the CORDIS table; with ingestion off an empty list says so', async ({ page }) => {
     // The switch is read, never written: it is the operator's call (admin-partner-search.spec.ts
     // turns it back off in its afterAll; workers: 1, so nothing flips it under this test).
