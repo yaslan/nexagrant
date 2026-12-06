@@ -1,4 +1,4 @@
-# Multi-stage production Dockerfile for Avrupa Proje Fabrikası (Next.js 16)
+# Multi-stage production Dockerfile for NexaGrant (Next.js 16)
 
 # Node 22: graphile-worker 0.18 needs >= 22.18 (ADR-0008); CI already runs 22.
 FROM node:22-alpine AS base

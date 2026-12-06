@@ -1,4 +1,4 @@
-# Zamanlanmış işler — Fabrika iş orkestrasyonu (dosya adı eski: INNGEST)
+# Zamanlanmış işler — NexaGrant iş orkestrasyonu (dosya adı eski: INNGEST)
 
 > **Bu dosyanın adı tarihsel.** Inngest 29.09.2026'da kaldırıldı (ADR-0008, `5ed2261a`). Zamanlanmış işleri bugün
 > **graphile-worker** koşturur: Postgres üstünde, ayrı bir uzun yaşayan Node süreci (`pnpm jobs:worker`).
@@ -104,7 +104,7 @@ sürücü mesajını taşımaz (bağlantı dizesi sızabilir; `SystemAlert`'te R
 
 ## Çok kiracılılık
 
-İşler Fabrika sunucu bağlamında koşar, tek bir kiracı bağlamında değil. Kiracıları açıkça listeleyin ve her sorguda
+İşler NexaGrant sunucu bağlamında koşar, tek bir kiracı bağlamında değil. Kiracıları açıkça listeleyin ve her sorguda
 `tenantId` kullanın; kiracılar arası okuma gereken yerde `withSystemScope` kullanılır (ADR-0008 §2, `alerts-daily`).
 Ayrıntı için ilgili görev dosyasına ve `src/lib/jobs/tasks/__tests__/cron-tenant-scope.test.ts`'e bakın.
 

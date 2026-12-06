@@ -453,7 +453,7 @@ onaylanmıştır" yazıyordu. Belgenin anlattığı fatura hiçbir yerde yoktu.
 | `gibEnvelopeId` | **Yalnız** GİB entegratör üzerinden gönderimi gerçekten kabul ettiğinde dolar. `NULL` = belge hiç gönderilmedi; bu durumda `src/lib/efatura.ts` hem XML'e hem yazdırılabilir sayfaya "mali değeri yoktur" damgasını basar ve mali mühür iddiasını **yazmaz**. Bugün ürün hiçbir şeyi göndermiyor, yani her satırda `NULL`. |
 | `fxRate` / `fxRateDate` / `fxRateSource` / `grandTotalTryMinor` | Yabancı para faturasının **TCMB döviz alış kuru**, kurun yayımlandığı **gün**, kaynağı (`TCMB`) ve **TL karşılığı** (ödenecek genel toplam, minor unit). TRY faturada dördü de `NULL`; başka her para biriminde dördü de zorunlu — `Invoice_fx_required_for_foreign_currency` CHECK kısıtı bunu veritabanı düzeyinde uygular. Bkz. `docs/adr/ADR-0002-foreign-currency-invoice-fx.md`. |
 
-**Tedarikçi kimliği bu tabloda değildir.** Satıcı Fabrika'nın kendisidir; her kiracının
+**Tedarikçi kimliği bu tabloda değildir.** Satıcı NexaGrant'ın kendisidir; her kiracının
 faturasında aynıdır ve uygulamanın seçebileceği bir şey değildir. `src/lib/env.ts` üzerinden
 yapılandırılır (`INVOICE_SUPPLIER_NAME`, `_VKN`, `_TAX_OFFICE`, `_ADDRESS`, `_CITY`;
 `_COUNTRY` ve `_EMAIL` isteğe bağlı). Hiçbirinin varsayılanı **yoktur**: eksikse rota belge
@@ -793,7 +793,7 @@ hukuki sebebi yanlış beyan etmek ve var olmayan bir geri çekme hakkı ima etm
 
 | Sütun | Not |
 |---|---|
-| `tenantId` | CLAUDE.md kural 1. Aydınlatma Fabrika'ya verilir ama satır, hesabın açıldığı kiracıya kapsanır — kiracı sahibi kendi üyelerinin kaydını denetleyebilir, başkasınınkini göremez |
+| `tenantId` | CLAUDE.md kural 1. Aydınlatma NexaGrant'a verilir ama satır, hesabın açıldığı kiracıya kapsanır — kiracı sahibi kendi üyelerinin kaydını denetleyebilir, başkasınınkini göremez |
 | `userId` | FK **değil**, imhada **silinmez** (§7.1.1) |
 | `kind` | `DISCLOSURE_ACK` (md.10 / md.13 aydınlatma — hukuki sebep DEĞİL) · `TERMS_ACCEPTANCE` (sözleşmenin kurulması) · `EXPLICIT_CONSENT` (md.6(1)(a) — yalnız bunda geri çekme anlamlı) |
 | `purpose` | `ACCOUNT_REGISTRATION` (§1) · `CALENDAR_OAUTH` (§11, henüz satır yok) · `LEAD_INTAKE` (NG-138: hazırlık karnesi ziyaretçisinin talebinin danışman kiracısına aktarılmasına rızası; `userId = 'public-lead:<PublicLead.id>'`, hesap yok; migration `add-consent-purpose-lead-intake.sql`) |
@@ -801,7 +801,7 @@ hukuki sebebi yanlış beyan etmek ve var olmayan bir geri çekme hakkı ima etm
 | `withdrawnAt` | Geri çekme **işaretlenir, silinmez**. Silinmiş bir geri çekme, hiç olmamış bir geri çekmeden ayırt edilemez |
 | `ipAddress` / `userAgent` | **Bilerek yok.** İspat kaydına uyan saklama süresi §12'nin `DualApprovalStep` için savunduğu süredir (md.17(3)(e) — hesabın ömrünün ötesinde). Süresiz saklanan bir ağ tanımlayıcısı, envanterin kendi §22 boşluk #1'ine yeni bir madde ekler. İspat için gereken dört sütun zaten var: kim, hangi belge, hangi sürüm, ne zaman |
 
-**Yazma yolu — iki tane var, ikisi de kapsanır.** Bir Fabrika hesabı iki ayrı yerde doğar:
+**Yazma yolu — iki tane var, ikisi de kapsanır.** Bir NexaGrant hesabı iki ayrı yerde doğar:
 
 1. `authorize` (`src/lib/auth.ts`) — e-posta/şifre formu. Onay, kimlik bilgileriyle **birlikte**
    gelir, yani hesap var olmadan **önce** doğrulanır; onaysız kayıt reddedilir (`null` döner).

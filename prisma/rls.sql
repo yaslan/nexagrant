@@ -1,4 +1,4 @@
--- Fabrika RLS policies. Apply with: pnpm db:rls  (psql -f prisma/rls.sql)
+-- NexaGrant RLS policies. Apply with: pnpm db:rls  (psql -f prisma/rls.sql)
 -- App role must NOT have BYPASSRLS. Each request runs: SET LOCAL app.tenant_id = '<id>';
 -- Tenant-scoped tables (keep in sync with schema.prisma; scripts/check-rls.ts verifies)
 DO $$

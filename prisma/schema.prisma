@@ -1,4 +1,4 @@
-// Fabrika — Prisma schema (MVP scope + v1.1 tables marked)
+// NexaGrant — Prisma schema (MVP scope + v1.1 tables marked)
 // Conventions: PascalCase singular models, camelCase fields, tenantId on every tenant-scoped table.
 // Money: Int minor units + currency. Timestamps UTC.
 

@@ -1,6 +1,7 @@
 import 'dotenv/config';
 
 import { prisma } from '../src/lib/db';
+import { PRODUCT_NAME } from '../src/lib/brand';
 import { errorMessage } from '../src/lib/errors';
 import { withNewTenantGateRules } from '../src/lib/gates/g1-rules';
 
@@ -29,7 +30,7 @@ async function main() {
 
         const tenant = await tx.tenant.create({
           data: {
-            name: 'Avrupa Proje Fabrikası HQ',
+            name: `${PRODUCT_NAME} HQ`,
             slug: 'fabrika-hq',
             country: 'TR',
             orgType: 'CONSULTANCY',
