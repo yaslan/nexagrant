@@ -43,7 +43,7 @@ Pre-push kancası tam `pnpm gate` koşar; gate'in DB'si checkout'un kendi `.env`
 P=55xx                                          # boş bir port seç (lsof -nP -iTCP:$P -sTCP:LISTEN boş dönmeli)
 DB=<is>                                         # `fabrika` OLMASIN: tests/expert-prereg-retention.live.test.ts `fabrika` adlı DB'de kendini atlar (paylaşılan DB sanar)
 docker run -d --name <is>-pg -e POSTGRES_DB=$DB -e POSTGRES_USER=fabrika -e POSTGRES_PASSWORD=fabrika \
-  -p 127.0.0.1:$P:5432 pgvector/pgvector:pg16
+  -p 127.0.0.1:$P:5432 pgvector/pgvector:pg16 -c max_connections=300
 cp .env.example .env && perl -pi -e "s#\@localhost:5433/fabrika#\@127.0.0.1:$P/$DB#g" .env   # perl: mac ve Linux'ta aynı (sed -i '' yalnız BSD)
                                                 # 127.0.0.1, localhost değil: -p yalnız IPv4'ü yayımlar; ::1 tarafını başka süreç alırsa psql kırılır (FO-203, pre-push durur)
 perl -pi -e "s|^AUTH_SECRET=\$|AUTH_SECRET=$(openssl rand -base64 32)|" .env
