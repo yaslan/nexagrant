@@ -99,6 +99,29 @@ export type SediaExactLookup =
   | { status: 'not_found' }
   | { status: 'unavailable'; reason: string };
 
+/**
+ * How long an exact-code answer (`found` or `not_found`) is reused. A call page is opened many times
+ * a day and every visit used to send SEDIA the same request (NG-454 bulgu 2). `unavailable` is never
+ * kept: the next visit must be able to get the answer.
+ */
+export const SEDIA_EXACT_CACHE_TTL_MS = 10 * 60_000;
+
+/** Upper bound on remembered codes; the oldest entry goes first. */
+const SEDIA_EXACT_CACHE_MAX = 500;
+
+interface CachedExactLookup {
+  expiresAt: number;
+  answer: Promise<SediaExactLookup>;
+}
+
+/** Keyed by the upper-case code: SEDIA's answer does not depend on the case the caller typed. */
+const exactLookupCache = new Map<string, CachedExactLookup>();
+
+/** Forgets every remembered exact-code answer. Tests use it to start from an empty cache. */
+export function resetSediaExactLookupCache(): void {
+  exactLookupCache.clear();
+}
+
 export interface SediaSearchResult {
   totalResults: number;
   pageNumber: number;
@@ -475,6 +498,34 @@ export class SediaAdapter {
   ): Promise<SediaExactLookup> {
     const code = identifier.trim();
     if (!code) return { status: 'not_found' };
+    // A caller that brings its own signal may abort its lookup; that abort must not reach other
+    // visits through a shared answer, so such a lookup is never cached or shared.
+    if (options.signal) return this.lookupExactIdentifier(code, options);
+
+    const key = code.toUpperCase();
+    const now = Date.now();
+    const remembered = exactLookupCache.get(key);
+    if (remembered && remembered.expiresAt > now) return remembered.answer;
+
+    // Set before the first await, so visits that arrive while SEDIA is still answering share it.
+    const answer = this.lookupExactIdentifier(code, options);
+    if (!remembered && exactLookupCache.size >= SEDIA_EXACT_CACHE_MAX) {
+      const oldest = exactLookupCache.keys().next().value;
+      if (oldest !== undefined) exactLookupCache.delete(oldest);
+    }
+    exactLookupCache.set(key, { expiresAt: now + SEDIA_EXACT_CACHE_TTL_MS, answer });
+    void answer.then((outcome) => {
+      if (outcome.status === 'unavailable' && exactLookupCache.get(key)?.answer === answer) {
+        exactLookupCache.delete(key);
+      }
+    });
+    return answer;
+  }
+
+  private async lookupExactIdentifier(
+    code: string,
+    options: Pick<SediaSearchOptions, 'timeoutMs' | 'signal'>
+  ): Promise<SediaExactLookup> {
     const spellings = [...new Set([code, code.toUpperCase()])];
     try {
       const result = await this.searchSedia({

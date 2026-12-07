@@ -9,8 +9,8 @@
  *
  * These tests pin the exact-identifier lookup and the resolver that stores what it finds.
  */
-import { afterEach, describe, expect, test, vi } from 'vitest';
-import { SediaAdapter } from '@/lib/adapters/sedia';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { resetSediaExactLookupCache, SediaAdapter } from '@/lib/adapters/sedia';
 import type { SediaTopic } from '@/lib/adapters/schemas/sedia';
 import { parseTopicCode, resolveTopicByCode, type ResolveTopicDeps } from '@/lib/calls/resolve-topic';
 import { prefillFromLiveTopic, prefillFromStoredTopic } from '@/lib/calls/opportunity-prefill';
@@ -19,6 +19,10 @@ const CODE = 'HORIZON-CL2-2027-01-HERITAGE-03';
 
 const hit = (identifier: string) => ({
   metadata: { identifier: [identifier], title: [`Title ${identifier}`], status: ['31094502'] },
+});
+
+beforeEach(() => {
+  resetSediaExactLookupCache();
 });
 
 afterEach(() => {
@@ -235,6 +239,35 @@ describe('opportunity prefill', () => {
       call: null,
     });
     expect(p).toMatchObject({ deadlineAt: null, deadlineTz: null, budgetPerProjectCents: null, currency: 'EUR' });
+  });
+
+  test('a deadline SEDIA sends unreadable is "not published", never a thrown error (NG-454 bulgu 1)', () => {
+    // The portal answered; the record just has no readable date. A throw here used to surface as
+    // "the portal did not answer" on the create form.
+    const t = { ...topic(CODE), nextDeadlineAt: 'not-a-date', deadlines: [] };
+    expect(() => prefillFromLiveTopic(t as SediaTopic)).not.toThrow();
+    expect(prefillFromLiveTopic(t as SediaTopic)).toMatchObject({
+      status: 'found',
+      code: CODE,
+      deadlineAt: null,
+      deadlineTz: null,
+    });
+  });
+
+  test('one unreadable entry in the deadline list does not hide the readable deadline and its zone (NG-454 bulgu 1)', () => {
+    const t = {
+      ...topic(CODE),
+      nextDeadlineAt: '2027-02-10T16:00:00.000Z',
+      deadlines: [
+        { stage: 1, at: 'garbage', tz: 'Europe/Lisbon' },
+        { stage: 2, at: '2027-02-10T16:00:00.000Z', tz: 'Europe/Brussels' },
+      ],
+    };
+    expect(() => prefillFromLiveTopic(t as SediaTopic)).not.toThrow();
+    expect(prefillFromLiveTopic(t as SediaTopic)).toMatchObject({
+      deadlineAt: '2027-02-10T16:00:00.000Z',
+      deadlineTz: 'Europe/Brussels',
+    });
   });
 
   test('live SEDIA topic: EUR, Brussels deadline', () => {
