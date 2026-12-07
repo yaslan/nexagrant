@@ -277,7 +277,12 @@ describe('decompression bomb: every filter chain pdf.js decodes is counted', () 
     expect(pdf.length).toBeLessThan(1.1 * MB);
     threads.maxAlive = 0;
     const result = await extractPdfText(pdf, MAX_CHARS).catch((err: unknown) => err);
-    expect(result).toMatchObject({ code: 'parse_too_heavy', detail: { maxStreamInflatedMb: limits.actual.maxStreamInflatedMb } });
+    // Named by the cap that refused (NG-412a O2): the one-stream cap, not the all-streams cap. With
+    // maxStreamInflatedMb raised, the refusal moves to maxInflatedMb and this turns red.
+    expect(result).toMatchObject({
+      code: 'parse_too_heavy',
+      detail: { maxStreamInflatedMb: limits.actual.maxStreamInflatedMb, streamCapRefused: 1 },
+    });
     expect(threads.maxAlive).toBeGreaterThanOrEqual(1);
   }, slack(60_000));
 

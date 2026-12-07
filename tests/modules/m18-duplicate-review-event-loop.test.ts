@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { COMPARISONS_PER_SLICE, findCandidatePairs, type CandidatePairsStats } from '@/modules/m18/server/duplicate-pairs';
+import { COMPARISONS_PER_SLICE, findCandidatePairs } from '@/modules/m18/server/duplicate-pairs';
 
 /**
  * NG-197. The `/duplicates` page runs the duplicate review in the request process. With the
@@ -9,14 +9,36 @@ import { COMPARISONS_PER_SLICE, findCandidatePairs, type CandidatePairsStats } f
  * same", so the review was one synchronous stretch of ~0.8 s on a laptop and several seconds on
  * a CI runner. While it ran, no other callback of the process ran — among them the timeout of
  * the layout's `withTenant` (Prisma `maxWait`, 2 s), which then fired before the BEGIN answer was
- * read: P2028 "Unable to start a transaction in the given time" and the page fell to the error
- * boundary (CI runs 43617581936, 43620910006, 43620964548).
+ * read: P2028 "Unable to start a transaction in the given time" (CI runs 43617581936, 43620910006,
+ * 43620964548).
  *
- * The review has to hand the event loop back while it works. The bound is pinned by COUNTS, not
- * by a wall clock (NG-412a: a ms budget failed under CPU load): the loop is handed back once per
- * COMPARISONS_PER_SLICE pair judgements, so for the e2e data the number of hand-backs is exact.
- * Removing the hand-back makes the yield count 0 and the test red.
+ * NG-412a (review B1/B2): the first version counted its own counter and never checked the real
+ * hand-back, and a wall-clock budget failed under CPU load. Now:
+ *   1. The yield is wrapped at its module boundary, so every call that really reaches the event
+ *      loop is recorded. Removing the `await` leaves zero records and the count assertion is red.
+ *   2. The exact count (`floor(comparisons / COMPARISONS_PER_SLICE)`) pins the bound by counts.
+ *   3. The slowest slice between two hand-backs is compared with the median slice, not with a
+ *      millisecond budget. A synchronous block inside the work stretches one slice many times over
+ *      the rest, and that ratio survives CPU load, which stretches every slice alike.
  */
+
+const probe = vi.hoisted(() => ({ marks: [] as number[] }));
+vi.mock('@/modules/m18/server/yield-to-event-loop', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/modules/m18/server/yield-to-event-loop')>();
+  return {
+    yieldToEventLoop: () => {
+      probe.marks.push(performance.now());
+      return actual.yieldToEventLoop();
+    },
+  };
+});
+
+/**
+ * A slice may take at most this many times the median slice (see point 3 above). Measured without
+ * a mutation the worst slice reached ~25x the median (GC/JIT spikes, 40 ms against 1.6 ms), so 20
+ * was too tight; 100 keeps clear of those while a one-off 400 ms block still exceeds it.
+ */
+const SLICE_RATIO = 100;
 
 const RUN = 'ng197run';
 const BULK = Array.from({ length: 1000 }, (_, i) => ({
@@ -31,16 +53,29 @@ const MERGE = [
 ];
 
 describe('M18 duplicate review keeps the event loop free (NG-197)', () => {
-  it('hands the loop back once per slice of comparisons on the 1.002-row e2e data', async () => {
-    const stats: CandidatePairsStats = { comparisons: 0, yields: 0 };
-    const pairs = await findCandidatePairs([...BULK, ...MERGE], 100, stats);
+  it('hands the loop back once per slice, and no slice holds it far longer than the others', async () => {
+    probe.marks.length = 0;
+    const start = performance.now();
+    const pairs = await findCandidatePairs([...BULK, ...MERGE], 100);
+    const end = performance.now();
 
     // All 1.002 rows share the first word, so one block: every unordered pair is judged once.
     const rows = BULK.length + MERGE.length;
-    expect(stats.comparisons).toBe((rows * (rows - 1)) / 2);
-    // The loop is handed back exactly once per full slice — never held through a whole slice.
-    expect(stats.yields).toBe(Math.floor(stats.comparisons / COMPARISONS_PER_SLICE));
-    expect(stats.yields).toBeGreaterThan(0);
+    const comparisons = (rows * (rows - 1)) / 2;
+    const yields = probe.marks.length;
+    expect(yields).toBe(Math.floor(comparisons / COMPARISONS_PER_SLICE));
+    expect(yields).toBeGreaterThan(0);
+
+    // Work between consecutive hand-backs: start→first, …, last→end.
+    const edges = [start, ...probe.marks, end];
+    const slices = edges.slice(1).map((t, i) => t - edges[i]!);
+    const sorted = [...slices].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)]!;
+    const worst = sorted[sorted.length - 1]!;
+    expect(worst, `worst slice ${worst.toFixed(1)} ms, median ${median.toFixed(1)} ms`).toBeLessThan(
+      SLICE_RATIO * Math.max(median, 1),
+    );
+
     // Same answer as before: the merge pair is found, the list is capped at 100.
     expect(pairs).toHaveLength(100);
     expect(pairs.some((p) => p.aId === 'merge-a' && p.bId === 'merge-b')).toBe(true);
