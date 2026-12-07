@@ -856,7 +856,8 @@ export default function KanbanBoard({
                                   data-testid={`pipeline-note-add-${opp.id}`}
                                   type="button"
                                   onClick={() => handleAddNote(opp.id)}
-                                  disabled={!cardNoteInput.text.trim()}
+                                  // Passive until the member list (the note's author) has loaded (NG-475).
+                                  disabled={!currentMember || !cardNoteInput.text.trim()}
                                   className="bg-accent hover:opacity-90 disabled:opacity-40 text-white font-bold text-[10px] px-2.5 py-1.5 rounded-lg transition shrink-0 cursor-pointer"
                                 >
                                   {t('board.addNote')}
@@ -1123,7 +1124,8 @@ export default function KanbanBoard({
                                         data-testid={`pipeline-note-add-${opp.id}`}
                                         type="button"
                                         onClick={() => handleAddNote(opp.id)}
-                                        disabled={!cardNoteInput.text.trim()}
+                                        // Passive until the member list (the note's author) has loaded (NG-475).
+                                        disabled={!currentMember || !cardNoteInput.text.trim()}
                                         className="bg-accent hover:opacity-90 disabled:opacity-40 text-white font-bold text-xs px-4 py-2 rounded-xl transition shrink-0 cursor-pointer"
                                       >
                                         {t('modal.addNote')}
