@@ -271,7 +271,7 @@ Kısaltmalar:
 | 84 | NotificationPreference (NG-43) | tenantId → Tenant; `userId` (FK yok) | D (kişinin olay başına kanal/sıklık seçimi) | E | C |
 | 85 | NotificationEmailItem (NG-43) | tenantId → Tenant; `userId` (FK yok) | D (`userId`, alıcı; `payload` yalnız kimlik/sayı; `sentAt`: gönderilmiş satır tekrar önleme kaydı olarak 90 gün kalır) | E | C |
 | 86 | OutreachStep (NG-53) | → ConsortiumSeat (bileşik FK), tenantId | — (koltuk davetinin takip takvimi; `organizationId` kurum kimliği, kişi verisi yok) | E | C |
-| 87 | ContactLog (NG-56) | → Opportunity (bileşik FK), tenantId; `leadContactId` → LeadContact (bileşik FK, CASCADE); createdById → User (SetNull) | D (kişiye bağlı temas; `summary` iletişim bilgisi içermez, yazıcı reddeder) | E (kişi bazlı; toplu dışa aktarım yok, `/api/contact-log/export` 403) | C (kişi silinince kendi satırları gider) |
+| 87 | ContactLog (NG-56) | → Opportunity (bileşik FK), tenantId; `leadContactId` → LeadContact (bileşik FK, CASCADE); createdById → User (SetNull) | D (kişiye bağlı temas; `summary` iletişim bilgisi içermez, yazıcı reddeder) | E (kişi bazlı; toplu dışa aktarım yok, `/api/contact-log/export` 403) | C (`Tenant` silinince cascade); kişi silinince: açık, F5 — bkz. dipnot |
 
 **NG-34 — dışa aktarma ve silme kapsamı (satırlar 79–81).** Kişi dışa aktarması (`src/actions/user/export-data.ts`) `InternalApproval` ve `PartnerBudgetShare` satırlarından yalnız kişiyi bağlayan onay/mutabakat kaydını verir; tutarlar kurumun verisidir, girmez. Kişi silinince `approvedById` / `agreedById` boşalır, kurumun kaydı kalır. `OrgReadiness` kişiye bağlı değildir. Üçü de kiracı silinince cascade ile gider.
 
@@ -283,9 +283,9 @@ Kısaltmalar:
 
 **NG-56 — dışa aktarma ve silme kapsamı (satır 87).** Kişi dışa aktarması (`src/actions/user/export-data.ts`, tablo `ContactLog`) yalnız kişinin kendi oluşturduğu temas satırlarını (`createdById`) verir, her kiracıda: kimlik, kiracı, fırsat, kanal, `summary` (kişinin kendi yazdığı metin), temas ve kayıt zamanı. `leadContactId` dışa aktarılmaz: başka bir kişinin `LeadContact` satırına işaret eder; bağlı kişinin kendi DSAR talebinde temas satırlarının durumu avukat kararıdır (F5). Kişi bazlı dışa aktarım (DSAR) bu satırda yukarıdaki lejanttaki E'dir. Kiracı bazlı toplu dışa aktarım bu satırda yoktur: `ContactLog` kişi verisi toplu olarak dışarı aktarılmaz; `/api/contact-log/export` her istekte 403 döner. Test: `tests/contact-log.live.test.ts`.
 
-**Lejant notu (satır 87, silme sütunu):** Lejantta C = `Tenant` silinince cascade ile demektir. Satır 87'deki C, kişi silme davranışı için geçerli değildir; kişi silme sonucu bu kolondan okunmaz.
+**Lejant notu (satır 87, silme sütunu):** Lejantta C = `Tenant` silinince cascade ile demektir. Satır 87'deki C yalnız bunu söyler; kişi (kullanıcı) silindiğinde satırlara ne olacağı henüz kararlaştırılmadı (aşağıdaki açık fark).
 
-**Açık fark (silme):** satır 87 "kişi silinince kendi satırları gider" (C) diyor. Kodda `createdById` `ON DELETE SET NULL`'dır ve `users-scheduled-deletion` işi `ContactLog`'a dokunmaz: kişi silinince satır kalır, `createdById` boşalır. Hangisinin doğru olduğu, `summary`'nin kurum kaydı mı kişi verisi mi sayıldığına bağlıdır; karar verilene kadar bu satır değiştirilmedi (F5, avukat kapısı).
+**Açık fark (silme):** belgenin önceki sürümü satır 87 için "kişi silinince kendi satırları gider" diyordu. Kodda `createdById` `ON DELETE SET NULL`'dır ve `users-scheduled-deletion` işi `ContactLog`'a dokunmaz: kişi silinince satır kalır, `createdById` boşalır. Hangisinin doğru olduğu, `summary`'nin kurum kaydı mı kişi verisi mi sayıldığına bağlıdır; karar verilene kadar satır 87 kişi silme için kesin bir değer yazmaz (F5, avukat kapısı). Karar gelince ya hücre ya kod güncellenir.
 
 **M17 (FO-195, B4) — dışa aktarma ve silme kapsamı.** Ek A sayımına (75) sonradan eklendi (satırlar 76–78; `InterregRubric` / `InterregRubricCriterion` platform katalogudur, kişisel veri yok, dokunulmaz — A.3 gibi).
 
