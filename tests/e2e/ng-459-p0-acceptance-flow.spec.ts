@@ -199,7 +199,7 @@ test.describe.serial('NG-459 P0 acceptance: call code → opportunity → note �
     for (const [moduleId, prior] of priorModuleState) {
       const where = { tenantId_moduleId: { tenantId: TENANT, moduleId } };
       if (prior) await prisma.moduleState.update({ where, data: prior });
-      else await prisma.moduleState.deleteMany({ where: { tenantId: TENANT, moduleId } });
+      else await prisma.moduleState.delete({ where });
     }
     priorModuleState.clear();
     await prisma.$disconnect();
