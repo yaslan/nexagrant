@@ -414,6 +414,55 @@ export async function runSeatMatch(
   return created;
 }
 
+/**
+ * Why a match pass found nobody (NG-457). `NO_CORDIS_DATA`: the partner graph the matcher reads
+ * was never imported, so no seat can get a candidate until a platform admin runs the K2 import.
+ * `NO_MATCH`: the graph is there and nobody fits this seat (topic, coordinator rule, minimum
+ * partners). The screen used to get `[]` for both and draw nothing.
+ */
+export type SeatMatchEmptyReason = 'NO_CORDIS_DATA' | 'NO_MATCH';
+
+/**
+ * Asked only after a pass came back empty. It asks the same question the matcher asks
+ * (see {@link runSeatMatch}): the topic experience is the CORDIS projects under this topic's
+ * call prefix that also have participations. If none exists, the import never covered this
+ * topic (`NO_CORDIS_DATA`). If it exists, nobody fits the seat (`NO_MATCH`).
+ * An opportunity whose topic cannot be resolved has no prefix, so the import state cannot be
+ * judged for it; that case answers `NO_MATCH`, whose text already points at the topic code.
+ * One row is enough to answer, so it is a `findFirst`, not a count.
+ */
+export async function emptySeatMatchReason(
+  tx: TenantTx,
+  params: { opportunityId: string; tenantId: string }
+): Promise<SeatMatchEmptyReason> {
+  const opp = await tx.opportunity.findFirst({
+    where: { id: params.opportunityId, tenantId: params.tenantId },
+    select: { topicId: true },
+  });
+  const topic = await findOpportunityTopic(tx, opp?.topicId);
+  const prefix = topicPrefix(topic?.identifier);
+  if (!prefix) {
+    // The topic cannot be resolved, so only the import state can be asked: no participation at all
+    // means CORDIS was never imported (NO_CORDIS_DATA); otherwise the data is there and nothing fits.
+    const anyParticipation = await tx.cordisParticipation.findFirst({ select: { projectId: true } });
+    return anyParticipation ? 'NO_MATCH' : 'NO_CORDIS_DATA';
+  }
+
+  // Same two steps as runSeatMatch: the projects under the prefix, then their participations.
+  const topicRows = await tx.cordisProjectTopic.findMany({
+    where: { topicCode: { startsWith: prefix } },
+    select: { projectId: true },
+    take: TOPIC_PROJECT_LIMIT,
+  });
+  if (topicRows.length === 0) return 'NO_CORDIS_DATA';
+  const projectIds = [...new Set(topicRows.map((r: { projectId: string }) => r.projectId))];
+  const participation = await tx.cordisParticipation.findFirst({
+    where: { projectId: { in: projectIds } },
+    select: { projectId: true },
+  });
+  return participation ? 'NO_MATCH' : 'NO_CORDIS_DATA';
+}
+
 export async function generateSeatCandidates(
   opportunityId: string,
   seatId: string,

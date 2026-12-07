@@ -19,6 +19,9 @@ import type { TenantTx } from '@/lib/db';
  *  - revoke keeps the row as history (revokedAt, revokedById), closes the expert's access, and a
  *    second revoke (or another tenant's id) changes nothing and writes no second audit row;
  *  - after a revoke the same seat can be given again (the partial unique index counts live rows);
+ *  - an assignment racing a member removal (NG-449 O-1 / NG-460), both orders: assignment first
+ *    (the removal closes the new seat) and removal first (the assignment waits on the membership
+ *    row lock, then refuses as notExpert). Neither leaves a live seat without a membership;
  *  - the eligibility switch: changed / unchanged / noProfile, audit only on a change.
  *
  * `.live`: needs the docker-compose Postgres, `pnpm db:setup` and `pnpm db:rls-role`.
@@ -315,6 +318,65 @@ describe('assignment racing a member removal (NG-449 O-1)', () => {
     expect(
       await admin!.auditEvent.count({ where: { tenantId: a.tenantId, type: SEATS_REVOKED_ON_REMOVAL, target: membership.id } })
     ).toBe(1);
+  });
+
+  test('an assignment started while a removal is uncommitted is refused as notExpert', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const expertId = await user('race-expert-rev');
+    const membership = await admin!.membership.create({ data: { tenantId: a.tenantId, userId: expertId, role: 'EXPERT' } });
+
+    // The assignment's membership read is blocked by the removal's row lock (fixed code) or runs
+    // straight through (a plain read). Either way the removal stops waiting once one of them is true.
+    let assignSettled = false;
+    async function assignmentBlockedOrDone(): Promise<boolean> {
+      for (let i = 0; i < 60 && !assignSettled; i += 1) {
+        const [w] = await rlsClient!.$queryRaw<Array<{ n: number }>>`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND pid <> pg_backend_pid()
+            AND wait_event_type = 'Lock' AND query LIKE '%"Membership"%FOR SHARE%'`;
+        if ((w?.n ?? 0) > 0) return true;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return false;
+    }
+
+    let assigning: Promise<string> | undefined;
+    // Removal runs the same steps as DELETE /api/team/members/[id] and starts the assignment while
+    // its membership delete and seat close are still uncommitted.
+    const removal = await rls(a.tenantId, async (tx) => {
+      const { count } = await tx.membership.deleteMany({
+        where: { tenantId: requireId(a.tenantId, 'tenantId'), userId: requireId(expertId, 'expertId') },
+      });
+      const closed = await revokeAllSeatsOf(tx, {
+        tenantId: a.tenantId,
+        actorId: a.adminId,
+        userId: expertId,
+        membershipId: membership.id,
+      });
+      assigning = rls(a.tenantId, (atx) =>
+        assignExpert(atx, {
+          tenantId: a.tenantId,
+          actorId: a.adminId,
+          userId: expertId,
+          target: { kind: 'call', callIdentifier: a.callIdentifier },
+        })
+      ).finally(() => {
+        assignSettled = true;
+      });
+      assigning.catch(() => undefined);
+      const blocked = await assignmentBlockedOrDone();
+      return { count, closed, blocked };
+    });
+    expect(removal.count).toBe(1);
+    expect(removal.closed).toBe(0);
+
+    // After the removal commits, the waiting read finds no membership row and refuses.
+    await expect(assigning!).rejects.toMatchObject({ name: 'AssignmentRefusedError', reason: 'notExpert' });
+    expect(removal.blocked).toBe(true);
+
+    const live = await admin!.expertAssignment.count({ where: { tenantId: a.tenantId, userId: expertId, revokedAt: null } });
+    expect(live).toBe(0);
+    expect(await admin!.expertAssignment.count({ where: { tenantId: a.tenantId, userId: expertId } })).toBe(0);
   });
 });
 

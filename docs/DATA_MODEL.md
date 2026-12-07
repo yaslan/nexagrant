@@ -85,6 +85,16 @@ yüzden bir tasarım ortağının hattında ya da KPI panosunda **görünmez**. 
 ## 4. Kanıt (M3) ve YZ (K6)
 
 - `Evidence` kiracıya özel; `sourceUrl` zorunlu (kind=stat için). `validUntil` geçince UI uyarısı.
+- `Evidence` kurum tipi (NG-468, K-590630 = C; migration `add-evidence-org-type.sql`, mevcut `tenant_isolation`
+  politikası kapsar, yeni tablo yok): `orgType OrgType?` (`Tenant.orgType` ile aynı enum) + `orgTypeSource
+  EvidenceOrgTypeSource?` (`CORDIS|USER`). CHECK `Evidence_orgType_source_pair`: ikisi birlikte NULL ya da birlikte
+  dolu. **Kaynak:** yükleme (U2 confirm, U3 FormData) kiracının `Tenant.pic`'ini `CordisOrganization.organisationId`
+  ile eşler; bulunursa `activityType` + `sme` → `orgType` (`PRC`+sme→`SME`, `PRC`→`LARGE`, `HES`→`UNIVERSITY`,
+  `REC`→`RESEARCH`, `PUB`→`PUBLIC`; `OTH`/bilinmeyen → NULL), kaynak `CORDIS`. Eşleme tek yerde:
+  `src/lib/org-type.ts` (`orgTypeFromCordis`; M1 `orgTypeFor` portal serbest metnini okur, kullanılmaz — kural 2).
+  CORDIS bağı yoksa NULL kalır; üye `setEvidenceOrgTypeAction` (zod, `edit_proposal`) ile seçer ya da CORDIS
+  değerini düzeltir → kaynak `USER`; `null` ikisini de temizler. Mevcut satırlar doldurulmaz (NULL, ekranda
+  "Belirtilmemiş"). `CordisOrganization` sistem-geneli başvuru verisidir, yalnız okunur.
 - `Evidence` virüs taraması (NG-239, §18.3; migration `add-evidence-scan-status.sql`, mevcut `tenant_isolation`
   politikası kapsar): `scanStatus EvidenceScanStatus` (`PENDING|CLEAN|INFECTED|ERROR`, varsayılan `PENDING`),
   `scannedAt` (son taramanın bittiği an), `scanSignature` (yalnız `INFECTED`'de clamd imza adı), `scanAttempts`

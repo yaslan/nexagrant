@@ -3,6 +3,7 @@
 import React, { useState, useSyncExternalStore, useTransition } from 'react';
 import { useFormatter, useLocale, useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { addSeat, findCandidates, assignSeat, confirmSeat, declineSeat, getConflicts, recordNdaForSeat, withdrawMemberFromSeat } from './actions';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { useGateReasonText } from '@/lib/hooks/use-gate-reason-text';
@@ -66,7 +67,14 @@ interface Props {
   budgetShares?: BudgetShareView[] | null;
   /** NG-422 (K2-3): DRAFTED follow-up steps per seat id, with their mail text. Read-only here. */
   drafts?: Record<string, SeatDraftView[]>;
+  /**
+   * NG-457: the viewer is a platform admin, decided on the server. Only they can open
+   * /admin/cordis, so only they get the link when "Aday Bul" finds no CORDIS data.
+   */
+  isPlatformAdmin?: boolean;
 }
+
+type EmptyReason = 'NO_CORDIS_DATA' | 'NO_MATCH';
 
 const noopSubscribe = () => () => {};
 
@@ -376,7 +384,7 @@ function G1Band({
   );
 }
 
-export default function ConsortiumManager({ opportunityId, seats: initSeats, candidates: initCandidates, orgMap, canConfirm = false, liveDemandOrgIds = [], g1 = null, budgetShares = [], drafts = {} }: Props) {
+export default function ConsortiumManager({ opportunityId, seats: initSeats, candidates: initCandidates, orgMap, canConfirm = false, liveDemandOrgIds = [], g1 = null, budgetShares = [], drafts = {}, isPlatformAdmin = false }: Props) {
   const liveDemand = new Set(liveDemandOrgIds);
   const t = useTranslations('Consortium');
   const format = useFormatter();
@@ -407,6 +415,8 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
     }
     return map;
   });
+  // NG-457: why the last "Aday Bul" of a seat found nobody; cleared when it finds someone.
+  const [emptyReasonMap, setEmptyReasonMap] = useState<Record<string, EmptyReason>>({});
   const [conflicts, setConflicts] = useState<string[]>([]);
   const [isPending, startTransition] = useTransition();
   const [expandedSeat, setExpandedSeat] = useState<string | null>(null);
@@ -454,24 +464,35 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
     setExpandedSeat(seatId);
     setActionError(null);
     startTransition(async () => {
-      let results: Awaited<ReturnType<typeof findCandidates>>;
+      let result: Awaited<ReturnType<typeof findCandidates>>;
       try {
-        results = await findCandidates(seatId);
+        result = await findCandidates(seatId);
       } catch (err) {
         refuse(err);
         return;
       }
-      setCandidateMap(prev => ({
-        ...prev,
-        [seatId]: results.map((r) => ({
-          id: r.id,
-          seatId,
-          organizationId: r.organizationId,
-          score: r.score,
-          breakdown: r.breakdown,
-          rank: r.rank,
-        })),
-      }));
+      const { candidates: results, reason } = result;
+      setEmptyReasonMap(prev => {
+        const next = { ...prev };
+        if (reason) next[seatId] = reason;
+        else delete next[seatId];
+        return next;
+      });
+      // NG-100 B-3: an empty pass writes and clears nothing on the server, so the rows the seat
+      // already holds stay on screen too; the reason line says why nothing new came.
+      if (results.length > 0) {
+        setCandidateMap(prev => ({
+          ...prev,
+          [seatId]: results.map((r) => ({
+            id: r.id,
+            seatId,
+            organizationId: r.organizationId,
+            score: r.score,
+            breakdown: r.breakdown,
+            rank: r.rank,
+          })),
+        }));
+      }
 
       const c = await getConflicts(opportunityId);
       setConflicts(c);
@@ -874,6 +895,30 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                     ))}
                   </ul>
                 </section>
+              )}
+
+              {/* NG-457: the last "Aday Bul" of this seat found nobody, and why. Before, an
+                  empty answer changed nothing on screen. */}
+              {emptyReasonMap[seat.id] && (
+                <div
+                  role="status"
+                  data-testid="seat-candidates-empty"
+                  data-reason={emptyReasonMap[seat.id]}
+                  className="border-t border-amber-300 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 px-4 py-3 text-xs"
+                >
+                  {emptyReasonMap[seat.id] === 'NO_MATCH' ? (
+                    t('emptyState.noMatch')
+                  ) : isPlatformAdmin ? (
+                    <>
+                      {t('emptyState.noCordisDataAdmin')}{' '}
+                      <Link href={`/${locale}/admin/cordis`} className="font-semibold underline">
+                        {t('emptyState.openCordisAdmin')}
+                      </Link>
+                    </>
+                  ) : (
+                    t('partnerDataMissing')
+                  )}
+                </div>
               )}
 
               {/* Candidate Results Drawer. NG-100 (qa Bulgu 1): a seat that already holds

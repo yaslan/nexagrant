@@ -1812,6 +1812,13 @@ enum EvidenceScanStatus {
   ERROR
 }
 
+/// NG-468: where Evidence.orgType came from. CORDIS = derived from the tenant's PIC;
+/// USER = chosen or corrected by a member.
+enum EvidenceOrgTypeSource {
+  CORDIS
+  USER
+}
+
 model Evidence {
   id                 String               @id @default(cuid())
   tenantId           String
@@ -1850,6 +1857,15 @@ model Evidence {
   scannedAt          DateTime?
   scanSignature      String?
   scanAttempts       Int                  @default(0)
+
+  // Organisation type of the record (NG-468, K-590630 = C). CORDIS-derived when the
+  // tenant's PIC matches a CordisOrganization (activityType + sme, src/lib/org-type.ts),
+  // otherwise chosen by a user, who may also correct a CORDIS value. NULL = not stated
+  // (every row from before this column). orgTypeSource says where the value came from;
+  // both are NULL together or set together (CHECK in the migration).
+  // prisma/migrations/add-evidence-org-type.sql
+  orgType            OrgType?
+  orgTypeSource      EvidenceOrgTypeSource?
 
   // YZ & OCR Metadata
   ocrText            String?              @db.Text

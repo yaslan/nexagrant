@@ -249,6 +249,13 @@ const CONSORTIUM_CLIENT =
 const ADMIN_CLIENT = 'Platform admin client component: it only renders data from the platform-admin page or actions beside it.';
 const REEXPORT_GATED =
   'Re-exports a page that is gated by ngPageGate (partner_search) or excused above; this file reads nothing itself.';
+// NG-468 (K-590630 = C): an upload copies the organisation type of the tenant's own PIC row onto
+// the Evidence record (src/lib/evidence/org-type-source.ts). The other evidence files reach that
+// helper only through evidence/actions.ts (the import graph includes type-only imports).
+const EVIDENCE_ORG_TYPE =
+  "Evidence pack (M3): an upload reads the activityType/sme of one CordisOrganization row, the tenant's own PIC, to set the document's organisation type (NG-468). Not a search, no other organisation; same footing as settings/profile.";
+const EVIDENCE_ORG_TYPE_REACH =
+  'Evidence pack file that reads no partner data itself; the scan reaches the partner table only through evidence/actions.ts, excused above (NG-468).';
 
 export const NG_DATA_FILE_EXCEPTIONS: Readonly<Record<string, string>> = {
   'src/app/[locale]/(app)/[workspace]/opportunities/[id]/matching/page.tsx': M8_CONSORTIUM,
@@ -266,6 +273,12 @@ export const NG_DATA_FILE_EXCEPTIONS: Readonly<Record<string, string>> = {
   // view_proposal; the partner-table touch lives in actions.ts, which is excused above.
   'src/app/[locale]/(app)/[workspace]/settings/profile/layout.tsx':
     "Layout of the tenant's own profile page: reads the tenant row (province) behind view_proposal, not partner data. It reaches the partner table only through province-setting.tsx and settings/profile/actions.ts, both excused above.",
+  'src/app/[locale]/(app)/[workspace]/evidence/actions.ts': EVIDENCE_ORG_TYPE,
+  'src/app/[locale]/(app)/[workspace]/evidence/evidence-client.tsx': EVIDENCE_ORG_TYPE_REACH,
+  'src/app/[locale]/(app)/[workspace]/evidence/EvidenceForm.tsx': EVIDENCE_ORG_TYPE_REACH,
+  'src/app/[locale]/(app)/[workspace]/evidence/data.ts': EVIDENCE_ORG_TYPE_REACH,
+  'src/app/[locale]/(app)/[workspace]/evidence/page.tsx': EVIDENCE_ORG_TYPE_REACH,
+  'src/app/[locale]/(app)/[workspace]/kanitlar/page.tsx': EVIDENCE_ORG_TYPE_REACH,
   'src/app/[locale]/(app)/[workspace]/ayarlar/profil/page.tsx': REEXPORT_GATED,
   'src/app/[locale]/(app)/[workspace]/ortaklar/page.tsx': REEXPORT_GATED,
   'src/app/[locale]/admin/cordis/actions.ts': PLATFORM_ADMIN,

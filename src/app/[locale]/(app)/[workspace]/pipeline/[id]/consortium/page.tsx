@@ -73,7 +73,7 @@ export default async function ConsortiumPage({
   params: Promise<{ id: string; locale: string; workspace: string }>;
 }) {
   const { id, locale, workspace } = await params;
-  const { tenantId, role } = await requireTenantPageRole(locale, 'view_proposal');
+  const { tenantId, role, isPlatformAdmin } = await requireTenantPageRole(locale, 'view_proposal');
   const locked = await moduleGate('M8', locale);
   if (locked) return locked;
 
@@ -303,6 +303,7 @@ export default async function ConsortiumPage({
 
       <ConsortiumManager
         canConfirm={canConfirmSeat(role)}
+        isPlatformAdmin={isPlatformAdmin}
         opportunityId={id}
         seats={seats}
         candidates={candidates}

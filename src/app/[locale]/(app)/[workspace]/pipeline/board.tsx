@@ -612,7 +612,8 @@ export default function KanbanBoard({
               <div className="p-3 flex-1 overflow-y-auto space-y-3 min-h-[160px]">
                 {stageOpps.map((opp) => {
                   const isCoord = (opp.intendedRole || 'coordinator').toLowerCase() === 'coordinator';
-                  const currentMember = members.find((m) => m.id === opp.ownerId) || {
+                  // Named `ownerMember`, not `currentMember`: the latter is the signed-in user (state above).
+                  const ownerMember = members.find((m) => m.id === opp.ownerId) || {
                     name: opp.ownerName || t('board.unassigned'),
                     avatar: '👤',
                   };
@@ -662,10 +663,10 @@ export default function KanbanBoard({
                           {!isExpanded && (
                             <span
                               className="text-[10px] font-semibold bg-ground border border-border text-ink-2 px-1.5 py-0.5 rounded flex items-center gap-1 truncate max-w-[90px]"
-                              title={`Atanan: ${currentMember.name}`}
+                              title={`Atanan: ${ownerMember.name}`}
                             >
-                              <span>{currentMember.avatar}</span>
-                              <span className="truncate">{currentMember.name.split(' ')[0]}</span>
+                              <span>{ownerMember.avatar}</span>
+                              <span className="truncate">{ownerMember.name.split(' ')[0]}</span>
                             </span>
                           )}
                         </div>
@@ -764,7 +765,7 @@ export default function KanbanBoard({
                           <div className="flex items-center justify-between bg-ground/80 border border-border rounded-lg px-2.5 py-1 text-[11px] min-w-0 overflow-hidden">
                             <span className="text-muted text-[10px] font-semibold shrink-0">{t('board.assignee')}</span>
                             <div className="flex items-center gap-1 min-w-0 overflow-hidden max-w-[170px]">
-                              <span className="text-xs shrink-0">{currentMember.avatar}</span>
+                              <span className="text-xs shrink-0">{ownerMember.avatar}</span>
                               <select
                                 value={opp.ownerId || ''}
                                 onChange={(e) => handleAssignOwner(opp.id, e.target.value)}
@@ -1138,7 +1139,7 @@ export default function KanbanBoard({
                                 <div className="bg-ground/50 border border-border rounded-xl p-4 space-y-3">
                                   <div className="text-xs font-bold text-ink">{t('modal.assignedTo')}</div>
                                   <div className="flex items-center gap-2.5 bg-surface border border-border rounded-xl p-3">
-                                    <span className="text-2xl">{currentMember.avatar}</span>
+                                    <span className="text-2xl">{ownerMember.avatar}</span>
                                     <div className="flex-1 min-w-0">
                                       <select
                                         value={opp.ownerId || ''}

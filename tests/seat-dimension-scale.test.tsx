@@ -190,9 +190,12 @@ describe('consortium builder breakdown (K-579560=A: the M8 matcher rule)', () =>
 
   async function showBreakdown(locale: 'tr' | 'en', breakdown: Record<string, unknown>, score: number) {
     const messages = locale === 'tr' ? trMessages : enMessages;
-    vi.mocked(findCandidates).mockResolvedValueOnce([
+    vi.mocked(findCandidates).mockResolvedValueOnce({
+  candidates: [
       { id: 'r-1', seatId: 's-1', organizationId: 'org-1', rank: 1, score, breakdown },
-    ] as unknown as Awaited<ReturnType<typeof findCandidates>>);
+    ],
+    reason: null,
+    } as unknown as Awaited<ReturnType<typeof findCandidates>>);
     render(
       <NextIntlClientProvider locale={locale} messages={messages}>
         <ConsortiumManager opportunityId="o-1" seats={[seat]} candidates={[]} orgMap={{}} />

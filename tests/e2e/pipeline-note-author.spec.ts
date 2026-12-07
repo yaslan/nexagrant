@@ -156,3 +156,32 @@ test('a note is written under the signed-in user and the draft is cleared', asyn
   await expect(postedNote).toContainText(F.firstName);
   await expect(postedNote).not.toContainText(F.secondName);
 });
+
+// TASK-NG-469: the card's "Not yazarı" label must name the signed-in user even when the
+// opportunity belongs to someone else. The card loop used to shadow the session `currentMember`
+// with the owner, so this label showed the owner's name instead.
+test('the author label names the signed-in user when another member owns the opportunity', async ({ page }) => {
+  await prisma.opportunity.update({ where: { id: F.oppId }, data: { ownerId: F.secondUserId } });
+  try {
+    await signInAs(page, {
+      id: F.firstUserId,
+      email: F.firstEmail,
+      name: F.firstName,
+      role: 'TENANT_OWNER',
+      tenantId: F.tenantId,
+    });
+    await page.goto(BOARD_URL);
+
+    const card = page.getByTestId(`pipeline-card-${F.oppId}`);
+    await expect(card).toBeVisible();
+    const cardHeading = card.getByRole('heading', { name: F.oppTitle });
+    await expectHydrated(cardHeading);
+    await cardHeading.click();
+
+    const authorLabel = page.getByTestId(`pipeline-note-author-${F.oppId}`);
+    await expect(authorLabel).toContainText(F.firstName, { timeout: 20_000 });
+    await expect(authorLabel).not.toContainText(F.secondName);
+  } finally {
+    await prisma.opportunity.update({ where: { id: F.oppId }, data: { ownerId: F.firstUserId } });
+  }
+});
