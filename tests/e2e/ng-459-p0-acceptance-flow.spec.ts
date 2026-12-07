@@ -239,8 +239,16 @@ test.describe.serial('NG-459 P0 acceptance: call code → opportunity → note �
     expect(oppId, 'step 2 created the opportunity').not.toBe('');
     await signIn(page);
     await page.goto(`/tr/${WS.slug}/firsatlar`);
-    const card = await expandCard(page);
 
+    // The session user loads after mount (board.tsx, getOpportunityFormMembers); "Ekle" before that
+    // is refused with "Kullanıcı listesi henüz yüklenmedi" (the gate run of 7 Dec hit it under load).
+    // `members` and `currentMember` are set in the same callback, so the owner filter listing the
+    // signed-in user means the composer can post. The author label cannot tell: NG-469.
+    // Checked before the card opens: the open card dialog hides the toolbar from getByRole.
+    await expect(
+      page.getByRole('combobox', { name: tr.pipeline.board.ownerFilterLabel }).locator('option', { hasText: OWNER.name })
+    ).toHaveCount(1, { timeout: 20_000 });
+    const card = await expandCard(page);
     await page.getByTestId(`pipeline-note-text-${oppId}`).fill(CARD_NOTE);
     await page.getByTestId(`pipeline-note-add-${oppId}`).click();
     await expect(page.getByTestId('pipeline-toast')).toHaveAttribute('data-toast-type', 'success', { timeout: 20_000 });
