@@ -891,7 +891,9 @@
     "emptyState": {
       "noCordisDataAdmin": "Ortak veritabanı (CORDIS) henüz içe aktarılmadı, bu yüzden aday üretilemiyor. İçe aktarımı Yönetici Konsolu'ndaki CORDIS sayfasından kuyruğa alabilirsiniz.",
       "openCordisAdmin": "CORDIS içe aktarma sayfasını aç",
-      "noMatch": "CORDIS verisinde bu koltuğa uyan aday bulunamadı. Fırsatın konu kodunu ve koltuğun rolünü kontrol edin."
+      "noMatch": "CORDIS verisinde bu koltuğa uyan aday bulunamadı. Fırsatın konu kodunu ve koltuğun rolünü kontrol edin.",
+      "noTopic": "Bu fırsatın çağrı/konu kodu tanınmadı, bu yüzden CORDIS'te aday aranamıyor. Fırsatın konu kodunu kontrol edin.",
+      "openOpportunity": "Fırsat sayfasını aç"
     },
     "dimension": {
       "topicExperience": "Konu deneyimi",
