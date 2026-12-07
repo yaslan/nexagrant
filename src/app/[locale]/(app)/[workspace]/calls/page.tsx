@@ -1036,6 +1036,7 @@ export default function CallsPage({
                   URL; the pipeline page reads title, deadline and budget from the topic record. */}
               <Link
                 href={`${getWorkspaceRoute('pipeline', locale, workspace)}?fromCall=${encodeURIComponent(selectedTopic.identifier)}`}
+                prefetch={false}
                 data-testid="call-convert-to-opportunity"
                 className="px-4 py-2 bg-accent text-white font-semibold text-xs rounded-lg hover:bg-accent/90 transition"
               >
