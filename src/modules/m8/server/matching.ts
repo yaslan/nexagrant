@@ -428,7 +428,8 @@ export type SeatMatchEmptyReason = 'NO_CORDIS_DATA' | 'NO_MATCH';
  * call prefix that also have participations. If none exists, the import never covered this
  * topic (`NO_CORDIS_DATA`). If it exists, nobody fits the seat (`NO_MATCH`).
  * An opportunity whose topic cannot be resolved has no prefix, so the import state cannot be
- * judged for it; that case answers `NO_MATCH`, whose text already points at the topic code.
+ * judged for it; in that case the answer is `NO_CORDIS_DATA` when no CORDIS participation exists
+ * at all, and `NO_MATCH` otherwise.
  * One row is enough to answer, so it is a `findFirst`, not a count.
  */
 export async function emptySeatMatchReason(
