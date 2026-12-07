@@ -558,6 +558,27 @@
     }
   },
   "Evidence": {
+    "orgType": {
+      "label": "Organisation type:",
+      "notStated": "Not stated",
+      "saveFailed": "The organisation type could not be saved. Nothing was changed; try again.",
+      "source": {
+        "CORDIS": "From CORDIS",
+        "USER": "Chosen by a user",
+        "NONE": "No source"
+      },
+      "options": {
+        "SME": "SME",
+        "LARGE": "Large enterprise",
+        "UNIVERSITY": "University",
+        "RESEARCH": "Research organisation",
+        "PUBLIC": "Public body",
+        "NGO": "Non-governmental organisation",
+        "CONSULTANCY": "Consultancy",
+        "CLUSTER": "Cluster",
+        "MUNICIPALITY": "Municipality"
+      }
+    },
     "title": "Evidence Pack",
     "addEvidence": "Add Evidence",
     "expired": "Expired",
