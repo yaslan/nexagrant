@@ -11,6 +11,15 @@ export function partnerOrgKey(partnerOrgId: string): string {
 }
 
 /**
+ * `orgMap` key of a candidate row (NG-18): its CORDIS PIC, else its tenant-private partner.
+ * A partner candidate has no CORDIS id, so its name and profile link need the partner key.
+ */
+export function candidateOrgKey(c: { organizationId?: string | null; partnerOrgId?: string | null }): string | null {
+  if (c.organizationId) return c.organizationId;
+  return c.partnerOrgId ? partnerOrgKey(c.partnerOrgId) : null;
+}
+
+/**
  * The three steps today's data can tell apart (NG-20 design F1–F3): a candidate list exists,
  * the organisation was invited, the organisation confirmed. "Interested", "met" and "letter of
  * intent" have no data yet (NG-364, Faz 2).

@@ -6652,6 +6652,7 @@
     "history": {
       "title": "Contact history",
       "empty": "No contact with this candidate is on record for this opportunity.",
+      "summaryHidden": "The note is visible only to the coordinator.",
       "note": "Only contacts recorded with this candidate’s people on this opportunity are listed. Contact records cannot be exported in bulk."
     },
     "channel": {

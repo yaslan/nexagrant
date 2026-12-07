@@ -88,7 +88,8 @@ export interface CandidateContactView {
 export interface CandidateHistoryItem {
   id: string;
   channel: ContactChannelValue;
-  summary: string;
+  /** The note; null when the viewer may not see contact details (the note may name the person). */
+  summary: string | null;
   contactedAt: string;
   /** The person the row names; null when the viewer may not see contact details. */
   personName: string | null;
@@ -203,7 +204,15 @@ export async function loadCandidateProfile(
         ? []
         : await tx.contactLog.findMany({
             where: { tenantId, opportunityId: opp.id, leadContactId: { in: personIds } },
-            select: { id: true, channel: true, summary: true, contactedAt: true, leadContactId: true },
+            // K-590908 = A: the note is a free text that may name the person, so it is read only
+            // for a viewer who may see the contact details (before acceptance: the coordinator).
+            select: {
+              id: true,
+              channel: true,
+              contactedAt: true,
+              leadContactId: true,
+              ...(contactVisible ? { summary: true } : {}),
+            },
             orderBy: { contactedAt: 'desc' },
             take: CANDIDATE_HISTORY_LIMIT,
           });
@@ -241,7 +250,8 @@ export async function loadCandidateProfile(
       history: logs.map((l) => ({
         id: l.id,
         channel: l.channel as ContactChannelValue,
-        summary: l.summary,
+        // Null when the viewer may not see the note; the date and the channel stay visible.
+        summary: contactVisible ? (l.summary ?? null) : null,
         contactedAt: l.contactedAt.toISOString(),
         personName: l.leadContactId ? (nameById.get(l.leadContactId) ?? null) : null,
       })),

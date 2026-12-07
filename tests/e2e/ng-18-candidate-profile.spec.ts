@@ -158,12 +158,14 @@ test.describe('NG-18 candidate profile and contact history', () => {
     await expect(page.getByTestId('candidate-contact-hidden')).toBeVisible();
     await expect(page.getByTestId('candidate-contact-visible')).toHaveCount(0);
 
-    // The history is shown, without the person it names.
+    // The history is shown, without the person it names and without the note (K-590908 = A):
+    // before acceptance a note may carry a name or a phone number, so only the coordinator reads it.
     const items = page.getByTestId('candidate-history-item');
     await expect(items).toHaveCount(1);
-    await expect(items.first()).toContainText(SUMMARY);
+    await expect(items.first().getByTestId('candidate-history-summary-hidden')).toBeVisible();
 
     const html = await page.content();
+    expect(html).not.toContain(SUMMARY);
     for (const secret of [CONTACT_NAME, CONTACT_EMAIL, CONTACT_PHONE, LEAD_CONTACT]) expect(html).not.toContain(secret);
 
     const warning = page.getByTestId('candidate-duplicate-warning');
@@ -206,5 +208,8 @@ test.describe('NG-18 candidate profile and contact history', () => {
     await expect(contact).toBeVisible();
     await expect(contact).toContainText(CONTACT_NAME);
     await expect(page.getByTestId('candidate-contact-hidden')).toHaveCount(0);
+    // After acceptance everyone who may see the profile reads the note too.
+    await expect(page.getByTestId('candidate-history-item').first()).toContainText(SUMMARY);
+    await expect(page.getByTestId('candidate-history-summary-hidden')).toHaveCount(0);
   });
 });

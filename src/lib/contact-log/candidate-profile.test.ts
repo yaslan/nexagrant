@@ -101,6 +101,30 @@ describe('loadCandidateProfile', () => {
     expect(JSON.stringify(p)).not.toContain('kisi@example.invalid');
   });
 
+  it('does not read the note of a history row before acceptance (K-590908 = A)', async () => {
+    const p = await loadCandidateProfile(member, params);
+    const select = tx.contactLog.findMany.mock.calls[0]?.[0]?.select;
+    expect(select).not.toHaveProperty('summary');
+    // The date and the channel stay; the note is null, never the text.
+    expect(p?.history[0]?.summary).toBeNull();
+    expect(p?.history[0]?.channel).toBe('MEETING');
+    expect(p?.history[0]?.contactedAt).toBe('2026-12-01T10:00:00.000Z');
+    expect(JSON.stringify(p)).not.toContain('Toplantı');
+  });
+
+  it('gives the coordinator the note text of each history row', async () => {
+    const p = await loadCandidateProfile(coordinator, params);
+    const select = tx.contactLog.findMany.mock.calls[0]?.[0]?.select;
+    expect(select).toHaveProperty('summary', true);
+    expect(p?.history[0]?.summary).toBe('Toplantı');
+  });
+
+  it('shows the note to a member once the seat is CONFIRMED', async () => {
+    seatWith('CONFIRMED');
+    const p = await loadCandidateProfile(member, params);
+    expect(p?.history[0]?.summary).toBe('Toplantı');
+  });
+
   it('shows the details to a member once the seat is CONFIRMED', async () => {
     seatWith('CONFIRMED');
     const p = await loadCandidateProfile(member, params);

@@ -167,7 +167,13 @@ export default async function CandidateProfilePage({
                   </time>
                   {h.personName && <span className="font-semibold text-ink-2">{h.personName}</span>}
                 </div>
-                <p className="mt-2 text-sm text-ink whitespace-pre-line break-words">{h.summary}</p>
+                {h.summary === null ? (
+                  <p data-testid="candidate-history-summary-hidden" className="mt-2 text-sm italic text-muted">
+                    {t('history.summaryHidden')}
+                  </p>
+                ) : (
+                  <p className="mt-2 text-sm text-ink whitespace-pre-line break-words">{h.summary}</p>
+                )}
               </li>
             ))}
           </ol>

@@ -160,8 +160,13 @@ export default async function ConsortiumPage({
       g1 = await withTenant(tenantId, (tx) => loadG1ConsortiumInputs(tx, tenantId, id, g1Shares));
 
       // F8: a seat can hold a tenant-private partner instead of a CORDIS organisation.
+      // NG-18: a partner candidate (no CORDIS id) needs its name in orgMap too.
       const partnerOrgIds = [
-        ...new Set(seats.map((s) => s.partnerOrgId).filter((p): p is string => Boolean(p))),
+        ...new Set(
+          [...seats.map((s) => s.partnerOrgId), ...candidates.map((c) => c.partnerOrgId)].filter((p): p is string =>
+            Boolean(p)
+          )
+        ),
       ];
       if (partnerOrgIds.length > 0) {
         const partnerOrgs = await withTenant(tenantId, (tx) =>

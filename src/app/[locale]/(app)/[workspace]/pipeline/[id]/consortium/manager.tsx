@@ -12,7 +12,7 @@ import { dimensionValueText, scoreNumberText } from '@/modules/m8/components/dim
 import { formatMinorWhole } from '@/lib/money';
 import type { BudgetShareView } from '@/lib/gates/readiness-records';
 import { isBackupFor, seatNamesMember, type G1ConsortiumInputs } from '@/lib/gates/g1-consortium';
-import { partnerOrgKey, seatStage, SEAT_STEP_COUNT, type SeatStage } from './seat-view';
+import { candidateOrgKey, partnerOrgKey, seatStage, SEAT_STEP_COUNT, type SeatStage } from './seat-view';
 import type { SeatDraftView } from './seat-drafts';
 
 // Local types matching prisma/schema.prisma — the generated client is not
@@ -945,17 +945,19 @@ export default function ConsortiumManager({ opportunityId, profileBase, seats: i
                   <h4 className="text-xs font-bold text-muted tracking-wider mb-3">{t('topCandidates')}</h4>
                   <div className="space-y-2">
                     {seatCandidates.map((c) => {
-                      const cOrg = orgMap[c.organizationId];
+                      // NG-18: a partner candidate has no CORDIS id; its name and profile come by partner key.
+                      const cKey = candidateOrgKey(c);
+                      const cOrg = cKey ? orgMap[cKey] : undefined;
                       const bd = c.breakdown;
                       return (
                         <div key={c.organizationId || c.id} className="flex flex-col sm:flex-row justify-between items-start sm:items-center p-3 bg-surface rounded-lg border border-border gap-3">
                           <div>
                             <span className="font-bold text-accent text-xs">#{c.rank} </span>
-                            <span className="font-semibold text-ink text-xs">{cOrg?.shortName || cOrg?.name || c.organizationId}</span>
+                            <span className="font-semibold text-ink text-xs">{cOrg?.shortName || cOrg?.name || cKey}</span>
                             <span className="text-muted text-xs ml-2">{cOrg?.country}</span>
-                            {c.organizationId && profileHref(seat.id, c.organizationId) && (
+                            {cKey && profileHref(seat.id, cKey) && (
                               <Link
-                                href={profileHref(seat.id, c.organizationId) ?? ''}
+                                href={profileHref(seat.id, cKey) ?? ''}
                                 data-testid="m8-builder-candidate-profile"
                                 className="ml-2 inline-flex min-h-11 items-center text-xs font-semibold text-accent-ink underline"
                               >

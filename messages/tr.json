@@ -6652,6 +6652,7 @@
     "history": {
       "title": "İletişim geçmişi",
       "empty": "Bu fırsatta bu adayla kayıtlı bir temas yok.",
+      "summaryHidden": "Not yalnız koordinatöre görünür.",
       "note": "Yalnız bu fırsatta bu adayın kişileriyle kayda geçen temaslar listelenir. İletişim kayıtları toplu dışa aktarılamaz."
     },
     "channel": {
