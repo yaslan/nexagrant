@@ -6582,7 +6582,7 @@
   },
   "SimilarProjects": {
     "title": "Similar funded projects",
-    "subtitle": "Funded Horizon Europe / H2020 projects in CORDIS close to this topic; consortium and budget from the CORDIS record.",
+    "subtitle": "Funded projects in CORDIS close to this topic; programme, consortium and budget from the CORDIS record.",
     "loading": "Looking for similar projects…",
     "error": "Similar projects could not be loaded right now.",
     "locked": "Upgrade your plan to see similar funded projects.",

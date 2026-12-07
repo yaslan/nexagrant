@@ -6582,7 +6582,7 @@
   },
   "SimilarProjects": {
     "title": "Benzer fonlanmış projeler",
-    "subtitle": "Bu konuya yakın, CORDIS'te kayıtlı fonlanmış Horizon Europe / H2020 projeleri; konsorsiyum ve bütçe CORDIS kaydından.",
+    "subtitle": "Bu konuya yakın, CORDIS'te kayıtlı fonlanmış projeler; program, konsorsiyum ve bütçe CORDIS kaydından.",
     "loading": "Benzer projeler aranıyor…",
     "error": "Benzer projeler şu an yüklenemedi.",
     "locked": "Benzer fonlanmış projeleri görmek için planınızı yükseltin.",
