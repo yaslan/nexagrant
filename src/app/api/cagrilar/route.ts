@@ -55,7 +55,7 @@ async function exactTopicFor(code: string, signal: AbortSignal): Promise<SediaTo
  * (TASK-MUS7OVUMOJZP3). SEDIA had no timeout and translation queues behind a
  * process-wide limit, so the calls page could stay on "loading" for good. What
  * is left of the budget after SEDIA goes to translation; once it runs out the
- * topics go back in English with `translated: false`.
+ * topics go back in English with `translated: false` and `translationPartial: true`.
  */
 export const CAGRILAR_BUDGET_MS = 20_000;
 
@@ -209,17 +209,25 @@ export async function GET(request: NextRequest) {
 
     const totalIsUpper = totalIsUpperBound(requestedStatuses);
     let translated = false;
+    let translationPartial = false;
 
     // If requested language is Turkish, translate titles & descriptions to Turkish,
-    // within what is left of the budget. A partial translation is thrown away so
-    // the list is never half Turkish, half English; the list then stays English
-    // with `translated: false` (MyMemory quota, timeout or error). Texts that were
-    // translated before come from translation.ts's cache, so only new ones are sent.
-    if (lang === 'tr' && processedTopics.length > 0 && !signal.aborted) {
-      const batch = await translateTopicsBatch(processedTopics, 'tr', signal);
-      if (!signal.aborted && batch.untranslated === 0) {
-        processedTopics = batch.items;
-        translated = true;
+    // within what is left of the budget. A text the service could not translate, or
+    // one kept English by a cost cap, stays in its original English; the texts that
+    // did translate are kept (NG-486 B3). `translationPartial` tells the page to show
+    // the "devamı İngilizce" note. A cancelled batch is not applied at all.
+    // Texts that were translated before come from translation.ts's cache.
+    if (lang === 'tr' && processedTopics.length > 0) {
+      // Until a batch answers, the list is not known to be Turkish, so the note is shown.
+      translationPartial = true;
+      if (!signal.aborted) {
+        const batch = await translateTopicsBatch(processedTopics, 'tr', signal);
+        if (!signal.aborted) {
+          const cutByCap = batch.overBudget > 0;
+          processedTopics = batch.items;
+          translated = batch.untranslated === 0 && !cutByCap;
+          translationPartial = !translated;
+        }
       }
     }
 
@@ -246,6 +254,7 @@ export async function GET(request: NextRequest) {
       pageSize: result.pageSize,
       topics: withTopicTrl(processedTopics, trlByIdentifier),
       translated,
+      translationPartial,
     });
   } catch (error) {
     // If the client aborted the request (closed page, cancelled, etc), the signal fires and

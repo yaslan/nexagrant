@@ -11,6 +11,7 @@ import {
   resetTranslationQuotaPause,
   TRANSLATION_CHUNK_MAX_CHARS,
   TRANSLATION_DESCRIPTION_MAX_CHARS,
+  TRANSLATION_BATCH_MAX_CHARS,
 } from '@/lib/translation';
 
 beforeEach(() => {
@@ -138,6 +139,60 @@ describe('translateTopicsBatch with long descriptions', () => {
 
     expect(out.untranslated).toBeGreaterThan(0);
     expect(out.items[0]!.description).toContain('refused piece');
+  });
+
+  test('a batch never sends more uncached source characters than its budget; the rest stays English and is overBudget', async () => {
+    const fetchMock = echoFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    const topics = Array.from({ length: 10 }, (_, i) => ({
+      title: `budget batch topic ${i} NG486`,
+      description: `Batch budget description number ${i} is short and plain.`,
+    }));
+
+    const out = await translateTopicsBatch(topics, 'tr', undefined, { batchMaxChars: 300 });
+
+    expect(out.overBudget).toBeGreaterThan(0);
+    const sent = fetchMock.mock.calls.reduce((sum, [u]) => sum + (new URL(u as string).searchParams.get('q') ?? '').length, 0);
+    expect(sent).toBeLessThanOrEqual(300);
+    // Order is kept: the first topic is translated, the last one keeps its English description.
+    expect(out.items[0]!.description!.startsWith('tr:')).toBe(true);
+    expect(out.items[9]!.description).toBe(topics[9]!.description);
+  });
+
+  test('a piece answered from the cache costs nothing against the batch budget', async () => {
+    const fetchMock = echoFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    const topic = { title: 'cached budget title NG486', description: 'Cached budget description, sent once already.' };
+    await translateTopicsBatch([topic], 'tr');
+    const callsBefore = fetchMock.mock.calls.length;
+
+    const again = await translateTopicsBatch([topic], 'tr', undefined, { batchMaxChars: 5 });
+
+    expect(fetchMock.mock.calls.length).toBe(callsBefore);
+    expect(again.overBudget).toBe(0);
+    expect(again.items[0]!.description!.startsWith('tr:')).toBe(true);
+  });
+
+  test('the same piece asked by two batches at once goes out only once', async () => {
+    const fetchMock = echoFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    const description = 'Shared description piece that two topics both carry.';
+
+    const [a, b] = await Promise.all([
+      translateTopicsBatch([{ title: 'dedupe title A NG486', description }], 'tr'),
+      translateTopicsBatch([{ title: 'dedupe title B NG486', description }], 'tr'),
+    ]);
+
+    const pieceCalls = fetchMock.mock.calls.filter(
+      ([u]) => new URL(u as string).searchParams.get('q') === description
+    );
+    expect(pieceCalls.length).toBe(1);
+    expect(a.items[0]!.description).toBe(b.items[0]!.description);
+    expect(a.items[0]!.description!.startsWith('tr:')).toBe(true);
+  });
+
+  test('the batch budget default is at least one full description', () => {
+    expect(TRANSLATION_BATCH_MAX_CHARS).toBeGreaterThanOrEqual(TRANSLATION_DESCRIPTION_MAX_CHARS);
   });
 
   test('defaults match the exported constants', () => {

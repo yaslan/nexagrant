@@ -184,7 +184,28 @@ async function translateTextOrNull(
     return translated;
   }
 
-  // 3. Call translation service with timeout
+  // 3. One call per text at a time: a second caller asking for the same text while the
+  // first is in flight waits for that answer instead of sending its own (NG-486 B5).
+  // The shared call runs on the first caller's signal; if that caller gives up, the
+  // others get no translation for this text and it is not cached.
+  const pending = inFlight.get(cacheKey);
+  if (pending) return pending;
+  const call = fetchFromService(trimmed, targetLang, signal).finally(() => {
+    inFlight.delete(cacheKey);
+  });
+  inFlight.set(cacheKey, call);
+  return call;
+}
+
+/** Text in flight to the service, by cache key, so a second caller shares the call. */
+const inFlight = new Map<string, Promise<string | null>>();
+
+/** One outbound call through the shared slots and the quota gate. Caches a good answer. */
+async function fetchFromService(
+  trimmed: string,
+  targetLang: string,
+  signal?: AbortSignal
+): Promise<string | null> {
   try {
     const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(trimmed)}&langpair=en|${targetLang}`;
     const translated = await withTranslationSlot(async () => {
@@ -221,7 +242,7 @@ async function translateTextOrNull(
     }, signal);
 
     if (translated && !translated.includes('QUERY LENGTH LIMIT EXCEEDED')) {
-      cacheTranslation(cacheKey, translated);
+      cacheTranslation(`${targetLang}:${trimmed}`, translated);
       return translated;
     }
   } catch {
@@ -232,13 +253,6 @@ async function translateTextOrNull(
   return null;
 }
 
-/**
- * Batch translates array of items (titles and descriptions) into target language.
- * Once `signal` fires, queued calls are dropped, calls in flight are aborted and
- * the remaining texts come back untranslated. `untranslated` counts the texts that
- * came back in English because the service gave no translation (quota, timeout,
- * error), so the caller can tell a complete result from a partial one.
- */
 /**
  * Longest piece sent to MyMemory in one call. Its free tier refuses longer queries
  * ("QUERY LENGTH LIMIT EXCEEDED"), which is why a description used to be skipped
@@ -251,6 +265,14 @@ export const TRANSLATION_CHUNK_MAX_CHARS = 400;
  * are sent to the service. The rest stays in English and is counted as `overBudget`.
  */
 export const TRANSLATION_DESCRIPTION_MAX_CHARS = 4000;
+
+/**
+ * Quota guard for one batch (one `/api/cagrilar` answer): at most this many uncached
+ * source characters, titles included, go to the service. Texts past it stay English
+ * and count as `overBudget`. A page of long descriptions otherwise spends the free
+ * MyMemory quota in one search (NG-486 B2). Cached and dictionary texts are free.
+ */
+export const TRANSLATION_BATCH_MAX_CHARS = 6000;
 
 /**
  * Splits a text into pieces of at most `maxChars`, at sentence ends where possible
@@ -290,53 +312,35 @@ export function splitForTranslation(text: string, maxChars = TRANSLATION_CHUNK_M
 export interface TranslateBatchOptions {
   chunkMaxChars?: number;
   descriptionMaxChars?: number;
+  batchMaxChars?: number;
 }
 
 /**
- * Translates one description piece by piece, in order. Each piece goes through
- * `translateTextOrNull`, so a piece translated before is answered from the cache.
+ * True when a text is answered without a network call: the dictionary has it, or the
+ * cache does. Such a text costs nothing against the batch budget.
  */
-async function translateDescription(
-  text: string,
-  targetLang: string,
-  signal: AbortSignal | undefined,
-  opts: Required<TranslateBatchOptions>
-): Promise<{ text: string; missed: number; overBudget: number }> {
-  const chunks = splitForTranslation(text, opts.chunkMaxChars);
+function answeredLocally(text: string, targetLang: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || targetLang === 'en') return true;
+  if (translationCache.has(`${targetLang}:${trimmed}`)) return true;
+  return targetLang === 'tr' && EU_DICTIONARY[trimmed] !== undefined;
+}
 
-  // Take pieces in order while they fit the per-description budget; the rest stay English.
-  let used = 0;
-  let sendCount = chunks.length;
-  for (let i = 0; i < chunks.length; i++) {
-    used += chunks[i]!.length;
-    if (used > opts.descriptionMaxChars) {
-      sendCount = i;
-      break;
-    }
-  }
-  const toSend = chunks.slice(0, sendCount);
-  const kept = chunks.slice(sendCount);
-
-  const outs = await Promise.all(toSend.map((c) => translateTextOrNull(c, targetLang, signal)));
-  let missed = 0;
-  const parts = outs.map((out, i) => {
-    if (out === null) {
-      missed++;
-      return toSend[i]!;
-    }
-    return out;
-  });
-
-  return { text: [...parts, ...kept].join(' '), missed, overBudget: kept.length };
+/** A text to translate, and whether this batch may send it (false = keep it in English). */
+interface PlannedText {
+  text: string;
+  sent: boolean;
 }
 
 /**
- * Batch translates array of items (titles and descriptions) into target language.
+ * Translates a batch of topics (titles and descriptions) into `targetLang`.
  * Once `signal` fires, queued calls are dropped, calls in flight are aborted and
  * the remaining texts come back untranslated. `untranslated` counts the texts that
  * came back in English because the service gave no translation (quota, timeout,
  * error), so the caller can tell a complete result from a partial one.
- * `overBudget` counts description pieces left in English by the cost cap.
+ * `overBudget` counts texts (titles and description pieces) left in English by a cost
+ * cap: the per-description cap, or the per-batch budget (`batchMaxChars`).
+ * The result always carries every text, translated or not; the caller decides what to show.
  */
 export async function translateTopicsBatch<T extends { title: string; description?: string }>(
   topics: T[],
@@ -351,31 +355,65 @@ export async function translateTopicsBatch<T extends { title: string; descriptio
   const opts: Required<TranslateBatchOptions> = {
     chunkMaxChars: options.chunkMaxChars ?? TRANSLATION_CHUNK_MAX_CHARS,
     descriptionMaxChars: options.descriptionMaxChars ?? TRANSLATION_DESCRIPTION_MAX_CHARS,
+    batchMaxChars: options.batchMaxChars ?? TRANSLATION_BATCH_MAX_CHARS,
   };
 
-  const translateOrKeep = async (value: string): Promise<{ text: string; missed: number }> => {
-    const out = await translateTextOrNull(value, targetLang, signal);
-    return out === null ? { text: value, missed: 1 } : { text: out, missed: 0 };
+  // Pass 1, synchronous and in order: decide which texts go out. The budget is taken
+  // here, before any call, so the batch total is fixed up front. A text asked twice in
+  // this batch is counted once.
+  let budgetLeft = opts.batchMaxChars;
+  const planned = new Set<string>();
+  const takeBudget = (text: string): boolean => {
+    if (answeredLocally(text, targetLang) || planned.has(text.trim())) return true;
+    if (text.trim().length > budgetLeft) return false;
+    budgetLeft -= text.trim().length;
+    planned.add(text.trim());
+    return true;
   };
 
-  // Items start together; the outbound calls themselves queue on withTranslationSlot.
+  // Pieces go in order: once one is kept English, the ones after it are too.
+  const planDescription = (text: string): PlannedText[] => {
+    let usedHere = 0;
+    let stopped = false;
+    return splitForTranslation(text, opts.chunkMaxChars).map((chunk) => {
+      const sent =
+        !stopped && usedHere + chunk.length <= opts.descriptionMaxChars && takeBudget(chunk);
+      if (sent) usedHere += chunk.length;
+      else stopped = true;
+      return { text: chunk, sent };
+    });
+  };
+
+  const plans = topics.map((topic) => ({
+    topic,
+    title: { text: topic.title, sent: takeBudget(topic.title) } as PlannedText,
+    description:
+      topic.description && topic.description.trim() ? planDescription(topic.description) : undefined,
+  }));
+
+  // Pass 2: send what was planned. Topics run side by side; within one topic the title
+  // is answered first and the description pieces follow, so a quota refusal on the title
+  // keeps the description from going out at all (as before).
+  const run = async (piece: PlannedText): Promise<{ text: string; missed: number; overBudget: number }> => {
+    if (!piece.sent) return { text: piece.text, missed: 0, overBudget: 1 };
+    const out = await translateTextOrNull(piece.text, targetLang, signal);
+    return out === null
+      ? { text: piece.text, missed: 1, overBudget: 0 }
+      : { text: out, missed: 0, overBudget: 0 };
+  };
+
   const results = await Promise.all(
-    topics.map(async (topic) => {
-      const title = await translateOrKeep(topic.title);
-      let description: { text: string; missed: number; overBudget: number } | undefined;
-
-      if (topic.description && topic.description.trim()) {
-        description = await translateDescription(topic.description, targetLang, signal, opts);
-      }
-
+    plans.map(async ({ topic, title, description }) => {
+      const titleOut = await run(title);
+      const pieceOuts = await Promise.all((description ?? []).map(run));
       return {
         item: {
           ...topic,
-          title: title.text,
-          description: description ? description.text : topic.description,
+          title: titleOut.text,
+          description: description ? pieceOuts.map((o) => o.text).join(' ') : topic.description,
         },
-        missed: title.missed + (description?.missed ?? 0),
-        overBudget: description?.overBudget ?? 0,
+        missed: titleOut.missed + pieceOuts.reduce((sum, o) => sum + o.missed, 0),
+        overBudget: titleOut.overBudget + pieceOuts.reduce((sum, o) => sum + o.overBudget, 0),
       };
     })
   );
