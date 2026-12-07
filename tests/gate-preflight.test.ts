@@ -58,6 +58,31 @@ describe('checkDatabaseUrl', () => {
     expect(checkDatabaseUrl({}, text).ok).toBe(true);
   });
 
+  it('"export DATABASE_URL=" önekli .env satırını kabul eder (dotenv ile aynı)', () => {
+    const r = checkDatabaseUrl({}, `export DATABASE_URL=${GOOD_URL}\n`);
+    expect(r.ok).toBe(true);
+    expect(r.message).toContain('127.0.0.1:55012/ng477db');
+  });
+
+  it('yorum satırı yanında gerçek satır varsa değeri onu okur', () => {
+    const text = `# DATABASE_URL=postgresql://yanlis:x@localhost:1/eski\nexport DATABASE_URL=${GOOD_URL}\n`;
+    expect(readDatabaseUrl({}, text)).toBe(GOOD_URL);
+    expect(checkDatabaseUrl({}, text).ok).toBe(true);
+  });
+
+  it('yalnız yorumda geçiyorsa tanımlı değil sayar', () => {
+    const r = checkDatabaseUrl({}, `# DATABASE_URL=${GOOD_URL}\nAUTH_SECRET=abc\n`);
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain('DATABASE_URL tanımlı değil');
+  });
+
+  it('parola ayrıştırma hatasında URL-encode ipucu verir (değeri yazdırmadan)', () => {
+    const r = checkDatabaseUrl({ DATABASE_URL: 'postgresql://fabrika:abc#def@127.0.0.1:5433/fabrika' }, undefined);
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain('URL-encode');
+    expect(r.message).not.toContain('abc#def');
+  });
+
   it('veritabanı adı yoksa durur', () => {
     const r = checkDatabaseUrl({ DATABASE_URL: 'postgresql://u:p@127.0.0.1:5433/' }, undefined);
     expect(r.ok).toBe(false);

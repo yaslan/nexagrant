@@ -36,13 +36,17 @@ export function checkGitDir(cwd, gitDirFn) {
   return { ok: true, name: 'git dizini', message: 'git dizini tamam.' }
 }
 
+// .env satırı: "DATABASE_URL=..." ya da dotenv'in kabul ettiği "export DATABASE_URL=...".
+// Yorum satırı ("# ...") bu kalıpla eşleşmez: kalıp satır başında yalnız boşluk/export/DATABASE_URL ister.
+const DB_URL_LINE = /^\s*(?:export\s+)?DATABASE_URL\s*=/
+
 // DATABASE_URL: önce ortam, yoksa .env metni. Değer parola içerebilir; asla yazdırılmaz.
 export function readDatabaseUrl(env, dotenvText) {
   if (env.DATABASE_URL) return env.DATABASE_URL
   if (!dotenvText) return undefined
   let value
   for (const line of dotenvText.split('\n')) {
-    if (line.startsWith('DATABASE_URL=')) value = line.slice('DATABASE_URL='.length).trim()
+    if (DB_URL_LINE.test(line)) value = line.replace(DB_URL_LINE, '').trim()
   }
   return value?.replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1') || undefined
 }
@@ -75,7 +79,7 @@ export function checkDatabaseUrl(env, dotenvText) {
     return {
       ok: false,
       name: 'veritabanı URL',
-      message: 'DATABASE_URL ayrıştırılamadı ya da veritabanı adı yok (beklenen: postgresql://kullanici:parola@host:port/db). Değer yazdırılmadı.',
+      message: 'DATABASE_URL ayrıştırılamadı ya da veritabanı adı yok (beklenen: postgresql://kullanici:parola@host:port/db). Parolada # ya da @ varsa URL-encode et (%23, %40). Değer yazdırılmadı.',
     }
   }
   return { ok: true, name: 'veritabanı URL', message: `veritabanı: ${target}` }
