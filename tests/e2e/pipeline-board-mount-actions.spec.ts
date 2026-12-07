@@ -187,6 +187,8 @@ test('both mount actions fail with a 500: the failure is shown, nothing is unhan
   await page.getByRole('button', { name: 'Yeni Fırsat Ekle' }).first().click();
   await expect(page.getByTestId('pipeline-create-form')).toBeVisible();
   await expect(page.getByTestId('pipeline-suggested-topics-error')).toContainText('Önerilen çağrılar yüklenemedi');
+  // The owner picker names the failure too, rather than "Yükleniyor…" for good.
+  await expect(page.getByTestId('pipeline-create-owner-empty')).toHaveText('Üye listesi yüklenemedi.');
   await page.screenshot({ path: `${SHOTS}/02-forced-500-errors-shown.png`, fullPage: true });
 
   // Logged for whoever debugs it, and nothing left unhandled.
