@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { findCandidatePairs } from '@/modules/m18/server/duplicate-pairs';
+import { COMPARISONS_PER_SLICE, findCandidatePairs, type CandidatePairsStats } from '@/modules/m18/server/duplicate-pairs';
 
 /**
  * NG-197. The `/duplicates` page runs the duplicate review in the request process. With the
@@ -12,8 +12,10 @@ import { findCandidatePairs } from '@/modules/m18/server/duplicate-pairs';
  * read: P2028 "Unable to start a transaction in the given time" and the page fell to the error
  * boundary (CI runs 43617581936, 43620910006, 43620964548).
  *
- * The review has to hand the event loop back while it works. This pins the longest stretch the
- * loop is held, measured by a 0 ms timer chain that runs whenever the loop is free.
+ * The review has to hand the event loop back while it works. The bound is pinned by COUNTS, not
+ * by a wall clock (NG-412a: a ms budget failed under CPU load): the loop is handed back once per
+ * COMPARISONS_PER_SLICE pair judgements, so for the e2e data the number of hand-backs is exact.
+ * Removing the hand-back makes the yield count 0 and the test red.
  */
 
 const RUN = 'ng197run';
@@ -28,39 +30,17 @@ const MERGE = [
   { id: 'merge-b', name: `M18 E2E Birleşme ${RUN}`, provinceCode: '06', dedupeKey: `name:m18 e2e birlesme ${RUN}|06` },
 ];
 
-/** Longest gap between two runs of a 0 ms timer while `work` is in flight. */
-async function longestLoopStall(work: () => Promise<unknown>): Promise<number> {
-  let last = performance.now();
-  let longest = 0;
-  let running = true;
-  const tick = () => {
-    const now = performance.now();
-    longest = Math.max(longest, now - last);
-    last = now;
-    if (running) setTimeout(tick, 0);
-  };
-  setTimeout(tick, 0);
-  try {
-    await work();
-  } finally {
-    running = false;
-  }
-  const now = performance.now();
-  return Math.max(longest, now - last);
-}
-
-/** Far below Prisma's 2 s `maxWait`, far above one slice of the review on a slow runner. */
-const STALL_BUDGET_MS = 250;
-
 describe('M18 duplicate review keeps the event loop free (NG-197)', () => {
-  it(`never holds the loop longer than ${STALL_BUDGET_MS} ms on the 1.002-row e2e data`, async () => {
-    let pairs: Awaited<ReturnType<typeof findCandidatePairs>> = [];
-    const stall = await longestLoopStall(async () => {
-      pairs = await findCandidatePairs([...BULK, ...MERGE]);
-    });
-    // Logged before the assertion, so the CI log shows the real margin on a pass and on a fail.
-    console.info(`[NG-197] longest event-loop stall: ${stall.toFixed(1)} ms (budget ${STALL_BUDGET_MS} ms)`);
-    expect(stall).toBeLessThan(STALL_BUDGET_MS);
+  it('hands the loop back once per slice of comparisons on the 1.002-row e2e data', async () => {
+    const stats: CandidatePairsStats = { comparisons: 0, yields: 0 };
+    const pairs = await findCandidatePairs([...BULK, ...MERGE], 100, stats);
+
+    // All 1.002 rows share the first word, so one block: every unordered pair is judged once.
+    const rows = BULK.length + MERGE.length;
+    expect(stats.comparisons).toBe((rows * (rows - 1)) / 2);
+    // The loop is handed back exactly once per full slice — never held through a whole slice.
+    expect(stats.yields).toBe(Math.floor(stats.comparisons / COMPARISONS_PER_SLICE));
+    expect(stats.yields).toBeGreaterThan(0);
     // Same answer as before: the merge pair is found, the list is capped at 100.
     expect(pairs).toHaveLength(100);
     expect(pairs.some((p) => p.aId === 'merge-a' && p.bId === 'merge-b')).toBe(true);

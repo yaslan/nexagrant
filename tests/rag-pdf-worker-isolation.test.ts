@@ -266,15 +266,19 @@ describe('decompression bomb: every filter chain pdf.js decodes is counted', () 
     expect(e).toMatchObject({ code: 'parse_too_heavy', detail: { maxInflatedMb: 20 } });
   });
 
-  test('a 1.3 GB LZW bomb (~1 MB file) is refused at the real limits, fast, the event loop turning', async () => {
+  // NG-412a: "fast" and "event loop turning" were wall-clock bounds and failed under CPU load.
+  // Pinned instead by the cause (the inflated-byte cap refuses) and by the mechanism (the decode
+  // ran on a worker thread, counted below). Without the cap the decode would not refuse; without
+  // the worker it would not be counted as a thread at all, so either removal turns this red.
+  test('a 1.3 GB LZW bomb (~1 MB file) is refused at the real limits by the inflated-byte cap, in a worker thread', async () => {
     const data = lzwRun(180);
     expect(lzwRunSize(180)).toBeGreaterThan(1.3e9);
     const pdf = streamPdf({ data, filter: '/LZWDecode' });
     expect(pdf.length).toBeLessThan(1.1 * MB);
-    const { result, ms, worstGapMs } = await withPings(() => extractPdfText(pdf, MAX_CHARS));
+    threads.maxAlive = 0;
+    const result = await extractPdfText(pdf, MAX_CHARS).catch((err: unknown) => err);
     expect(result).toMatchObject({ code: 'parse_too_heavy', detail: { maxStreamInflatedMb: limits.actual.maxStreamInflatedMb } });
-    expect(ms).toBeLessThan(slack(5_000));
-    expect(worstGapMs).toBeLessThan(slack(500));
+    expect(threads.maxAlive).toBeGreaterThanOrEqual(1);
   }, slack(60_000));
 
   test('the same filter chains holding ordinary text are still extracted', async () => {

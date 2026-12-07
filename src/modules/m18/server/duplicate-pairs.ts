@@ -71,9 +71,19 @@ interface Entry {
   prepared: PreparedSubject;
 }
 
+/**
+ * Work counters of one run, for the tests: how many pairs were judged and how many times the
+ * loop was handed back. Count-based, so a test can pin the bound without a wall clock (NG-412a).
+ */
+export interface CandidatePairsStats {
+  comparisons: number;
+  yields: number;
+}
+
 export async function findCandidatePairs(
   orgs: readonly ExistingOrganization[],
   limit = 100,
+  stats?: CandidatePairsStats,
 ): Promise<DuplicatePair[]> {
   const blocks = new Map<string, Entry[]>();
   const ids = new Set<string>();
@@ -110,8 +120,10 @@ export async function findCandidatePairs(
           keepBest(top, { aId, bId, ...hit }, limit);
         }
         sinceYield += 1;
+        if (stats) stats.comparisons += 1;
         if (sinceYield >= COMPARISONS_PER_SLICE) {
           sinceYield = 0;
+          if (stats) stats.yields += 1;
           await yieldToEventLoop();
         }
       }
