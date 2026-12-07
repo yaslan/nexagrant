@@ -151,6 +151,15 @@
     },
     {
       "check": "D",
+      "file": "src/app/[locale]/admin/cordis/actions.ts",
+      "subject": "system-scope:platform-admin",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "NG-457 handleQueueK2Import: the Admin Console trigger that queues the scheduled k2-monthly-cordis job (HORIZON import + M1 partner profiles) instead of running the import inside the request. requirePlatformAdmin() runs first, before enqueueJob and before the scope opens; a tenant user is refused with PlatformAdminRequiredError and nothing is queued or written. The only tenant-less write is one AuditEvent (tenantId NULL, actorId = the platform admin, type cordis.k2_import.queued, data {month, added}); AuditEvent is strict tenant_isolation, so it can only be written under system_scope, the same way as admin/partner-search. The job body reads and writes no tenant rows (CORDIS catalogues are SYSTEM_WIDE). Moving the audit row into a tenant scope is not possible: there is no tenant on this action."
+    },
+    {
+      "check": "D",
       "file": "src/app/[locale]/admin/partner-search/actions.ts",
       "subject": "system-scope:platform-admin",
       "count": 2,
