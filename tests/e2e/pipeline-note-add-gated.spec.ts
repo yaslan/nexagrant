@@ -32,6 +32,7 @@ const F = {
 
 const BOARD_URL = `/tr/${F.workspaceSlug}/pipeline`;
 const NOTE_TEXT = 'NG-475 notu — üye listesi geldikten sonra';
+const ERROR_NOTE_TEXT = 'NG-475 notu — üye listesi yüklenemedi durumu';
 
 test.beforeAll(async () => {
   await prisma.tenant.upsert({
@@ -163,4 +164,74 @@ test('the note button is passive until the member list loads, on the card and in
   } finally {
     release();
   }
+});
+
+test('a member-list load error shows a message and a retry on the card and in the modal', async ({ page }) => {
+  await signInAs(page, {
+    id: F.userId,
+    email: F.email,
+    name: F.name,
+    role: 'TENANT_OWNER',
+    tenantId: F.tenantId,
+  });
+
+  // Every Server Action POST fails while `failing` is true: the mount-time member load rejects.
+  let failing = true;
+  await page.route('**/*', async (route: Route) => {
+    const req = route.request();
+    if (req.method() !== 'POST' || !req.headers()['next-action']) return route.continue();
+    if (failing) {
+      return route.fulfill({ status: 500, contentType: 'text/plain', body: 'NG-475 e2e: members load failed' });
+    }
+    return route.continue();
+  });
+
+  await page.goto(BOARD_URL);
+
+  const card = page.getByTestId(`pipeline-card-${F.oppId}`);
+  await expect(card).toBeVisible();
+  const cardHeading = card.getByRole('heading', { name: F.oppTitle });
+  await expectHydrated(cardHeading);
+  await cardHeading.click();
+
+  const cardAuthor = card.getByTestId(`pipeline-note-author-${F.oppId}`);
+  const cardAdd = card.getByTestId(`pipeline-note-add-${F.oppId}`);
+  const cardNoteBox = card.getByTestId(`pipeline-note-text-${F.oppId}`);
+  const cardError = card.getByTestId(`pipeline-note-author-error-${F.oppId}`);
+
+  // The load failed: the author row must stop saying "Yükleniyor…" and name the failure instead.
+  await expect(cardError).toBeVisible({ timeout: 20_000 });
+  await expect(cardError).toContainText('Üye listesi yüklenemedi');
+  await expect(cardAuthor).not.toContainText('Yükleniyor');
+
+  // "Ekle" stays passive with a non-empty draft, and its reason is linked from the button.
+  // A text of its own: the first test in this file already posted NOTE_TEXT to this opportunity.
+  await cardNoteBox.fill(ERROR_NOTE_TEXT);
+  await expect(cardAdd).toBeDisabled();
+  const cardErrorId = await cardError.getAttribute('id');
+  expect(cardErrorId).toBeTruthy();
+  await expect(cardAdd).toHaveAttribute('aria-describedby', cardErrorId!);
+
+  // Enter does not post the note while the member list is missing: the draft stays, nothing is added.
+  await cardNoteBox.press('Enter');
+  await expect(cardNoteBox).toHaveValue(ERROR_NOTE_TEXT);
+  await expect(card.getByText(ERROR_NOTE_TEXT, { exact: true })).toHaveCount(0);
+
+  // The modal shows the same error, with its own retry.
+  const modal = page.getByTestId(`pipeline-modal-${F.oppId}`);
+  if (!(await modal.isVisible())) {
+    await page.getByTestId(`pipeline-card-expand-modal-${F.oppId}`).first().click();
+  }
+  await expect(modal).toBeVisible();
+  await expect(modal.getByTestId(`pipeline-note-author-error-${F.oppId}`)).toContainText('Üye listesi yüklenemedi');
+  await expect(modal.getByTestId(`pipeline-note-add-${F.oppId}`)).toBeDisabled();
+  await page.screenshot({ path: `${SHOTS}/03-members-load-error-with-retry.png`, fullPage: true });
+
+  // Retry from the modal: the load now succeeds and the button becomes pressable.
+  failing = false;
+  await modal.getByTestId(`pipeline-note-author-retry-${F.oppId}`).click();
+  await expect(modal.getByTestId(`pipeline-note-author-error-${F.oppId}`)).toHaveCount(0, { timeout: 20_000 });
+  await expect(modal.getByTestId(`pipeline-note-author-${F.oppId}`)).toContainText(F.name);
+  await modal.getByTestId(`pipeline-note-text-${F.oppId}`).fill(`${NOTE_TEXT} (retry)`);
+  await expect(modal.getByTestId(`pipeline-note-add-${F.oppId}`)).toBeEnabled();
 });

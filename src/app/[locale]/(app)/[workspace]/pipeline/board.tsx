@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useTransition, useMemo, useEffect, useSyncExternalStore } from 'react';
+import React, { useState, useTransition, useMemo, useEffect, useCallback, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { Gate } from '@prisma/client';
@@ -47,6 +47,9 @@ const nextToastId = () => (toastSequence += 1);
 
 /** The intended-role filter above the board; matches the <option> values. */
 type RoleFilter = 'all' | 'coordinator' | 'partner';
+
+/** Load state of the signed-in user's author row (NG-475). `ready` means the author is known. */
+type MembersStatus = 'loading' | 'ready' | 'error';
 
 const GATES: { key: Gate; color: string }[] = [
   { key: 'G0', color: 'border-t-blue-500' },
@@ -120,19 +123,36 @@ export default function KanbanBoard({
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
   // The signed-in user's own row: the only author a note can have (TASK-NG-450).
   const [currentMember, setCurrentMember] = useState<WorkspaceMember | null>(null);
+  // NG-475: loading / ready / error. "Ekle" is passive unless ready, and error shows a reason and a retry.
+  const [membersStatus, setMembersStatus] = useState<MembersStatus>('loading');
   const [suggestedTopics, setSuggestedTopics] = useState<{ identifier: string; title: string }[]>([]);
 
+  // A failed or rejected load leaves the status at error; success without the signed-in user's own row
+  // is an error too, since no note can be authored without it.
+  const loadMembers = useCallback(() => {
+    getOpportunityFormMembers()
+      .then((res) => {
+        if (res.success && res.currentMember) {
+          setMembers(res.members);
+          setCurrentMember(res.currentMember);
+          setMembersStatus('ready');
+        } else {
+          setMembersStatus('error');
+        }
+      })
+      .catch(() => setMembersStatus('error'));
+  }, []);
+  const retryMembers = () => {
+    setMembersStatus('loading');
+    loadMembers();
+  };
+
   useEffect(() => {
-    getOpportunityFormMembers().then((res) => {
-      if (res.success) {
-        setMembers(res.members);
-        setCurrentMember(res.currentMember);
-      }
-    });
+    loadMembers();
     getSuggestedTopics().then((res) => {
       if (res.success) setSuggestedTopics(res.topics);
     });
-  }, []);
+  }, [loadMembers]);
 
   // Expanded cards state (default minimized for clean high-density view)
   const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
@@ -821,13 +841,40 @@ export default function KanbanBoard({
                                 <span className="text-muted font-semibold">{t('board.noteAuthor')}</span>
                                 {/* Read-only: the author is the signed-in user (TASK-NG-450). */}
                                 <span
+                                  id={`note-author-card-${opp.id}`}
                                   data-testid={`pipeline-note-author-${opp.id}`}
                                   className="font-bold text-ink flex items-center gap-1"
                                 >
                                   <span>{currentMember?.avatar ?? '👤'}</span>
-                                  <span>{currentMember?.name ?? t('board.membersLoading')}</span>
+                                  <span>
+                                    {currentMember?.name ??
+                                      (membersStatus === 'loading' ? t('board.membersLoading') : '—')}
+                                  </span>
                                 </span>
                               </div>
+                              {membersStatus === 'error' && (
+                                <div className="flex items-center justify-between gap-2 text-[10px] text-red-700">
+                                  <span
+                                    id={`note-author-error-card-${opp.id}`}
+                                    data-testid={`pipeline-note-author-error-${opp.id}`}
+                                    role="alert"
+                                  >
+                                    {t('board.membersLoadFailed')}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    data-testid={`pipeline-note-author-retry-${opp.id}`}
+                                    onClick={(e) => {
+                                      // The card itself opens the detail modal on click; a retry must not.
+                                      e.stopPropagation();
+                                      retryMembers();
+                                    }}
+                                    className="font-bold underline cursor-pointer shrink-0"
+                                  >
+                                    {t('board.membersRetry')}
+                                  </button>
+                                </div>
+                              )}
 
                               <div className="flex items-center gap-1.5">
                                 <input
@@ -857,7 +904,15 @@ export default function KanbanBoard({
                                   type="button"
                                   onClick={() => handleAddNote(opp.id)}
                                   // Passive until the member list (the note's author) has loaded (NG-475).
+                                  // While it has not, the author row above says why (loading, or the load error).
                                   disabled={!currentMember || !cardNoteInput.text.trim()}
+                                  aria-describedby={
+                                    currentMember
+                                      ? undefined
+                                      : membersStatus === 'error'
+                                        ? `note-author-error-card-${opp.id}`
+                                        : `note-author-card-${opp.id}`
+                                  }
                                   className="bg-accent hover:opacity-90 disabled:opacity-40 text-white font-bold text-[10px] px-2.5 py-1.5 rounded-lg transition shrink-0 cursor-pointer"
                                 >
                                   {t('board.addNote')}
@@ -1089,13 +1144,39 @@ export default function KanbanBoard({
                                       <span className="text-muted font-semibold">{t('modal.noteAuthor')}:</span>
                                       {/* Read-only: the author is the signed-in user (TASK-NG-450). */}
                                       <span
+                                        id={`note-author-modal-${opp.id}`}
                                         data-testid={`pipeline-note-author-${opp.id}`}
                                         className="font-bold text-ink flex items-center gap-1.5"
                                       >
                                         <span>{currentMember?.avatar ?? '👤'}</span>
-                                        <span>{currentMember?.name ?? t('board.membersLoading')}</span>
+                                        <span>
+                                          {currentMember?.name ??
+                                            (membersStatus === 'loading' ? t('board.membersLoading') : '—')}
+                                        </span>
                                       </span>
                                     </div>
+                                    {membersStatus === 'error' && (
+                                      <div className="flex items-center justify-between gap-2 text-xs text-red-700">
+                                        <span
+                                          id={`note-author-error-modal-${opp.id}`}
+                                          data-testid={`pipeline-note-author-error-${opp.id}`}
+                                          role="alert"
+                                        >
+                                          {t('board.membersLoadFailed')}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          data-testid={`pipeline-note-author-retry-${opp.id}`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            retryMembers();
+                                          }}
+                                          className="font-bold underline cursor-pointer shrink-0"
+                                        >
+                                          {t('board.membersRetry')}
+                                        </button>
+                                      </div>
+                                    )}
 
                                     <div className="flex items-center gap-2">
                                       <input
@@ -1126,6 +1207,13 @@ export default function KanbanBoard({
                                         onClick={() => handleAddNote(opp.id)}
                                         // Passive until the member list (the note's author) has loaded (NG-475).
                                         disabled={!currentMember || !cardNoteInput.text.trim()}
+                                        aria-describedby={
+                                          currentMember
+                                            ? undefined
+                                            : membersStatus === 'error'
+                                              ? `note-author-error-modal-${opp.id}`
+                                              : `note-author-modal-${opp.id}`
+                                        }
                                         className="bg-accent hover:opacity-90 disabled:opacity-40 text-white font-bold text-xs px-4 py-2 rounded-xl transition shrink-0 cursor-pointer"
                                       >
                                         {t('modal.addNote')}
