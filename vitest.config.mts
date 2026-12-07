@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 import { existsSync, readFileSync } from 'fs';
 import path from 'path';
 import { parseEnv } from 'util';
+import { availableParallelism } from 'os';
 
 const root = import.meta.dirname || __dirname;
 
@@ -67,8 +68,12 @@ export default defineConfig({
     // 72–83 at 23 workers, 77 at 16, 63 at 12, 42 at 8, and "Too many database
     // connections" (and "remaining connection slots are reserved") reached the gate.
     // At 10 five full runs peaked at 36–52 in 70–95 s (23 workers: ~72 s).
-    // `--maxWorkers` on the command line overrides it.
-    maxWorkers: 10,
+    // The cap is min(10, cpus-1), never more than 10 and never below 1: on a
+    // 4-vCPU CI runner vitest gets 3 workers (its default), so the timing-bound
+    // live tests are not starved by 10 workers on 4 cores, and on a 24-core
+    // machine it stays at 10 as measured above. `--maxWorkers` on the command
+    // line overrides it.
+    maxWorkers: Math.min(10, Math.max(1, availableParallelism() - 1)),
     exclude: ['**/node_modules/**', '**/dist/**', '**/tests/e2e/**', '**/.next/**', '**/docs/**', '**/.claude/worktrees/**', '**/.claude-fo49/**', '**/_workspace/**'],
     alias: {
       '@': path.resolve(root, './src'),
