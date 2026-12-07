@@ -128,36 +128,31 @@ const SCAN_ROOTS = ['src/app', 'src/core', 'src/actions', 'src/lib', 'src/module
 const partnerDataFiles = (): Set<string> =>
   scanPartnerData(SCAN_ROOTS.flatMap(sourceFiles), read, new Set(Object.keys(NG_PIC_ONLY_READERS)));
 
-/** NG-478 B1: how many import hops the walk from a PIC-only file follows (E5 needs 2). */
-const PIC_REACH_DEPTH = 3;
 /**
- * Registry files the walk does not enter: the job runner's task registry (tasks/index.ts) imports
- * every task, and worker.ts loads that registry. A walk through them would flag every caller of
- * the runner, so they are recorded here instead (the lead's NG-478 decision: a record file is excluded).
- */
-const PIC_REACH_SKIP: ReadonlySet<string> = new Set(['src/lib/jobs/tasks/index.ts', 'src/lib/jobs/worker.ts']);
-
-/**
- * NG-478 B1: a breadth-first walk of the imports from one PIC-only file, at most `depth` hops, not
- * through `skip`. A reached file that is in the partner-data set, or names the partner tables, is a
- * violation. Returns the violations and how many files the walk visited (0 would mean a vacuous pass).
+ * NG-478 B1: a breadth-first walk over the whole import closure of one PIC-only file (no depth cap,
+ * no skip list: a registry such as tasks/index.ts or worker.ts is walked like any other file, so a
+ * PIC file that reaches a partner reader through it is caught). A reached file that is in the
+ * partner-data set, or names the partner tables, is a violation. Returns the violations and how many
+ * files the walk visited (0 would mean a vacuous pass).
+ *
+ * Boundary (B1-K3): only literal specifiers are followed (`import … from "x"`, `import "x"`,
+ * `require("x")`, `import("x")`). A dynamic specifier (`import(spec)`, a template literal, a
+ * `require(variable)`) is outside this walk and is not caught here.
  */
 const picReach = (
   pic: string,
   known: ReadonlySet<string>,
   source: (f: string) => string,
-  data: ReadonlySet<string>,
-  depth = PIC_REACH_DEPTH,
-  skip: ReadonlySet<string> = PIC_REACH_SKIP
+  data: ReadonlySet<string>
 ): { violations: string[]; visited: number } => {
   const seen = new Set([pic]);
   const violations: string[] = [];
   let frontier = [pic];
-  for (let hop = 1; hop <= depth && frontier.length > 0; hop++) {
+  for (let hop = 1; frontier.length > 0; hop++) {
     const next: string[] = [];
     for (const f of frontier) {
       for (const dep of importsOf(f, source(f), known)) {
-        if (seen.has(dep) || skip.has(dep)) continue;
+        if (seen.has(dep)) continue;
         seen.add(dep);
         next.push(dep);
         if (data.has(dep) || PARTNER_TABLE.test(source(dep))) violations.push(`${dep} (hop ${hop}, from ${f})`);
@@ -356,9 +351,10 @@ describe('NG feature → route bindings (NG-250)', () => {
   /**
    * NG-478 B1 (review): the allow-list reads only a PIC-only file's own text. A PIC-only file that
    * imports a helper which reads the partner tables would reach the rows through the excuse unseen,
-   * so no PIC-only file may import a file in the partner-data set.
+   * so no PIC-only file may reach a file in the partner-data set through any chain of literal imports.
+   * Boundary: literal specifiers only; a dynamic `import(x)` / `require(x)` is outside this check.
    */
-  it(`NG-478 B1: no PIC-only file reaches a partner-reading file within ${PIC_REACH_DEPTH} import hops`, () => {
+  it('NG-478 B1: no PIC-only file reaches a partner-reading file through its full literal import closure', () => {
     const known = new Set(SCAN_ROOTS.flatMap(sourceFiles));
     const data = partnerDataFiles();
     for (const file of Object.keys(NG_PIC_ONLY_READERS)) {
@@ -379,7 +375,10 @@ describe('NG feature → route bindings (NG-250)', () => {
     const JOB = 'src/lib/k2-cordis/partnerProfileJob.ts';
     const ZZA = 'src/lib/evidence/zz-tmp-a.ts';
     const ZZB = 'src/lib/evidence/zz-tmp-b.ts';
+    const ZZC = 'src/lib/evidence/zz-tmp-c.ts';
+    const ZZD = 'src/lib/evidence/zz-tmp-d.ts';
     const CORE = 'src/core/zz-tmp-core.ts';
+    const WORKER = 'src/lib/jobs/worker.ts';
     const ORG = 'src/lib/org-type.ts';
     const jobText = 'export const run = () => prisma.cordisPartnerProfile.findMany();\n';
     const reach = (files: Record<string, string>) => {
@@ -399,6 +398,7 @@ describe('NG feature → route bindings (NG-250)', () => {
       ['E7 require', `const j = require("@/lib/k2-cordis/partnerProfileJob");\nexport const p = 1;\n`],
       ['E5 two-hop chain', `export * from "@/lib/evidence/zz-tmp-a";\n`],
       ['E6 reader under src/core', `import { rows } from "@/core/zz-tmp-core";\nexport const p = rows;\n`],
+      ['K5 side-effect import of the job runner', `import "@/lib/jobs/worker";\nexport const p = 1;\n`],
     ])('rejected: %s', (_name, picSrc) => {
       const files: Record<string, string> = {
         [PIC]: picSrc,
@@ -406,8 +406,21 @@ describe('NG feature → route bindings (NG-250)', () => {
         [ZZA]: 'export * from "./zz-tmp-b";\n',
         [ZZB]: 'export * from "@/lib/k2-cordis/partnerProfileJob";\n',
         [CORE]: 'export const rows = () => prisma.cordisOrganization.findMany();\n',
+        [WORKER]: 'import "@/lib/k2-cordis/partnerProfileJob";\nexport const run = 1;\n',
       };
       // Only the PIC file's own text decides the route: the other files are the targets it can reach.
+      expect(reach(files)).not.toEqual([]);
+    });
+
+    it('rejected: K8 four-hop chain (no depth cap)', () => {
+      const files: Record<string, string> = {
+        [PIC]: `export * from "@/lib/evidence/zz-tmp-a";\nexport const p = 1;\n`,
+        [ZZA]: 'export * from "./zz-tmp-b";\n',
+        [ZZB]: 'export * from "./zz-tmp-c";\n',
+        [ZZC]: 'export * from "./zz-tmp-d";\n',
+        [ZZD]: 'export * from "@/lib/k2-cordis/partnerProfileJob";\n',
+        [JOB]: jobText,
+      };
       expect(reach(files)).not.toEqual([]);
     });
   });
