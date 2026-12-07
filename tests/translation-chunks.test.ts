@@ -4,6 +4,13 @@
  * joined; each piece is cached; a per-description character cap bounds the cost.
  */
 import { describe, test, expect, vi, afterEach, beforeEach } from 'vitest';
+
+// NG-493: these tests exercise the MyMemory path. A DEEPL_API_KEY in .env must not
+// switch them to DeepL, so the key is pinned to empty here (the rest of env is real).
+vi.mock('@/lib/env', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/env')>();
+  return { ...actual, env: { ...actual.env, DEEPL_API_KEY: undefined } };
+});
 import {
   splitForTranslation,
   translateTopicsBatch,

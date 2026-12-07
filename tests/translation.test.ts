@@ -1,4 +1,11 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+
+// NG-493: pin the provider to MyMemory; a DEEPL_API_KEY in .env must not route these
+// tests to DeepL (the rest of env stays real).
+vi.mock('@/lib/env', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/env')>();
+  return { ...actual, env: { ...actual.env, DEEPL_API_KEY: undefined } };
+});
 import { translateText, translateTopicsBatch } from '../src/lib/translation';
 
 describe('Translation Utility', () => {
