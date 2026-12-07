@@ -35,6 +35,8 @@ vi.mock('@/lib/tenant', async () => {
 vi.mock('@/lib/adapters/sedia', () => ({
   SediaAdapter: class {
     searchSedia = mocks.searchSedia;
+    // NG-462 K-2: a code-shaped search also asks for its exact topic; none is found here.
+    findTopicByIdentifier = async () => ({ status: 'not_found' as const });
   },
 }));
 vi.mock('@/lib/translation', () => ({ translateTopicsBatch: mocks.translate }));

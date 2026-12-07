@@ -730,6 +730,11 @@ export default function CallsPage({
         </div>
       </div>
 
+      {debouncedSearch.trim() !== '' && activeSort === 'relevance' && (
+        <p data-testid="calls-sort-relevance-scope" className="mb-2 text-xs text-muted">
+          {t('sortRelevanceScope')}
+        </p>
+      )}
       {debouncedSearch.trim() !== '' && activeSort !== 'relevance' && (
         <div className="mb-2 flex justify-end">
           <button

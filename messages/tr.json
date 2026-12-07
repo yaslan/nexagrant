@@ -2673,6 +2673,7 @@
     "resultsCountUpTo": "En fazla {count} çağrı ({page}. sayfa; son tarihi geçenler listeden çıkarıldı)",
     "windowNote": "İlk {count, number} sonuç gösteriliyor, aramayı daraltın.",
     "sortRelevanceReset": "Alaka sırasına dön",
+    "sortRelevanceScope": "Alaka sırası yalnızca bu sayfadaki sonuçlar için geçerlidir.",
     "colStatus": "Durum",
     "colTopic": "Çağrı Başlığı & Kodu",
     "colActionType": "Eylem Tipi",

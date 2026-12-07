@@ -62,6 +62,8 @@ test.describe('calls page — relevance order (NG-462)', () => {
     await expect(rows.first()).toContainText(CODE_MATCH, { timeout: 30_000 });
     await expect(rows.nth(1)).toContainText(TITLE_MATCH);
     await expect(page.getByTestId('calls-sort-relevance')).toHaveCount(0);
+    // NG-462 K-2: relevance covers this page only, and the page says so.
+    await expect(page.getByTestId('calls-sort-relevance-scope')).toContainText(tr.callsPage.sortRelevanceScope);
     await page.screenshot({ path: `${SHOTS}/01-relevance-code-first.png` });
 
     // A picked column sort replaces relevance and offers the way back.
