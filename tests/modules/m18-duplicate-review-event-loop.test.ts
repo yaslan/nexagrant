@@ -16,19 +16,29 @@ import { COMPARISONS_PER_SLICE, findCandidatePairs } from '@/modules/m18/server/
  * hand-back, and a wall-clock budget failed under CPU load. Now:
  *   1. The yield is wrapped at its module boundary, and a hand-back is recorded only after it has
  *      resolved. Removing the `await` (or the call) leaves the records missing and the count red.
+ *      A microtask stand-in for `setImmediate` still records every hand-back, so point 1b counts the
+ *      macrotask turns separately (NG-412a B3).
+ *   1b. A `setImmediate` probe is scheduled before each hand-back; the probe count must equal the
+ *      number of hand-backs.
  *   2. The exact count (`floor(comparisons / COMPARISONS_PER_SLICE)`) pins the bound by counts.
  *   3. The slowest slice between two hand-backs is compared with the median slice, not with a
  *      millisecond budget. A synchronous block inside the work stretches one slice many times over
  *      the rest, and that ratio survives CPU load, which stretches every slice alike.
  */
 
-const probe = vi.hoisted(() => ({ marks: [] as number[] }));
+const probe = vi.hoisted(() => ({ marks: [] as number[], ticks: 0 }));
 vi.mock('@/modules/m18/server/yield-to-event-loop', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/modules/m18/server/yield-to-event-loop')>();
   return {
     // Recorded only once the hand-back has resolved: a call whose `await` was dropped returns
     // before the event loop turns, so its mark lands after the count is read and the test is red.
     yieldToEventLoop: async () => {
+      // A macrotask probe, scheduled before the hand-back. It fires only if the event loop really
+      // turned (NG-412a B3): a microtask stand-in resolves the hand-back without it, leaving `ticks`
+      // short of the count.
+      setImmediate(() => {
+        probe.ticks += 1;
+      });
       await actual.yieldToEventLoop();
       probe.marks.push(performance.now());
     },
@@ -57,6 +67,7 @@ const MERGE = [
 describe('M18 duplicate review keeps the event loop free (NG-197)', () => {
   it('hands the loop back once per slice, and no slice holds it far longer than the others', async () => {
     probe.marks.length = 0;
+    probe.ticks = 0;
     const start = performance.now();
     const pairs = await findCandidatePairs([...BULK, ...MERGE], 100);
     const end = performance.now();
@@ -67,6 +78,8 @@ describe('M18 duplicate review keeps the event loop free (NG-197)', () => {
     const yields = probe.marks.length;
     expect(yields).toBe(Math.floor(comparisons / COMPARISONS_PER_SLICE));
     expect(yields).toBeGreaterThan(0);
+    // Each hand-back must have let a real macrotask turn (NG-412a B3).
+    expect(probe.ticks).toBe(yields);
 
     // Work between consecutive hand-backs: start→first, …, last→end.
     const edges = [start, ...probe.marks, end];
