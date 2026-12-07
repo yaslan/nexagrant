@@ -224,21 +224,30 @@ async function draftConceptNote(
   // template order becomes `partialReason`. Every section is attempted (a failure no
   // longer stops the rest), because each one is its own call with its own debit.
   enter('generation');
-  const settled = await mapWithConcurrency(schema, CONCEPT_SECTION_CONCURRENCY, draftOneSection);
-
-  let failure: ConceptDraftFailure | null = null;
-  for (const [index, entry] of settled.entries()) {
-    let outcome: SectionOutcome;
-    if (entry.status === 'fulfilled') {
-      outcome = entry.value;
-    } else {
-      // Only reached if the section's own catch threw (NG-474 Ö1): the section is kept
-      // blank like any failed one, and the others' text is not lost.
+  // A section whose own catch threw (NG-474 Ö1) is kept blank like any failed one, and
+  // the others' text is not lost. The raw reason only reaches the server log, and the
+  // code it becomes is recorded here; `failed` reads that code back, so no caught value
+  // is returned from this action.
+  const rejectedFailure = new Map<number, ConceptDraftFailure>();
+  const outcomes = await mapWithConcurrency(
+    schema,
+    CONCEPT_SECTION_CONCURRENCY,
+    draftOneSection,
+    (index) => (reason) => {
       const key = schema[index]?.key ?? `#${index}`;
       const sectionStage = stageBySection.get(key) ?? 'retrieval';
-      console.error(`[M2] concept note section ${key} failed outside its guard at ${sectionStage}`, entry.reason);
-      outcome = { ok: false, key, failure: classifyDraftError(entry.reason, sectionStage) };
-    }
+      console.error(`[M2] concept note section ${key} failed outside its guard at ${sectionStage}`, reason);
+      rejectedFailure.set(index, classifyDraftError(reason, sectionStage));
+    },
+    (section, index): SectionOutcome => ({
+      ok: false,
+      key: section.key,
+      failure: rejectedFailure.get(index) ?? { ok: false, code: 'UNKNOWN' },
+    })
+  );
+
+  let failure: ConceptDraftFailure | null = null;
+  for (const outcome of outcomes) {
     if (outcome.ok) {
       groundedSections[outcome.key] = outcome.grounded;
       content[outcome.key] = outcome.text;

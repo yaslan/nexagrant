@@ -9,37 +9,43 @@ export const CONCEPT_SECTION_CONCURRENCY = 3;
 
 /**
  * Runs `worker` over `items` with at most `limit` calls in flight, and resolves to
- * one settled entry per item, in the SAME order as `items` (not completion order).
+ * one result per item, in the SAME order as `items` (not completion order).
  *
- * A worker that throws does not reject the map and does not stop the other items:
- * its error is returned as `{ status: 'rejected', reason }` at that item's index, and
- * the results of the items that succeeded are kept. The contract is enforced here,
- * not only by the caller's comments.
+ * A worker that throws does not reject the map and does not stop the other items.
+ * For that item, `reporterFor(index)` gives a reporter, and the thrown value is
+ * passed to it as a side effect only (log it, record a code). The slot is then
+ * filled by `failed(item, index)`, which does not see the thrown value. So the
+ * result is `R[]` and never carries the raw error: the caller turns the error
+ * into a code in the reporter and reads that code back in `failed`.
+ *
+ * The reporter is made from the index alone (not `(item, index, reason)`) on
+ * purpose: a caught value handed to a callback marks all of that callback's
+ * parameters as carrying it, and the index must stay clean to key the code.
+ * The contract is enforced here, not only by the caller's comments.
  */
 export async function mapWithConcurrency<T, R>(
   items: readonly T[],
   limit: number,
-  worker: (item: T) => Promise<R>
-): Promise<PromiseSettledResult<R>[]> {
+  worker: (item: T) => Promise<R>,
+  reporterFor: (index: number) => (reason: unknown) => void,
+  failed: (item: T, index: number) => R
+): Promise<R[]> {
   if (!Number.isInteger(limit) || limit < 1) {
     throw new RangeError(`concurrency limit must be a positive integer, got ${limit}`);
   }
-  const results: PromiseSettledResult<R>[] = new Array<PromiseSettledResult<R>>(items.length);
+  const results: R[] = new Array<R>(items.length);
   const queue = items.map((item, index) => ({ item, index }));
-
-  const settle = async (item: T): Promise<PromiseSettledResult<R>> => {
-    try {
-      return { status: 'fulfilled', value: await worker(item) };
-    } catch (reason) {
-      return { status: 'rejected', reason };
-    }
-  };
 
   const runner = async (): Promise<void> => {
     for (;;) {
       const job = queue.shift();
       if (!job) return;
-      results[job.index] = await settle(job.item);
+      try {
+        results[job.index] = await worker(job.item);
+      } catch (reason) {
+        reporterFor(job.index)(reason);
+        results[job.index] = failed(job.item, job.index);
+      }
     }
   };
 
