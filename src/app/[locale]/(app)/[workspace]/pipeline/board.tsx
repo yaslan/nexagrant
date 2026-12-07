@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useTransition, useMemo, useEffect, useCallback, useSyncExternalStore } from 'react';
+import React, { useState, useTransition, useMemo, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { Gate } from '@prisma/client';
@@ -49,7 +49,13 @@ const nextToastId = () => (toastSequence += 1);
 type RoleFilter = 'all' | 'coordinator' | 'partner';
 
 /** Load state of the signed-in user's author row (NG-475). `ready` means the author is known. */
-type MembersStatus = 'loading' | 'ready' | 'error';
+type MembersStatus = 'loading' | 'ready' | 'error' | 'noMember';
+
+/**
+ * How long a failed mount-time action waits before it is reported (NG-481). Long enough for a
+ * client navigation away from the board to commit, short enough that a real failure still shows.
+ */
+const LEAVE_GRACE_MS = 1500;
 
 const GATES: { key: Gate; color: string }[] = [
   { key: 'G0', color: 'border-t-blue-500' },
@@ -124,35 +130,81 @@ export default function KanbanBoard({
   // The signed-in user's own row: the only author a note can have (TASK-NG-450).
   const [currentMember, setCurrentMember] = useState<WorkspaceMember | null>(null);
   // NG-475: loading / ready / error. "Ekle" is passive unless ready, and error shows a reason and a retry.
+  // NG-480: noMember when the load worked but the user has no member row here; a retry cannot fix that.
   const [membersStatus, setMembersStatus] = useState<MembersStatus>('loading');
   const [suggestedTopics, setSuggestedTopics] = useState<{ identifier: string; title: string }[]>([]);
+  // NG-480: the suggested-topic chips are optional, so a failed load only replaces them with a short note.
+  const [suggestedTopicsFailed, setSuggestedTopicsFailed] = useState(false);
 
-  // A failed or rejected load leaves the status at error; success without the signed-in user's own row
-  // is an error too, since no note can be authored without it.
+  // NG-481: false once the board has unmounted. Leaving the board (e.g. its "Konsorsiyum" link) while a
+  // mount-time action is in flight makes Next send that action to the next page, which answers with a
+  // non-RSC body, so the promise rejects with "An unexpected response was received from the server."
+  // That rejection, and any late result, is ignored once the board is gone; every other failure is shown.
+  const mountedRef = useRef(false);
+
+  // The rejection can land while the board is still mounted, before the next page commits (seen in the
+  // NG-459 run: the URL had not even changed yet). So a failure is reported only after a short grace:
+  // if the board is still there by then it is a real failure, logged and shown; if not, the user left.
+  const reportUnlessLeft = useCallback((report: () => void) => {
+    window.setTimeout(() => {
+      if (mountedRef.current) report();
+    }, LEAVE_GRACE_MS);
+  }, []);
+
+  // A failed or rejected load leaves the status at error (with a retry). Success without the signed-in
+  // user's own row is noMember: no note can be authored without it, and loading again will not add it.
   const loadMembers = useCallback(() => {
     getOpportunityFormMembers()
       .then((res) => {
-        if (res.success && res.currentMember) {
-          setMembers(res.members);
-          setCurrentMember(res.currentMember);
-          setMembersStatus('ready');
-        } else {
+        if (!mountedRef.current) return;
+        if (!res.success) {
           setMembersStatus('error');
+          return;
         }
+        if (!res.currentMember) {
+          setMembers(res.members);
+          setMembersStatus('noMember');
+          return;
+        }
+        setMembers(res.members);
+        setCurrentMember(res.currentMember);
+        setMembersStatus('ready');
       })
-      .catch(() => setMembersStatus('error'));
-  }, []);
+      .catch((err: unknown) => {
+        reportUnlessLeft(() => {
+          console.warn(`[pipeline board] member list failed to load: ${errorMessage(err)}`);
+          setMembersStatus('error');
+        });
+      });
+  }, [reportUnlessLeft]);
   const retryMembers = () => {
     setMembersStatus('loading');
     loadMembers();
   };
 
   useEffect(() => {
+    mountedRef.current = true;
     loadMembers();
-    getSuggestedTopics().then((res) => {
-      if (res.success) setSuggestedTopics(res.topics);
-    });
-  }, [loadMembers]);
+    getSuggestedTopics()
+      .then((res) => {
+        if (!mountedRef.current) return;
+        if (res.success) {
+          setSuggestedTopics(res.topics);
+          setSuggestedTopicsFailed(false);
+        } else {
+          setSuggestedTopicsFailed(true);
+        }
+      })
+      .catch((err: unknown) => {
+        reportUnlessLeft(() => {
+          console.warn(`[pipeline board] suggested topics failed to load: ${errorMessage(err)}`);
+          setSuggestedTopicsFailed(true);
+        });
+      });
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [loadMembers, reportUnlessLeft]);
 
   // Expanded cards state (default minimized for clean high-density view)
   const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
@@ -875,6 +927,15 @@ export default function KanbanBoard({
                                   </button>
                                 </div>
                               )}
+                              {membersStatus === 'noMember' && (
+                                <p
+                                  id={`note-author-error-card-${opp.id}`}
+                                  data-testid={`pipeline-note-author-nomember-${opp.id}`}
+                                  className="text-[10px] text-red-700"
+                                >
+                                  {t('board.membersNoOwnRow')}
+                                </p>
+                              )}
 
                               <div className="flex items-center gap-1.5">
                                 <input
@@ -909,7 +970,7 @@ export default function KanbanBoard({
                                   aria-describedby={
                                     currentMember
                                       ? undefined
-                                      : membersStatus === 'error'
+                                      : membersStatus === 'error' || membersStatus === 'noMember'
                                         ? `note-author-error-card-${opp.id}`
                                         : `note-author-card-${opp.id}`
                                   }
@@ -1177,6 +1238,15 @@ export default function KanbanBoard({
                                         </button>
                                       </div>
                                     )}
+                                    {membersStatus === 'noMember' && (
+                                      <p
+                                        id={`note-author-error-modal-${opp.id}`}
+                                        data-testid={`pipeline-note-author-nomember-${opp.id}`}
+                                        className="text-xs text-red-700"
+                                      >
+                                        {t('board.membersNoOwnRow')}
+                                      </p>
+                                    )}
 
                                     <div className="flex items-center gap-2">
                                       <input
@@ -1210,7 +1280,7 @@ export default function KanbanBoard({
                                         aria-describedby={
                                           currentMember
                                             ? undefined
-                                            : membersStatus === 'error'
+                                            : membersStatus === 'error' || membersStatus === 'noMember'
                                               ? `note-author-error-modal-${opp.id}`
                                               : `note-author-modal-${opp.id}`
                                         }
@@ -1527,6 +1597,11 @@ export default function KanbanBoard({
                       </button>
                     ))}
                   </div>
+                )}
+                {suggestedTopicsFailed && (
+                  <p data-testid="pipeline-suggested-topics-error" className="mt-2 text-[10px] text-muted">
+                    {t('board.suggestedLoadFailed')}
+                  </p>
                 )}
               </div>
 
