@@ -239,14 +239,119 @@ async function translateTextOrNull(
  * came back in English because the service gave no translation (quota, timeout,
  * error), so the caller can tell a complete result from a partial one.
  */
+/**
+ * Longest piece sent to MyMemory in one call. Its free tier refuses longer queries
+ * ("QUERY LENGTH LIMIT EXCEEDED"), which is why a description used to be skipped
+ * outright above 500 characters (NG-486). Kept under that limit with a margin.
+ */
+export const TRANSLATION_CHUNK_MAX_CHARS = 400;
+
+/**
+ * Cost cap per description: at most this many source characters of one description
+ * are sent to the service. The rest stays in English and is counted as `overBudget`.
+ */
+export const TRANSLATION_DESCRIPTION_MAX_CHARS = 4000;
+
+/**
+ * Splits a text into pieces of at most `maxChars`, at sentence ends where possible
+ * and at word boundaries for a sentence that is itself too long. Order is kept, so
+ * joining the pieces with a space gives back the same words.
+ */
+export function splitForTranslation(text: string, maxChars = TRANSLATION_CHUNK_MAX_CHARS): string[] {
+  const chunks: string[] = [];
+  let current = '';
+
+  const add = (piece: string) => {
+    if (!current) {
+      current = piece;
+    } else if (current.length + 1 + piece.length <= maxChars) {
+      current += ' ' + piece;
+    } else {
+      chunks.push(current);
+      current = piece;
+    }
+  };
+
+  for (const sentence of text.trim().split(/(?<=[.!?])\s+/)) {
+    if (!sentence) continue;
+    let rest = sentence;
+    while (rest.length > maxChars) {
+      let cut = rest.lastIndexOf(' ', maxChars);
+      if (cut <= 0) cut = maxChars;
+      add(rest.slice(0, cut).trim());
+      rest = rest.slice(cut).trim();
+    }
+    if (rest) add(rest);
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+export interface TranslateBatchOptions {
+  chunkMaxChars?: number;
+  descriptionMaxChars?: number;
+}
+
+/**
+ * Translates one description piece by piece, in order. Each piece goes through
+ * `translateTextOrNull`, so a piece translated before is answered from the cache.
+ */
+async function translateDescription(
+  text: string,
+  targetLang: string,
+  signal: AbortSignal | undefined,
+  opts: Required<TranslateBatchOptions>
+): Promise<{ text: string; missed: number; overBudget: number }> {
+  const chunks = splitForTranslation(text, opts.chunkMaxChars);
+
+  // Take pieces in order while they fit the per-description budget; the rest stay English.
+  let used = 0;
+  let sendCount = chunks.length;
+  for (let i = 0; i < chunks.length; i++) {
+    used += chunks[i]!.length;
+    if (used > opts.descriptionMaxChars) {
+      sendCount = i;
+      break;
+    }
+  }
+  const toSend = chunks.slice(0, sendCount);
+  const kept = chunks.slice(sendCount);
+
+  const outs = await Promise.all(toSend.map((c) => translateTextOrNull(c, targetLang, signal)));
+  let missed = 0;
+  const parts = outs.map((out, i) => {
+    if (out === null) {
+      missed++;
+      return toSend[i]!;
+    }
+    return out;
+  });
+
+  return { text: [...parts, ...kept].join(' '), missed, overBudget: kept.length };
+}
+
+/**
+ * Batch translates array of items (titles and descriptions) into target language.
+ * Once `signal` fires, queued calls are dropped, calls in flight are aborted and
+ * the remaining texts come back untranslated. `untranslated` counts the texts that
+ * came back in English because the service gave no translation (quota, timeout,
+ * error), so the caller can tell a complete result from a partial one.
+ * `overBudget` counts description pieces left in English by the cost cap.
+ */
 export async function translateTopicsBatch<T extends { title: string; description?: string }>(
   topics: T[],
   targetLang = 'tr',
-  signal?: AbortSignal
-): Promise<{ items: T[]; untranslated: number }> {
+  signal?: AbortSignal,
+  options: TranslateBatchOptions = {}
+): Promise<{ items: T[]; untranslated: number; overBudget: number }> {
   if (targetLang === 'en' || !topics || topics.length === 0) {
-    return { items: topics, untranslated: 0 };
+    return { items: topics, untranslated: 0, overBudget: 0 };
   }
+
+  const opts: Required<TranslateBatchOptions> = {
+    chunkMaxChars: options.chunkMaxChars ?? TRANSLATION_CHUNK_MAX_CHARS,
+    descriptionMaxChars: options.descriptionMaxChars ?? TRANSLATION_DESCRIPTION_MAX_CHARS,
+  };
 
   const translateOrKeep = async (value: string): Promise<{ text: string; missed: number }> => {
     const out = await translateTextOrNull(value, targetLang, signal);
@@ -257,10 +362,10 @@ export async function translateTopicsBatch<T extends { title: string; descriptio
   const results = await Promise.all(
     topics.map(async (topic) => {
       const title = await translateOrKeep(topic.title);
-      let description: { text: string; missed: number } | undefined;
+      let description: { text: string; missed: number; overBudget: number } | undefined;
 
-      if (topic.description && topic.description.length < 500) {
-        description = await translateOrKeep(topic.description);
+      if (topic.description && topic.description.trim()) {
+        description = await translateDescription(topic.description, targetLang, signal, opts);
       }
 
       return {
@@ -270,6 +375,7 @@ export async function translateTopicsBatch<T extends { title: string; descriptio
           description: description ? description.text : topic.description,
         },
         missed: title.missed + (description?.missed ?? 0),
+        overBudget: description?.overBudget ?? 0,
       };
     })
   );
@@ -277,5 +383,6 @@ export async function translateTopicsBatch<T extends { title: string; descriptio
   return {
     items: results.map((r) => r.item),
     untranslated: results.reduce((sum, r) => sum + r.missed, 0),
+    overBudget: results.reduce((sum, r) => sum + r.overBudget, 0),
   };
 }
