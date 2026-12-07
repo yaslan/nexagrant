@@ -326,6 +326,19 @@ const envSchema = z.object({
   R2_PUBLIC_BUCKET: blankToUndefined(z.string().optional()),
   R2_BUCKET: z.string().optional(),
   /**
+   * Object-store credentials for src/lib/storage.ts (NG-487). Moved here from
+   * `process.env`, so every config read goes through this schema. They are
+   * secrets: never log a value, never copy one into a file in the repo.
+   * Blank or unset = no object store (`hasObjectStore` false). They are not
+   * `optionalUrl`-validated on purpose: a malformed endpoint must not stop the
+   * whole app from booting; storage.ts reports the missing store instead.
+   */
+  R2_ACCOUNT_ID: blankToUndefined(z.string().optional()),
+  R2_ACCESS_KEY_ID: blankToUndefined(z.string().optional()),
+  R2_SECRET_ACCESS_KEY: blankToUndefined(z.string().optional()),
+  R2_ENDPOINT: blankToUndefined(z.string().optional()),
+  R2_REGION: blankToUndefined(z.string().optional()),
+  /**
    * How many *consecutive* failed runs of the daily orphan-alert sweep
    * (`src/lib/jobs/tasks/alerts-sweep.ts`) it takes before an `error`-level
    * alert is raised for the operator.

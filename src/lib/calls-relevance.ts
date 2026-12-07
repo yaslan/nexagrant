@@ -43,11 +43,19 @@ export const RELEVANCE_TIER = {
  * would fold to "i\u0307klim" and a search for "iklim" would miss it (NG-462 K-1). Removing it makes
  * "İ" fold to "i", the same as the query typed in lower case.
  *
- * Out of scope: the Turkish dotless ı and the capital I. "I" folds to "i" and "ı" stays "ı", so
- * "ı" and "i" do not match each other.
+ * Dotless ı (U+0131) folds to "i" too (NG-487). The capital I lower-cases to "i", so "IŞIK" and
+ * "ışık" both fold to "işik" and meet. The cost: "ı" and "i" are one letter for search, so "ısı"
+ * also finds "isi". Folding the capital I to ı instead broke Latin codes ("HORIZON" became "HORızON")
+ * and was dropped.
  */
 function fold(text: string): string {
-  return text.normalize('NFC').toLowerCase().replace(/\u0307/g, '').trim();
+  return text
+    .normalize('NFC')
+    .replace(/\u0130/g, 'i')
+    .toLowerCase()
+    .replace(/\u0307/g, '')
+    .replace(/\u0131/g, 'i')
+    .trim();
 }
 
 /** The relevance tier of one call for a search text. Pure; no I/O. */

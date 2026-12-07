@@ -104,6 +104,21 @@ Kaldırılan servislerin (Sentry, Resend, Inngest, Entra, Outlook, SAML) hiçbir
 
 ---
 
+### 2.5 R2 anahtarları (kanıt yükleme) — NG-487
+
+Kanıt dosyaları Cloudflare R2'ye (ya da R2 uyumlu bir depoya) yazılır. Bu değişkenler **sunucu ortamında** ayarlanır; değerleri bu dosyaya, repoya, sohbete ya da log'a yazma. `src/lib/env.ts` doğrular, `src/lib/storage.ts` okur.
+
+Adlar (değer yok):
+
+- `R2_ACCOUNT_ID`
+- `R2_ACCESS_KEY_ID`
+- `R2_SECRET_ACCESS_KEY`
+- `R2_BUCKET`
+- `R2_ENDPOINT` (yalnız R2 dışı, S3 uyumlu depo için; R2'de boş)
+- `R2_REGION` (boş = `auto`)
+
+Kontrol: üretimde `R2_ACCOUNT_ID` boşsa sunucu açılır ama uyarı log'lanır (`[R2 Storage] Object store is not configured …`) ve kanıt yüklemesi `object_store_unconfigured` ile reddedilir. Go-live kontrolü: canlıda bir PDF yükle, satır oluşmalı; "dosya deposu yapılandırılmamış" görülürse yukarıdaki adlardan biri eksiktir.
+
 ## 3. Şema: migration sırası ve geri dönüş
 
 ### 3.1 Uygulama sırası — HAZIR
