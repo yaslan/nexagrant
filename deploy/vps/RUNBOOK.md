@@ -5,8 +5,9 @@ Ubuntu 24.04 with **CloudPanel**. Patron bu makineyi aldı (15.11.2026); eski "K
 Bu makinede **CloudPanel nginx'i 80/443'ü tutar** ve 16 başka site yayındadır. NexaGrant bunların yanında
 `nexagrant.com` altında çalışır; başka sitelere, CloudPanel'in kendisine ve onların vhost'larına dokunulmaz.
 
-Docker ile: web, worker, clamav (ClamAV, NG-239). Veritabanı: canlıda **Supabase** (DB-1); bu yığında Postgres
-yalnız yerel prova içindir (profile `db`). Caddy: yalnız CloudPanel'siz makine için, profile `caddy` (varsayılan kalkmaz).
+Docker ile: web, worker, clamav (ClamAV, NG-239). Veritabanı: canlıda bu VPS'teki **`fonbridge-postgres`**
+konteyneri (**DB-2**, `pgvector/pgvector:pg16`, compose profili `db`, yalnız `127.0.0.1` üzerinden yayımlı).
+Supabase (DB-1) yalnız tarihçedir (§0). Caddy: yalnız CloudPanel'siz makine için, profile `caddy` (varsayılan kalkmaz).
 Redis yok. Alan adı: **nexagrant.com** (FO-233). Hostinger Cloud hesabı iptal edilmez (üzerinde başka siteler var).
 
 > **Bu dosya bir hazırlık belgesidir, kurulum değildir.** Sunucu zaten alındı (KVM 4); bu belgenin hiçbir adımı
@@ -24,8 +25,8 @@ Dosyalar (hepsi `deploy/vps/` altında):
 | `Caddyfile` | yalnız CloudPanel'siz makine için TLS + www → kök 301 (varsayılan kalkmaz) |
 | `.env.prod.example` | değişken ADLARI; değer yok. Sunucuda `.env.prod` olarak kopyalanır |
 | `.env` (sunucuda, git'e girmez) | yalnız compose interpolasyonu: `WEB_HOST_PORT`, `PG_HOST_PORT`. RUNBOOK §2 |
-| `.env.db.example` | veritabanı sır ADLARI (`POSTGRES_PASSWORD`, `OWNER_DATABASE_URL`); değer yok. Sunucuda `.env.db` olarak kopyalanır. DB-1'de (canlı) yalnız `OWNER_DATABASE_URL` satırı bulunur; yerel provada (profile `db`) postgres ve `ops.sh` okur. RUNBOOK §2 |
-| `backup-to-r2.sh` | günlük `pg_dump` → yerel → R2 + boyut doğrulama (yerel Postgres için; DB-1'e uyarlanmadı, §8) |
+| `.env.db.example` | veritabanı sır ADLARI (`POSTGRES_PASSWORD`, `OWNER_DATABASE_URL`); değer yok. Sunucuda `.env.db` olarak kopyalanır. DB-2'de (canlı, `fonbridge-postgres`) hem `POSTGRES_PASSWORD` hem `OWNER_DATABASE_URL` bulunur; compose `postgres` servisi ve `ops.sh` okur. RUNBOOK §2 |
+| `backup-to-r2.sh` | günlük `pg_dump` → yerel → R2 + boyut doğrulama (DB-2'nin yerel Postgres'i için yazıldı; R2 anahtarı yoksa yerel `pg_dump` yolu, §8.1) |
 | `fonbridge-backup.cron` | `/etc/cron.d` girdisi (01:30 UTC) |
 | `bootstrap-roles.sql` | ilk kurulum rolleri (yalnız yerel prova): `fabrika_owner`, `fabrika_jobs`, pgvector |
 | `ops.sh` | DB işleri: `bootstrap` (yalnız yerel), `r1`, `diff`, `push` (yalnız boş DB), `rls-role`, `rls`, `migrate`, `seed`, `verify` |
@@ -42,15 +43,18 @@ Dosyalar (hepsi `deploy/vps/` altında):
   süpürme `src/lib/evidence-scan.ts` (`sweepUnscannedEvidence`, iş adı `evidence-scan-sweep`, `src/lib/jobs/schedule.ts`),
   migrasyon `prisma/migrations/add-evidence-scan-status.sql`, Ö-4 kiracı başına imleçli döngü `sweepUnscannedEvidence`
   içinde `origin/dev`'de mevcut. Canlıya alma önkoşulu kod değil, §5 adım 4'teki ✋ onay ve sıradır.
-- **Canlı veritabanı Supabase'tir (DB-1).** Bu sunucuda canlı Postgres YOK; `postgres` servisi canlıda kalkmaz.
-  Canlı DB'nin **Supabase projesi, bölgesi ve host'u patron teyidi bekliyor** (K-584619). Bu belgeye proje
-  ref'i, bölge veya host yazılmaz; yer tutucular `<supabase-host>`, `<veritabani>`, `<sahip-rol>` kullanılır.
-  **✋ Teyit olmadan canlı veritabanına hiçbir komut koşulmaz** (migrasyon, diff, r1, rls, verify dahil).
-- **DB bağlantısı TLS ile:** canlıda (DB-1) `sslmode=verify-full` ve `sslrootcert` (CA dosyası depoda:
-  `certs/supabase-prod-ca-2021.crt`; Dockerfile bunu `/app/certs`'e kopyalar). Yerel prova Postgres'i
-  (profile `db`) TLS'siz ve yalnız iç ağdadır; bu bir karar (K5).
-- **Canlı yedek:** §8 betikleri yerel süper kullanıcıya bakar; DB-1 için uyarlanmadı. Supabase tarafı yedek
-  politikası **✋ patron kararı**. Bu belge, DB-1 için çalışan bir yedek olduğunu varsaymaz.
+- **Canlı veritabanı DB-2'dir: bu VPS'teki `fonbridge-postgres` konteyneri** (`pgvector/pgvector:pg16`, compose
+  profili `db`, `127.0.0.1:${PG_HOST_PORT}`). Kaynak: NG-489 raporu §0 (patron kararı 06.12.2026; `docker ps` ve
+  `docker inspect` ile salt okunur doğrulandı, 07.12.2026). **DB-1 (Supabase) yalnız tarihçedir**: eski planda canlı
+  DB oydu; bu belgede Supabase proje ref'i, bölge ya da host yazılmaz, `<supabase-host>` yer tutucusu kalmaz.
+  **✋ Her canlı DB komutu** (migrasyon, diff, r1, rls, verify, worker'ın ilk açılışı dahil) önce
+  `docker ps --filter name=fonbridge-postgres` ile konteynerin ayakta ve healthy olduğunu gösterir.
+- **DB bağlantısı TLS ile (açık karar, K5):** DB-2 loopback'te yayımlı, uygulama compose ağında `postgres:5432`'ye
+  bağlanır. TLS sonekinin (`sslmode=verify-full`) DB-2 için uygulanıp uygulanmayacağı patron kararıdır; DB-1
+  döneminde `certs/supabase-prod-ca-2021.crt` ile `verify-full` kullanılıyordu, bu CA DB-2 için geçerli değildir.
+- **Canlı yedek:** §8 betikleri DB-2'nin süper kullanıcısına (`fabrika`, `127.0.0.1`) bakar. R2 anahtarı yoksa
+  yedek yerel `pg_dump` ile alınır ve sunucu dışına kopyalanır (§8.1). Yedek ve saklama kararı **✋ patron kararıdır** (K14).
+  Bu belge, yedek alındığını varsaymaz; her güncelleme öncesi yedek ölçülür.
 - **`docker compose config` sırları ekrana basar.** Çıktıyı paylaşma, log'a koyma.
 
 ---
@@ -86,7 +90,7 @@ nc -vz -w 5 smtp.hostinger.com 465                      # giden SMTP 465 erişil
   `/etc/fstab`'a `/swapfile none swap sw 0 0`. Kanıt: `swapon --show`.
 - ✋ **Docker Engine ve Compose eklentisi:** yoksa resmî depodan kurulur; varsa yalnız sürüm kaydedilir.
 - ✋ **`deploy` kullanıcısı:** yoksa oluşturulur, `docker` grubuna eklenir. Root ile günlük iş yapılmaz.
-- ✋ Host araçları (yedek ve migrasyon için; yalnız yerel prova ya da DB-1 host psql için): `postgresql-client-16`
+- ✋ Host araçları (yedek ve migrasyon için; yerel prova ve DB-2 host psql için): `postgresql-client-16`
   (`pg_dump` sürümü sunucu ile aynı ya da yeni), `awscli` v2, `age`, `perl`. Kurulum.
 - ✋ Depo: `/opt/fonbridge` altına dev'in onaylanmış commit'i (`git clone` + `git checkout <commit>`).
   Sunucuda geliştirme yapılmaz; güncellemeler `git fetch` + `checkout` ile.
@@ -96,10 +100,10 @@ nc -vz -w 5 smtp.hostinger.com 465                      # giden SMTP 465 erişil
 Dört dosya, hepsi git'e girmez (`.gitignore`: `.env*`):
 
 - `deploy/vps/.env.prod` (izin 600) — uygulama sırları. **Yalnız web ve worker** konteynerleri alır.
-- `deploy/vps/.env.db` (izin 600) — **DB-1'de (canlı) yalnız tek satır: `OWNER_DATABASE_URL`** (Supabase, sahip rol).
-  `POSTGRES_PASSWORD` ve süper kullanıcı satırları DB-1'de OLMAZ. Yerel provada (profile `db`) yalnız `postgres`
-  konteyneri bu dosyayı `env_file` ile okur (compose `postgres` servisi; `POSTGRES_PASSWORD` dahil). `ops.sh` bu
-  dosyadan yalnız `OWNER_DATABASE_URL` okur (`db_value`); parolayı okumaz. Web ve worker'ın ortamına girmez (FO-301 Y-5).
+- `deploy/vps/.env.db` (izin 600) — **DB-2'de (canlı, `fonbridge-postgres`)** `POSTGRES_PASSWORD` ve `OWNER_DATABASE_URL`
+  bulunur. Compose `postgres` servisi bu dosyayı `env_file` ile okur. `ops.sh` bu dosyadan yalnız `OWNER_DATABASE_URL`
+  okur (`db_value`); parolayı okumaz. Web ve worker'ın ortamına girmez (FO-301 Y-5). (DB-1 Supabase döneminde dosyada
+  yalnız `OWNER_DATABASE_URL` vardı; tarihçedir.)
 - `deploy/vps/.env` (izin 600) — **yalnız compose interpolasyonu**: `WEB_HOST_PORT`, `PG_HOST_PORT`.
   Compose bu dosyayı proje dizininden (`deploy/vps/`) otomatik okur. Container'lara girmez.
 
@@ -133,14 +137,14 @@ Doldururken:
 - `EMAIL_OPTOUT_SECRET`, `CALENDAR_ENCRYPTION_KEY`, `TAX_ID_ENCRYPTION_KEY`: uygulama kodu okur; değerleri
   kodda belgelenen biçimde üretilir ve **kasada** yedeklenir (kaybolursa veriler okunamaz). `AUTH_SECRET`,
   `EMAIL_OPTOUT_SECRET`, `CALENDAR_ENCRYPTION_KEY`, `TAX_ID_ENCRYPTION_KEY` için aynı değer ✋ patron girişi.
-- **Veritabanı URL'leri (DB-1, Supabase):** yer tutucular — proje teyidi gelmeden doldurulmaz (§0).
-  - `DATABASE_URL`: `postgresql://fabrika_app:<şifre>@<supabase-host>:5432/<veritabani>?sslmode=verify-full&sslrootcert=/app/certs/supabase-prod-ca-2021.crt`
+- **Veritabanı URL'leri (DB-2, `fonbridge-postgres`):** uygulama compose ağında `postgres:5432`'ye bağlanır.
+  - `DATABASE_URL`: `postgresql://fabrika_app:<şifre>@postgres:5432/fabrika?schema=public` (TLS soneki DB-2 kararına
+    bağlı, K5; DB-1 döneminde `sslmode=verify-full` vardı).
   - `JOBS_DATABASE_URL`: aynı biçim, kullanıcı `fabrika_jobs`.
   - Uygulama rolü `fabrika_app` BYPASSRLS taşımaz; `DATABASE_URL_RLS_TEST` ile aynı şifre.
-- **Yerel prova URL'leri (profile `db`):** `postgresql://fabrika_app:<şifre>@postgres:5432/fabrika?schema=public`
-  (aynı biçimde `fabrika_jobs`). `OWNER_DATABASE_URL` (`.env.db`): `postgresql://fabrika_owner:<şifre>@postgres:5432/fabrika?schema=public`.
-  DB-1'de `OWNER_DATABASE_URL` sahip rolün (`<sahip-rol>`) Supabase URL'idir ve §2 kuralı gereği `.env.db`'de
-  tek satır olarak bulunur; `sslrootcert` yolu aynı kalır (`ops.sh` konteyner ve host için yolu ayrı çevirir).
+  - `OWNER_DATABASE_URL` (`.env.db`): `postgresql://fabrika_owner:<şifre>@postgres:5432/fabrika?schema=public`.
+    Sahip rol `fabrika_owner`; `ops.sh` bunu bu satırdan okur. Ana süper kullanıcı `fabrika` yalnız yedek ve
+    bootstrap içindir (§4-B adım 0, §8).
 - **`openssl rand -hex 32`** ile üretilen parolalar (yalnız hex): base64'ün `/ + =` karakterleri URL'yi bozar.
   Çıktıyı ekrana yazdırıp kopyalamak yerine doğrudan dosyaya yazın.
 - `JOBS_CRON_ENABLED`: ilk kurulumda **`false`**; §5 sırası gereği sonra `true` (✋ worker devri).
@@ -180,11 +184,13 @@ erken deneme yapılmaz.
 
 ## 4. Veritabanı
 
-### 4-A. CANLI (DB-1, Supabase): ilk kurulum ATLANIR
+### 4-A. CANLI (DB-2, `fonbridge-postgres`): ilk kurulum ATLANIR
 
-Canlıda Supabase vardır: roller, şema ve pgvector ilk kurulumu zaten yapılmış olarak kabul edilir. Bu yüzden
-**canlıda şunlar koşmaz:** `ops.sh bootstrap`, `ops.sh push` (boş veritabanı içindir; Supabase dolu),
-`docker compose ... up -d postgres` ve `bootstrap-roles.sql`. Canlıda yalnız §4-C (güncelleme) geçerlidir.
+DB-2 dolu ve çalışır durumdadır (06.12.2026'da bu sürümle `ops.sh` adımlarıyla kurulmuştur, NG-489 raporu §0;
+güncel durum §4-C'deki salt okunur ölçümle teyit edilir). Bu yüzden **canlıda şunlar koşmaz:** `ops.sh bootstrap`,
+`ops.sh push` (boş veritabanı içindir; DB-2 dolu), `docker compose ... up -d postgres` ile yeniden kurulum ve
+`bootstrap-roles.sql`. Canlıda yalnız §4-C (güncelleme) geçerlidir. (DB-1 Supabase döneminde roller ve şema
+Supabase'de önceden kurulmuştu; tarihçedir.)
 
 ### 4-B. Yerel prova (profile `db`): kurulum
 
@@ -212,14 +218,15 @@ uygulama rolü `fabrika_app` yalnız adım 7'de (`verify`) kullanılır.
 ✋ 6. **Seed (K3):** `deploy/vps/ops.sh seed` — yalnız referans veri; demo kiracı yok. FO-251 birleşene kadar çalışmaz.
 ✋ 7. **Doğrulama:** `deploy/vps/ops.sh verify`. Başarısızsa web açılmaz.
 
-### 4-C. CANLI (DB-1) güncelleme migrasyonu
+### 4-C. CANLI (DB-2) güncelleme migrasyonu
 
 Önkoşullar — hepsi ✋:
 
-1. Canlı veritabanının Supabase projesi, bölgesi ve host'u **patron tarafından yazılı teyit edilmiş** olmalı (K-584619).
-   Teyit sonrası bu belgedeki `<supabase-host>` yer tutucuları yalnız sunucudaki `.env.prod`/`.env.db`'de doldurulur.
-2. Yedek: Supabase tarafında geri dönüş noktası alındı mı, patron onayladı mı (§8 uyarlanmadı; K14).
-3. Migrasyon listesi repo ile DB'nin farkı salt okur ölçülür.
+1. Hedef DB-2 teyit edilir: `docker ps --filter name=fonbridge-postgres` → `healthy`; `OWNER_DATABASE_URL` host'u
+   `postgres` (compose ağı), veritabanı adı `fabrika`. Bu kontrol salt okunurdur (yazma yok).
+2. Yedek: §8.1 yedeği bu güncellemeden önce alındı, `pg_restore --list` ile okunuyor ve sunucu dışına kopyalandı;
+   patron onayladı (K14).
+3. Migrasyon listesi repo ile DB-2'nin farkı salt okur ölçülür.
 
 ```bash
 cd /opt/fonbridge
@@ -237,13 +244,17 @@ deploy/vps/ops.sh r1
 
 - `apply-migrations.sh` idempotenttir: `--list` çıktısındaki tüm dosyalar sırayla koşar, değişmeyenler etkisizdir.
   "Gereken" migrasyon, (a) ile (b) arasındaki farka göre seçilir.
-- **DB-1'de `deploy/vps/ops.sh push` ÇALIŞTIRILMAZ** (boş veritabanı içindir; dolu DB'de şema kopyası riski).
-- **Bu dalda `add-evidence-scan-status` migrasyonu YOK** (NG-239 kodu). Bu migrasyon, NG-239 birleşmeden
-  `apply-order.txt`'te görünmez; §4-C bu nedenle yayın için bloke durumdadır (§5 adım 4).
+- **DB-2'de `deploy/vps/ops.sh push` ÇALIŞTIRILMAZ** (boş veritabanı içindir; DB-2 dolu, şema kopyası ve veri riski).
+  Dolu DB-2'de şema farkı yalnız `ops.sh diff` ile okunur.
+- **`add-evidence-scan-status` migrasyonu dev'in `apply-order.txt` listesindedir** (NG-239 birleşti). DB-2'de
+  uygulanmış olup olmadığı varsayılmaz; `ops.sh diff` ve `ops.sh r1` çıktısıyla ölçülür. Uygulanmamışsa `ops.sh migrate`
+  ile uygulanır; bu §4-C'nin normal parçasıdır (§5 adım 4).
 
-## 5. Uygulamayı başlat (yalnız ✋ onaylı, yalnız DB-1 teyidinden sonra)
+## 5. Uygulamayı başlat (yalnız ✋ onaylı; önkoşul §0 ve §4-C adım 1-2)
 
 Sıra §3.3 (ADR-0008 §9.2) ile aynıdır: web önce, worker `JOBS_CRON_ENABLED=false` ile, sonra `true`.
+**İlk kalkışta worker ve clamav cron kapalı başlar.** Worker'ın `JOBS_CRON_ENABLED=true` ile yeniden oluşturulması
+(adım 5) ayrı bir ✋ onaydır; worker'ın başlatılması onayını kapsamaz.
 
 **Yayın sırası (NG-239 Ö-4, değiştirilemez):** clamd healthy → web → worker (cron kapalı) → migrasyon
 (`add-evidence-scan-status`, `ops.sh migrate`) → süpürme → cron açık → CloudPanel vekili (§5.1, DNS'ten sonra).
@@ -262,19 +273,23 @@ docker compose -f deploy/vps/docker-compose.prod.yml ps        # web: healthy
 WEB_HOST_PORT="$(grep -E '^WEB_HOST_PORT=' deploy/vps/.env 2>/dev/null | cut -d= -f2-)"
 curl -s "http://127.0.0.1:${WEB_HOST_PORT:-3000}/api/health"   # {"status":"ok"}  (port deploy/vps/.env'den; yoksa 3000)
 # Not: deploy/vps/.env içinde satır sonu yorumu KOYMA (`WEB_HOST_PORT=3101 # yorum` URL'yi bozar: `...:3101 # yorum/api/health`).
+# Commit kontrolü (NG-488 birleşince geçerli; o zamana kadar /api/health yalnız {"status":"ok"} döner):
+#    curl -s "http://127.0.0.1:${WEB_HOST_PORT:-3000}/api/health"  → commit alanı = `git rev-parse HEAD`.
+#    NG-488 birleşmeden commit doğrulaması salt okunur şöyle yapılır:
+#    docker inspect fonbridge-web --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}'
 
-# ✋ 3. Worker, cron kapalı. ÖN KOŞUL: K13 (DB-1 teyidi) + K14 (yedek kararı) tamam, patron ayrı onayı.
-#    BU ADIM CANLI SUPABASE VERİTABANINA YAZAR: worker ilk açılışta graphile_worker şemasını canlı DB'de kurar
+# ✋ 3. Worker, cron kapalı. ÖN KOŞUL: DB-2 teyidi (§4-C adım 1) + yedek alındı (§8.1) + patron ayrı onayı.
+#    BU ADIM CANLI DB-2'YE (fonbridge-postgres) YAZAR: worker ilk açılışta graphile_worker şemasını canlı DB'de kurar
 #    (job-queue:cron-disabled uyarısı beklenir). Önkoşul sağlanmadan bu satır çalıştırılmaz.
 ✋ GIT_REVISION=$(git rev-parse HEAD) docker compose -f deploy/vps/docker-compose.prod.yml up -d --build worker
 docker logs fonbridge-worker --tail 50
 
 # 4. BLOKE — migrasyon ve süpürme (NG-239 Ö-4)
-#    - Migrasyon: deploy/vps/ops.sh migrate (add-evidence-scan-status). Kod origin/dev'de; canlı DB-1'e uygulama
+#    - Migrasyon: deploy/vps/ops.sh migrate (add-evidence-scan-status). Kod origin/dev'de; canlı DB-2'ye uygulama
 #      ✋ patron onayı ve §4-C ön kontrolünden sonra. Sıra: önce migrate, sonra süpürme (bkz. yukarıdaki sıra).
 #    - Süpürme: `evidence-scan-sweep` iş adı (src/lib/evidence-scan.ts, 15 dakikada bir). Elle tetikleme komutu
 #      uydurulmaz; worker loglarında `evidence-scan-sweep` görülmesi ve PENDING sayısının düşmesi kanıttır.
-#    - Beklenen kanıt: süpürme sonrası PENDING satır sayısı 0 (kanıt sorgusu ✋ DB-1 teyidinden sonra).
+#    - Beklenen kanıt: süpürme sonrası PENDING satır sayısı 0 (kanıt sorgusu ✋ DB-2 teyidinden, §4-C adım 1 sonrası).
 #    - Ö-4 (kiracı başına imleç) origin/dev'de var; yine de cron açılması ✋ patron onayına bağlı.
 #    YAYIN BU ADIMDA DURUR. Adım 4 tamamlanmadan adım 5 yapılmaz.
 
@@ -282,7 +297,8 @@ docker logs fonbridge-worker --tail 50
 ✋ docker compose -f deploy/vps/docker-compose.prod.yml up -d --force-recreate worker
 ```
 
-Kural: `postgres` bu yığında kalkmaz (canlıda Supabase). `caddy` kalkmaz (CloudPanel vekil eder; §5.1).
+Kural: `postgres` (DB-2) servisi `--profile db` ile tanımlıdır; web ve worker `up` komutları onu yeniden oluşturmaz,
+veri hacmi korunur. `caddy` kalkmaz (CloudPanel vekil eder; §5.1).
 
 ### 5.1 CloudPanel Reverse Proxy (nexagrant.com) (✋)
 
@@ -334,7 +350,7 @@ Geri alma (vekil): CloudPanel'de NexaGrant Reverse Proxy sitesini sil; DNS kök�
 - Caddy kullanılmaz (profile `caddy`); Caddy kalksa bile HSTS eklemez (Caddyfile yorumu).
 - Worker devri (§5 adım 5, ✋): önce Hostinger Cloud'daki eski `nexagrant.com` cron'u (varsa) kapatılır; sonra
   VPS'te `JOBS_CRON_ENABLED=true`. İkisi aynı anda çalışmaz (çift iş).
-- ✋ **CORDIS içe aktarımı (ayrı onay, her çalıştırma için):** canlı Supabase'e büyük yazma ve worker durdurma.
+- ✋ **CORDIS içe aktarımı (ayrı onay, her çalıştırma için):** canlı DB-2'ye (`fonbridge-postgres`) büyük yazma ve worker durdurma.
   Ön koşul: K13 + K14 tamam. Bu satırın onayı §5 ve §6 onaylarını kapsamaz.
 - **CORDIS içe aktarımı panelden yapılmaz** (`src/app/[locale]/admin/cordis/actions.ts` web sürecinde
   4,7 GB tepe ölçüldü). Tek seferlik konteyner, worker durdurulmuş, sahip rolle, bellek sınırı 5 GB:
@@ -350,12 +366,12 @@ Geri alma (vekil): CloudPanel'de NexaGrant Reverse Proxy sitesini sil; DNS kök�
 ✋   docker compose -f deploy/vps/docker-compose.prod.yml up -d --no-build worker
   ```
   Parola komut satırına girmez: `-e OWNER_DATABASE_URL` değeri host ortamından alır (argv'de yalnız ad vardır).
-  DB-1'de `OWNER_DATABASE_URL` Supabase URL'idir ve ✋ teyit gerektirir. `fonbridge-worker:local` GÜNCEL revision
+  DB-2'de `OWNER_DATABASE_URL` host'u `postgres`tir (compose ağı, §2) ve ✋ teyit gerektirir. Konteyner `--network fonbridge_default` ile bu ağa girer. `fonbridge-worker:local` GÜNCEL revision
   ile derlenmiş olmalı (§6 adım 3). Konteyner `--rm` ile silinir. Akışlı okumaya geçiş ayrı bir karttır.
 - İlk gün admin `/[locale]/admin/alerts` ekranında `job-queue` ve worker log'u kontrol edilir
   (RELEASE_CHECKLIST §3.3 madde 5).
 
-## 6. Güncelleme (deploy) (✋ her güncelleme ayrı onay; DB-1 şeması değişiyorsa §4-C de)
+## 6. Güncelleme (deploy) (✋ her güncelleme ayrı onay; DB-2 şeması değişiyorsa §4-C de)
 
 Her güncelleme ayrı bir patron onayı ister; onay bir güncellemeyi kapsar, sonrakini değil. Aşağıdaki ✋ satırları
 (yedek kontrolü, worker durdurma, derleme, başlatma) onaysız koşulmaz.
@@ -364,7 +380,7 @@ Yeni bir commit için (sıra `docs/RELEASE_CHECKLIST.md` §3.1 ile aynı; 0a ve 
 
 ```bash
 cd /opt/fonbridge
-# ✋ 0. Yedek (§8.1, DB-1 için Supabase yedek teyidi) bu güncellemeden önce alındı mı? Yoksa dur.
+# ✋ 0. Yedek (§8.1; DB-2 için yedek teyidi) bu güncellemeden önce alındı mı? Yoksa dur.
 #    0'ın onayı gelmeden aşağıdaki ✋ satırlardan HİÇBİRİ çalıştırılmaz: canlı ağaç ve imaj değişmez.
 # ✋ 0a. Yeni commit'i çek (canlı çalışma ağacı değişir; yalnız 0 onaylandıktan sonra)
 ✋ git fetch --all --prune && git checkout <yeni-commit>
@@ -376,7 +392,7 @@ cd /opt/fonbridge
 # ✋ 3. Yeni imajları ÖNCE derle (FO-301 Y-6). GIT_REVISION (FO-308 R-1) zorunlu.
 #    Derleme sırasında worker durmuş olmalı (Y-2: derleme tepesi 2 vCPU / 8 GB'da worker ile birlikte taşabilir).
 ✋ GIT_REVISION="$(git rev-parse HEAD)" docker compose -f deploy/vps/docker-compose.prod.yml build web worker
-# ✋ 4. Şema değiştiyse: §4-C adımları (DB-1 ✋). DB-1'de `ops.sh push` YOK.
+# ✋ 4. Şema değiştiyse: §4-C adımları (DB-2 ✋). DB-2'de `ops.sh push` YOK.
 # ✋ 5. Başlat (imajlar adım 3'te derlendi; --no-build ile yeniden derlenmez)
 ✋ docker compose -f deploy/vps/docker-compose.prod.yml up -d --no-build web
 ✋ docker compose -f deploy/vps/docker-compose.prod.yml up -d --no-build worker
@@ -402,7 +418,7 @@ cd /opt/fonbridge
 ```
 
 Şema da geri alınacaksa: önce worker durdurulur, sonra migrasyonların `.down.sql` dosyaları **ters
-sırada** uygulanır (DB-1'de ✋ patron onayı; Supabase geri dönüş noktası §4-C önkoşulu):
+sırada** uygulanır (DB-2'de ✋ patron onayı; yedek §8.1 ile alınmış ve doğrulanmış olmalı, §4-C önkoşulu):
 
 ```bash
 ✋ DATABASE_URL=<url> scripts/apply-migrations.sh --down <dosya>.down.sql
@@ -418,11 +434,28 @@ Vekil (§5.1) önce kaldırılır ya da DNS geri alınır; ikisi birden değişm
 
 ## 8. Yedek ve geri yükleme
 
-**Canlı (DB-1) için durum:** §8 betikleri yerel bir süper kullanıcıya (`BACKUP_DATABASE_URL`, `127.0.0.1`) bakar.
-DB-1 (Supabase) için uyarlanmadı. Supabase'in yedek politikası ve bu veritabanı için ayrı bir yedek kararı
-**✋ patron kararıdır** (K14). Bu bölüm, DB-1 için yedek alındığını varsaymaz.
+**Canlı (DB-2) için durum:** §8 betikleri DB-2'nin yerel süper kullanıcısına (`BACKUP_DATABASE_URL`, `fabrika`,
+`127.0.0.1`) bakar; `fonbridge-postgres` loopback'te yayımlıdır. İki yol vardır:
 
-### 8.1 Günlük yedek (kur; yalnız yerel prova veya uyarlamadan sonra)
+- **R2 yolu** (`backup-to-r2.sh`): R2 kovası ve yedek token'ı varsa, aşağıdaki §8.1 kurulumu.
+- **R2 yok yolu** (yerel `pg_dump` + sunucu dışı kopya): R2 anahtarı ya da kovası yoksa yedek bu yoldan alınır.
+  Yerel dosya tek başına yedek sayılmaz; kopya sunucu dışına (ör. patronun yedek alanı) gider. Komutlar, sunucuda:
+
+```bash
+BACKUP_DATABASE_URL="$(sudo grep -E '^BACKUP_DATABASE_URL=' /etc/fonbridge/backup.env | cut -d= -f2-)"   # yalnız bu satır; R2 sırları okunmaz
+D="/var/backups/fonbridge/$(date -u +%Y%m%dT%H%M%SZ)"; install -d -m 700 "$D"
+pg_dump --format=custom --no-owner --file "$D/fonbridge.dump" "$BACKUP_DATABASE_URL"
+pg_restore --list "$D/fonbridge.dump" > /dev/null && echo "ok: dump okunuyor"   # bozuk dökümü yakalar
+sha256sum "$D/fonbridge.dump" > "$D/fonbridge.dump.sha256"
+# Sunucu dışına kopya (hedef ✋ patron kararı; scp/rsync örneği): rsync -a "$D" <uzak-hedef>:/yedek/
+```
+
+Kopya sunucu dışına alınmadan yedek "alındı" sayılmaz (K14). Parola komut satırına ya da logla girmez.
+`pg_dump` ve `pg_restore` host'ta `postgresql-client-16` ile gelir (§1).
+
+Canlı yedek ve saklama kararı **✋ patron kararıdır** (K14). Bu bölüm, DB-2 için yedek alındığını varsaymaz.
+
+### 8.1 Günlük yedek (R2 yolu; kur)
 
 ```bash
 ✋ sudo install -m 600 /dev/null /etc/fonbridge/backup.env   # sonra değerleri doldur
@@ -485,7 +518,7 @@ bağla, giriş yap. Süreyi yaz (RTO ölçümü). `docs/RELEASE_CHECKLIST.md` §
 - Log dönüşümü: her servis için `json-file` 10 MB × 5 (compose'da tanımlı).
 - Uygulama alarmları: `SystemAlert` yalnız `/[locale]/admin/alerts` ekranında (RELEASE_CHECKLIST §5.1).
   E-posta/push bildirimi ve dış uptime izleyici patron kararı (§5.2).
-- Disk: **200 GB** (KVM 4). Yedek + imajlar + DB-1 dışı veri. ✋ `docker image prune` haftalık (manuel, kanıtla).
+- Disk: **200 GB** (KVM 4). Yedek + imajlar + DB-2 (`fonbridge-postgres` volume) + diğer veri. ✋ `docker image prune` haftalık (manuel, kanıtla).
 
 ## 10. Açık kararlar (patron)
 
@@ -495,7 +528,7 @@ bağla, giriş yap. Süreyi yaz (RTO ölçümü). `docs/RELEASE_CHECKLIST.md` §
 | K2 | `CALENDAR`/`EXPERT_PREREG_IP_SALT` ve diğer sırlar değerleri | Sunucuda elle girilir |
 | K3 | Canlıda seed: **karar verildi (lider, FO-250): referans veri zorunlu, demo yok.** `SEED_DEMO=false`; ayrım FO-251'de (fe-fb) | `ops.sh seed` FO-251 birleşene kadar kendi kapısıyla çalışmaz |
 | K4 | `ensure_rls` olay tetikleyicisi: **karar verildi (lider, FO-250): kurulmaz.** Güncellemede `ops.sh rls && ops.sh verify` zorunlu (§6) | Tetikleyici sistem geneli tabloları da etkiler; RLS denetimi `rls:verify` ile ölçülür |
-| K5 | Yerel prova Postgres'inin TLS'siz (yalnız iç ağ) kalması | Canlıda DB-1 TLS (verify-full) ile bağlanır; bu yalnız yerel provayı kapsar |
+| K5 | DB-2 (`fonbridge-postgres`) bağlantısının TLS'siz (yalnız compose ağı, loopback yayımı) kalması mı, yoksa `verify-full` mu | DB-1 döneminde `verify-full` vardı; DB-2 için karar patrona aittir (§0) |
 | K6 | HSTS değeri/süresi (`max-age`) | Uygulama gönderir (NG-124); değer patron kararı |
 | K7 | ACME e-posta adresi: Caddyfile `email` = `info@nexagrant.com` (Caddy profili); CloudPanel Let's Encrypt e-postası ayrıca girilir (✋, değer patron) | Sertifika süresi uyarıları |
 | K8 | R2 yedek kovası ve yazma-token'ı; `age` açık anahtarı | §8.1 |
@@ -503,8 +536,8 @@ bağla, giriş yap. Süreyi yaz (RTO ölçümü). `docs/RELEASE_CHECKLIST.md` §
 | K10 | RPO/RTO hedefi (öneri RPO ≤ 24 sa, RTO ≤ 4 sa) | RELEASE_CHECKLIST §4.2 |
 | K11 | Alan adı tutarlılığı: docs/RELEASE_CHECKLIST.md ve docs/SMTP-SUNUCU.md `fonbridge.com` diyor, kod ve bu paket `nexagrant.com` | Ayrı temizlik işi; bu pakette nexagrant.com kullanıldı |
 | K12 | `fabrika_owner` BYPASSRLS mi (öneri: evet) | FORCE RLS altında migrasyon/seed/verify için satır görmesi gerekir; `fabrika_app` BYPASSRLS'siz kalır |
-| K13 | **DB-1 Supabase projesi, bölgesi ve host'u** (K-584619; kart "EU" diyor, bağlı tek proje Tokyo'da) | Teyit olmadan DB-1 komutları ve `.env` değerleri yazılmaz (§0) |
-| K14 | **DB-1 yedek politikası** (Supabase geri dönüş noktası; §8 uyarlaması) | DB-1 için çalışan yedek yok varsayımı yapılmaz (§8) |
+| K13 | ~~DB-1 Supabase projesi, bölgesi ve host'u~~ (K-584619) | **Kapandı, tarihçe:** canlı veritabanı DB-2'dir (`fonbridge-postgres`); Supabase bu belgede kullanılmaz (§0) |
+| K14 | **DB-2 yedek politikası** (R2 mi, yerel `pg_dump` + sunucu dışı kopya mı; hedef, saklama süresi, şifreleme anahtarı sahibi) | DB-2 için çalışan ve sunucu dışına kopyalanmış yedek varsayımı yapılmaz (§8) |
 | K15 | Nginx ile web arasında Varnish olup olmayacağı (`TRUSTED_PROXY_HOPS` 1 mi 3 mü) | §5.1 madde 3a |
 | K16 | UFW'de 8443 (CloudPanel paneli) açık mı kapalı mı | §1; yalnız patron |
 
@@ -520,5 +553,5 @@ Yapılanlar ve sonuçları ilgili kart raporlarında:
 - FO-302 (Y-5/Y-6/D-7..D-9): `.env.db` ayrımı; geçici `pgvector:pg16` üzerinde bootstrap → diff → push →
   rls-role → rls → migrate → rls → verify zinciri geçti (FO-302 raporu)
 
-Yapılmayanlar: sunucu kurulumu, DNS, gerçek sertifika, canlı veritabanı (DB-1), R2 yedek yazımı, Hostinger,
+Yapılmayanlar: sunucu kurulumu, DNS, gerçek sertifika, canlı veritabanı (DB-2), R2 yedek yazımı, Hostinger,
 yerel nginx ile çalışan tam prova (Faz A madde 5; ayrı kanıt).
