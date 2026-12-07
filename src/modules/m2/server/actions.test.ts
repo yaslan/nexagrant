@@ -105,6 +105,7 @@ describe('m2 actions — phantom relation regression', () => {
         grounded: false,
         groundedSections: { summary: false },
         needsReview: { summary: false },
+        missingSections: [],
       });
 
       const findFirstArgs = vi.mocked(prisma.opportunity.findFirst).mock.calls[0]?.[0];
@@ -248,6 +249,7 @@ describe('m2 actions — phantom relation regression', () => {
         grounded: false,
         groundedSections: { summary: false, objectives: false, impact: false },
         needsReview: { summary: false, objectives: false, impact: false },
+        missingSections: [],
       });
     });
 
@@ -357,6 +359,7 @@ describe('m2 actions — phantom relation regression', () => {
         grounded: false,
         groundedSections: { summary: false, objectives: false, impact: false },
         needsReview: { summary: false, objectives: false, impact: false },
+        missingSections: [],
       });
       expect(retrieveChunks).not.toHaveBeenCalled();
       expect(generateText).toHaveBeenCalledTimes(3);
