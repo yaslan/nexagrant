@@ -1582,7 +1582,8 @@
           "REJECTED": "Eligibility: not eligible (internal pre-assessment)"
         },
         "revoke": "Remove assignment",
-        "revokeLabel": "Remove assignment: {expert}, {target}"
+        "revokeLabel": "Remove assignment: {expert}, {target}",
+        "inactive": "Inactive: this person is no longer an expert member; the seat cannot be used again"
       },
       "eligibility": {
         "title": "Call eligibility approval",
