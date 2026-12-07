@@ -1554,7 +1554,16 @@ export default function KanbanBoard({
                   onChange={(e) => setFormData({ ...formData, ownerId: e.target.value })}
                   className="w-full text-xs bg-ground border border-border rounded-xl p-3 text-ink font-semibold focus:outline-none focus:ring-2 focus:ring-accent"
                 >
-                  {members.length === 0 && <option value="">{t('board.membersLoading')}</option>}
+                  {/* Not "Yükleniyor…" for good once the load has failed (NG-480): the reason, as on the note box. */}
+                  {members.length === 0 && (
+                    <option value="" data-testid="pipeline-create-owner-empty">
+                      {membersStatus === 'loading'
+                        ? t('board.membersLoading')
+                        : membersStatus === 'error'
+                          ? t('board.membersLoadFailed')
+                          : '—'}
+                    </option>
+                  )}
                   {members.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.avatar} {m.name} — ({m.role})
