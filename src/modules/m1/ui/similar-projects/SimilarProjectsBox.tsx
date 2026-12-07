@@ -8,14 +8,15 @@ import type { SimilarProject } from '@/core/contracts/similar-projects';
 import { formatMinorWhole } from '@/lib/money';
 
 import { PartnerSearchBoundary } from '../partner-search/PartnerSearchBoundary';
-import { durationMonths, orderedMembers, readSimilarProjects, type SimilarProjectsView } from './model';
+import {
+  durationMonths,
+  orderedMembers,
+  similarBoxAnswer,
+  type SimilarBoxAnswer,
+  type SimilarProjectsView,
+} from './model';
 
-type State =
-  | { kind: 'loading' }
-  | { kind: 'ready'; view: SimilarProjectsView }
-  | { kind: 'upgrade' }
-  | { kind: 'hidden' }
-  | { kind: 'error' };
+type State = { kind: 'loading' } | SimilarBoxAnswer;
 
 /**
  * NG-50 (BE-16) — "Similar funded projects" on the call detail page: funded
@@ -47,15 +48,8 @@ function Box({ topicIdentifier, upgradeHref }: { topicIdentifier: string; upgrad
           { signal: controller.signal, headers: { accept: 'application/json' } },
         );
         const body: unknown = await res.json().catch(() => null);
-        // NexaGrant plan gate (route-gate.ts): 403 { code: 'NG_FEATURE_NOT_IN_PLAN' } means "upgrade".
-        const code = body && typeof body === 'object' && 'code' in body ? body.code : undefined;
-        const view = res.ok ? readSimilarProjects(body) : null;
-        if (view) setState({ kind: 'ready', view });
-        else if (res.ok) setState({ kind: 'error' });
-        else if (res.status === 403 && code === 'NG_FEATURE_NOT_IN_PLAN') setState({ kind: 'upgrade' });
-        // Module off, role without access, a topic the API does not know (live SEDIA hit) or refuses: nothing to say.
-        else if ([400, 401, 403, 404].includes(res.status)) setState({ kind: 'hidden' });
-        else setState({ kind: 'error' });
+        // NG-495: the mapping (404 → data preparing; 400/401/403 → hidden; plan gate → upgrade) lives in model.ts.
+        setState(similarBoxAnswer(res.status, body));
       } catch {
         if (!controller.signal.aborted) setState({ kind: 'error' });
       }

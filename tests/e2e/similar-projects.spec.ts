@@ -246,4 +246,25 @@ test.describe('NG-50 similar funded projects', () => {
     await page.getByTestId('similar-projects-box').scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${SHOTS}/ng50-similar-projects-no-data.png` });
   });
+
+  // NG-495: the API answers 404 for a topic it does not know yet (a topic just imported, before its CORDIS
+  // rows). The box must stay on the page and say the data is being prepared; it is hidden only for 400/401/403.
+  test('404 topic not known yet: the box stays and says the data is being prepared', async ({ page }) => {
+    await page.route('**/api/cordis/similar-projects?**', (route) =>
+      route.fulfill({
+        status: 404,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: false, error: 'topic_not_found' }),
+      }),
+    );
+    await open(page, 'tr', TOPIC);
+    const box = page.getByTestId('similar-projects-box');
+    await expect(box.getByRole('heading', { name: 'Benzer fonlanmış projeler' })).toBeVisible();
+    const warning = box.getByTestId('similar-projects-warning');
+    await expect(warning).toHaveText(
+      'Veri hazırlanıyor: CORDIS proje kayıtları henüz içe aktarılmadı; benzer projeler hazır olduğunda burada görünecek.',
+    );
+    await expect(warning).toHaveAttribute('data-status', 'no_data');
+    await expect(box.getByTestId('similar-project')).toHaveCount(0);
+  });
 });

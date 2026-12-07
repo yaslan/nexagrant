@@ -127,6 +127,33 @@ export function readSimilarProjects(body: unknown): SimilarProjectsView | null {
   };
 }
 
+/** What the call-detail box shows for one HTTP answer. */
+export type SimilarBoxAnswer =
+  | { kind: 'ready'; view: SimilarProjectsView }
+  | { kind: 'upgrade' }
+  | { kind: 'hidden' }
+  | { kind: 'error' };
+
+/**
+ * NG-495 — maps one `/api/cordis/similar-projects` answer to the box state.
+ * - 200 with a readable body → the list (with its warnings).
+ * - 404 (`topic_not_found`: a topic the API does not know yet, e.g. just imported) → "data being prepared",
+ *   the same view as `no_data`, so the box stays on the page.
+ * - 400/401/403 → hidden (module off, no access, refused). 403 NG_FEATURE_NOT_IN_PLAN → upgrade prompt.
+ */
+export function similarBoxAnswer(status: number, body: unknown): SimilarBoxAnswer {
+  const view = status >= 200 && status < 300 ? readSimilarProjects(body) : null;
+  if (view) return { kind: 'ready', view };
+  if (status >= 200 && status < 300) return { kind: 'error' };
+  const code = isRecord(body) ? body.code : undefined;
+  if (status === 403 && code === 'NG_FEATURE_NOT_IN_PLAN') return { kind: 'upgrade' };
+  if (status === 404) {
+    return { kind: 'ready', view: { status: 'no_data', minimum: 5, frameworks: [], projects: [] } };
+  }
+  if (status === 400 || status === 401 || status === 403) return { kind: 'hidden' };
+  return { kind: 'error' };
+}
+
 /** Partners shown in the card line, coordinator first; the rest is behind "show consortium". */
 export function orderedMembers(project: SimilarProject): SimilarProjectMember[] {
   const coord = project.consortium.coordinator;

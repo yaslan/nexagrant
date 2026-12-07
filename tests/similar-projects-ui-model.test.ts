@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { durationMonths, orderedMembers, readSimilarProjects } from '@/modules/m1/ui/similar-projects/model';
+import { durationMonths, orderedMembers, readSimilarProjects, similarBoxAnswer } from '@/modules/m1/ui/similar-projects/model';
 
 /**
  * NG-50 (BE-16) — the call-detail box reads `/api/cordis/similar-projects`
@@ -115,5 +115,22 @@ describe('NG-16 outputs and duration', () => {
     expect(durationMonths('2024-01-01', null)).toBeNull();
     expect(durationMonths('not-a-date', '2027-12-31')).toBeNull();
     expect(durationMonths('2027-12-31', '2024-01-01')).toBeNull();
+  });
+
+  test('404 (topic the API does not know yet) is shown as data preparing, not hidden (NG-495)', () => {
+    const answer = similarBoxAnswer(404, { success: false, error: 'topic_not_found' });
+    expect(answer).toEqual({ kind: 'ready', view: expect.objectContaining({ status: 'no_data', projects: [] }) });
+  });
+
+  test('400, 401 and 403 (refused, not allowed) stay hidden (NG-495)', () => {
+    for (const status of [400, 401, 403]) {
+      expect(similarBoxAnswer(status, { success: false })).toEqual({ kind: 'hidden' });
+    }
+  });
+
+  test('403 NG_FEATURE_NOT_IN_PLAN is the upgrade prompt; other failures are errors', () => {
+    expect(similarBoxAnswer(403, { code: 'NG_FEATURE_NOT_IN_PLAN' })).toEqual({ kind: 'upgrade' });
+    expect(similarBoxAnswer(500, {})).toEqual({ kind: 'error' });
+    expect(similarBoxAnswer(200, { status: 'unknown_status' })).toEqual({ kind: 'error' });
   });
 });
