@@ -6040,7 +6040,29 @@
     "uploading": "Uploading...",
     "save": "Save Evidence",
     "pageTitle": "Evidence Pack",
-    "pageDescription": "Centralize your organization's core capabilities, certificates, and past results. Upload valid documents (Cloudflare R2) and use them directly when generating proposals."
+    "pageDescription": "Centralize your organization's core capabilities, certificates, and past results. Upload valid documents (Cloudflare R2) and use them directly when generating proposals.",
+    "topicStat": {
+      "title": "Success rates by topic",
+      "description": "Topic-level statistics imported from the Horizon Dashboard. These rates are not your evidence; they are for comparison by organisation type.",
+      "noTenantType": "Your organisation type is not set on your profile; all organisation types are shown.",
+      "filterLabel": "Organisation type",
+      "filterAll": "All",
+      "highlightBadge": "Your organisation type",
+      "unspecified": "Organisation type not specified",
+      "allCountries": "All countries",
+      "rateLabel": "Success rate",
+      "proposalsFunded": "Funded {funded} / proposals {proposals}",
+      "sourceLabel": "Source: {source}",
+      "recordLabel": "Record: {id}",
+      "empty": "No topic record with a rate for this filter.",
+      "org": {
+        "HES": "Higher education / training institution",
+        "REC": "Research organisation",
+        "PRC": "Private sector (incl. SMEs)",
+        "PUB": "Public body",
+        "OTH": "Other (NGO, cluster etc.)"
+      }
+    }
   },
   "pipelineBoard": {
     "unassigned": "Unassigned"

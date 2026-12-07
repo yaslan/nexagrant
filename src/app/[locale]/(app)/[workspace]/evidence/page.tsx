@@ -4,6 +4,10 @@ import { moduleGate } from '@/lib/modules/guard';
 import { requireTenantPage } from '@/lib/tenant';
 import { getTranslations } from 'next-intl/server';
 import { loadEvidenceItems } from './data';
+import TopicStatPanel from './topic-stat-panel';
+import type { TopicStatInput } from '@/modules/m3/server/topic-stat-breakdown';
+import { topicStatOrgTypeFor } from '@/modules/m3/server/topic-stat-org';
+import { loadTenantOrgType, loadTopicStatRows } from '@/modules/m3/server/topic-stat-data';
 
 /**
  * The Evidence Pack (M3).
@@ -37,6 +41,18 @@ export default async function EvidencePage({
     console.warn(`[Evidence] DB query bypassed: ${errorMessage(e)}`);
   }
 
+  // NG-465: konu-bazlı oranlar. Okunamazsa panel boş kalır; kanıt listesi etkilenmez.
+  let topicStatRows: TopicStatInput[] = [];
+  let tenantOrgType: string | null = null;
+  try {
+    [tenantOrgType, topicStatRows] = await Promise.all([
+      loadTenantOrgType(tenantId),
+      loadTopicStatRows(tenantId),
+    ]);
+  } catch (e) {
+    console.warn(`[Evidence] topic stats bypassed: ${errorMessage(e)}`);
+  }
+
   const t = await getTranslations('evidence');
 
   return (
@@ -51,6 +67,8 @@ export default async function EvidencePage({
       </div>
 
       <EvidenceClient initialData={evidence} locale={locale} />
+
+      <TopicStatPanel rows={topicStatRows} preferred={topicStatOrgTypeFor(tenantOrgType)} />
     </div>
   );
 }
