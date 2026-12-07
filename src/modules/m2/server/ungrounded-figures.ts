@@ -13,9 +13,20 @@
  */
 const FIGURE_PATTERN = /\d|%|€|£|₺|\$|\b(?:EUR|USD|GBP|TRY|TL)\b/;
 
-/** True when the text contains a digit, a percent sign, or a currency mark. */
+/**
+ * Money and percent words in Turkish and English, in any case. Matched as whole
+ * words: the lookarounds use Unicode letter classes because JavaScript's `\b`
+ * does not treat "ü" as a letter, so "yüzde" would never match with `\b`. This
+ * keeps "Europe" and "Milyonlarca" from matching "euro" and "milyon".
+ * Turkish suffixed forms ("avroya", "yüzdesi") are not matched; the prompt asks
+ * for no figures, and this is a known gap.
+ */
+const FIGURE_WORD_PATTERN =
+  /(?<!\p{L})(?:euro|avro|dolar|dollar|lira|sterlin|yüzde|percent|milyon|milyar|million|billion)(?!\p{L})/iu;
+
+/** True when the text contains a digit, a percent sign, a currency mark, or a money or percent word. */
 export function containsFigure(text: string): boolean {
-  return FIGURE_PATTERN.test(text);
+  return FIGURE_PATTERN.test(text) || FIGURE_WORD_PATTERN.test(text);
 }
 
 /**
