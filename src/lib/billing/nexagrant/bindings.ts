@@ -151,6 +151,16 @@ export const NG_ROUTE_BINDINGS: readonly NgRouteBinding[] = [
     module: 'M1',
     moduleGuardFile: CORDIS_GUARD,
   },
+  {
+    kind: 'route',
+    feature: 'similar_projects',
+    route: '/api/cordis/similar-projects',
+    file: 'src/app/api/cordis/similar-projects/route.ts',
+    method: 'GET',
+    action: 'view_partner_search',
+    module: 'M1',
+    moduleGuardFile: CORDIS_GUARD,
+  },
 ];
 
 /**
@@ -206,6 +216,7 @@ export const NG_KEY_ROUTES: readonly NgKeyRoute[] = [
   { door: 'cordis', file: 'src/app/api/cordis/organizations/route.ts', feature: 'partner_search', action: PARTNER_KEY_ACTION },
   { door: 'cordis', file: 'src/app/api/cordis/organizations/[id]/route.ts', feature: 'partner_search', action: PARTNER_KEY_ACTION },
   { door: 'cordis', file: 'src/app/api/cordis/projects/route.ts', feature: 'similar_projects', action: PARTNER_KEY_ACTION },
+  { door: 'cordis', file: 'src/app/api/cordis/similar-projects/route.ts', feature: 'similar_projects', action: PARTNER_KEY_ACTION },
 ];
 
 /** Features with no product route to gate today, each with the reason. */

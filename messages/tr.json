@@ -6618,5 +6618,36 @@
       "previous": "Önceki sayfa",
       "next": "Sonraki sayfa"
     }
+  },
+  "SimilarProjects": {
+    "title": "Benzer fonlanmış projeler",
+    "subtitle": "Bu konuya yakın, CORDIS'te kayıtlı fonlanmış projeler; program, konsorsiyum ve bütçe CORDIS kaydından.",
+    "loading": "Benzer projeler aranıyor…",
+    "error": "Benzer projeler şu an yüklenemedi.",
+    "locked": "Benzer fonlanmış projeleri görmek için planınızı yükseltin.",
+    "upgradeCta": "Planı yükselt",
+    "noData": "CORDIS proje verisi henüz içe aktarılmadı; benzer proje gösterilemiyor.",
+    "noMatch": "Bu konu için CORDIS'te benzer fonlanmış proje bulunamadı.",
+    "insufficient": "Yalnız {count, plural, other {# benzer proje}} bulundu (hedef en az {minimum, number}). Sonuçları dikkatle yorumlayın.",
+    "count": "{count, plural, other {# benzer fonlanmış proje}}",
+    "attribution": "Kaynak: CORDIS, Avrupa Komisyonu (CC BY 4.0)",
+    "attributionScoped": "Kaynak: CORDIS ({frameworks}), Avrupa Komisyonu (CC BY 4.0). Aranan programlar: {frameworks}.",
+    "unknown": "bilinmiyor",
+    "totalCost": "Toplam maliyet:",
+    "ecContribution": "AB katkısı:",
+    "consortium": "Konsorsiyum:",
+    "consortiumSummary": "{size, plural, other {# ortak}}, {countries, plural, other {# ülke}}",
+    "coordinator": "Koordinatör:",
+    "matchedByLabel": "Neden listelendi",
+    "signal": {
+      "same_topic": "Aynı konu kodu",
+      "same_topic_other_year": "Aynı konu, başka yıl",
+      "same_cluster": "Aynı küme",
+      "keyword": "Anahtar kelime örtüşmesi"
+    },
+    "showMembers": "Konsorsiyumu göster ({count, plural, other {# ortak}})",
+    "roleCoordinator": "koordinatör",
+    "roleParticipant": "ortak",
+    "evidence": "Kayıt: CORDIS proje {id}"
   }
 }
