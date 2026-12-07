@@ -13,8 +13,9 @@ import { PRODUCT_NAME } from '@/lib/brand';
 import { z } from 'zod';
 import { findAccessibleTemplate, firstInvalidSectionKey, sectionsWithWordLimit, templateSections } from './templates';
 import { classifyDraftError, type DraftStage } from './draft-error';
+import { hasDraftText, missingSectionKeys } from './draft-text';
 import { needsFigureReview } from './ungrounded-figures';
-import type { ConceptDraftResult, ConceptNoteContent, ConceptSaveResult } from '../types';
+import type { ConceptDraftFailure, ConceptDraftResult, ConceptNoteContent, ConceptSaveResult } from '../types';
 
 /**
  * M2 concept notes.
@@ -153,52 +154,76 @@ async function draftConceptNote(
   // still came back with a figure, so the editor can point at them.
   const groundedSections: Record<string, boolean> = {};
   const needsReview: Record<string, boolean> = {};
+
+  // NG-466 (NG-456 Ö1): every section is a paid call. A section that fails after
+  // earlier ones were drafted used to throw, and the drafted text was lost although
+  // its credits were spent. Now the loop stops there, the sections drafted so far
+  // are kept, and the answer lists what is missing. The failure is returned as is
+  // only when no section was drafted at all.
+  let failure: ConceptDraftFailure | null = null;
+  let sectionStage: DraftStage = 'retrieval';
   for (const section of schema) {
-    let contextStr = '';
-    if (useRetrieval) {
-      const searchQuery = `${opp.title} ${topic?.title || ''} ${section.promptKey}`;
-      enter('retrieval');
-      const ragResults = await retrieveChunks(searchQuery, 3, tenantId, { userId });
-      if (ragResults && Array.isArray(ragResults)) {
-        contextStr = ragResults.map(r => r.text).join('\n\n');
+    try {
+      let contextStr = '';
+      if (useRetrieval) {
+        const searchQuery = `${opp.title} ${topic?.title || ''} ${section.promptKey}`;
+        sectionStage = 'retrieval';
+        enter(sectionStage);
+        const ragResults = await retrieveChunks(searchQuery, 3, tenantId, { userId });
+        if (ragResults && Array.isArray(ragResults)) {
+          contextStr = ragResults.map(r => r.text).join('\n\n');
+        }
       }
+      const sectionGrounded = contextStr.trim() !== '';
+
+      // `String(...)` keeps what the template literal printed for a missing topic or
+      // promptKey ("undefined"). `section` comes from a template a tenant can own, so
+      // `promptKey` is data like the rest; `maxWords` was checked above.
+      const request = separatedPrompt(
+        'm2/concept-note-section',
+        { maxWords: section.maxWords },
+        {
+          topic_title: String(topic?.title),
+          topic_identifier: String(topic?.identifier),
+          opportunity_title: opp.title,
+          additional_inputs: JSON.stringify(inputs),
+          background_context: contextStr,
+          section_task: String(section.promptKey),
+        },
+        locale
+      );
+
+      sectionStage = 'generation';
+      enter(sectionStage);
+      const generatedText = await generateText({
+        tenantId,
+        userId,
+        module: 'M2',
+        purpose: `Drafting section: ${section.key}`,
+        proposalId: opportunityId,
+        section: section.key,
+        ...request
+      });
+
+      groundedSections[section.key] = sectionGrounded;
+      content[section.key] = generatedText;
+      // Scanned before the note is saved: the prompt's "write no figures" rule is
+      // not enforced by the model, so the output is checked here (B1).
+      needsReview[section.key] = needsFigureReview(generatedText, sectionGrounded);
+    } catch (error) {
+      // The raw reason stays in the server log; the answer carries the code only.
+      console.error(`[M2] concept note section ${section.key} failed at ${sectionStage}`, error);
+      failure = classifyDraftError(error, sectionStage);
+      break;
     }
-    const sectionGrounded = contextStr.trim() !== '';
-    groundedSections[section.key] = sectionGrounded;
-
-    // `String(...)` keeps what the template literal printed for a missing topic or
-    // promptKey ("undefined"). `section` comes from a template a tenant can own, so
-    // `promptKey` is data like the rest; `maxWords` was checked above.
-    const request = separatedPrompt(
-      'm2/concept-note-section',
-      { maxWords: section.maxWords },
-      {
-        topic_title: String(topic?.title),
-        topic_identifier: String(topic?.identifier),
-        opportunity_title: opp.title,
-        additional_inputs: JSON.stringify(inputs),
-        background_context: contextStr,
-        section_task: String(section.promptKey),
-      },
-      locale
-    );
-
-    enter('generation');
-    const generatedText = await generateText({
-      tenantId,
-      userId,
-      module: 'M2',
-      purpose: `Drafting section: ${section.key}`,
-      proposalId: opportunityId,
-      section: section.key,
-      ...request
-    });
-    
-    content[section.key] = generatedText;
-    // Scanned before the note is saved: the prompt's "write no figures" rule is
-    // not enforced by the model, so the output is checked here (B1).
-    needsReview[section.key] = needsFigureReview(generatedText, sectionGrounded);
   }
+
+  // NG-466 Ö3: nothing drafted means nothing to save. A failure is returned with
+  // its code; a clean run whose model returned only blank text is EMPTY_DRAFT.
+  if (!hasDraftText(content)) return failure ?? { ok: false, code: 'EMPTY_DRAFT' };
+  // A partial draft keeps every template key (blank where not written), as a full one does.
+  const missingSections = missingSectionKeys(schema, content);
+  for (const key of missingSections) content[key] = '';
   const grounded = Object.values(groundedSections).some(Boolean);
 
   // 4. Save to db
@@ -220,7 +245,18 @@ async function draftConceptNote(
   // `grounded: false` means no section had background documents: its numbers and
   // names are not from the tenant's sources (B1). `groundedSections` gives the
   // per-section picture, and `needsReview` marks the figures to check.
-  return { ok: true, noteId: note.id, content, grounded, groundedSections, needsReview };
+  // NG-466: when `failure` is set this is a partial draft; `missingSections` names
+  // the sections it does not have and `partialReason` says why generation stopped.
+  return {
+    ok: true,
+    noteId: note.id,
+    content,
+    grounded,
+    groundedSections,
+    needsReview,
+    missingSections,
+    partialReason: failure?.code,
+  };
 }
 
 /**
@@ -295,6 +331,8 @@ export async function saveConceptNote(input: unknown): Promise<ConceptSaveResult
     if (!opportunity || !template) return { ok: false, code: 'NOT_FOUND' };
 
     const sectionContent = sectionContentFor(template.schema, content);
+    // NG-466 Ö3: Save with no note yet must not create an empty concept note.
+    if (!hasDraftText(sectionContent)) return { ok: false, code: 'EMPTY' };
 
     const note = await withTenant(tenantId, (tx) =>
       tx.conceptNote.create({

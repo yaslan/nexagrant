@@ -72,6 +72,7 @@ describe('ConceptNoteEditor — result band instead of alert()', () => {
   test('a generated draft shows a status band, no dialog', async () => {
     actions.generateConceptNoteDraft.mockResolvedValue({
       ok: true,
+      missingSections: [],
       noteId: 'note-1',
       content: { summary: 'x' },
       grounded: true,
@@ -90,6 +91,7 @@ describe('ConceptNoteEditor — result band instead of alert()', () => {
   test('a draft without background documents shows the ungrounded warning', async () => {
     actions.generateConceptNoteDraft.mockResolvedValue({
       ok: true,
+      missingSections: [],
       noteId: 'note-1',
       content: { summary: 'x' },
       grounded: false,
@@ -107,6 +109,7 @@ describe('ConceptNoteEditor — result band instead of alert()', () => {
   test('a draft where only some sections had background documents says so, not that none did', async () => {
     actions.generateConceptNoteDraft.mockResolvedValue({
       ok: true,
+      missingSections: [],
       noteId: 'note-1',
       content: { summary: 'x', impact: 'y' },
       grounded: true,
@@ -125,6 +128,7 @@ describe('ConceptNoteEditor — result band instead of alert()', () => {
   test('a section the scan flagged is marked in the editor, in the viewer language', async () => {
     actions.generateConceptNoteDraft.mockResolvedValue({
       ok: true,
+      missingSections: [],
       noteId: 'note-1',
       content: { summary: 'Three partners will deliver 35%.' },
       grounded: false,
@@ -152,6 +156,29 @@ describe('ConceptNoteEditor — result band instead of alert()', () => {
     const band = await screen.findByRole('alert');
     expect(band.textContent).toContain('"Executive Summary"');
     expect(band.textContent).not.toContain('withheld');
+  });
+
+  test('a partial draft is an alert that names the sections not written and why (NG-466 Ö1)', async () => {
+    actions.generateConceptNoteDraft.mockResolvedValue({
+      ok: true,
+      noteId: 'note-1',
+      content: { summary: 'x', impact: '' },
+      grounded: false,
+      groundedSections: { summary: false, impact: false },
+      needsReview: { summary: false, impact: false },
+      missingSections: ['impact'],
+      partialReason: 'INSUFFICIENT_CREDITS',
+    });
+    renderEditor('en', undefined, [
+      { key: 'summary', labelKey: 'Executive Summary', maxWords: 500 },
+      { key: 'impact', labelKey: 'Impact', maxWords: 500 },
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: enMessages.ConceptNote.editor.generate }));
+
+    const band = await screen.findByRole('alert');
+    expect(band.textContent).toContain(enMessages.ConceptNote.editor.partialDraft.replace('{sections}', 'Impact'));
+    expect(band.textContent).toContain(enMessages.ConceptNote.editor.draftErrors.INSUFFICIENT_CREDITS);
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
   test('a section key missing from the schema is shown raw, and the editor does not crash', async () => {
@@ -256,6 +283,7 @@ describe('ConceptNoteEditor — NG-456 draft, save and way back', () => {
   test('a successful draft fills all three sections without a reload', async () => {
     actions.generateConceptNoteDraft.mockResolvedValue({
       ok: true,
+      missingSections: [],
       noteId: 'note-9',
       content: { summary: 'Özet metni', objectives: 'Hedef metni', impact: 'Etki metni' },
       grounded: false,

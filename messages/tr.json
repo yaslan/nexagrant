@@ -706,6 +706,7 @@
       "words": "Kelime: {count} / {max}",
       "noTemplate": "Sistemde konsept notu şablonu bulunamadı. Seed verisini yükleyin.",
       "invalidSection": "Taslak üretilemedi: şablondaki \"{section}\" bölümünün kelime sınırı geçersiz. Şablonu düzeltip yeniden deneyin. Kredi harcanmadı.",
+      "partialDraft": "Taslak kısmen kaydedildi. Yazılamayan bölümler: {sections}. Bu bölümleri elle yazın; yukarıdaki bölümler için krediler zaten harcandı.",
       "backToOpportunity": "← Fırsata dön",
       "draftErrors": {
         "AI_NOT_CONFIGURED": "Taslak üretilemedi: bu ortamda yapay zekâ hizmeti yapılandırılmamış. Yöneticinize bildirin. Kredi harcanmadı.",
@@ -713,12 +714,14 @@
         "PLAN_LIMIT": "Taslak üretilemedi: planınızın bu ayki yapay zekâ kullanım hakkı doldu.",
         "RETRIEVAL_FAILED": "Taslak üretilemedi: arka plan bilgileri şu anda alınamıyor. Birkaç dakika sonra yeniden deneyin.",
         "NOT_FOUND": "Taslak üretilemedi: fırsat ya da şablon bulunamadı. Sayfayı yenileyip yeniden deneyin.",
+        "EMPTY_DRAFT": "Taslak üretilemedi: model hiçbir bölüm için metin döndürmedi. Hiçbir şey kaydedilmedi. Yeniden deneyin.",
         "UNKNOWN": "Taslak üretilemedi. Lütfen yeniden deneyin; sorun sürerse yöneticinize bildirin."
       },
       "saveErrors": {
         "NOT_FOUND": "Kaydedilemedi: not, fırsat ya da şablon bulunamadı. Sayfayı yenileyip yeniden deneyin.",
         "templateUnavailable": "Kaydedilemedi: bu notun şablonu artık size açık değil. Değişiklikleriniz kaydedilmedi; metni kopyalayıp yöneticinize bildirin.",
         "INVALID": "Kaydedilemedi: gönderilen içerik geçersiz.",
+        "EMPTY": "Kaydedilemedi: yeni bir konsept notu kaydetmeden önce en az bir bölüme metin yazın.",
         "UNKNOWN": "Kaydedilemedi. Lütfen yeniden deneyin."
       }
     },
