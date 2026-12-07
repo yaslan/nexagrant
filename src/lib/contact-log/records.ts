@@ -11,6 +11,11 @@
  *  2. The summary carries no contact details. An e-mail address or phone number in the free text
  *     is refused with the same masking rule that partner-search text uses (maskContact), so the
  *     rule is kept in one place.
+ *  3. The summary names no person: organisation and role only (legal decision 08.12, NG-56 Q1).
+ *     A person's name cannot be detected reliably in code (a name-based check would refuse valid
+ *     notes), so this rule is a user-facing instruction, not a server check. It is delivered as
+ *     the i18n key CONTACT_LOG_RULE_KEY, which every screen or API that takes a note must show.
+ *     Each refusal also maps to an i18n key (contactLogRefusalKey).
  *
  * Every read and write runs in `withTenant`. Another tenant's id answers like an id that does not
  * exist. A missing tenant id throws before any query runs. Bulk export of these rows is refused
@@ -43,6 +48,22 @@ export type ContactLogRefusal =
   | 'PERSON_NOT_FOUND'
   | 'CONTACT_DETAILS_IN_SUMMARY'
   | 'INVALID_INPUT';
+
+/** i18n key of the rule a note must follow: organisation and role, never a person's name. */
+export const CONTACT_LOG_RULE_KEY = 'ContactLog.summaryRule';
+
+const REFUSAL_KEYS: Record<ContactLogRefusal, string> = {
+  NOT_FOUND: 'ContactLog.refusal.notFound',
+  NOT_APPLIED: 'ContactLog.refusal.notApplied',
+  PERSON_NOT_FOUND: 'ContactLog.refusal.personNotFound',
+  CONTACT_DETAILS_IN_SUMMARY: 'ContactLog.refusal.contactDetailsInSummary',
+  INVALID_INPUT: 'ContactLog.refusal.invalidInput',
+};
+
+/** The i18n key that explains a refusal to the user. Callers translate it with t(...). */
+export function contactLogRefusalKey(refusal: ContactLogRefusal): string {
+  return REFUSAL_KEYS[refusal];
+}
 
 export type Scope = { tenantId: string; userId: string; role: string };
 

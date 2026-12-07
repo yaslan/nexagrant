@@ -1,6 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { recordContactLog, canProcessPersonData, ContactLogInputSchema } from './records';
+import tr from '../../../messages/tr.json';
+import en from '../../../messages/en.json';
+
+import {
+  recordContactLog,
+  canProcessPersonData,
+  ContactLogInputSchema,
+  CONTACT_LOG_RULE_KEY,
+  contactLogRefusalKey,
+  type ContactLogRefusal,
+} from './records';
 
 type Tx = {
   opportunity: { findFirst: ReturnType<typeof vi.fn> };
@@ -97,6 +107,50 @@ describe('recordContactLog', () => {
 
   it('throws when the tenant id is missing, so no query runs unscoped', async () => {
     await expect(recordContactLog({ ...scope, tenantId: '' }, base)).rejects.toThrow(/tenantId is required/);
+  });
+});
+
+/** Resolves a dotted i18n key ("ContactLog.refusal.notFound") in a parsed messages file. */
+function lookup(messages: unknown, key: string): string | undefined {
+  let node: unknown = messages;
+  for (const part of key.split('.')) {
+    if (typeof node !== 'object' || node === null) return undefined;
+    node = (node as Record<string, unknown>)[part];
+  }
+  return typeof node === 'string' ? node : undefined;
+}
+
+describe('ContactLog i18n: no-name rule and refusal messages (NG-56 Q1, TR + EN)', () => {
+  const refusals: ContactLogRefusal[] = [
+    'NOT_FOUND',
+    'NOT_APPLIED',
+    'PERSON_NOT_FOUND',
+    'CONTACT_DETAILS_IN_SUMMARY',
+    'INVALID_INPUT',
+  ];
+
+  it('the rule key resolves in TR and EN and tells the writer to leave names out', () => {
+    const trRule = lookup(tr, CONTACT_LOG_RULE_KEY);
+    const enRule = lookup(en, CONTACT_LOG_RULE_KEY);
+    expect(trRule).toMatch(/adını yazmayın/);
+    expect(trRule).toMatch(/kurum ve rol/);
+    expect(enRule).toMatch(/Do not write a person's name/);
+    expect(enRule).toMatch(/organisation and role/);
+  });
+
+  it.each(refusals)('%s maps to a non-empty message in both TR and EN', (refusal) => {
+    const key = contactLogRefusalKey(refusal);
+    expect(lookup(tr, key)?.length ?? 0).toBeGreaterThan(0);
+    expect(lookup(en, key)?.length ?? 0).toBeGreaterThan(0);
+  });
+
+  it('a refused e-mail in the summary maps to the contact-details message, not a generic one', async () => {
+    const result = await recordContactLog(scope, { ...base, summary: 'Yanıt: ali@example.com' });
+    expect(result).toEqual({ refused: 'CONTACT_DETAILS_IN_SUMMARY' });
+    const key = contactLogRefusalKey('CONTACT_DETAILS_IN_SUMMARY');
+    expect(key).toBe('ContactLog.refusal.contactDetailsInSummary');
+    expect(lookup(tr, key)).toMatch(/e-posta adresi veya telefon numarası/);
+    expect(lookup(en, key)).toMatch(/e-mail address or phone number/);
   });
 });
 
