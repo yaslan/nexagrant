@@ -62,6 +62,7 @@ model Tenant {
   interregAnalyses InterregAnalysis[]
   orgReadiness  OrgReadiness[]
   projectIdeas  ProjectIdea[]
+  contactLogs   ContactLog[]
   notificationPreferences NotificationPreference[]
   notificationEmailItems  NotificationEmailItem[]
   // M18 Client Pipeline (NG-143). Tenant-level; no workspace scope (lead assumption, K4).
@@ -164,6 +165,7 @@ model User {
   withdrawnSeats     ConsortiumSeat[] @relation("SeatWithdrawnBy")
   createdProjectIdeas ProjectIdea[]
   decisions          DecisionLog[]
+  contactLogs        ContactLog[]
   opportunityNotes   OpportunityNote[]
   assignedOpportunityTasks OpportunityTask[] @relation("OpportunityTaskAssignee")
   createdOpportunityTasks  OpportunityTask[] @relation("OpportunityTaskCreatedBy")
@@ -1444,6 +1446,7 @@ model Opportunity {
   meetingBriefs MeetingBrief[]
   internalApproval InternalApproval?
   decisionLog  DecisionLog[]
+  contactLogs  ContactLog[]
   noteEntries  OpportunityNote[]
   tasks        OpportunityTask[]
   @@unique([id, tenantId])
@@ -1673,6 +1676,38 @@ model DecisionLog {
   @@index([opportunityId, tenantId, decidedAt])
   @@index([tenantId])
   @@index([decidedById])
+}
+
+// NG-56 (BE-15, spec §17.3): the contact log of an opportunity. Append-only; the one writer is
+// src/lib/contact-log/records.ts (recordContactLog). A row that names a person (`leadContactId`)
+// is person-data processing: the writer refuses it unless the opportunity has an APPLY decision
+// and is not WITHDRAWN. A row without one is organisation-level and needs no decision. The
+// composite key is the tenant boundary: a foreign key check does not go through RLS. The
+// (leadContactId, tenantId) → LeadContact FK is in add-contact-log.sql, not here: Prisma will not
+// model a composite key whose first column is optional.
+model ContactLog {
+  id            String         @id @default(cuid())
+  tenantId      String
+  opportunityId String
+  channel       ContactChannel
+  leadContactId String?
+  summary       String
+  contactedAt   DateTime
+  createdById   String?
+  createdAt     DateTime       @default(now())
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  opportunity   Opportunity    @relation(fields: [opportunityId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  createdBy     User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  @@index([tenantId, opportunityId, contactedAt])
+  @@index([tenantId, leadContactId])
+  @@index([createdById])
+}
+
+enum ContactChannel {
+  EMAIL
+  PHONE
+  MEETING
+  OTHER
 }
 
 // NG-455 — the notes posted on a pipeline card. Append-only: the one writer is

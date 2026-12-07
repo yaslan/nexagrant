@@ -122,3 +122,4 @@ add-opportunity-note.sql
 add-opportunity-task.sql
 revoke-orphan-expert-seats.sql
 add-evidence-org-type.sql
+add-contact-log.sql
