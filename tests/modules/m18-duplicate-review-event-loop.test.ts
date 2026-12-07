@@ -14,8 +14,8 @@ import { COMPARISONS_PER_SLICE, findCandidatePairs } from '@/modules/m18/server/
  *
  * NG-412a (review B1/B2): the first version counted its own counter and never checked the real
  * hand-back, and a wall-clock budget failed under CPU load. Now:
- *   1. The yield is wrapped at its module boundary, so every call that really reaches the event
- *      loop is recorded. Removing the `await` leaves zero records and the count assertion is red.
+ *   1. The yield is wrapped at its module boundary, and a hand-back is recorded only after it has
+ *      resolved. Removing the `await` (or the call) leaves the records missing and the count red.
  *   2. The exact count (`floor(comparisons / COMPARISONS_PER_SLICE)`) pins the bound by counts.
  *   3. The slowest slice between two hand-backs is compared with the median slice, not with a
  *      millisecond budget. A synchronous block inside the work stretches one slice many times over
@@ -26,9 +26,11 @@ const probe = vi.hoisted(() => ({ marks: [] as number[] }));
 vi.mock('@/modules/m18/server/yield-to-event-loop', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/modules/m18/server/yield-to-event-loop')>();
   return {
-    yieldToEventLoop: () => {
+    // Recorded only once the hand-back has resolved: a call whose `await` was dropped returns
+    // before the event loop turns, so its mark lands after the count is read and the test is red.
+    yieldToEventLoop: async () => {
+      await actual.yieldToEventLoop();
       probe.marks.push(performance.now());
-      return actual.yieldToEventLoop();
     },
   };
 });
