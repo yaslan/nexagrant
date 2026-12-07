@@ -191,6 +191,9 @@ test.describe('NG-50 similar funded projects', () => {
     await expect(first.getByTestId('similar-project-consortium')).toHaveText('3 ortak, 3 ülke');
     await expect(first.getByTestId('similar-project-coordinator')).toHaveText('NG50 Anadolu Teknik Üniversitesi (TR)');
     await expect(first.getByTestId('similar-project-evidence')).toHaveText('Kayıt: CORDIS proje NG50E2E-P1');
+    // NG-16: 2024-01-01 → 2027-12-31 counts 48 months; BE-16 sends no outputs yet, so the card says so.
+    await expect(first.getByTestId('similar-project-duration')).toHaveText('48 ay');
+    await expect(first.getByTestId('similar-project-outputs')).toHaveText('veri hazırlanıyor');
 
     await first.getByText('Konsorsiyumu göster (3 ortak)').click();
     const members = first.getByTestId('similar-project-members').getByRole('listitem');
@@ -236,7 +239,9 @@ test.describe('NG-50 similar funded projects', () => {
     );
     await open(page, 'tr', TOPIC);
     const warning = page.getByTestId('similar-projects-box').getByTestId('similar-projects-warning');
-    await expect(warning).toHaveText('CORDIS proje verisi henüz içe aktarılmadı; benzer proje gösterilemiyor.');
+    await expect(warning).toHaveText(
+      'Veri hazırlanıyor: CORDIS proje kayıtları henüz içe aktarılmadı; benzer projeler hazır olduğunda burada görünecek.',
+    );
     await expect(warning).toHaveAttribute('data-status', 'no_data');
     await page.getByTestId('similar-projects-box').scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${SHOTS}/ng50-similar-projects-no-data.png` });
