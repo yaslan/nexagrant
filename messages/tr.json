@@ -214,7 +214,6 @@
       "scoreReasons": "Puan Gerekçeleri",
       "intendedRole": "Hedeflenen Rol",
       "roleUnset": "Belirlenmedi",
-      "tasksTemplateNote": "T-6 plan şablonu. Bu adımlar bir şablondur; henüz gerçek görevlere bağlı değildir.",
       "archive": {
         "action": "Arşivle",
         "confirmTitle": "“{title}” arşivlensin mi?",
@@ -257,15 +256,41 @@
           "EFFORT_SAVE_FAILED": "Efor kaydedilemedi. Lütfen tekrar deneyin."
         }
       },
+      "tasksTab": {
+        "field": {
+          "title": "Görev",
+          "titlePlaceholder": "örn. Ortak mektuplarını topla",
+          "assignee": "Atanan kişi",
+          "due": "Son tarih",
+          "status": "Durum"
+        },
+        "unassigned": "Atanmadı",
+        "unknownUser": "Bilinmiyor",
+        "noDue": "Son tarih yok",
+        "saving": "Kaydediliyor…",
+        "submit": "Görev Ekle",
+        "status": {
+          "TODO": "Yapılacak",
+          "IN_PROGRESS": "Sürüyor",
+          "DONE": "Tamamlandı"
+        },
+        "empty": {
+          "title": "Bu fırsat için henüz görev yok.",
+          "hint": "Yukarıdaki formla ilk görevi ekleyip bir ekip üyesine atayın."
+        },
+        "error": {
+          "TENANT_SCOPE_REQUIRED": "Oturumunuz bir çalışma alanına bağlı değil. Lütfen yeniden giriş yapın.",
+          "TASK_INVALID_INPUT": "Görev başlığı boş olamaz; son tarih geçerli bir tarih olmalı.",
+          "OPPORTUNITY_NOT_FOUND": "Bu fırsat veritabanında bulunamadı; görev eklenemez.",
+          "TASK_NOT_FOUND": "Görev bulunamadı. Sayfayı yenileyip tekrar deneyin.",
+          "ASSIGNEE_NOT_MEMBER": "Seçilen kişi bu çalışma alanının üyesi değil; görev ona atanamaz.",
+          "TASK_SAVE_FAILED": "Görev kaydedilemedi. Lütfen tekrar deneyin."
+        }
+      },
       "tab": {
         "overview": "Genel Bakış",
-        "tasks": "T-6 Görevleri",
+        "tasks": "Görevler",
         "effort": "Efor Kaydı"
-      },
-      "taskStep": {
-        "T-6": "Çalışma programını oku",
-        "T-5": "Ortakları belirle",
-        "T-4": "Konsept notu taslağı"
       },
       "error": {
         "TENANT_SCOPE_REQUIRED": "Oturumunuz bir çalışma alanına bağlı değil. Lütfen yeniden giriş yapın.",

@@ -76,6 +76,7 @@ import { isForbiddenRole, FORBIDDEN_ROLE_DIGEST } from '@/lib/forbidden-role';
 
 import * as pipeline from '@/app/[locale]/(app)/[workspace]/pipeline/actions';
 import * as consortium from '@/app/[locale]/(app)/[workspace]/pipeline/[id]/consortium/actions';
+import * as oppTasks from '@/app/[locale]/(app)/[workspace]/pipeline/[id]/task-actions';
 import * as evidence from '@/app/[locale]/(app)/[workspace]/evidence/actions';
 import * as conceptNotes from '@/app/[locale]/(app)/[workspace]/concept-notes/actions';
 import * as approvals from '@/app/[locale]/(app)/[workspace]/approvals/actions';
@@ -114,6 +115,9 @@ const ACTIONS: [string, Action, () => Promise<unknown>][] = [
   ['pipeline.evaluateOpportunityGate', 'evaluate_gates', () => pipeline.evaluateOpportunityGate({ opportunityId: 'opp-1', gate: 'G1' })],
   ['pipeline.addOpportunityNote', 'edit_proposal', () => pipeline.addOpportunityNote({ opportunityId: 'opp-1', text: 't' })],
   ['pipeline.logEffort', 'edit_proposal', () => pipeline.logEffort({ opportunityId: 'opp-1', date: '2026-09-30', hours: 2 })],
+  // NG-464: opportunity tasks
+  ['oppTasks.createOpportunityTaskAction', 'edit_proposal', () => oppTasks.createOpportunityTaskAction({ opportunityId: 'opp-1', title: 't', assigneeUserId: null, dueAt: null, dueTz: null })],
+  ['oppTasks.updateOpportunityTaskAction', 'edit_proposal', () => oppTasks.updateOpportunityTaskAction({ taskId: 'task-1', status: 'DONE' })],
   // consortium seats
   ['consortium.addSeat', 'manage_workspaces', () => consortium.addSeat('opp-1', 'coordinator')],
   ['consortium.findCandidates', 'manage_workspaces', () => consortium.findCandidates('seat-1')],
@@ -207,8 +211,8 @@ beforeEach(() => {
 });
 
 describe('every mapped write action follows rbac.ts for all six roles', () => {
-  test('the table covers all 62 mapped actions (NG-420 adds the decline pair; Y-3 appendix A minus the portal and two reads, plus 8 the inventory mis-marked, plus updateRelationship, plus the 2 seat confirmations)', () => {
-    expect(ACTIONS).toHaveLength(62);
+  test('the table covers all 64 mapped actions (NG-464 adds the two task writes; NG-420 adds the decline pair; Y-3 appendix A minus the portal and two reads, plus 8 the inventory mis-marked, plus updateRelationship, plus the 2 seat confirmations)', () => {
+    expect(ACTIONS).toHaveLength(64);
   });
 
   for (const [name, permission, call] of ACTIONS) {

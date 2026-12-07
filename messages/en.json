@@ -214,7 +214,6 @@
       "scoreReasons": "Score Reasons",
       "intendedRole": "Intended Role",
       "roleUnset": "Not set",
-      "tasksTemplateNote": "T-6 plan template. These steps are a template and are not linked to real tasks yet.",
       "archive": {
         "action": "Archive",
         "confirmTitle": "Archive “{title}”?",
@@ -257,15 +256,41 @@
           "EFFORT_SAVE_FAILED": "The effort entry could not be saved. Please try again."
         }
       },
+      "tasksTab": {
+        "field": {
+          "title": "Task",
+          "titlePlaceholder": "e.g. Collect partner letters",
+          "assignee": "Assignee",
+          "due": "Due",
+          "status": "Status"
+        },
+        "unassigned": "Unassigned",
+        "unknownUser": "Unknown",
+        "noDue": "No due date",
+        "saving": "Saving…",
+        "submit": "Add task",
+        "status": {
+          "TODO": "To do",
+          "IN_PROGRESS": "In progress",
+          "DONE": "Done"
+        },
+        "empty": {
+          "title": "No tasks for this opportunity yet.",
+          "hint": "Add the first task with the form above and assign it to a team member."
+        },
+        "error": {
+          "TENANT_SCOPE_REQUIRED": "Your session is not linked to a workspace. Please sign in again.",
+          "TASK_INVALID_INPUT": "The task title cannot be empty, and the due date must be a valid date.",
+          "OPPORTUNITY_NOT_FOUND": "This opportunity was not found in the database; no task can be added.",
+          "TASK_NOT_FOUND": "Task not found. Reload the page and try again.",
+          "ASSIGNEE_NOT_MEMBER": "The selected person is not a member of this workspace; the task cannot be assigned to them.",
+          "TASK_SAVE_FAILED": "The task could not be saved. Please try again."
+        }
+      },
       "tab": {
         "overview": "Overview",
-        "tasks": "T-6 Tasks",
+        "tasks": "Tasks",
         "effort": "Effort Logging"
-      },
-      "taskStep": {
-        "T-6": "Read the work programme",
-        "T-5": "Identify partners",
-        "T-4": "Concept note draft"
       },
       "error": {
         "TENANT_SCOPE_REQUIRED": "Your session is not attached to a workspace. Please sign in again.",
