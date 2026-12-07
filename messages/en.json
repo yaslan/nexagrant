@@ -6592,6 +6592,7 @@
     "insufficient": "Only {count, plural, one {# similar project} other {# similar projects}} found (target at least {minimum, number}). Read the results with care.",
     "count": "{count, plural, one {# similar funded project} other {# similar funded projects}}",
     "attribution": "Source: CORDIS, European Commission (CC BY 4.0)",
+    "attributionScoped": "Source: CORDIS ({frameworks}), European Commission (CC BY 4.0). Searched programmes: {frameworks}.",
     "unknown": "unknown",
     "totalCost": "Total cost:",
     "ecContribution": "EU contribution:",

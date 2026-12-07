@@ -163,6 +163,10 @@ test.describe('NG-50 similar funded projects', () => {
     await expect(box.getByRole('heading', { name: 'Benzer fonlanmış projeler' })).toBeVisible();
     await expect(box.getByTestId('similar-projects-count')).toHaveText('5 benzer fonlanmış proje');
     await expect(box.getByTestId('similar-projects-warning')).toHaveCount(0);
+    // Ö-1: the searched programmes are named from the API, in Turkish; the Horizon Europe claim stays out.
+    await expect(box.getByTestId('similar-projects-attribution')).toHaveText(
+      'Kaynak: CORDIS (HORIZON, H2020), Avrupa Komisyonu (CC BY 4.0). Aranan programlar: HORIZON, H2020.',
+    );
 
     const cards = box.getByTestId('similar-project');
     await expect(cards).toHaveCount(5);
@@ -202,6 +206,12 @@ test.describe('NG-50 similar funded projects', () => {
     const box = page.getByTestId('similar-projects-box');
     await expect(box.getByRole('heading', { name: 'Similar funded projects' })).toBeVisible();
     await expect(box.getByTestId('similar-projects-count')).toHaveText('5 similar funded projects');
+    // B-1: the English screen words its own attribution, never the Turkish one from the API meta.
+    const attribution = box.getByTestId('similar-projects-attribution');
+    await expect(attribution).toHaveText(
+      'Source: CORDIS (HORIZON, H2020), European Commission (CC BY 4.0). Searched programmes: HORIZON, H2020.',
+    );
+    await expect(attribution).not.toContainText('Kaynak');
     await expect(box.getByTestId('similar-project').first().getByTestId('similar-project-consortium')).toHaveText(
       '3 partners, 3 countries',
     );

@@ -30,7 +30,7 @@ function project(id: string, extra: Record<string, unknown> = {}) {
   };
 }
 function body(status: string, data: unknown[]) {
-  return { success: true, status, topicIdentifier: 'T', minimum: 5, meta: { attribution: 'Kaynak: CORDIS' }, data };
+  return { success: true, status, topicIdentifier: 'T', minimum: 5, meta: { frameworks: ['HORIZON', 'H2020'] }, data };
 }
 
 describe('readSimilarProjects', () => {
@@ -38,7 +38,7 @@ describe('readSimilarProjects', () => {
     const view = readSimilarProjects(body('ok', ['1', '2', '3', '4', '5'].map((id) => project(id))));
     expect(view?.status).toBe('ok');
     expect(view?.projects).toHaveLength(5);
-    expect(view?.attribution).toBe('Kaynak: CORDIS');
+    expect(view?.frameworks).toEqual(['HORIZON', 'H2020']);
     const first = view?.projects[0];
     expect(first?.budget).toEqual({ currency: 'EUR', totalCostCents: 500_000_000, ecMaxContributionCents: 400_000_000 });
     expect(first?.consortium.size).toBe(2);
@@ -66,7 +66,13 @@ describe('readSimilarProjects', () => {
 
   test.each(['no_data', 'no_match'])('empty status %s stays readable with no projects', (status) => {
     const view = readSimilarProjects(body(status, []));
-    expect(view).toEqual({ status, minimum: 5, attribution: 'Kaynak: CORDIS', projects: [] });
+    expect(view).toEqual({ status, minimum: 5, frameworks: ['HORIZON', 'H2020'], projects: [] });
+  });
+
+  test('the searched programmes come from meta.frameworks (the attribution names them); none when absent', () => {
+    expect(readSimilarProjects({ success: true, status: 'ok', minimum: 5, data: [project('1')] })?.frameworks).toEqual([]);
+    const withMeta = { ...body('ok', [project('1')]), meta: { frameworks: ['HORIZON', '', 7, 'H2020'] } };
+    expect(readSimilarProjects(withMeta)?.frameworks).toEqual(['HORIZON', 'H2020']);
   });
 
   test('unknown status, failure body or missing data is unreadable (the box shows an error)', () => {

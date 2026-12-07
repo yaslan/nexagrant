@@ -6592,6 +6592,7 @@
     "insufficient": "Yalnız {count, plural, other {# benzer proje}} bulundu (hedef en az {minimum, number}). Sonuçları dikkatle yorumlayın.",
     "count": "{count, plural, other {# benzer fonlanmış proje}}",
     "attribution": "Kaynak: CORDIS, Avrupa Komisyonu (CC BY 4.0)",
+    "attributionScoped": "Kaynak: CORDIS ({frameworks}), Avrupa Komisyonu (CC BY 4.0). Aranan programlar: {frameworks}.",
     "unknown": "bilinmiyor",
     "totalCost": "Toplam maliyet:",
     "ecContribution": "AB katkısı:",

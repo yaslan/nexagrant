@@ -15,7 +15,10 @@ vi.mock('@/lib/cordis-api-auth', () => ({ authenticateCordisRequest: auth.check 
 vi.mock('@/lib/billing/nexagrant/route-gate', () => ({ ngGateResponse: auth.ng }));
 
 const lib = vi.hoisted(() => ({ find: vi.fn() }));
-vi.mock('@/lib/k2-cordis/similar-projects', () => ({ findSimilarFundedProjects: lib.find }));
+vi.mock('@/lib/k2-cordis/similar-projects', () => ({
+  findSimilarFundedProjects: lib.find,
+  SIMILAR_PROJECT_FRAMEWORKS: ['HORIZON', 'H2020'],
+}));
 
 import { GET } from '@/app/api/cordis/similar-projects/route';
 
@@ -82,7 +85,7 @@ describe('/api/cordis/similar-projects empty data is a warning', () => {
     lib.find.mockResolvedValue({ status, topicIdentifier: TOPIC.identifier, minimum: 5, data: [] });
     const res = await call('?topic=HORIZON-CL5-2026-D4-01');
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ success: true, status, minimum: 5, data: [], meta: { amountsIn: 'EUR cents' } });
+    expect(await res.json()).toMatchObject({ success: true, status, minimum: 5, data: [], meta: { amountsIn: 'EUR cents', frameworks: ['HORIZON', 'H2020'] } });
   });
 
   test('a failing query is a fixed 500 code, the Prisma text is not returned', async () => {

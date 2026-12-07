@@ -127,7 +127,11 @@ function Ready({ view }: { view: SimilarProjectsView }) {
           </ul>
         </>
       )}
-      <p className="text-[11px] text-muted">{view.attribution ?? t('attribution')}</p>
+      <p className="text-[11px] text-muted" data-testid="similar-projects-attribution">
+        {view.frameworks.length > 0
+          ? t('attributionScoped', { frameworks: view.frameworks.join(', ') })
+          : t('attribution')}
+      </p>
     </div>
   );
 }

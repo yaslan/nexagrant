@@ -5,7 +5,11 @@ import { prisma } from '@/lib/db';
 import { logger } from '@/lib/logger';
 import { authenticateCordisRequest } from '@/lib/cordis-api-auth';
 import { ngGateResponse } from '@/lib/billing/nexagrant/route-gate';
-import { findSimilarFundedProjects, type TopicForSimilarity } from '@/lib/k2-cordis/similar-projects';
+import {
+  findSimilarFundedProjects,
+  SIMILAR_PROJECT_FRAMEWORKS,
+  type TopicForSimilarity,
+} from '@/lib/k2-cordis/similar-projects';
 
 /**
  * GET /api/cordis/similar-projects?topic=<topic identifier>&limit=<5..25>
@@ -65,7 +69,13 @@ export async function GET(req: NextRequest) {
       status: result.status,
       topicIdentifier: result.topicIdentifier,
       minimum: result.minimum,
-      meta: { license: 'CC BY 4.0', attribution: 'Kaynak: CORDIS, Avrupa Komisyonu', amountsIn: 'EUR cents' },
+      // The screen words the attribution from `frameworks` (i18n); `attribution` stays for API clients only.
+      meta: {
+        license: 'CC BY 4.0',
+        attribution: 'Kaynak: CORDIS, Avrupa Komisyonu',
+        frameworks: [...SIMILAR_PROJECT_FRAMEWORKS],
+        amountsIn: 'EUR cents',
+      },
       data: result.data,
     });
   } catch (error) {

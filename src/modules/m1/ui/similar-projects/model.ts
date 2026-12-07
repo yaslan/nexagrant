@@ -17,7 +17,8 @@ import type {
 export interface SimilarProjectsView {
   status: SimilarProjectsStatus;
   minimum: number;
-  attribution: string | null;
+  /** The CORDIS programmes the search covered (`meta.frameworks`); empty when the API does not say. */
+  frameworks: string[];
   projects: SimilarProject[];
 }
 
@@ -105,7 +106,7 @@ export function readSimilarProjects(body: unknown): SimilarProjectsView | null {
   return {
     status: status as SimilarProjectsStatus,
     minimum: int(body.minimum) ?? 5,
-    attribution: str(meta.attribution),
+    frameworks: strings(meta.frameworks),
     projects: body.data.map(readProject).filter((p): p is SimilarProject => p !== null),
   };
 }
