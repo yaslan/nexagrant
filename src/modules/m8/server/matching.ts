@@ -441,7 +441,12 @@ export async function emptySeatMatchReason(
   });
   const topic = await findOpportunityTopic(tx, opp?.topicId);
   const prefix = topicPrefix(topic?.identifier);
-  if (!prefix) return 'NO_MATCH';
+  if (!prefix) {
+    // The topic cannot be resolved, so only the import state can be asked: no participation at all
+    // means CORDIS was never imported (NO_CORDIS_DATA); otherwise the data is there and nothing fits.
+    const anyParticipation = await tx.cordisParticipation.findFirst({ select: { projectId: true } });
+    return anyParticipation ? 'NO_MATCH' : 'NO_CORDIS_DATA';
+  }
 
   // Same two steps as runSeatMatch: the projects under the prefix, then their participations.
   const topicRows = await tx.cordisProjectTopic.findMany({

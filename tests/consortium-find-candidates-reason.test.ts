@@ -4,7 +4,8 @@
  * matcher's own two questions: are there CORDIS projects under this topic's call prefix, and do
  * those projects have participations? Projects and participations = NO_MATCH (data for the topic
  * exists, nobody fits). No projects, or none with participations = NO_CORDIS_DATA (the import never
- * covered this topic). An unresolved topic has no prefix, so it answers NO_MATCH.
+ * covered this topic). An unresolved topic has no prefix: then only the import state is asked (any
+ * participation at all = NO_MATCH, none = NO_CORDIS_DATA), which is what the e2e spec expects.
  * The tx here is a fake: each mock returns what the real query would return; the tests assert the
  * query arguments so they stay the ones the matcher reads.
  */
@@ -79,8 +80,16 @@ describe("findCandidates empty reason (NG-457)", () => {
     await expect(findCandidates("seat1")).resolves.toEqual({ candidates: [], reason: "NO_MATCH" });
   });
 
-  it("unresolved topic (no prefix) → NO_MATCH, and CORDIS is not asked", async () => {
+  it("unresolved topic (no prefix) and CORDIS never imported (no participation at all) → NO_CORDIS_DATA", async () => {
     h.tx.opportunity.findFirst.mockResolvedValue({ topicId: null });
+    h.tx.cordisParticipation.findFirst.mockResolvedValue(null);
+    await expect(findCandidates("seat1")).resolves.toEqual({ candidates: [], reason: "NO_CORDIS_DATA" });
+    expect(h.tx.cordisProjectTopic.findMany).not.toHaveBeenCalled();
+  });
+
+  it("unresolved topic (no prefix) but CORDIS has data → NO_MATCH", async () => {
+    h.tx.opportunity.findFirst.mockResolvedValue({ topicId: null });
+    h.tx.cordisParticipation.findFirst.mockResolvedValue({ projectId: "p9" });
     await expect(findCandidates("seat1")).resolves.toEqual({ candidates: [], reason: "NO_MATCH" });
     expect(h.tx.cordisProjectTopic.findMany).not.toHaveBeenCalled();
   });
