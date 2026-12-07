@@ -1602,7 +1602,7 @@
         },
         "revoke": "Remove assignment",
         "revokeLabel": "Remove assignment: {expert}, {target}",
-        "inactive": "Inactive: this person is no longer an expert member; the seat cannot be used again"
+        "inactive": "Inactive: this person is no longer an expert member; withdraw this assignment"
       },
       "eligibility": {
         "title": "Call eligibility approval",
