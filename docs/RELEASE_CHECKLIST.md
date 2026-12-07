@@ -92,6 +92,8 @@ Sonuç: **şemadaki her anahtar `.env.example`'da var.** Fark ters yönde ve şe
 
 `STRIPE_*`, `IYZICO_*`, `BILLING_ACTIVE_TIER`, `EFATURA_INTEGRATOR_*`, `INVOICE_SUPPLIER_*` → **boş bırakın**. iyzico boşken webhook her teslimi reddeder (env.ts yorumu), demo anahtara düşmez. `IYZICO_BASE_URL` sandbox varsayılanı pilotta önemsiz.
 
+`DEEPL_API_KEY` → isteğe bağlı (NG-493). Boşken çağrı metni çevirisi yalnız MyMemory ücretsiz servisini kullanır (kota dolunca İngilizce kalır). Dolu ise önce DeepL çağrılır; `:fx` ile biten Free anahtar `api-free.deepl.com`'a, diğerleri `api.deepl.com`'a gider. DeepL 456/429 dönerse 10 dakika boyunca yalnız MyMemory'ye gidilir. Anahtar değeri log'a ya da hata mesajına yazılmaz.
+
 ### 2.4 `.env.example`'da olup kodda hiç okunmayan (ölü) anahtarlar
 
 Komut: her anahtar için `grep -rqsw KEY src scripts prisma next.config.* prisma.config.* package.json Dockerfile docker-compose.yml .github`.

@@ -2,9 +2,88 @@
  * High-performance Translation Utility for EU Funding Calls & Topics
  * Translates English call titles and summaries into Turkish (and other target languages)
  * with in-memory LRU caching and fallback protection.
+ *
+ * Provider order: DeepL when `DEEPL_API_KEY` is set, otherwise (or when DeepL
+ * refuses, is over quota, or fails) the free MyMemory service.
  */
 
+import { env } from '@/lib/env';
+
 const translationCache = new Map<string, string>();
+
+/** Timeout of one DeepL call. DeepL answers a short text in well under a second. */
+const DEEPL_TIMEOUT_MS = 5000;
+
+/**
+ * After DeepL answers 456 (quota exhausted) or 429, DeepL is skipped for this long
+ * and calls go to MyMemory only. The key is not retried in the meantime.
+ */
+export const DEEPL_QUOTA_PAUSE_MS = 10 * 60_000;
+let deeplPausedUntil = 0;
+
+/** Test seam: forget a DeepL pause so one test's refusal does not leak into the next. */
+export function resetDeeplPause(): void {
+  deeplPausedUntil = 0;
+}
+
+/**
+ * The DeepL endpoint for a key. A Free key ends in `:fx` and goes to the Free host;
+ * any other key is a Pro key and goes to the Pro host.
+ */
+export function deeplEndpoint(apiKey: string): string {
+  return apiKey.endsWith(':fx')
+    ? 'https://api-free.deepl.com/v2/translate'
+    : 'https://api.deepl.com/v2/translate';
+}
+
+/**
+ * One DeepL call. Returns the translation, or `null` when DeepL gives none (refused,
+ * quota, timeout, network or malformed answer); the caller then uses MyMemory. The key
+ * is sent only in the Authorization header. Nothing here logs or rethrows, so the key
+ * cannot reach a log line or an error message.
+ */
+async function translateWithDeepl(
+  trimmed: string,
+  targetLang: string,
+  apiKey: string,
+  signal?: AbortSignal
+): Promise<string | null> {
+  if (Date.now() < deeplPausedUntil) return null;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), DEEPL_TIMEOUT_MS);
+  const cancel = () => controller.abort();
+  signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    const res = await fetch(deeplEndpoint(apiKey), {
+      method: 'POST',
+      headers: {
+        Authorization: `DeepL-Auth-Key ${apiKey}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        text: trimmed,
+        source_lang: 'EN',
+        target_lang: targetLang.toUpperCase(),
+      }),
+      signal: controller.signal,
+    });
+    // 456 = DeepL quota exhausted; 429 = too many requests. Both pause DeepL.
+    if (res.status === 456 || res.status === 429) {
+      deeplPausedUntil = Date.now() + DEEPL_QUOTA_PAUSE_MS;
+      return null;
+    }
+    if (!res.ok) return null;
+    const data: unknown = await res.json();
+    const first = (data as { translations?: Array<{ text?: unknown }> } | null)?.translations?.[0];
+    const text = first?.text;
+    return typeof text === 'string' && text.trim() ? text : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+    signal?.removeEventListener('abort', cancel);
+  }
+}
 
 /**
  * Bounds on the free translation service (TASK-MUN66T2HM4A4E O-1). The cache is
@@ -209,6 +288,13 @@ async function fetchFromService(
   try {
     const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(trimmed)}&langpair=en|${targetLang}`;
     const translated = await withTranslationSlot(async () => {
+      // DeepL first when a key is configured. A null answer (refused, quota, failure)
+      // falls through to MyMemory below, so the batch still gets its translations.
+      const apiKey = env.DEEPL_API_KEY;
+      if (apiKey) {
+        const viaDeepl = await translateWithDeepl(trimmed, targetLang, apiKey, signal);
+        if (viaDeepl !== null) return viaDeepl;
+      }
       // Checked inside the slot too, so calls already queued behind a refusal do not go out.
       const claim = claimQuotaCall();
       if (claim === null) return null;
