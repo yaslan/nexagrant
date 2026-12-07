@@ -160,10 +160,14 @@ async function draftConceptNote(
     | { ok: true; key: string; text: string; grounded: boolean }
     | { ok: false; key: string; failure: ConceptDraftFailure };
 
+  // Where each section is now (NG-474 Ö4): read by the log lines below, so a section
+  // failure names its own stage, not the draft's outer stage.
+  const stageBySection = new Map<string, DraftStage>();
+
   // One section, errors caught and returned as a value (never thrown), so one failed
   // section cannot cancel the others in `mapWithConcurrency`.
   const draftOneSection = async (section: (typeof schema)[number]): Promise<SectionOutcome> => {
-    let sectionStage: DraftStage = 'retrieval';
+    stageBySection.set(section.key, 'retrieval');
     try {
       let contextStr = '';
       if (useRetrieval) {
@@ -192,7 +196,7 @@ async function draftConceptNote(
         locale
       );
 
-      sectionStage = 'generation';
+      stageBySection.set(section.key, 'generation');
       const generatedText = await generateText({
         tenantId,
         userId,
@@ -205,6 +209,7 @@ async function draftConceptNote(
       return { ok: true, key: section.key, text: generatedText, grounded: sectionGrounded };
     } catch (error) {
       // The raw reason stays in the server log; the answer carries the code only.
+      const sectionStage = stageBySection.get(section.key) ?? 'retrieval';
       console.error(`[M2] concept note section ${section.key} failed at ${sectionStage}`, error);
       return { ok: false, key: section.key, failure: classifyDraftError(error, sectionStage) };
     }
@@ -219,10 +224,21 @@ async function draftConceptNote(
   // template order becomes `partialReason`. Every section is attempted (a failure no
   // longer stops the rest), because each one is its own call with its own debit.
   enter('generation');
-  const outcomes = await mapWithConcurrency(schema, CONCEPT_SECTION_CONCURRENCY, draftOneSection);
+  const settled = await mapWithConcurrency(schema, CONCEPT_SECTION_CONCURRENCY, draftOneSection);
 
   let failure: ConceptDraftFailure | null = null;
-  for (const outcome of outcomes) {
+  for (const [index, entry] of settled.entries()) {
+    let outcome: SectionOutcome;
+    if (entry.status === 'fulfilled') {
+      outcome = entry.value;
+    } else {
+      // Only reached if the section's own catch threw (NG-474 Ö1): the section is kept
+      // blank like any failed one, and the others' text is not lost.
+      const key = schema[index]?.key ?? `#${index}`;
+      const sectionStage = stageBySection.get(key) ?? 'retrieval';
+      console.error(`[M2] concept note section ${key} failed outside its guard at ${sectionStage}`, entry.reason);
+      outcome = { ok: false, key, failure: classifyDraftError(entry.reason, sectionStage) };
+    }
     if (outcome.ok) {
       groundedSections[outcome.key] = outcome.grounded;
       content[outcome.key] = outcome.text;

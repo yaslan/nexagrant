@@ -219,6 +219,12 @@ describe('m2 actions — phantom relation regression', () => {
   // NG-456: a failed draft is an answer the editor can put into words, never a thrown
   // error (which a production build shows as "Minified React error #441").
   describe('generateConceptNoteDraft — typed failure instead of a throw', () => {
+    const TEMPLATE_SCHEMA = [
+      { key: 'summary', labelKey: 'Executive Summary', maxWords: 100, promptKey: 'p' },
+      { key: 'objectives', labelKey: 'Objectives', maxWords: 100, promptKey: 'p' },
+      { key: 'impact', labelKey: 'Expected Impact', maxWords: 100, promptKey: 'p' },
+    ];
+
     beforeEach(() => {
       vi.mocked(prisma.opportunity.findFirst).mockResolvedValue(
         partialRow<Opportunity>({ id: 'opp_1', title: 'T', topicId: null })
@@ -226,11 +232,7 @@ describe('m2 actions — phantom relation regression', () => {
       vi.mocked(prisma.conceptTemplate.findFirst).mockResolvedValue(
         partialRow<ConceptTemplate>({
           id: 'tpl_1',
-          schema: [
-            { key: 'summary', labelKey: 'Executive Summary', maxWords: 100, promptKey: 'p' },
-            { key: 'objectives', labelKey: 'Objectives', maxWords: 100, promptKey: 'p' },
-            { key: 'impact', labelKey: 'Expected Impact', maxWords: 100, promptKey: 'p' },
-          ],
+          schema: TEMPLATE_SCHEMA,
         })
       );
       vi.mocked(prisma.conceptNote.create).mockResolvedValue(partialRow<ConceptNote>({ id: 'note_1' }));
@@ -326,8 +328,8 @@ describe('m2 actions — phantom relation regression', () => {
       ['anything else', 'generation', new Error('socket hang up'), 'UNKNOWN'],
     ] as const)('%s answers its code and saves no note', async (_label, stage, error, code) => {
       // NG-474: sections run in parallel and a failed one no longer stops the others, so
-      // "no note" needs every section (the template has three) to fail the same way.
-      for (let i = 0; i < 3; i++) {
+      // "no note" needs every section of the template to fail the same way.
+      for (let i = 0; i < TEMPLATE_SCHEMA.length; i++) {
         if (stage === 'retrieval') vi.mocked(retrieveChunks).mockRejectedValueOnce(error);
         else vi.mocked(generateText).mockRejectedValueOnce(error);
       }
