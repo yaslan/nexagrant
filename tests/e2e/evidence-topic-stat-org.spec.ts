@@ -40,16 +40,29 @@ const PRC_ROW = {
   successRate: 11.1,
   source: 'e2e-ng465',
 };
+// Kayıtta olup bilinmeyen bir kurum kodu (NG-465 B1): "Diğer / tanınmayan kod" grubunda, ham kodla görünmeli.
+const UNKNOWN_CODE = `NG465X${RUN.toUpperCase()}`;
+const UNKNOWN_ROW = {
+  id: `ng465-unk-${RUN}`,
+  topicPrefix: PREFIX,
+  country: null,
+  orgType: UNKNOWN_CODE,
+  proposals: 20,
+  funded: 1,
+  successRate: 5,
+  source: 'e2e-ng465',
+};
+const ROW_IDS = [HES_ROW.id, PRC_ROW.id, UNKNOWN_ROW.id];
 
 test.beforeAll(async () => {
   await tenant.setup();
   await prisma.tenant.update({ where: { id: tenant.tenantId }, data: { orgType: 'UNIVERSITY' } });
-  await prisma.topicStat.deleteMany({ where: { id: { in: [HES_ROW.id, PRC_ROW.id] } } });
-  await prisma.topicStat.createMany({ data: [HES_ROW, PRC_ROW] });
+  await prisma.topicStat.deleteMany({ where: { id: { in: ROW_IDS } } });
+  await prisma.topicStat.createMany({ data: [HES_ROW, PRC_ROW, UNKNOWN_ROW] });
 });
 
 test.afterAll(async () => {
-  await prisma.topicStat.deleteMany({ where: { id: { in: [HES_ROW.id, PRC_ROW.id] } } });
+  await prisma.topicStat.deleteMany({ where: { id: { in: ROW_IDS } } });
   await tenant.teardown();
   await prisma.$disconnect();
 });
@@ -76,4 +89,28 @@ test('kurum tipi varsayılan filtre olur; Tümü seçilince tüm gruplar görün
   await expect(page.getByText(`Kayıt: ${HES_ROW.id}`)).toBeVisible();
   await expect(page.getByText(/11,1%/)).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/tr-all.png`, fullPage: true });
+});
+
+test('tanınmayan kurum kodu kendi grubunda, ham kodla görünür (NG-465 B1)', async ({ page }) => {
+  await tenant.signIn(page);
+  const filter = page.locator('#topic-stat-org-filter');
+  await expectHydrated(filter);
+  await filter.selectOption('ALL');
+
+  await expect(page.getByRole('heading', { name: `Diğer / tanınmayan kod: ${UNKNOWN_CODE}` })).toBeVisible();
+  await expect(page.getByText(`Kayıt: ${UNKNOWN_ROW.id}`)).toBeVisible();
+});
+
+test('seçili tipte oran yoksa boş mesaj görünür (NG-465 B6)', async ({ page }) => {
+  // Boş sonuç yalnız OTH'da hiç oranlı kayıt yoksa doğrulanabilir: paylaşılan TopicStat tablosunda
+  // başka bir koşu OTH kaydı bıraktıysa bu senaryo bu koşuda çalıştırılamaz (dürüstçe atlanır).
+  const othCount = await prisma.topicStat.count({ where: { orgType: 'OTH', successRate: { not: null } } });
+  test.skip(othCount > 0, 'OTH kayıtları var; boş-sonuç senaryosu bu veritabanında kurulamaz');
+
+  await tenant.signIn(page);
+  const filter = page.locator('#topic-stat-org-filter');
+  await expectHydrated(filter);
+  await filter.selectOption('OTH');
+  await expect(page.getByText('Bu filtre için oranı olan konu kaydı yok.')).toBeVisible();
+  await expect(page.getByText(`Kayıt: ${HES_ROW.id}`)).toHaveCount(0);
 });

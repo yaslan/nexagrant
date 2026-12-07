@@ -80,6 +80,7 @@ describe('buildTopicStatBreakdown', () => {
 
   it('keeps the fixed TopicStat order when no preference is given; unspecified goes last', () => {
     const out = buildTopicStatBreakdown(rows, 'ALL', null);
+    expect(out.groups.map((g) => g.kind)).toEqual(['known', 'known', 'unspecified']);
     expect(out.groups.map((g) => g.orgType)).toEqual(['HES', 'PRC', null]);
   });
 
@@ -91,5 +92,45 @@ describe('buildTopicStatBreakdown', () => {
 
   it('empty input yields no groups', () => {
     expect(buildTopicStatBreakdown([], 'ALL', 'PRC')).toEqual({ filter: 'ALL', groups: [], total: 0 });
+  });
+});
+
+describe('buildTopicStatBreakdown: tanınmayan kurum kodu (NG-465 B1)', () => {
+  it('an unknown stored code gets its own group with the raw code, not the "unspecified" group', () => {
+    const rows: TopicStatInput[] = [
+      row({ id: 'acme-1', orgType: 'ACME', successRate: 7 }),
+      row({ id: 'none-1', orgType: null, successRate: 5 }),
+    ];
+    const out = buildTopicStatBreakdown(rows, 'ALL', null);
+    const unknown = out.groups.find((g) => g.kind === 'unknown');
+    expect(unknown).toBeDefined();
+    expect(unknown?.rawCode).toBe('ACME');
+    expect(unknown?.orgType).toBeNull();
+    expect(unknown?.lines.map((l) => l.topicStatId)).toEqual(['acme-1']);
+    // Belirtilmemiş ayrı grupta kalır; ACME kaydı onunla birleşmez.
+    const unspecified = out.groups.find((g) => g.kind === 'unspecified');
+    expect(unspecified?.lines.map((l) => l.topicStatId)).toEqual(['none-1']);
+  });
+
+  it('normalises the case of an unknown code and sorts unknown groups after known, before unspecified', () => {
+    const rows: TopicStatInput[] = [
+      row({ id: 'z', orgType: 'zeta', successRate: 3 }),
+      row({ id: 'n', orgType: null, successRate: 4 }),
+      row({ id: 'p', orgType: 'PRC', successRate: 9 }),
+      row({ id: 'a', orgType: 'acme', successRate: 2 }),
+    ];
+    const out = buildTopicStatBreakdown(rows, 'ALL', null);
+    expect(out.groups.map((g) => g.kind)).toEqual(['known', 'unknown', 'unknown', 'unspecified']);
+    expect(out.groups.slice(1, 3).map((g) => g.rawCode)).toEqual(['ACME', 'ZETA']);
+  });
+
+  it('a stored code that is literally "UNSPECIFIED" is not merged into the unspecified group', () => {
+    const rows: TopicStatInput[] = [
+      row({ id: 'lit', orgType: 'UNSPECIFIED', successRate: 6 }),
+      row({ id: 'nul', orgType: null, successRate: 6 }),
+    ];
+    const out = buildTopicStatBreakdown(rows, 'ALL', null);
+    expect(out.groups.find((g) => g.kind === 'unknown')?.lines.map((l) => l.topicStatId)).toEqual(['lit']);
+    expect(out.groups.find((g) => g.kind === 'unspecified')?.lines.map((l) => l.topicStatId)).toEqual(['nul']);
   });
 });

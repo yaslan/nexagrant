@@ -8,7 +8,8 @@
  * Bu dosya ikisini tek yerde köprüler. M1 (`partner-search/ingestor.ts` → `orgTypeFor`) kural 2
  * gereği import edilmez; aynı kod sözlüğü burada yeniden tanımlanır ve testle sabitlenir.
  *
- * Eşleme bir yargı kararıdır (lider onayına açık, bkz. docs/agent-results/NG-465-be-gnd-2.md):
+ * Eşleme bir yargı kararıdır; lider tarafından onaylandı (NG-465, 2026-12-07). Değişirse
+ * `topic-stat-org.test.ts` kırılır ve karar yeniden onaylanır.
  *  SME, LARGE, CONSULTANCY → PRC (özel sektör)      UNIVERSITY → HES (yükseköğretim)
  *  RESEARCH → REC (araştırma kuruluşu)              PUBLIC, MUNICIPALITY → PUB (kamu)
  *  NGO, CLUSTER → OTH (diğer)
@@ -32,6 +33,14 @@ export const TENANT_ORG_TYPES = [
 ] as const;
 export type TenantOrgType = (typeof TENANT_ORG_TYPES)[number];
 
+/**
+ * Eşleme tablosu: onaylandı (NG-465, 2026-12-07).
+ *
+ * Kiracı `Tenant.orgType` şemada zorunlu ve `@default(SME)`dir; kurum tipini hiç seçmemiş bir
+ * kiracı `SME` olur ve `PRC` grubu öne çıkar. Lider kararı (NG-465, 2026-12-07): varsayılan
+ * kalır, şema değişmez. Öne çıkan grubun kiracı profilinden geldiği ve filtreden
+ * değiştirilebileceği panelde satır olarak belirtilir.
+ */
 const TENANT_TO_TOPIC_STAT: Record<TenantOrgType, TopicStatOrgCode> = {
   SME: 'PRC',
   LARGE: 'PRC',

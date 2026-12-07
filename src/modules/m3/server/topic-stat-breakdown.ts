@@ -32,9 +32,19 @@ export interface TopicStatLine {
   source: string;
 }
 
+/**
+ * - `known`: bilinen Horizon kodu (`orgType` dolu, `TOPIC_STAT_ORG_CODES` içinde).
+ * - `unknown`: kayıtta kod var ama bilinen değil (ör. `ACME`); ham kod `rawCode` ile taşınır.
+ * - `unspecified`: kayıtta `orgType` hiç yok.
+ */
+export type TopicStatGroupKind = 'known' | 'unknown' | 'unspecified';
+
 export interface TopicStatGroup {
-  /** TopicStat kodu, ya da kurum tipi bilinmiyorsa `null`. */
+  kind: TopicStatGroupKind;
+  /** Yalnız `kind === 'known'` için dolu. */
   orgType: TopicStatOrgCode | null;
+  /** Yalnız `kind === 'unknown'` için dolu: kayıtta yazan ham kod (büyük harf). */
+  rawCode: string | null;
   /** Bu grup kiracının kurum tipine karşılık geliyor mu (öne çıkarılacak mı). */
   highlighted: boolean;
   lines: TopicStatLine[];
@@ -51,9 +61,28 @@ function usableRate(value: number | null): value is number {
   return value !== null && Number.isFinite(value);
 }
 
+function isKnownCode(code: string): code is TopicStatOrgCode {
+  return (TOPIC_STAT_ORG_CODES as readonly string[]).includes(code);
+}
+
+function toLine(row: TopicStatInput): TopicStatLine {
+  return {
+    topicStatId: row.id,
+    topicPrefix: row.topicPrefix,
+    country: row.country,
+    orgType: row.orgType,
+    proposals: row.proposals,
+    funded: row.funded,
+    successRate: row.successRate as number,
+    source: row.source,
+  };
+}
+
 /**
  * `rows`'u filtreler, kurum tipine göre gruplar ve her grubu oran büyüklüğüne göre sıralar.
  * `preferred` (kiracının TopicStat kodu) varsa o grup en başa alınır ve `highlighted` olur.
+ *
+ * Sıra: tercih edilen kod → sabit TopicStat sırası → tanınmayan kodlar (alfabetik) → belirtilmemiş.
  */
 export function buildTopicStatBreakdown(
   rows: readonly TopicStatInput[],
@@ -66,44 +95,64 @@ export function buildTopicStatBreakdown(
     return row.orgType?.toUpperCase() === filter;
   });
 
-  const byOrg = new Map<string, TopicStatLine[]>();
+  const known = new Map<TopicStatOrgCode, TopicStatLine[]>();
+  const unknown = new Map<string, TopicStatLine[]>();
+  const unspecified: TopicStatLine[] = [];
+
   for (const row of picked) {
-    const key = row.orgType ? row.orgType.toUpperCase() : 'UNSPECIFIED';
-    const line: TopicStatLine = {
-      topicStatId: row.id,
-      topicPrefix: row.topicPrefix,
-      country: row.country,
-      orgType: row.orgType,
-      proposals: row.proposals,
-      funded: row.funded,
-      successRate: row.successRate as number,
-      source: row.source,
-    };
-    const bucket = byOrg.get(key);
-    if (bucket) bucket.push(line);
-    else byOrg.set(key, [line]);
+    const line = toLine(row);
+    if (!row.orgType) {
+      unspecified.push(line);
+      continue;
+    }
+    const code = row.orgType.toUpperCase();
+    if (isKnownCode(code)) {
+      const bucket = known.get(code);
+      if (bucket) bucket.push(line);
+      else known.set(code, [line]);
+    } else {
+      const bucket = unknown.get(code);
+      if (bucket) bucket.push(line);
+      else unknown.set(code, [line]);
+    }
   }
 
-  // Sıra: tercih edilen kod → sabit TopicStat sırası → bilinmeyen kodlar (alfabetik) → belirtilmemiş.
-  const order = [...TOPIC_STAT_ORG_CODES] as string[];
-  const keys = [...byOrg.keys()].sort((a, b) => {
-    const ia = order.indexOf(a);
-    const ib = order.indexOf(b);
-    const pa = preferred !== null && a === preferred ? -1 : ia === -1 ? (a === 'UNSPECIFIED' ? 2 : 1) : ia;
-    const pb = preferred !== null && b === preferred ? -1 : ib === -1 ? (b === 'UNSPECIFIED' ? 2 : 1) : ib;
-    if (pa !== pb) return pa - pb;
-    return a.localeCompare(b);
-  });
-
-  const groups: TopicStatGroup[] = keys.map((key) => {
-    const lines = (byOrg.get(key) ?? []).sort((x, y) => y.successRate - x.successRate);
-    const isKnown = (TOPIC_STAT_ORG_CODES as readonly string[]).includes(key);
-    return {
-      orgType: isKnown ? (key as TopicStatOrgCode) : null,
-      highlighted: preferred !== null && key === preferred,
+  const buckets: TopicStatGroup[] = [
+    ...[...known.entries()].map(([code, lines]) => ({
+      kind: 'known' as const,
+      orgType: code,
+      rawCode: null,
+      highlighted: false,
       lines,
-    };
-  });
+    })),
+    ...[...unknown.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([code, lines]) => ({
+        kind: 'unknown' as const,
+        orgType: null,
+        rawCode: code,
+        highlighted: false,
+        lines,
+      })),
+    ...(unspecified.length > 0
+      ? [{ kind: 'unspecified' as const, orgType: null, rawCode: null, highlighted: false, lines: unspecified }]
+      : []),
+  ];
+
+  const rank = (group: TopicStatGroup): number => {
+    if (preferred !== null && group.orgType === preferred) return -1;
+    if (group.kind === 'known') return TOPIC_STAT_ORG_CODES.indexOf(group.orgType as TopicStatOrgCode);
+    if (group.kind === 'unknown') return TOPIC_STAT_ORG_CODES.length;
+    return TOPIC_STAT_ORG_CODES.length + 1;
+  };
+
+  const groups: TopicStatGroup[] = buckets
+    .map((group) => ({
+      ...group,
+      highlighted: preferred !== null && group.orgType === preferred,
+      lines: [...group.lines].sort((x, y) => y.successRate - x.successRate),
+    }))
+    .sort((a, b) => rank(a) - rank(b));
 
   return { filter, groups, total: picked.length };
 }
