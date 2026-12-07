@@ -6507,5 +6507,35 @@
       "previous": "Previous page",
       "next": "Next page"
     }
+  },
+  "SimilarProjects": {
+    "title": "Similar funded projects",
+    "subtitle": "Funded Horizon Europe / H2020 projects in CORDIS close to this topic; consortium and budget from the CORDIS record.",
+    "loading": "Looking for similar projects…",
+    "error": "Similar projects could not be loaded right now.",
+    "locked": "Upgrade your plan to see similar funded projects.",
+    "upgradeCta": "Upgrade plan",
+    "noData": "CORDIS project data has not been imported yet, so no similar project can be shown.",
+    "noMatch": "No similar funded project was found in CORDIS for this topic.",
+    "insufficient": "Only {count, plural, one {# similar project} other {# similar projects}} found (target at least {minimum, number}). Read the results with care.",
+    "count": "{count, plural, one {# similar funded project} other {# similar funded projects}}",
+    "attribution": "Source: CORDIS, European Commission (CC BY 4.0)",
+    "unknown": "unknown",
+    "totalCost": "Total cost:",
+    "ecContribution": "EU contribution:",
+    "consortium": "Consortium:",
+    "consortiumSummary": "{size, plural, one {# partner} other {# partners}}, {countries, plural, one {# country} other {# countries}}",
+    "coordinator": "Coordinator:",
+    "matchedByLabel": "Why it is listed",
+    "signal": {
+      "same_topic": "Same topic code",
+      "same_topic_other_year": "Same topic, other year",
+      "same_cluster": "Same cluster",
+      "keyword": "Keyword overlap"
+    },
+    "showMembers": "Show consortium ({count, plural, one {# partner} other {# partners}})",
+    "roleCoordinator": "coordinator",
+    "roleParticipant": "partner",
+    "evidence": "Record: CORDIS project {id}"
   }
 }
