@@ -169,6 +169,35 @@ test('G0 inputs: the owner enters EU Login, LEAR and the participation decision,
   await expect(page.getByTestId('gate-input-learReady')).toHaveValue('yes');
   await expect(page.getByTestId('gate-input-participation-approved')).toBeChecked();
   await expect(page.getByTestId('gate-input-participation-ref')).toHaveValue('KRL-NG484-2027-01');
+  // The decision date is the council date that was typed, and it is what the form shows back.
+  await expect(page.getByTestId('gate-input-participation-date')).toHaveValue('2027-01-15');
+  const decisionAtOf = async () =>
+    (await prisma.internalApproval.findFirst({ where: { opportunityId: OPP } }))?.councilDecisionAt?.toISOString() ?? null;
+  expect(await decisionAtOf()).toBe('2027-01-15T00:00:00.000Z');
+
+  // Changing only the reference keeps the stored decision date (it is not reset to the approval date).
+  await page.getByTestId('gate-input-participation-ref').fill('KRL-NG484-2027-02');
+  await page.getByTestId('gate-input-participation-save').click();
+  await expect(page.getByRole('status')).toContainText('Kaydedildi');
+  await expect.poll(async () => (await prisma.internalApproval.findFirst({ where: { opportunityId: OPP } }))?.councilDecisionRef).toBe('KRL-NG484-2027-02');
+  expect(await decisionAtOf()).toBe('2027-01-15T00:00:00.000Z');
+  // Reload so the form shows the stored state before the next change.
+  await page.reload();
+  await expectHydrated(page.getByTestId('gate-checklist'));
+
+  // Withdrawing the approval does not delete the stored decision date.
+  await page.getByTestId('gate-input-participation-approved').uncheck();
+  await page.getByTestId('gate-input-participation-save').click();
+  await expect.poll(async () => (await prisma.internalApproval.findFirst({ where: { opportunityId: OPP } }))?.approvedAt ?? null).toBeNull();
+  expect(await decisionAtOf()).toBe('2027-01-15T00:00:00.000Z');
+  await page.reload();
+  await expectHydrated(page.getByTestId('gate-checklist'));
+  await page.getByTestId('gate-input-participation-approved').check();
+  await page.getByTestId('gate-input-participation-save').click();
+  await expect.poll(async () => (await prisma.internalApproval.findFirst({ where: { opportunityId: OPP } }))?.approvedAt ?? null).not.toBeNull();
+  await page.reload();
+  await expectHydrated(page.getByTestId('gate-checklist'));
+
   const scoreRow = page.locator('[data-testid="gate-checklist"] [data-key="score"]');
   await expect(scoreRow).not.toContainText('Hesaplanamadı');
   await expect(scoreRow).toContainText('/ 100');

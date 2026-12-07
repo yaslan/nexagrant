@@ -99,6 +99,8 @@ export default async function GateScreenPage({
       readiness: { pic: readiness.pic, euLogin: readiness.euLogin, lear: readiness.lear },
       participationApproved: approval?.approved ?? false,
       participationDecidedAt: approval?.approvedAt ?? null,
+      // The form's "Karar tarihi" is the council decision date, not the approval date.
+      participationDecisionAt: approval?.decisionAt ?? null,
       participationRef: approval?.decisionRef ?? null,
       cofinancingCents: approval?.cofinancingCents ?? null,
       currency: approval?.currency ?? 'EUR',

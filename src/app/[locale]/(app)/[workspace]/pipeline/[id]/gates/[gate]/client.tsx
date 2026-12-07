@@ -35,6 +35,7 @@ export type G0Facts = {
   readiness: { pic: 'present' | 'missing'; euLogin: Answer; lear: Answer };
   participationApproved: boolean;
   participationDecidedAt: string | null;
+  participationDecisionAt: string | null;
   participationRef: string | null;
   /** Kept as stored: the participation save sends them back unchanged. */
   cofinancingCents: number | null;
@@ -142,7 +143,13 @@ export function GateScreenClient({
         ok: g0.readiness.euLogin === 'yes',
         rule: 'pending',
         control: g0.canWriteReadiness ? (
-          <ReadinessAnswerField field="euLoginReady" label={t('g0.euLogin')} value={g0.readiness.euLogin} />
+          // Keyed by the stored value: after a save the server value changes and the field remounts with it.
+          <ReadinessAnswerField
+            key={g0.readiness.euLogin}
+            field="euLoginReady"
+            label={t('g0.euLogin')}
+            value={g0.readiness.euLogin}
+          />
         ) : undefined,
       },
       {
@@ -152,7 +159,12 @@ export function GateScreenClient({
         ok: g0.readiness.lear === 'yes',
         rule: 'pending',
         control: g0.canWriteReadiness ? (
-          <ReadinessAnswerField field="learReady" label={t('g0.lear')} value={g0.readiness.lear} />
+          <ReadinessAnswerField
+            key={g0.readiness.lear}
+            field="learReady"
+            label={t('g0.lear')}
+            value={g0.readiness.lear}
+          />
         ) : undefined,
       },
       {
@@ -169,7 +181,7 @@ export function GateScreenClient({
           <ParticipationField
             opportunityId={view.opportunityId}
             approved={g0.participationApproved}
-            decidedAt={g0.participationDecidedAt}
+            decisionAt={g0.participationDecisionAt}
             decisionRef={g0.participationRef}
             cofinancingCents={g0.cofinancingCents}
             currency={g0.currency}

@@ -32,17 +32,23 @@ export function ReadinessAnswerField({
     setAnswer(next);
     setError(null);
     startTransition(async () => {
-      const res = await fetch('/api/org-readiness', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ [field]: toFlag(next) }),
-      });
-      if (!res.ok) {
+      try {
+        const res = await fetch('/api/org-readiness', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ [field]: toFlag(next) }),
+        });
+        if (!res.ok) {
+          setAnswer(previous);
+          setError(t('input.saveFailed'));
+          return;
+        }
+        router.refresh();
+      } catch {
+        // Network failure: the select goes back to the stored value and the user is told.
         setAnswer(previous);
         setError(t('input.saveFailed'));
-        return;
       }
-      router.refresh();
     });
   };
 
@@ -78,14 +84,14 @@ export function ReadinessAnswerField({
 export function ParticipationField({
   opportunityId,
   approved,
-  decidedAt,
+  decisionAt,
   decisionRef,
   cofinancingCents,
   currency,
 }: {
   opportunityId: string;
   approved: boolean;
-  decidedAt: string | null;
+  decisionAt: string | null;
   decisionRef: string | null;
   cofinancingCents: number | null;
   currency: string;
@@ -93,11 +99,22 @@ export function ParticipationField({
   const t = useTranslations('GateScreen');
   const router = useRouter();
   const [isApproved, setIsApproved] = useState(approved);
-  const [date, setDate] = useState(decidedAt ? decidedAt.slice(0, 10) : '');
+  // The council decision date (councilDecisionAt), kept apart from the approval date.
+  const [date, setDate] = useState(decisionAt ? decisionAt.slice(0, 10) : '');
   const [ref, setRef] = useState(decisionRef ?? '');
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [isPending, startTransition] = useTransition();
+
+  // After a save the page refreshes with the stored values. Adjust the local copy during render
+  // (React's pattern for a prop change) so the saved message is kept and no extra render pass runs.
+  const [seen, setSeen] = useState({ approved, decisionAt, decisionRef });
+  if (seen.approved !== approved || seen.decisionAt !== decisionAt || seen.decisionRef !== decisionRef) {
+    setSeen({ approved, decisionAt, decisionRef });
+    setIsApproved(approved);
+    setDate(decisionAt ? decisionAt.slice(0, 10) : '');
+    setRef(decisionRef ?? '');
+  }
 
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -112,17 +129,21 @@ export function ParticipationField({
       decisionAt: date === '' ? null : `${date}T00:00:00.000Z`,
     };
     startTransition(async () => {
-      const res = await fetch(`/api/opportunities/${encodeURIComponent(opportunityId)}/internal-approval`, {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
+      try {
+        const res = await fetch(`/api/opportunities/${encodeURIComponent(opportunityId)}/internal-approval`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+          setError(t('input.saveFailed'));
+          return;
+        }
+        setSaved(true);
+        router.refresh();
+      } catch {
         setError(t('input.saveFailed'));
-        return;
       }
-      setSaved(true);
-      router.refresh();
     });
   };
 
