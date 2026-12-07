@@ -28,6 +28,10 @@ const OTHER_TITLE = 'NG18E2E Gizli Komşu Konsorsiyum';
 const SEAT = 'ng18-e2e-seat-research';
 const OTHER_SEAT = 'ng18-e2e-other-seat';
 const PIC = 'NG18E2E-PIC-RES';
+// NG-18 (7): a partner candidate has no CORDIS PIC; its row shows the partner name and profile link, and no invite button.
+const PARTNER_SEAT = 'ng18-e2e-seat-partner';
+const PARTNER_ORG = 'ng18-e2e-partner-org';
+const PARTNER_NAME = 'NG18E2E Ortak Kurum';
 const ORG_NAME = 'NG18E2E Research Institute';
 const LEAD_ORG = 'ng18-e2e-lead-org';
 const LEAD_CONTACT = 'ng18-e2e-lead-contact';
@@ -70,7 +74,12 @@ async function seed() {
     data: [
       { id: SEAT, tenantId: TENANT, opportunityId: OPP, roleKey: 'research', status: 'INVITED', organizationId: PIC },
       { id: OTHER_SEAT, tenantId: TENANT, opportunityId: OTHER_OPP, roleKey: 'research', status: 'INVITED', organizationId: PIC },
+      { id: PARTNER_SEAT, tenantId: TENANT, opportunityId: OPP, roleKey: 'dissemination', status: 'INVITED', organizationId: null },
     ],
+  });
+  await prisma.partnerOrg.create({ data: { id: PARTNER_ORG, tenantId: TENANT, name: PARTNER_NAME, country: 'TR' } });
+  await prisma.seatCandidate.create({
+    data: { tenantId: TENANT, seatId: PARTNER_SEAT, organizationId: null, partnerOrgId: PARTNER_ORG, score: 61, rank: 1, breakdown: MATCH_BREAKDOWN },
   });
   await prisma.seatCandidate.create({
     data: { tenantId: TENANT, seatId: SEAT, organizationId: PIC, score: 88, rank: 1, breakdown: MATCH_BREAKDOWN },
@@ -92,7 +101,8 @@ async function seed() {
 async function rollback() {
   await prisma.contactLog.deleteMany({ where: { opportunityId: { in: presentIds([OPP, OTHER_OPP]) } } });
   await prisma.decisionLog.deleteMany({ where: { opportunityId: { in: presentIds([OPP, OTHER_OPP]) } } });
-  await prisma.seatCandidate.deleteMany({ where: { seatId: { in: presentIds([SEAT, OTHER_SEAT]) } } });
+  await prisma.seatCandidate.deleteMany({ where: { seatId: { in: presentIds([SEAT, OTHER_SEAT, PARTNER_SEAT]) } } });
+  await prisma.partnerOrg.deleteMany({ where: { id: { in: presentIds([PARTNER_ORG]) } } });
   await prisma.outreachStep.deleteMany({ where: { seatId: { in: presentIds([SEAT, OTHER_SEAT]) } } });
   await prisma.consortiumSeat.deleteMany({ where: { opportunityId: { in: presentIds([OPP, OTHER_OPP]) } } });
   await prisma.opportunity.deleteMany({ where: { id: { in: presentIds([OPP, OTHER_OPP]) } } });
@@ -199,6 +209,18 @@ test.describe('NG-18 candidate profile and contact history', () => {
     await link.click();
     await page.waitForURL(`**${PROFILE_URL}`, { timeout: 30_000 });
     await expect(page.getByTestId('candidate-profile-name')).toContainText(ORG_NAME);
+  });
+
+  test('a partner candidate shows its name and profile link, and no invite button', async ({ page }) => {
+    await open(page, COORDINATOR, CONSORTIUM_URL);
+    const seat = page.getByTestId('m8-builder-seat-dissemination');
+    await expect(seat.getByText(PARTNER_NAME)).toBeVisible();
+    const link = seat.getByTestId('m8-builder-candidate-profile');
+    await expect(link).toHaveAttribute('href', new RegExp(`/candidates/${PARTNER_SEAT}/`));
+    await expect(seat.getByRole('button', { name: 'Davet Et' })).toHaveCount(0);
+    await link.click();
+    await page.waitForURL(`**/candidates/${PARTNER_SEAT}/**`, { timeout: 30_000 });
+    await expect(page.getByTestId('candidate-profile-name')).toContainText(PARTNER_NAME);
   });
 
   test('once the candidate accepts, a member sees the contact details', async ({ page }) => {

@@ -7,6 +7,7 @@ import { detectConflicts } from '@/lib/scoring/consortium';
 import { emptySeatMatchReason, generateSeatCandidates, type SeatMatchEmptyReason } from '@/modules/m8/server/matching';
 import { revalidatePath } from 'next/cache';
 import { errorMessage } from '@/lib/errors';
+import { assignSeatInput } from './seat-assign-input';
 import {
   CONFIRM_SEAT_PERMISSION,
   canConfirmSeat,
@@ -179,12 +180,15 @@ export async function assignSeat(seatId: string, organizationId: string) {
   const { tenantId } = await requireTenantAction({ can: 'manage_workspaces' });
   // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18).
   if (!isPresentId(seatId)) return { success: false };
+  // NG-18: a null or empty organisation id (a partner candidate) is refused before any write.
+  const input = assignSeatInput.safeParse({ organizationId });
+  if (!input.success) return { success: false };
 
   // The organisation must be one of this seat's candidates and a confirmed seat
   // is not overwritten; any PIC the client made up used to be written as
   // INVITED (TASK-MUN509G2ICKWI). The write is `updateMany` on (id, tenantId).
   const updated = await withTenant<number>(tenantId, (tx) =>
-    inviteSeatCandidate(tx, { tenantId, seatId, organizationId })
+    inviteSeatCandidate(tx, { tenantId, seatId, organizationId: input.data.organizationId })
   );
 
   revalidatePath(PIPELINE_PATH, 'page');

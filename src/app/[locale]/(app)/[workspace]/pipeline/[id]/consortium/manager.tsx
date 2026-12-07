@@ -1000,13 +1000,16 @@ export default function ConsortiumManager({ opportunityId, profileBase, seats: i
                               </details>
                             )}
                             <span className="font-bold text-ok text-xs font-mono">{t('scoreOutOf', { score: scoreNumberText(format.number, c.score) })}</span>
-                            <button
-                              onClick={() => handleAssign(seat.id, c.organizationId)}
-                              disabled={isPending}
-                              className="text-xs bg-ok text-white font-semibold px-3 py-1 rounded-lg hover:opacity-90 disabled:opacity-50 transition shadow-2xs"
-                            >
-                              {t('invite')}
-                            </button>
+                            {/* NG-18 (7): assignSeat takes a CORDIS organisation id only; a partner candidate has none, so no invite button (no server path for partners yet). */}
+                            {c.organizationId && (
+                              <button
+                                onClick={() => handleAssign(seat.id, c.organizationId)}
+                                disabled={isPending}
+                                className="text-xs bg-ok text-white font-semibold px-3 py-1 rounded-lg hover:opacity-90 disabled:opacity-50 transition shadow-2xs"
+                              >
+                                {t('invite')}
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
