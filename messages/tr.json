@@ -6088,7 +6088,31 @@
     "uploading": "Yükleniyor...",
     "save": "Kanıtı Kaydet",
     "pageTitle": "Kanıt & Yetkinlik Deposu (Evidence Pack)",
-    "pageDescription": "Kuruluşunuzun temel yetkinliklerini, sertifikalarını, mali raporlarını ve geçmiş proje başarılarını tek bir merkezde toplayın. Doğrulanmış belgeleri yükleyerek AB teklif yazımında doğrudan kanıt belgesi olarak kullanın."
+    "pageDescription": "Kuruluşunuzun temel yetkinliklerini, sertifikalarını, mali raporlarını ve geçmiş proje başarılarını tek bir merkezde toplayın. Doğrulanmış belgeleri yükleyerek AB teklif yazımında doğrudan kanıt belgesi olarak kullanın.",
+    "topicStat": {
+      "title": "Konuya göre başarı oranları",
+      "description": "Horizon Dashboard'dan içe aktarılan konu bazlı istatistiktir. Bu oranlar sizin kanıtınız değildir; kurum tipine göre karşılaştırma içindir.",
+      "highlightNote": "Öne çıkan tip, profilinizdeki kurum tipinden gelir; filtreden değiştirebilirsiniz.",
+      "filterLabel": "Kurum tipi",
+      "filterAll": "Tümü",
+      "highlightBadge": "Kurumunuzun tipi",
+      "unspecified": "Kurum tipi belirtilmemiş",
+      "unknownGroup": "Diğer / tanınmayan kod: {code}",
+      "truncated": "Yalnız en yeni {limit} kayıt gösteriliyor; daha eski kayıtlar bu ekranda yer almıyor.",
+      "allCountries": "Tüm ülkeler",
+      "rateLabel": "Başarı oranı",
+      "proposalsFunded": "Başarılı {funded} / başvuru {proposals}",
+      "sourceLabel": "Kaynak: {source}",
+      "recordLabel": "Kayıt: {id}",
+      "empty": "Bu filtre için oranı olan konu kaydı yok.",
+      "org": {
+        "HES": "Yükseköğretim / eğitim kurumu",
+        "REC": "Araştırma kuruluşu",
+        "PRC": "Özel sektör (KOBİ dahil)",
+        "PUB": "Kamu kurumu",
+        "OTH": "Diğer (STK, küme vb.)"
+      }
+    }
   },
   "pipelineBoard": {
     "unassigned": "Atanmadı"

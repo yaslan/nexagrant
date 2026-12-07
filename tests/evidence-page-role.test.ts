@@ -39,7 +39,10 @@ beforeEach(() => {
 describe('the Evidence Pack page reads with the session’s role', () => {
   test.each(['MEMBER', 'GUEST_PARTNER', 'TENANT_OWNER'])('%s: the loader gets that role', async (role) => {
     state.scope = { tenantId: 'tenant-p', userId: 'u-p', role };
-    await EvidencePage({ params: Promise.resolve({ locale: 'tr', workspace: 'w' }) });
+    await EvidencePage({
+      params: Promise.resolve({ locale: 'tr', workspace: 'w' }),
+      searchParams: Promise.resolve({}),
+    });
     expect(state.loads).toEqual([['tenant-p', role]]);
   });
 });
