@@ -325,8 +325,12 @@ describe('m2 actions — phantom relation regression', () => {
       ],
       ['anything else', 'generation', new Error('socket hang up'), 'UNKNOWN'],
     ] as const)('%s answers its code and saves no note', async (_label, stage, error, code) => {
-      if (stage === 'retrieval') vi.mocked(retrieveChunks).mockRejectedValueOnce(error);
-      else vi.mocked(generateText).mockRejectedValueOnce(error);
+      // NG-474: sections run in parallel and a failed one no longer stops the others, so
+      // "no note" needs every section (the template has three) to fail the same way.
+      for (let i = 0; i < 3; i++) {
+        if (stage === 'retrieval') vi.mocked(retrieveChunks).mockRejectedValueOnce(error);
+        else vi.mocked(generateText).mockRejectedValueOnce(error);
+      }
       const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
       const result = await generateConceptNoteDraft('opp_1', 'tpl_1', {});

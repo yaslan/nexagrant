@@ -15,6 +15,7 @@ import { findAccessibleTemplate, firstInvalidSectionKey, sectionsWithWordLimit, 
 import { classifyDraftError, type DraftStage } from './draft-error';
 import { hasDraftText, missingSectionKeys } from './draft-text';
 import { needsFigureReview } from './ungrounded-figures';
+import { CONCEPT_SECTION_CONCURRENCY, mapWithConcurrency } from './bounded-concurrency';
 import type { ConceptDraftFailure, ConceptDraftResult, ConceptNoteContent, ConceptSaveResult } from '../types';
 
 /**
@@ -155,20 +156,18 @@ async function draftConceptNote(
   const groundedSections: Record<string, boolean> = {};
   const needsReview: Record<string, boolean> = {};
 
-  // NG-466 (NG-456 Ö1): every section is a paid call. A section that fails after
-  // earlier ones were drafted used to throw, and the drafted text was lost although
-  // its credits were spent. Now the loop stops there, the sections drafted so far
-  // are kept, and the answer lists what is missing. The failure is returned as is
-  // only when no section was drafted at all.
-  let failure: ConceptDraftFailure | null = null;
-  let sectionStage: DraftStage = 'retrieval';
-  for (const section of schema) {
+  type SectionOutcome =
+    | { ok: true; key: string; text: string; grounded: boolean }
+    | { ok: false; key: string; failure: ConceptDraftFailure };
+
+  // One section, errors caught and returned as a value (never thrown), so one failed
+  // section cannot cancel the others in `mapWithConcurrency`.
+  const draftOneSection = async (section: (typeof schema)[number]): Promise<SectionOutcome> => {
+    let sectionStage: DraftStage = 'retrieval';
     try {
       let contextStr = '';
       if (useRetrieval) {
         const searchQuery = `${opp.title} ${topic?.title || ''} ${section.promptKey}`;
-        sectionStage = 'retrieval';
-        enter(sectionStage);
         const ragResults = await retrieveChunks(searchQuery, 3, tenantId, { userId });
         if (ragResults && Array.isArray(ragResults)) {
           contextStr = ragResults.map(r => r.text).join('\n\n');
@@ -194,7 +193,6 @@ async function draftConceptNote(
       );
 
       sectionStage = 'generation';
-      enter(sectionStage);
       const generatedText = await generateText({
         tenantId,
         userId,
@@ -204,17 +202,35 @@ async function draftConceptNote(
         section: section.key,
         ...request
       });
-
-      groundedSections[section.key] = sectionGrounded;
-      content[section.key] = generatedText;
-      // Scanned before the note is saved: the prompt's "write no figures" rule is
-      // not enforced by the model, so the output is checked here (B1).
-      needsReview[section.key] = needsFigureReview(generatedText, sectionGrounded);
+      return { ok: true, key: section.key, text: generatedText, grounded: sectionGrounded };
     } catch (error) {
       // The raw reason stays in the server log; the answer carries the code only.
       console.error(`[M2] concept note section ${section.key} failed at ${sectionStage}`, error);
-      failure = classifyDraftError(error, sectionStage);
-      break;
+      return { ok: false, key: section.key, failure: classifyDraftError(error, sectionStage) };
+    }
+  };
+
+  // NG-474: sections are drafted in parallel, at most CONCEPT_SECTION_CONCURRENCY in
+  // flight. Results come back in template order, so the saved note keeps the template's
+  // section order whatever order the model calls finished in.
+  //
+  // NG-466 partial-draft contract kept: a section that fails is left blank and named in
+  // `missingSections`; the sections that succeeded are saved. The first failure in
+  // template order becomes `partialReason`. Every section is attempted (a failure no
+  // longer stops the rest), because each one is its own call with its own debit.
+  enter('generation');
+  const outcomes = await mapWithConcurrency(schema, CONCEPT_SECTION_CONCURRENCY, draftOneSection);
+
+  let failure: ConceptDraftFailure | null = null;
+  for (const outcome of outcomes) {
+    if (outcome.ok) {
+      groundedSections[outcome.key] = outcome.grounded;
+      content[outcome.key] = outcome.text;
+      // Scanned before the note is saved: the prompt's "write no figures" rule is
+      // not enforced by the model, so the output is checked here (B1).
+      needsReview[outcome.key] = needsFigureReview(outcome.text, outcome.grounded);
+    } else if (!failure) {
+      failure = outcome.failure;
     }
   }
 
