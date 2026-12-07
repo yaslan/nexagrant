@@ -284,7 +284,7 @@ const envSchema = z.object({
    * The value is a credential: it is sent only in the Authorization header and
    * never appears in a log line or an error message.
    */
-  DEEPL_API_KEY: blankToUndefined(z.string().optional()),
+  DEEPL_API_KEY: blankToUndefined(z.string().trim().optional()),
   /** keep.eu Open Data API authentication key for Interreg project data. */
   KEEP_EU_API_KEY: z.string().optional(),
   /**

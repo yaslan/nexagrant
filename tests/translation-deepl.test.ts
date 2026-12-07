@@ -15,6 +15,8 @@ import {
   resetDeeplPause,
   resetTranslationQuotaPause,
   translateText,
+  translateTopicsBatch,
+  translationQuotaPaused,
 } from '@/lib/translation';
 
 const FREE_KEY = 'test-free-key-0000:fx';
@@ -155,18 +157,18 @@ describe('DeepL fallback to MyMemory', () => {
     expect(await translateText('Rate limited sentence falls back too', 'tr')).toBe('Rate yedeği');
   });
 
-  test('a 5xx answer falls back to MyMemory without pausing DeepL', async () => {
+  test('a 5xx answer falls back to MyMemory and pauses DeepL briefly (no retry storm)', async () => {
     envMock.DEEPL_API_KEY = FREE_KEY;
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(deeplRefused(503))
       .mockResolvedValueOnce(mymemoryOk('Sunucu yedeği'))
-      .mockResolvedValueOnce(deeplOk('DeepL geri geldi'));
+      .mockResolvedValueOnce(mymemoryOk('Yine yedek'));
     vi.stubGlobal('fetch', fetchMock);
 
     expect(await translateText('Server error sentence falls back here', 'tr')).toBe('Sunucu yedeği');
-    expect(await translateText('Server recovered sentence goes to deepl', 'tr')).toBe('DeepL geri geldi');
-    expect(fetchMock.mock.calls.filter((c) => isDeepl(c as unknown[]))).toHaveLength(2);
+    expect(await translateText('Server still down sentence skips deepl', 'tr')).toBe('Yine yedek');
+    expect(fetchMock.mock.calls.filter((c) => isDeepl(c as unknown[]))).toHaveLength(1);
   });
 
   test('a network error falls back to MyMemory', async () => {
@@ -189,6 +191,142 @@ describe('DeepL fallback to MyMemory', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     expect(await translateText('Empty deepl answer falls back to mymemory', 'tr')).toBe('Boş yanıt yedeği');
+  });
+});
+
+describe('a key with stray whitespace (B1)', () => {
+  test('a padded Free key still goes to the Free host and is sent trimmed', async () => {
+    envMock.DEEPL_API_KEY = `  ${FREE_KEY} \n`;
+    const fetchMock = vi.fn(async () => deeplOk('Boşluklu anahtar'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await translateText('Padded key sentence must use the free host', 'tr')).toBe('Boşluklu anahtar');
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://api-free.deepl.com/v2/translate');
+    expect((init.headers as Record<string, string>).Authorization).toBe(`DeepL-Auth-Key ${FREE_KEY}`);
+  });
+
+  test('deeplEndpoint ignores surrounding whitespace', () => {
+    expect(deeplEndpoint(`${FREE_KEY}\r\n`)).toBe('https://api-free.deepl.com/v2/translate');
+    expect(deeplEndpoint(`  ${PRO_KEY} `)).toBe('https://api.deepl.com/v2/translate');
+  });
+});
+
+describe('a client that gives up (Ö1)', () => {
+  test('an abort during the DeepL call sends no MyMemory call', async () => {
+    envMock.DEEPL_API_KEY = FREE_KEY;
+    const ac = new AbortController();
+    const fetchMock = vi.fn(async () => {
+      ac.abort();
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const out = await translateText('Client leaves during the deepl call', 'tr', ac.signal);
+
+    expect(out).toBe('Client leaves during the deepl call');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.some((c) => isMyMemory(c as unknown[]))).toBe(false);
+  });
+});
+
+describe('DeepL failures are visible and not retried in a storm (Ö2, Ö3)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-07T10:00:00Z'));
+  });
+
+  test('a 403 logs one warning without the key and pauses DeepL', async () => {
+    envMock.DEEPL_API_KEY = FREE_KEY;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fetchMock = vi.fn(async (input: unknown) =>
+      String(input).includes('deepl.com') ? deeplRefused(403) : mymemoryOk('Yedek')
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await translateText('Rejected key sentence number one', 'tr');
+    await translateText('Rejected key sentence number two', 'tr');
+
+    expect(fetchMock.mock.calls.filter((c) => isDeepl(c as unknown[]))).toHaveLength(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(warn.mock.calls)).toContain('403');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(FREE_KEY);
+  });
+
+  test('a 5xx pauses DeepL for about a minute, then DeepL is tried again', async () => {
+    envMock.DEEPL_API_KEY = FREE_KEY;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(deeplRefused(503))
+      .mockResolvedValueOnce(mymemoryOk('Y1'))
+      .mockResolvedValueOnce(mymemoryOk('Y2'))
+      .mockResolvedValueOnce(deeplOk('Geri geldi'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await translateText('Server error sentence at the start', 'tr')).toBe('Y1');
+    vi.setSystemTime(new Date('2026-12-07T10:00:30Z'));
+    expect(await translateText('Server still paused at thirty seconds', 'tr')).toBe('Y2');
+    vi.setSystemTime(new Date('2026-12-07T10:01:01Z'));
+    expect(await translateText('Server back after a minute passes', 'tr')).toBe('Geri geldi');
+    expect(fetchMock.mock.calls.filter((c) => isDeepl(c as unknown[]))).toHaveLength(2);
+  });
+
+  test('a 429 pauses DeepL only briefly (under a minute)', async () => {
+    envMock.DEEPL_API_KEY = FREE_KEY;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(deeplRefused(429))
+      .mockResolvedValueOnce(mymemoryOk('Y1'))
+      .mockResolvedValueOnce(deeplOk('Hız geçti'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await translateText('Rate limit sentence at the start', 'tr')).toBe('Y1');
+    vi.setSystemTime(new Date('2026-12-07T10:01:01Z'));
+    expect(await translateText('Rate limit passed after a minute', 'tr')).toBe('Hız geçti');
+  });
+
+  test('a 456 (monthly quota) keeps DeepL paused for the long pause, not a minute', async () => {
+    envMock.DEEPL_API_KEY = FREE_KEY;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(deeplRefused(456))
+      .mockResolvedValueOnce(mymemoryOk('Y1'))
+      .mockResolvedValueOnce(mymemoryOk('Y2'))
+      .mockResolvedValueOnce(deeplOk('Kota yenilendi'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await translateText('Quota sentence at the start', 'tr')).toBe('Y1');
+    vi.setSystemTime(new Date('2026-12-07T10:01:01Z'));
+    expect(await translateText('Quota still paused after a minute', 'tr')).toBe('Y2');
+    expect(fetchMock.mock.calls.filter((c) => isDeepl(c as unknown[]))).toHaveLength(1);
+  });
+});
+
+describe('the two pauses are independent (Ö4)', () => {
+  test('a MyMemory quota pause does not stop DeepL', async () => {
+    envMock.DEEPL_API_KEY = undefined;
+    const first = vi.fn().mockResolvedValueOnce(new Response('quota', { status: 429 }));
+    vi.stubGlobal('fetch', first);
+    await translateText('MyMemory gets refused for quota here', 'tr');
+    expect(translationQuotaPaused()).toBe(true);
+
+    envMock.DEEPL_API_KEY = FREE_KEY;
+    const second = vi.fn(async () => deeplOk('DeepL çalıştı'));
+    vi.stubGlobal('fetch', second);
+    expect(await translateText('DeepL still works while mymemory is paused', 'tr')).toBe('DeepL çalıştı');
+  });
+
+  test('when DeepL and MyMemory both fail, the text is counted as untranslated', async () => {
+    envMock.DEEPL_API_KEY = FREE_KEY;
+    const fetchMock = vi.fn(async (input: unknown) =>
+      String(input).includes('deepl.com') ? deeplRefused(403) : new Response('err', { status: 500 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await translateTopicsBatch([{ title: 'Both services fail for this title' }], 'tr');
+
+    expect(result.untranslated).toBe(1);
+    expect(result.items[0]?.title).toBe('Both services fail for this title');
   });
 });
 

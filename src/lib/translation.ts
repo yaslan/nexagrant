@@ -8,6 +8,7 @@
  */
 
 import { env } from '@/lib/env';
+import { logger } from '@/lib/logger';
 
 const translationCache = new Map<string, string>();
 
@@ -15,23 +16,36 @@ const translationCache = new Map<string, string>();
 const DEEPL_TIMEOUT_MS = 5000;
 
 /**
- * After DeepL answers 456 (quota exhausted) or 429, DeepL is skipped for this long
- * and calls go to MyMemory only. The key is not retried in the meantime.
+ * How long DeepL is skipped (calls go to MyMemory only) after each kind of refusal.
+ * 456 = monthly quota exhausted: long. 403 = key rejected or wrong host: long.
+ * 429 = per-second rate limit: short. 5xx, timeout or network error: a minute, so a
+ * down service is not retried for every text of a batch (NG-493 Ö2, Ö3).
  */
 export const DEEPL_QUOTA_PAUSE_MS = 10 * 60_000;
+export const DEEPL_REJECTED_PAUSE_MS = 10 * 60_000;
+export const DEEPL_RATE_PAUSE_MS = 30_000;
+export const DEEPL_ERROR_PAUSE_MS = 60_000;
+
 let deeplPausedUntil = 0;
+let deeplRejectedWarned = false;
+
+/** Skips DeepL until `now + ms`; a later pause never shortens an earlier, longer one. */
+function pauseDeepl(ms: number, now = Date.now()): void {
+  deeplPausedUntil = Math.max(deeplPausedUntil, now + ms);
+}
 
 /** Test seam: forget a DeepL pause so one test's refusal does not leak into the next. */
 export function resetDeeplPause(): void {
   deeplPausedUntil = 0;
+  deeplRejectedWarned = false;
 }
 
 /**
  * The DeepL endpoint for a key. A Free key ends in `:fx` and goes to the Free host;
- * any other key is a Pro key and goes to the Pro host.
+ * any other key is a Pro key and goes to the Pro host. Surrounding whitespace is ignored.
  */
 export function deeplEndpoint(apiKey: string): string {
-  return apiKey.endsWith(':fx')
+  return apiKey.trim().endsWith(':fx')
     ? 'https://api-free.deepl.com/v2/translate'
     : 'https://api.deepl.com/v2/translate';
 }
@@ -49,15 +63,16 @@ async function translateWithDeepl(
   signal?: AbortSignal
 ): Promise<string | null> {
   if (Date.now() < deeplPausedUntil) return null;
+  const key = apiKey.trim();
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), DEEPL_TIMEOUT_MS);
   const cancel = () => controller.abort();
   signal?.addEventListener('abort', cancel, { once: true });
   try {
-    const res = await fetch(deeplEndpoint(apiKey), {
+    const res = await fetch(deeplEndpoint(key), {
       method: 'POST',
       headers: {
-        Authorization: `DeepL-Auth-Key ${apiKey}`,
+        Authorization: `DeepL-Auth-Key ${key}`,
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: new URLSearchParams({
@@ -67,17 +82,34 @@ async function translateWithDeepl(
       }),
       signal: controller.signal,
     });
-    // 456 = DeepL quota exhausted; 429 = too many requests. Both pause DeepL.
-    if (res.status === 456 || res.status === 429) {
-      deeplPausedUntil = Date.now() + DEEPL_QUOTA_PAUSE_MS;
+    if (res.status === 456) {
+      pauseDeepl(DEEPL_QUOTA_PAUSE_MS);
       return null;
     }
-    if (!res.ok) return null;
+    if (res.status === 429) {
+      pauseDeepl(DEEPL_RATE_PAUSE_MS);
+      return null;
+    }
+    if (res.status === 403) {
+      pauseDeepl(DEEPL_REJECTED_PAUSE_MS);
+      // Once per process, and never with the key: the operator sees why DeepL is idle.
+      if (!deeplRejectedWarned) {
+        deeplRejectedWarned = true;
+        logger.warn('DeepL rejected the request (HTTP 403): check DEEPL_API_KEY and its plan (Free keys end in :fx). MyMemory is used meanwhile.');
+      }
+      return null;
+    }
+    if (!res.ok) {
+      pauseDeepl(DEEPL_ERROR_PAUSE_MS);
+      return null;
+    }
     const data: unknown = await res.json();
     const first = (data as { translations?: Array<{ text?: unknown }> } | null)?.translations?.[0];
     const text = first?.text;
     return typeof text === 'string' && text.trim() ? text : null;
   } catch {
+    // A client that gave up is not a DeepL failure: no pause for it.
+    if (!signal?.aborted) pauseDeepl(DEEPL_ERROR_PAUSE_MS);
     return null;
   } finally {
     clearTimeout(timeoutId);
@@ -290,11 +322,14 @@ async function fetchFromService(
     const translated = await withTranslationSlot(async () => {
       // DeepL first when a key is configured. A null answer (refused, quota, failure)
       // falls through to MyMemory below, so the batch still gets its translations.
-      const apiKey = env.DEEPL_API_KEY;
+      const apiKey = env.DEEPL_API_KEY?.trim();
       if (apiKey) {
         const viaDeepl = await translateWithDeepl(trimmed, targetLang, apiKey, signal);
         if (viaDeepl !== null) return viaDeepl;
       }
+      // The client gave up while DeepL answered: no MyMemory call (and no quota) for a
+      // request nobody waits for. An already-aborted signal would not fire the listener.
+      signal?.throwIfAborted();
       // Checked inside the slot too, so calls already queued behind a refusal do not go out.
       const claim = claimQuotaCall();
       if (claim === null) return null;

@@ -92,7 +92,7 @@ Sonuç: **şemadaki her anahtar `.env.example`'da var.** Fark ters yönde ve şe
 
 `STRIPE_*`, `IYZICO_*`, `BILLING_ACTIVE_TIER`, `EFATURA_INTEGRATOR_*`, `INVOICE_SUPPLIER_*` → **boş bırakın**. iyzico boşken webhook her teslimi reddeder (env.ts yorumu), demo anahtara düşmez. `IYZICO_BASE_URL` sandbox varsayılanı pilotta önemsiz.
 
-`DEEPL_API_KEY` → isteğe bağlı (NG-493). Boşken çağrı metni çevirisi yalnız MyMemory ücretsiz servisini kullanır (kota dolunca İngilizce kalır). Dolu ise önce DeepL çağrılır; `:fx` ile biten Free anahtar `api-free.deepl.com`'a, diğerleri `api.deepl.com`'a gider. DeepL 456/429 dönerse 10 dakika boyunca yalnız MyMemory'ye gidilir. Anahtar değeri log'a ya da hata mesajına yazılmaz.
+`DEEPL_API_KEY` → isteğe bağlı (NG-493). Boşken çağrı metni çevirisi yalnız MyMemory ücretsiz servisini kullanır (kota dolunca İngilizce kalır). Dolu ise önce DeepL çağrılır; `:fx` ile biten Free anahtar `api-free.deepl.com`'a, diğerleri `api.deepl.com`'a gider. DeepL 456 (aylık kota) veya 403 (anahtar reddi) dönerse 10 dakika, 429 (anlık hız sınırı) dönerse 30 saniye, 5xx/zaman aşımı/ağ hatasında 60 saniye boyunca yalnız MyMemory'ye gidilir; 403 için tek bir uyarı log'u yazılır (anahtar içermez). Anahtar değeri log'a ya da hata mesajına yazılmaz.
 
 ### 2.4 `.env.example`'da olup kodda hiç okunmayan (ölü) anahtarlar
 
