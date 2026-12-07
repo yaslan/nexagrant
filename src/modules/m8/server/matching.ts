@@ -443,11 +443,19 @@ export async function emptySeatMatchReason(
   const prefix = topicPrefix(topic?.identifier);
   if (!prefix) return 'NO_MATCH';
 
-  const experience = await tx.cordisProjectTopic.findFirst({
-    where: { topicCode: { startsWith: prefix }, project: { participations: { some: {} } } },
+  // Same two steps as runSeatMatch: the projects under the prefix, then their participations.
+  const topicRows = await tx.cordisProjectTopic.findMany({
+    where: { topicCode: { startsWith: prefix } },
+    select: { projectId: true },
+    take: TOPIC_PROJECT_LIMIT,
+  });
+  if (topicRows.length === 0) return 'NO_CORDIS_DATA';
+  const projectIds = [...new Set(topicRows.map((r: { projectId: string }) => r.projectId))];
+  const participation = await tx.cordisParticipation.findFirst({
+    where: { projectId: { in: projectIds } },
     select: { projectId: true },
   });
-  return experience ? 'NO_MATCH' : 'NO_CORDIS_DATA';
+  return participation ? 'NO_MATCH' : 'NO_CORDIS_DATA';
 }
 
 export async function generateSeatCandidates(
