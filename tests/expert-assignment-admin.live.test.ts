@@ -12,7 +12,10 @@ import type { TenantTx } from '@/lib/db';
  *  - assign to a call (by identifier) and to an opportunity: one live row each + an AuditEvent;
  *    the expert's own read path (`isAssigned`, `assignedCallIds`) then sees it;
  *  - refusals write nothing: a non-EXPERT member, an unknown call, another tenant's opportunity,
- *    a second live seat on the same target;
+ *    a soft-deleted opportunity of the same tenant, a second live seat on the same target;
+ *  - the opportunity lookup's tenant filter is pinned without RLS: the owner connection (BYPASSRLS)
+ *    offers another tenant's opportunity id and the app-level `tenantId` match must still refuse it
+ *    (NG-448; RLS alone hides it on `fabrika_app`, so removing the filter would otherwise stay green);
  *  - revoke keeps the row as history (revokedAt, revokedById), closes the expert's access, and a
  *    second revoke (or another tenant's id) changes nothing and writes no second audit row;
  *  - after a revoke the same seat can be given again (the partial unique index counts live rows);
@@ -39,7 +42,16 @@ const tenants: string[] = [];
 const users: string[] = [];
 const programmes: string[] = [];
 
-type Fx = { tenantId: string; adminId: string; expertId: string; memberId: string; callIdentifier: string; callId: string; oppId: string };
+type Fx = {
+  tenantId: string;
+  adminId: string;
+  expertId: string;
+  memberId: string;
+  callIdentifier: string;
+  callId: string;
+  oppId: string;
+  deletedOppId: string;
+};
 let a: Fx;
 let b: Fx;
 let noProfileTenant = '';
@@ -75,13 +87,16 @@ async function makeFixture(key: string): Promise<Fx> {
   const callIdentifier = `${RUN}-${key}-c`;
   const call = await admin!.call.create({ data: { programmeId, callIdentifier, title: `${key} call` } });
   const opp = await admin!.opportunity.create({ data: { tenantId, workspaceId: workspace.id, title: `${key} opp` } });
+  const deletedOpp = await admin!.opportunity.create({
+    data: { tenantId, workspaceId: workspace.id, title: `${key} deleted opp`, deletedAt: new Date('2026-12-01T00:00:00Z') },
+  });
   const adminId = await user(`${key}-admin`);
   await admin!.membership.create({ data: { tenantId, userId: adminId, role: 'TENANT_ADMIN' } });
   const expertId = await user(`${key}-expert`);
   await admin!.membership.create({ data: { tenantId, userId: expertId, role: 'EXPERT' } });
   const memberId = await user(`${key}-member`);
   await admin!.membership.create({ data: { tenantId, userId: memberId, role: 'MEMBER' } });
-  return { tenantId, adminId, expertId, memberId, callIdentifier, callId: call.id, oppId: opp.id };
+  return { tenantId, adminId, expertId, memberId, callIdentifier, callId: call.id, oppId: opp.id, deletedOppId: deletedOpp.id };
 }
 
 function auditCount(tenantId: string, type: string): Promise<number> {
@@ -156,6 +171,7 @@ describe('assign', () => {
     ["another tenant's expert", () => ({ userId: b.expertId, target: { kind: 'call' as const, callIdentifier: a.callIdentifier } }), 'notExpert'],
     ['an unknown call', () => ({ userId: a.expertId, target: { kind: 'call' as const, callIdentifier: `${RUN}-nope` } }), 'targetNotFound'],
     ["another tenant's opportunity", () => ({ userId: a.expertId, target: { kind: 'opportunity' as const, opportunityId: b.oppId } }), 'targetNotFound'],
+    ['a soft-deleted opportunity', () => ({ userId: a.expertId, target: { kind: 'opportunity' as const, opportunityId: a.deletedOppId } }), 'targetNotFound'],
     ['a second live seat on the same call', () => ({ userId: a.expertId, target: { kind: 'call' as const, callIdentifier: a.callIdentifier } }), 'alreadyAssigned'],
   ] as const)('refuses %s and writes nothing', async ([, input, reason], ctx) => {
     if (!ready) return ctx.skip(skipReason);
@@ -167,6 +183,18 @@ describe('assign', () => {
     expect((error as InstanceType<typeof AssignmentRefusedError>).reason).toBe(reason);
     expect(await admin!.expertAssignment.count({ where: { tenantId: a.tenantId } })).toBe(rowsBefore);
     expect(await auditCount(a.tenantId, 'expert.assignment.created')).toBe(auditsBefore);
+  });
+
+  test("another tenant's opportunity is refused by the app's tenant filter, not only by RLS", async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    // `admin` is the owner connection (BYPASSRLS): the RLS policy cannot hide b.oppId here, so the
+    // `where: { id, tenantId, deletedAt: null }` in assignExpert is the only guard being tested.
+    const error = await withTenantOn(admin!, a.tenantId, (tx) =>
+      assignExpert(tx, { tenantId: a.tenantId, actorId: a.adminId, userId: a.expertId, target: { kind: 'opportunity', opportunityId: b.oppId } })
+    ).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AssignmentRefusedError);
+    expect((error as InstanceType<typeof AssignmentRefusedError>).reason).toBe('targetNotFound');
+    expect(await admin!.expertAssignment.count({ where: { opportunityId: b.oppId } })).toBe(0);
   });
 });
 
