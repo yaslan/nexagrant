@@ -34,10 +34,44 @@ const OPTIONS_INDEX: Record<string, number> = { withTenant: 2, withTenantOn: 3 }
 
 export type UserIdViolation = { line: number; reason: string };
 
-function calleeName(expr: ts.Expression): string | undefined {
-  if (ts.isIdentifier(expr)) return expr.text;
+/**
+ * Local names bound to a tenant-scoped helper by `import { withTenant as wt }`.
+ * Without this an aliased call is invisible to the scan (fail-open).
+ */
+function tenantImportAliases(sf: ts.SourceFile): Map<string, string> {
+  const aliases = new Map<string, string>();
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st)) continue;
+    const named = st.importClause?.namedBindings;
+    if (!named || !ts.isNamedImports(named)) continue;
+    for (const el of named.elements) {
+      const imported = (el.propertyName ?? el.name).text;
+      if (Object.prototype.hasOwnProperty.call(OPTIONS_INDEX, imported)) {
+        aliases.set(el.name.text, imported);
+      }
+    }
+  }
+  return aliases;
+}
+
+function calleeName(expr: ts.Expression, aliases: Map<string, string>): string | undefined {
+  if (ts.isIdentifier(expr)) return aliases.get(expr.text) ?? expr.text;
   if (ts.isPropertyAccessExpression(expr)) return expr.name.text;
   return undefined;
+}
+
+/** Strips `as T`, `<T>x`, `x!` and parentheses so `null as any` is judged as `null`. */
+function unwrapExpression(expr: ts.Expression): ts.Expression {
+  let e = expr;
+  while (
+    ts.isAsExpression(e) ||
+    ts.isTypeAssertionExpression(e) ||
+    ts.isNonNullExpression(e) ||
+    ts.isParenthesizedExpression(e)
+  ) {
+    e = e.expression;
+  }
+  return e;
 }
 
 function propertyName(p: ts.ObjectLiteralElementLike): string | undefined {
@@ -56,8 +90,10 @@ function optionsProblem(call: ts.CallExpression, index: number, sf: ts.SourceFil
   for (const p of opts.properties) {
     if (ts.isSpreadAssignment(p)) return 'spread in options hides whether userId is set';
     if (propertyName(p) !== 'userId') continue;
-    const value = ts.isPropertyAssignment(p) ? p.initializer : p.name;
+    const raw = ts.isPropertyAssignment(p) ? p.initializer : p.name;
+    const value = unwrapExpression(raw as ts.Expression);
     if (value.kind === ts.SyntaxKind.NullKeyword) return 'userId is null';
+    if (ts.isVoidExpression(value)) return 'userId is void (evaluates to undefined)';
     if (ts.isIdentifier(value) && value.text === 'undefined') return 'userId is undefined';
     if (ts.isStringLiteral(value) && value.text.trim() === '') return "userId is ''";
     return undefined;
@@ -78,9 +114,10 @@ export function userIdViolations(
     fileName.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
   );
   const result = { calls: 0, violations: [] as UserIdViolation[] };
+  const aliases = tenantImportAliases(sf);
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
-      const name = calleeName(node.expression);
+      const name = calleeName(node.expression, aliases);
       if (name !== undefined && Object.prototype.hasOwnProperty.call(OPTIONS_INDEX, name)) {
         result.calls += 1;
         const index = OPTIONS_INDEX[name] ?? -1;
@@ -147,10 +184,27 @@ describe('expert tenant scope names the user (NG-446)', () => {
       'withTenant(t, cb, { userId: undefined });',
       'withTenant(t, cb, { userId: null });',
       "withTenant(t, cb, { userId: '' });",
+      'withTenant(t, cb, { userId: void 0 });',
+      'withTenant(t, cb, { userId: null as any });',
+      'withTenant(t, cb, { userId: (undefined) });',
+      "withTenant(t, cb, { userId: '' as string });",
+      'withTenant(t, cb, { userId: undefined! });',
     ];
     for (const src of cases) {
       expect(userIdViolations('a.ts', src).violations, src).toHaveLength(1);
     }
+  });
+
+  test('a type assertion around a real userId still passes', () => {
+    const src = 'withTenant(t, cb, { userId: u as string });\nwithTenant(t, cb, { userId: scope.userId! });';
+    expect(userIdViolations('a.ts', src)).toEqual({ calls: 2, violations: [] });
+  });
+
+  test('an aliased import of withTenant is still checked', () => {
+    const src = "import { withTenant as wt } from '@/lib/tx';\nawait wt(t, cb);\nawait wt(t, cb, { userId: u });";
+    const r = userIdViolations('a.ts', src);
+    expect(r.calls).toBe(2);
+    expect(r.violations.map((v) => v.line)).toEqual([2]);
   });
 
   test('comments and string literals are not calls', () => {
