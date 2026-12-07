@@ -2697,6 +2697,8 @@
     "resultsCount": "Found {count} calls (Page {page})",
     "resultsCountUpTo": "At most {count} calls (Page {page}; calls past their deadline are removed)",
     "windowNote": "Showing the first {count, number} results; narrow your search.",
+    "sortRelevanceReset": "Back to relevance order",
+    "sortRelevanceScope": "Relevance order applies only to the results on this page.",
     "colStatus": "Status",
     "colTopic": "Topic & Code",
     "colActionType": "Type of Action",
