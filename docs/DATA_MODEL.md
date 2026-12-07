@@ -182,7 +182,7 @@ Migration: `prisma/migrations/add-soft-delete.sql` (additive + idempotent) · ge
 - `deletionReason` değerleri: `subject_request` (kullanıcı talebi) · `policy` · `tenant_cascade`.
 - Yeni sütunlar mevcut satır-seviyesi politikaları değiştirmez: `prisma/rls.sql` politikaları `tenantId` üzerinden satır bazlı çalışır, sütun eklemek kapsamı etkilemez.
 
-#### 7.1.1 FK'siz `User.id` sütunları — imhada koparılan vs. saklanan
+#### 7.1.1 FK'siz `User.id` sütunları — imhada koparılan vs. saklanan (istisna: `OpportunityNote.authorUserId` FK'lidir, aşağıdaki satıra bakın)
 
 `DELETE FROM "User"` yabancı anahtarı olmayan sütunlara ulaşamaz; bu yüzden `purgeDueUsers()`
 her birini **elle** adlandırır. Kural: özneye ait satır silinir, kiracıya ait satır kalır ve

@@ -168,15 +168,17 @@ describe('addOpportunityNote', () => {
     expect(await admin!.opportunityNote.count({ where: { opportunityId: gone.id } })).toBe(0);
   });
 
-  test('the board loads only the newest 50 notes of a card, still oldest first (NG-467 O-3)', async (ctx) => {
-    if (!ready) return ctx.skip(skipReason);
+  // NG-467 O-3 / B-1: the board window is the newest 50, oldest first, and the count is the real total.
+  // 50 is the edge (nothing falls out), 51 drops one, 52 drops two.
+  async function expectBoardWindow(total: number): Promise<void> {
+    const shown = Math.min(total, 50);
     const busy = await admin!.opportunity.create({
-      data: { tenantId: a.tenantId, workspaceId: a.workspaceId, title: `${RUN} busy` },
+      data: { tenantId: a.tenantId, workspaceId: a.workspaceId, title: `${RUN} busy-${total}` },
       select: { id: true },
     });
     const base = Date.now() + 60_000;
     await admin!.opportunityNote.createMany({
-      data: Array.from({ length: 52 }, (_, i) => ({
+      data: Array.from({ length: total }, (_, i) => ({
         tenantId: a.tenantId,
         opportunityId: busy.id,
         authorUserId: a.userId,
@@ -186,12 +188,30 @@ describe('addOpportunityNote', () => {
     });
 
     const board = await withTenantOn(state.rls!, a.tenantId, (tx) => findBoardOpportunities(tx, a.tenantId));
-    const texts = board.find((o) => o.id === busy.id)?.notesList?.map((n) => n.text);
-    expect(texts).toHaveLength(50);
-    // bulk-0 and bulk-1 are the two oldest and fall out; the rest stay in posting order.
-    expect(texts).toEqual(Array.from({ length: 50 }, (_, i) => `bulk-${i + 2}`));
+    const card = board.find((o) => o.id === busy.id);
+    const texts = card?.notesList?.map((n) => n.text);
+    expect(texts).toHaveLength(shown);
+    // The oldest (total - shown) notes fall out of the window; the rest stay in posting order.
+    expect(texts).toEqual(Array.from({ length: shown }, (_, i) => `bulk-${total - shown + i}`));
+    // The count is every note on the card, not the length of the window.
+    expect(card?.noteCount).toBe(total);
     // The notes are not deleted: the cap is a read limit, not a retention rule.
-    expect(await admin!.opportunityNote.count({ where: { opportunityId: busy.id } })).toBe(52);
+    expect(await admin!.opportunityNote.count({ where: { opportunityId: busy.id } })).toBe(total);
+  }
+
+  test('the board loads 50 of 50 notes, none dropped, and counts 50 (NG-467 edge)', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    await expectBoardWindow(50);
+  });
+
+  test('the board loads the newest 50 of 51 notes and counts 51 (NG-467 O-3, B-1)', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    await expectBoardWindow(51);
+  });
+
+  test('the board loads the newest 50 of 52 notes and counts 52 (NG-467 O-3, B-1)', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    await expectBoardWindow(52);
   });
 
   test('another tenant can neither read, post on, nor write a row into the first tenant', async (ctx) => {

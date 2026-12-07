@@ -472,6 +472,7 @@
       "noTopic": "No associated call topic",
       "notesTitle": "Notes & Updates",
       "notesCount": "{count} Notes",
+      "notesLimited": "Showing the latest {limit} notes. Search covers only the notes shown.",
       "noNotes": "No notes have been added to this task yet.",
       "noteAuthor": "Author",
       "notePlaceholder": "Write a note or update...",

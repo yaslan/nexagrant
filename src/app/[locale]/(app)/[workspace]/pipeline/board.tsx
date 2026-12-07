@@ -13,6 +13,7 @@ import {
   getSuggestedTopics
 } from './actions';
 import type { NoteEntry, OpportunityItem, WorkspaceMember } from '@/lib/k5-pipeline/pipelineStore';
+import { BOARD_NOTES_PER_OPPORTUNITY, noteCountOf } from '@/lib/k5-pipeline/board-notes';
 import { errorMessage } from '@/lib/errors';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { useGateReasonText } from '@/lib/hooks/use-gate-reason-text';
@@ -353,7 +354,7 @@ export default function KanbanBoard({
             prev.map((o) => {
               if (o.id === oppId) {
                 const existingNotes = o.notesList || [];
-                return { ...o, notesList: [...existingNotes, note] };
+                return { ...o, notesList: [...existingNotes, note], noteCount: noteCountOf(o) + 1 };
               }
               return o;
             })
@@ -619,6 +620,7 @@ export default function KanbanBoard({
                   const isSelected = selectedOppId === opp.id;
 
                   const notesList: NoteEntry[] = opp.notesList || [];
+                  const noteCount = noteCountOf(opp);
                   const cardNoteInput: NoteInput = noteInputs[opp.id] || { text: '' };
 
                   return (
@@ -670,14 +672,14 @@ export default function KanbanBoard({
 
                         <div className="flex items-center gap-1.5 shrink-0">
                           {/* Notes Count Badge */}
-                          {notesList.length > 0 && (
+                          {noteCount > 0 && (
                             <span
                               className="text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded-full flex items-center gap-0.5"
-                              title={t('board.noteCount', { count: notesList.length })}
+                              title={t('board.noteCount', { count: noteCount })}
                               data-testid={`pipeline-note-count-${opp.id}`}
                             >
                               <span>💬</span>
-                              <span>{notesList.length}</span>
+                              <span>{noteCount}</span>
                             </span>
                           )}
 
@@ -783,7 +785,7 @@ export default function KanbanBoard({
                             <div className="flex items-center justify-between text-[11px] font-bold text-ink">
                               <span>{t('board.notesHeading')}</span>
                               <span className="text-[10px] text-muted font-normal">
-                                {t('board.noteCount', { count: notesList.length })}
+                                {t('board.noteCount', { count: noteCount })}
                               </span>
                             </div>
 
@@ -1040,9 +1042,19 @@ export default function KanbanBoard({
                                   <div className="flex items-center justify-between text-xs font-bold text-ink">
                                     <span>💬 {t('modal.notesTitle')}</span>
                                     <span className="text-xs text-muted font-medium">
-                                      {t('modal.notesCount', { count: notesList.length })}
+                                      {t('modal.notesCount', { count: noteCount })}
                                     </span>
                                   </div>
+
+                                  {/* NG-467 B-1: the board holds only the newest notes; say so, since search only sees these. */}
+                                  {noteCount > notesList.length && (
+                                    <p
+                                      className="text-[11px] text-muted bg-ground/30 border border-border/50 rounded-lg px-2.5 py-1.5"
+                                      data-testid={`pipeline-notes-limited-${opp.id}`}
+                                    >
+                                      {t('modal.notesLimited', { limit: BOARD_NOTES_PER_OPPORTUNITY })}
+                                    </p>
+                                  )}
 
                                   {notesList.length > 0 ? (
                                     <div className="space-y-2 max-h-56 overflow-y-auto pr-1">

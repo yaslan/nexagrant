@@ -472,6 +472,7 @@
       "noTopic": "Bağlı çağrı konusu yok",
       "notesTitle": "Notlar & Güncellemeler",
       "notesCount": "{count} Not",
+      "notesLimited": "Son {limit} not gösteriliyor. Arama yalnız gösterilen notlarda yapılır.",
       "noNotes": "Henüz bu göreve not eklenmedi.",
       "noteAuthor": "Not Yazan",
       "notePlaceholder": "Not veya güncelleme yazın...",

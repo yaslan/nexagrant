@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import type { TenantTx } from '@/lib/db';
 import type { NoteEntry, OpportunityItem } from '@/lib/k5-pipeline/pipelineStore';
+import { BOARD_NOTES_PER_OPPORTUNITY } from '@/lib/k5-pipeline/board-notes';
 
 /**
  * NG-455 — pipeline notes live in `OpportunityNote`, and this file is their one reader and
@@ -27,11 +28,11 @@ const NOTE_SELECT = {
 type NoteRow = Prisma.OpportunityNoteGetPayload<{ select: typeof NOTE_SELECT }>;
 
 /**
- * NG-467 (NG-455 O-3): the board loads only the newest N notes of each card, so a card with a long
- * history does not inflate every board load. The query takes the newest N (descending) and the
- * result is reversed back to oldest-first. Older notes stay in the table and in the GDPR export.
+ * NG-467 (NG-455 O-3): the board loads only the newest N notes of each card
+ * (`BOARD_NOTES_PER_OPPORTUNITY`), so a card with a long history does not inflate every board load.
+ * The query takes the newest N (descending) and the result is reversed back to oldest-first.
+ * Older notes stay in the table and in the GDPR export.
  */
-const BOARD_NOTES_PER_OPPORTUNITY = 50;
 const NOTE_ORDER_NEWEST_FIRST = [{ createdAt: 'desc' }, { id: 'desc' }] satisfies Prisma.OpportunityNoteOrderByWithRelationInput[];
 
 /**
@@ -70,12 +71,16 @@ export async function findBoardOpportunities(tx: TenantTx, tenantId: string): Pr
         take: BOARD_NOTES_PER_OPPORTUNITY,
         select: NOTE_SELECT,
       },
+      // NG-467 B-1: the real total, so the board's count and its search hint do not depend on the
+      // newest-N slice above.
+      _count: { select: { noteEntries: { where: { tenantId } } } },
     },
   });
-  return rows.map(({ noteEntries, ...opp }) => ({
+  return rows.map(({ noteEntries, _count, ...opp }) => ({
     ...opp,
     // Newest-first from the query; the board draws oldest-first.
     notesList: [...noteEntries].reverse().map(toNoteEntry),
+    noteCount: _count.noteEntries,
   }));
 }
 
