@@ -330,6 +330,26 @@ describe('the two pauses are independent (Ö4)', () => {
   });
 });
 
+describe('a swallowed DeepL network error is logged without the key (NG-493 crw5)', () => {
+  test('a rejected fetch logs one warning with the error type and no key', async () => {
+    envMock.DEEPL_API_KEY = FREE_KEY;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError(`fetch failed for ${FREE_KEY}`))
+      .mockResolvedValueOnce(mymemoryOk('Log yedeği'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await translateText('Network error log sentence for warn', 'tr')).toBe('Log yedeği');
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    const line = JSON.stringify(warn.mock.calls);
+    expect(line).toContain('TypeError');
+    expect(line).toContain('deepl');
+    expect(line).not.toContain(FREE_KEY);
+  });
+});
+
 describe('the key never leaks', () => {
   test('no console output and no thrown message contains the key, even when DeepL fails with it in the error', async () => {
     envMock.DEEPL_API_KEY = FREE_KEY;

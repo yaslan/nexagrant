@@ -110,9 +110,16 @@ async function translateWithDeepl(
     // Provider evidence for operators: the provider and the size only, never the text or key.
     logger.info(`translation: provider=deepl target=${targetLang.toUpperCase()} chars=${trimmed.length}`);
     return text;
-  } catch {
-    // A client that gave up is not a DeepL failure: no pause for it.
-    if (!signal?.aborted) pauseDeepl(DEEPL_ERROR_PAUSE_MS);
+  } catch (err) {
+    // A client that gave up is not a DeepL failure: no pause and no log for it.
+    if (!signal?.aborted) {
+      pauseDeepl(DEEPL_ERROR_PAUSE_MS);
+      // Operator evidence: the error type only. The message can echo the key, so it is never logged.
+      const kind = err instanceof Error ? err.name : 'unknown';
+      logger.warn(
+        `translation: deepl failed (${kind}); deepl paused ${DEEPL_ERROR_PAUSE_MS / 1000}s, using mymemory`
+      );
+    }
     return null;
   } finally {
     clearTimeout(timeoutId);
