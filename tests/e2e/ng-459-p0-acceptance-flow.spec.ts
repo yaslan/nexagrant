@@ -115,13 +115,13 @@ async function rollback() {
   const ws = await prisma.workspace.findFirst({ where: { tenantId: TENANT, slug: WS.slug }, select: { id: true } });
   if (ws) {
     const opps = await prisma.opportunity.findMany({ where: { tenantId: TENANT, workspaceId: ws.id }, select: { id: true } });
-    const ids = presentIds(opps.map((o) => o.id));
-    const seats = await prisma.consortiumSeat.findMany({ where: { opportunityId: { in: ids } }, select: { id: true } });
+    const oppIds = opps.map((o) => o.id);
+    const seats = await prisma.consortiumSeat.findMany({ where: { opportunityId: { in: presentIds(oppIds) } }, select: { id: true } });
     await prisma.seatCandidate.deleteMany({ where: { seatId: { in: presentIds(seats.map((s) => s.id)) } } });
-    await prisma.consortiumSeat.deleteMany({ where: { opportunityId: { in: ids } } });
-    await prisma.conceptNote.deleteMany({ where: { tenantId: TENANT, opportunityId: { in: ids } } });
+    await prisma.consortiumSeat.deleteMany({ where: { opportunityId: { in: presentIds(oppIds) } } });
+    await prisma.conceptNote.deleteMany({ where: { tenantId: TENANT, opportunityId: { in: presentIds(oppIds) } } });
     // Notes and tasks cascade with their opportunity.
-    await prisma.opportunity.deleteMany({ where: { id: { in: ids } } });
+    await prisma.opportunity.deleteMany({ where: { id: { in: presentIds(oppIds) } } });
   }
   await removeCordis();
   await prisma.topic.deleteMany({ where: { identifier: CALL.code } });
