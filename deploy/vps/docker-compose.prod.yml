@@ -6,8 +6,9 @@
 # NexaGrant, CloudPanel'de bir Reverse Proxy sitesi olarak `127.0.0.1:${WEB_HOST_PORT:-3000}`
 # adresindeki `web` konteynerine bağlanır (RUNBOOK §5, CloudPanel bölümü).
 #
-# Veritabanı: DB-1 kararı gereği Supabase (EU). Bu yığında postgres varsayılan olarak kalkmaz
-# (profile "db"); web ve worker DATABASE_URL / JOBS_DATABASE_URL ile Supabase'e bağlanır.
+# Veritabanı: DB-2 (fonbridge-postgres, servis `postgres`, profile "db"; 127.0.0.1'e yayımlı). Bu yığında postgres
+# varsayılan olarak kalkmaz (profile "db"); web ve worker DATABASE_URL / JOBS_DATABASE_URL ile compose ağında postgres:5432'ye bağlanır.
+# (Yalnız yorum güncellendi; servis tanımları değişmedi. DB-1 Supabase yalnız tarihçedir.)
 #
 # Dışarıya açık port YOK: web yalnız 127.0.0.1'e yayınlanır; clamav ve worker yalnız compose iç ağında.
 # Redis yok: REDIS_URL hiçbir yerde okunmuyor (FO-243).
@@ -133,7 +134,7 @@ services:
         max-size: "10m"
         max-file: "5"
 
-  # Yerel prova ya da DB-1 öncesi geçici veritabanı için. Canlıda (Supabase) profile "db" açılmaz.
+  # DB-2 (canlı, fonbridge-postgres) bu servisle çalışır; profile "db" ile açılır. (Yorum NG-491 I4.)
   postgres:
     profiles: ["db"]
     image: pgvector/pgvector:pg16

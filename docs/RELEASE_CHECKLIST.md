@@ -108,6 +108,8 @@ Kaldırılan servislerin (Sentry, Resend, Inngest, Entra, Outlook, SAML) hiçbir
 
 ### 3.1 Uygulama sırası — HAZIR
 
+> **DB-2 notu (NG-491):** Canlı veritabanı DB-2 (`fonbridge-postgres`). Dolu DB-2 için bu bölümdeki ham komutlar (`prisma db push`, `db:rls-role`, `db:rls`, `DATABASE_URL=<sahip rol> scripts/apply-migrations.sh`) YALNIZ CI/boş DB içindir. Canlıda yalnız `deploy/vps/ops.sh` alt komutları kullanılır; sıra RUNBOOK §4-C: `ops.sh diff` → `ops.sh r1` → `ops.sh migrate` → `ops.sh rls` → `ops.sh verify`. `ops.sh push` DB-2'de yasak.
+
 `prisma migrate deploy` düz `.sql` dosyalarını görmez; tek yol `scripts/apply-migrations.sh` (sıra: `prisma/migrations/apply-order.txt`, `psql -v ON_ERROR_STOP=1`). Liste ile disk uyuşmazsa betik koşmaz. `prisma migrate deploy|dev|reset` artık `prisma.config.ts` tarafından hiçbir şey uygulanmadan reddedilir (TASK-MVBFDSUSE5QCY; klasörlü 6 migration'ı görür, boş DB'de `add-m10` `FollowupDoc` yüzünden yarıda kalırdı). `pnpm db:setup` (`scripts/db-setup.sh`) aynı zincirin yerel/CI kopyasıdır ve localhost dışındaki bir hedefi reddeder; canlıda aşağıdaki adımlar tek tek koşulur.
 
 ```
@@ -140,7 +142,7 @@ Canlı DB'de sıra (CI'daki `Prepare database` adımıyla aynı, `.github/workfl
 - [ ] 2. `pnpm db:rls-role` — `fabrika_app` rolü (sonraki adımların `GRANT … TO fabrika_app` satırları bunu arar).
 - [ ] 2a. **Eski worker'ı durdur. ZORUNLU, atlanamaz.** Yeni sürümün `legacyClaims` koruması bu adımın yerini tutmaz; yalnız bir sırayı kapatır (gerekçe ve ölçüm aşağıda, **Claim taşıma penceresi**). Yeni worker §3.3'te kalkana kadar bu DB'de hiçbir worker koşmaz.
   - **İlk canlı kurulumda** eski worker yoktur. 2a o zaman yalnız "bu DB'ye bağlı koşan bir worker yok" kontrolüdür: aşağıdaki (b) ve (c) adımları.
-  - (a) Durdur: SIGTERM gönder. Worker elindeki işi bitirir ve `graceful shutdown complete` yazar. Konteynerdeyse `docker stop -t 300 <eski-worker>` kullanın; bu repodaki compose ile `docker compose --profile app stop -t 300 fabrika-worker`. Docker varsayılan olarak 10 sn sonra SIGKILL gönderir; `-t` değerini bir M4 koşusundan uzun tutun (koşu süresi ölçülmedi, 300 bir varsayımdır). Compose servisinde `stop_grace_period` yok, yani `docker compose up` konteyneri yeniden oluştururken eskisini 10 sn sonra öldürür: önce `stop -t 300`, sonra `up`.
+  - (a) Durdur: SIGTERM gönder. Worker elindeki işi bitirir ve `graceful shutdown complete` yazar. Konteynerdeyse `docker stop -t 300 <eski-worker>` kullanın; canlı compose ile `docker compose -f deploy/vps/docker-compose.prod.yml stop -t 300 worker` (konteyner `fonbridge-worker`; `--profile app` ve `fabrika-worker` yalnız dev `docker-compose.yml`de var, canlıda yok). Docker varsayılan olarak 10 sn sonra SIGKILL gönderir; `-t` değerini bir M4 koşusundan uzun tutun (koşu süresi ölçülmedi, 300 bir varsayımdır). Compose servisinde `stop_grace_period` yok, yani `docker compose up` konteyneri yeniden oluştururken eskisini 10 sn sonra öldürür: önce `stop -t 300`, sonra `up`.
   - (b) Durduğunu kontrol et: logun son satırlarında `graceful shutdown complete` görünmeli. Sonra sahip rolüyle (worker ayrı bir `JOBS_DATABASE_URL` rolüyle bağlanıyorsa `graphile_worker` şemasını o rol kurmuştur; sahip rolü okuyamazsa o rolle) `SELECT count(*) FROM graphile_worker.jobs WHERE locked_at IS NOT NULL;` → **0** olmalı. 0 değilse ve hiçbir worker koşmuyorsa, iş yarıda öldürülmüştür (ör. SIGKILL). Kilit 4 saat sonra düşer ve iş yeni worker'da yeniden koşar; M4 için bu zararsızdır (yeni kod eski claim'i okur). Ama 0 değilse ve bir worker hâlâ bağlıysa, **devam etmeyin**: o worker'ı bulun ve durdurun.
   - (c) Bugünkü eski claim'lerin listesini al (3. adımdan **önce**). Bu liste aşağıdaki tespit kontrolünün tabanıdır:
     ```bash
@@ -287,7 +289,7 @@ Yerel yedek ve geri yükleme provası repoda: `pnpm backup:db` (`scripts/backup/
   `pg_dump --format=custom --no-owner --file=fonbridge-$(date -u +%F).dump "$BACKUP_DATABASE_URL"`
   - `BACKUP_DATABASE_URL`: salt okur ama RLS'i atlayabilen ayrı rol (`fabrika_app` RLS yüzünden kiracı satırlarını **göremez**; onunla alınan yedek boş çıkar).
   - `graphile_worker` şeması dahil (kuyruk durumu); `pgvector` uzantısı hedefte kurulu olmalı.
-  - Saklama: 7 günlük + 4 haftalık + 12 aylık (K14 kararı; R2 yolunda saklama katmanları bucket kuralıyla uygulanır, RUNBOOK §8.1). **Sunucu dışına** kopya (R2/S3 ya da Vulut yedek alanı), şifreli (`age`/`gpg`); anahtar sunucuda değil, patronun kasasında.
+  - Saklama (K14 AÇIK: patron kararı bekleniyor; öneri 7/28/365 gün). R2 yolunda saklama katmanları bucket kuralıyla uygulanır, RUNBOOK §8.1. **Sunucu dışına** kopya (R2/S3 ya da Vulut yedek alanı), şifreli (`age`/`gpg`); anahtar sunucuda değil, patronun kasasında.
   - Başarısızlık: betik çıkış kodu ≠ 0 → `SystemAlert(source='db-backup', level='error')` + dış kalp atışı (§5.3).
 - **KVKK notu:** kişisel verinin imhası (`users-scheduled-deletion`, `public-lead-cleanup` 12 ay) yedeklerde saklama süresi kadar gecikir → yedek saklama süresi (en uzun 12 ay) `docs/legal/processing-register.md`'ye yazılmalı. Geri yüklemeden sonra imha işleri bir kez elle koşulur (`pnpm jobs:enqueue -- users-scheduled-deletion`, `-- public-lead-cleanup`) ki geri gelen silinmiş kayıtlar yeniden silinsin.
 

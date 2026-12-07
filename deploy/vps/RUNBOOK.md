@@ -120,6 +120,11 @@ docker compose -f deploy/vps/docker-compose.prod.yml config | grep -A3 'fonbridg
 
 Yerel prova için aynı mantıkla `PG_HOST_PORT` de yalnız `deploy/vps/.env` içinde olmalıdır.
 
+**ops.sh ve port (NG-491 I5):** `deploy/vps/ops.sh` `deploy/vps/.env` dosyasını okumaz; port çözümü `OPS_PG_HOST_PORT`,
+yoksa shell ortamındaki `PG_HOST_PORT`, yoksa `5432` (`ops.sh:34`). `PG_HOST_PORT` `.env`'de 5432'den farklı yapılırsa
+`ops.sh migrate` ve `ops.sh r1` yine 5432'ye gider. Bu yüzden aynı değeri ayrıca verin:
+`OPS_PG_HOST_PORT=<port> deploy/vps/ops.sh migrate` (ya da `export OPS_PG_HOST_PORT=<port>` ile oturum boyunca). Canlıda port 5432 olduğu için bugün fark yoktur.
+
 ```bash
 cd /opt/fonbridge
 ✋ cp deploy/vps/.env.prod.example deploy/vps/.env.prod
@@ -441,16 +446,27 @@ Vekil (§5.1) önce kaldırılır ya da DNS geri alınır; ikisi birden değişm
 - **R2 yok yolu** (yerel `pg_dump` + sunucu dışı kopya): R2 anahtarı ya da kovası yoksa yedek bu yoldan alınır.
   Yerel dosya tek başına yedek sayılmaz; kopya sunucu dışına (ör. patronun yedek alanı) gider. Komutlar, sunucuda:
 
+`BACKUP_AGE_RECIPIENT` kaynağı: `/etc/fonbridge/backup.env` içindeki **açık** age anahtarı (`age1…`, §8.1 ile aynı dosya).
+Açık anahtar sır değildir; özel anahtar sunucuda **bulunmaz** (§8.2), bu yüzden döküm sunucuda yalnız şifreli (`.age`) olarak
+saklanır ve sunucu dışına yalnız `.age` çıkar. Düz döküm hiçbir zaman sunucu dışına çıkmaz.
+
 ```bash
 BACKUP_DATABASE_URL="$(sudo grep -E '^BACKUP_DATABASE_URL=' /etc/fonbridge/backup.env | cut -d= -f2-)"   # yalnız bu satır; R2 sırları okunmaz
+BACKUP_AGE_RECIPIENT="$(sudo grep -E '^BACKUP_AGE_RECIPIENT=' /etc/fonbridge/backup.env | cut -d= -f2-)"   # yalnız açık anahtar
 D="/var/backups/fonbridge/$(date -u +%Y%m%dT%H%M%SZ)"; install -d -m 700 "$D"
 pg_dump --format=custom --no-owner --file "$D/fonbridge.dump" "$BACKUP_DATABASE_URL"
-pg_restore --list "$D/fonbridge.dump" > /dev/null && echo "ok: dump okunuyor"   # bozuk dökümü yakalar
-sha256sum "$D/fonbridge.dump" > "$D/fonbridge.dump.sha256"
-# Sunucu dışına kopya (hedef ✋ patron kararı; scp/rsync örneği): rsync -a "$D" <uzak-hedef>:/yedek/
+pg_restore --list "$D/fonbridge.dump" > /dev/null && echo "ok: dump okunuyor"   # bozuk dökümü yakalar (şifrelemeden ÖNCE, düz dosya üzerinde; sunucu içinde)
+age -r "$BACKUP_AGE_RECIPIENT" -o "$D/fonbridge.dump.age" "$D/fonbridge.dump"
+rm -f "$D/fonbridge.dump"                                   # düz döküm kopyadan ÖNCE silinir
+sha256sum "$D/fonbridge.dump.age" > "$D/fonbridge.dump.age.sha256"
+# Sunucu dışına kopya (hedef ✋ patron kararı; yalnız .age ve sha256; scp/rsync örneği):
+#   rsync -a "$D/fonbridge.dump.age" "$D/fonbridge.dump.age.sha256" <uzak-hedef>:/yedek/
+ls "$D"                                                     # beklenen: yalnız fonbridge.dump.age ve .sha256 (düz döküm YOK)
 ```
 
-Kopya sunucu dışına alınmadan yedek "alındı" sayılmaz (K14). Parola komut satırına ya da logla girmez.
+Kopya sunucu dışına alınmadan yedek "alındı" sayılmaz (K14). Doğrulama (`pg_restore --list` ve geri yükleme provası)
+şifre çözüldükten sonra, özel anahtarın bulunduğu ortamda yapılır: `age -d -i <özel-anahtar> -o fonbridge.dump fonbridge.dump.age`
+(§8.2). Parola komut satırına ya da logla girmez.
 `pg_dump` ve `pg_restore` host'ta `postgresql-client-16` ile gelir (§1).
 
 Canlı yedek ve saklama kararı **✋ patron kararıdır** (K14). Bu bölüm, DB-2 için yedek alındığını varsaymaz.
