@@ -18,15 +18,26 @@ import { COMPARISONS_PER_SLICE, findCandidatePairs } from '@/modules/m18/server/
  *      resolved. Removing the `await` (or the call) leaves the records missing and the count red.
  *      A microtask stand-in for `setImmediate` still records every hand-back, so point 1b counts the
  *      macrotask turns separately (NG-412a B3).
- *   1b. A `setImmediate` probe is scheduled before each hand-back; the probe count must equal the
- *      number of hand-backs.
+ *   1b. Each hand-back has its own `setImmediate` probe, scheduled before it. The probe must have
+ *      fired by the time that hand-back resolves (`firedAtMark`), so every hand-back is a real
+ *      macrotask turn. A total count alone (`ticks`) is not enough: a sparse yield (a real turn on
+ *      every 10th call, microtasks in between) lets the probes queue up and fire together on the
+ *      real turns, and the total still matches (NG-412a B4).
+ *   1c. What points 2–3 measure: the spread between slices (the ratio of the slowest slice to the
+ *      median). They show that no slice is much longer than the others. They do NOT measure how
+ *      long the event loop was blocked, because a hand-back that never turned the loop also shortens
+ *      the slice around it. Blocking time is covered only by point 1b.
  *   2. The exact count (`floor(comparisons / COMPARISONS_PER_SLICE)`) pins the bound by counts.
  *   3. The slowest slice between two hand-backs is compared with the median slice, not with a
  *      millisecond budget. A synchronous block inside the work stretches one slice many times over
  *      the rest, and that ratio survives CPU load, which stretches every slice alike.
  */
 
-const probe = vi.hoisted(() => ({ marks: [] as number[], ticks: 0 }));
+const probe = vi.hoisted(() => ({
+  marks: [] as number[],
+  ticks: 0,
+  firedAtMark: [] as boolean[],
+}));
 vi.mock('@/modules/m18/server/yield-to-event-loop', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/modules/m18/server/yield-to-event-loop')>();
   return {
@@ -36,11 +47,15 @@ vi.mock('@/modules/m18/server/yield-to-event-loop', async (importOriginal) => {
       // A macrotask probe, scheduled before the hand-back. It fires only if the event loop really
       // turned (NG-412a B3): a microtask stand-in resolves the hand-back without it, leaving `ticks`
       // short of the count.
+      const token = { fired: false };
       setImmediate(() => {
+        token.fired = true;
         probe.ticks += 1;
       });
       await actual.yieldToEventLoop();
       probe.marks.push(performance.now());
+      // Queued before the hand-back's own setImmediate, so FIFO fires it first on a real turn.
+      probe.firedAtMark.push(token.fired);
     },
   };
 });
@@ -80,6 +95,7 @@ describe('M18 duplicate review keeps the event loop free (NG-197)', () => {
     expect(yields).toBeGreaterThan(0);
     // Each hand-back must have let a real macrotask turn (NG-412a B3).
     expect(probe.ticks).toBe(yields);
+    expect(probe.firedAtMark.every(Boolean), 'a hand-back resolved before its own macrotask turn').toBe(true);
 
     // Work between consecutive hand-backs: start→first, …, last→end.
     const edges = [start, ...probe.marks, end];
