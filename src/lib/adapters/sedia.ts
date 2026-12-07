@@ -1,4 +1,5 @@
 import { logger } from '../logger';
+import { dedupeDeadlineStages } from '../call-deadline-stages';
 import { createAdapterAlert, reportSchemaDrift } from './alerts';
 import {
   type AdapterResult,
@@ -246,12 +247,10 @@ export class SediaAdapter {
       }
     }
 
-    deadlines.sort((a, b) => a.at.localeCompare(b.at));
-    deadlines.forEach((d, idx) => {
-      d.stage = idx + 1;
-    });
-    const nextDeadlineAt = deadlines.length > 0 ? deadlines[0]!.at : null;
-    if (deadlines.length > 1) isTwoStage = true;
+    // SEDIA repeats the same date once per budget action; one date is one stage row.
+    // The two-stage flag comes only from the deadline model, never from the number of rows.
+    const stages = dedupeDeadlineStages(deadlines);
+    const nextDeadlineAt = stages.length > 0 ? stages[0]!.at : null;
 
     // The search payload already ships the topic description and the eligibility
     // conditions as HTML — no per-topic round-trip needed.
@@ -281,7 +280,7 @@ export class SediaAdapter {
       isLumpSum,
       isTwoStage,
       budgetPerProjectCents,
-      deadlines,
+      deadlines: stages,
       nextDeadlineAt,
       plannedOpeningDate,
       ageInDays: computeAgeInDays(plannedOpeningDate, now),

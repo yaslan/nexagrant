@@ -236,6 +236,14 @@ async function seed() {
       { tenantId: ids.tenantA, opportunityId: ids.oppNeighbour, kind: 'WITHDRAW', reason: 'neighbour-reason', decidedById: ids.neighbour },
     ],
   });
+  // NG-467 (NG-455 O-1): one pipeline note by each, both on the subject's own card. Only the
+  // subject's note may come back: the export follows the author, not the card.
+  await db.opportunityNote.createMany({
+    data: [
+      { tenantId: ids.tenantA, opportunityId: ids.oppSubject, authorUserId: ids.subject, text: `subject-note-${RUN}` },
+      { tenantId: ids.tenantA, opportunityId: ids.oppSubject, authorUserId: ids.neighbour, text: `neighbour-note-${RUN}` },
+    ],
+  });
   // M17 (FO-195): one Interreg analysis each, with extracted text and an F2 result. `userId`
   // is an FK with ON DELETE CASCADE, so erasing the user must take texts and result with it.
   const rubric = await db.interregRubric.findFirstOrThrow({ select: { id: true } });
@@ -360,6 +368,11 @@ describe.skipIf(!HAS_DB)('GDPR export — live', () => {
     expect(tables.DecisionLog).toHaveLength(1);
     expect(tables.DecisionLog?.[0]).toMatchObject({ opportunityId: ids.oppSubject, kind: 'WITHDRAW' });
     expect(tables.DecisionLog?.[0]).not.toHaveProperty('reason');
+    // NG-467: the subject's own note, and not the note a colleague left on the same card.
+    expect(tables.OpportunityNote).toEqual([
+      expect.objectContaining({ tenantId: ids.tenantA, opportunityId: ids.oppSubject, text: `subject-note-${RUN}` }),
+    ]);
+    expect(flat).not.toContain(`neighbour-note-${RUN}`);
     expect(result.data!.notice.en).toContain('not a referee report');
     expect(tables.Notification).toHaveLength(1);
     expect(tables.Notification?.[0]).toMatchObject({ tenantId: ids.tenantA, type: 'SAVED_SEARCH_MATCH', payload: { matchCount: 3 } });

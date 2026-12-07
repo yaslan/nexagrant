@@ -8,8 +8,10 @@ import { ngRefusalCodeOf, type NgRefusalCode } from '@/lib/billing/nexagrant/cod
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { SEDIA_RESULT_WINDOW, CALLS_SEARCH_MAX_LENGTH, clampSearchText, hasNextPage, lastReachablePage } from '@/lib/calls-paging';
 import { budgetDisplay, effectiveTopicStatus } from '@/lib/call-display';
+import { sortByRelevance } from '@/lib/calls-relevance';
 import { isEmptyPageWithMoreAhead } from '@/lib/calls-status-filter';
 import { deadlineDisplay } from '@/lib/deadline-display';
+import { dedupeDeadlineStages } from '@/lib/call-deadline-stages';
 import { getWorkspaceRoute } from '@/lib/routes';
 
 interface SediaTopic {
@@ -183,13 +185,23 @@ export default function CallsPage({
   const [savedSearches, setSavedSearches] = useState<SavedSearchEntry[]>([]);
   const [savedSearchesLoaded, setSavedSearchesLoaded] = useState(false);
 
-  type SortField = 'status' | 'title' | 'action' | 'budget' | 'deadline';
+  type SortField = 'status' | 'title' | 'action' | 'budget' | 'deadline' | 'relevance';
   type SortOrder = 'asc' | 'desc';
 
   const [sortField, setSortField] = useState<SortField>('deadline');
   const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
+  // False until the user picks a column or relevance. While it is false and a search text is set,
+  // the rows are ranked by relevance (NG-462); a picked sort stays until "relevance" is chosen again.
+  const [sortTouched, setSortTouched] = useState(false);
+  const activeSort: SortField = !sortTouched && debouncedSearch.trim() !== '' ? 'relevance' : sortField;
 
   const handleSort = (field: SortField) => {
+    if (field === 'relevance') {
+      // Back to relevance: the same as a fresh search, so the default rule applies again.
+      setSortTouched(false);
+      return;
+    }
+    setSortTouched(true);
     if (sortField === field) {
       setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
@@ -207,6 +219,14 @@ export default function CallsPage({
     );
 
   const sortedTopics = React.useMemo(() => {
+    if (activeSort === 'relevance') {
+      return sortByRelevance(topics, debouncedSearch, (call) => ({
+        identifier: call.identifier,
+        callIdentifier: call.callIdentifier,
+        title: call.title,
+        description: call.description,
+      }));
+    }
     return [...topics].sort((a, b) => {
       let comparison = 0;
 
@@ -231,7 +251,7 @@ export default function CallsPage({
 
       return sortOrder === 'asc' ? comparison : -comparison;
     });
-  }, [topics, sortField, sortOrder]);
+  }, [topics, sortField, sortOrder, activeSort, debouncedSearch]);
 
   const renderSortIcon = (field: SortField) => {
     if (sortField !== field) {
@@ -476,6 +496,12 @@ export default function CallsPage({
     if (!d.known) return t('notSpecified');
     return `${d.local} · ${t('brusselsTime')}: ${d.brussels}`;
   };
+  // SEDIA sends the programme as a numeric code (43108390); show its name when it is one we know.
+  const programmeName = (code?: string | null) => {
+    if (!code) return null;
+    const known = FRAMEWORK_PROGRAMMES.find((p) => p.id !== 'ALL' && p.id === code);
+    return known ? t(`framework.${known.labelKey}`) : code;
+  };
   return (
     <div className="max-w-7xl mx-auto py-3 sm:p-6 md:p-8 overflow-x-hidden">
       {/* Header section */}
@@ -710,6 +736,24 @@ export default function CallsPage({
           </div>
         </div>
       </div>
+
+      {debouncedSearch.trim() !== '' && activeSort === 'relevance' && (
+        <p data-testid="calls-sort-relevance-scope" className="mb-2 text-xs text-muted">
+          {t('sortRelevanceScope')}
+        </p>
+      )}
+      {debouncedSearch.trim() !== '' && activeSort !== 'relevance' && (
+        <div className="mb-2 flex justify-end">
+          <button
+            type="button"
+            data-testid="calls-sort-relevance"
+            onClick={() => handleSort('relevance')}
+            className="text-xs text-accent hover:underline"
+          >
+            {t('sortRelevanceReset')}
+          </button>
+        </div>
+      )}
 
       {/* Main Table Area */}
       <div className="bg-surface rounded-xl shadow-xs border border-border overflow-hidden">
@@ -971,8 +1015,8 @@ export default function CallsPage({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-ground p-4 rounded-xl border border-border mb-6 text-xs">
               <div>
                 <span className="text-muted block">{t('programmeLabel')}</span>
-                <span className="font-semibold text-ink">
-                  {selectedTopic.frameworkProgramme || tDetails('unknownValue')}
+                <span className="font-semibold text-ink" data-testid="topic-programme">
+                  {programmeName(selectedTopic.frameworkProgramme) || tDetails('unknownValue')}
                 </span>
               </div>
               <div>
@@ -1014,21 +1058,29 @@ export default function CallsPage({
               </div>
             )}
 
-            {selectedTopic.deadlines && selectedTopic.deadlines.length > 0 && (
-              <div className="mb-6">
-                <h3 className="text-xs font-bold text-muted uppercase tracking-wider mb-2">
-                  {t('deadlineStages')}
-                </h3>
-                <div className="space-y-2">
-                  {selectedTopic.deadlines.map((dl, i) => (
-                    <div key={i} className="flex justify-between items-center bg-ground px-3 py-2 rounded-lg text-xs">
-                      <span className="font-medium text-ink">{t('stageNumber', { stage: dl.stage })}</span>
-                      <span className="font-mono text-accent font-semibold">{formatDeadline(dl.at)}</span>
-                    </div>
-                  ))}
+            {/* One row per distinct date. A single date is "Son başvuru"; only real
+                multi-stage topics list "1. aşama", "2. aşama". */}
+            {(() => {
+              const stages = dedupeDeadlineStages(selectedTopic.deadlines ?? []);
+              if (stages.length === 0) return null;
+              return (
+                <div className="mb-6">
+                  <h3 className="text-xs font-bold text-muted uppercase tracking-wider mb-2">
+                    {t('deadlineStages')}
+                  </h3>
+                  <div className="space-y-2" data-testid="topic-deadline-stages">
+                    {stages.map((dl) => (
+                      <div key={dl.at} className="flex justify-between items-center bg-ground px-3 py-2 rounded-lg text-xs">
+                        <span className="font-medium text-ink">
+                          {stages.length === 1 ? t('finalDeadline') : t('stageNumber', { stage: dl.stage })}
+                        </span>
+                        <span className="font-mono text-accent font-semibold">{formatDeadline(dl.at)}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             <div className="flex justify-between items-center pt-4 border-t border-border">
               {/* NG-454: opens the new-opportunity form filled from this topic (was the call detail
@@ -1036,6 +1088,7 @@ export default function CallsPage({
                   URL; the pipeline page reads title, deadline and budget from the topic record. */}
               <Link
                 href={`${getWorkspaceRoute('pipeline', locale, workspace)}?fromCall=${encodeURIComponent(selectedTopic.identifier)}`}
+                prefetch={false}
                 data-testid="call-convert-to-opportunity"
                 className="px-4 py-2 bg-accent text-white font-semibold text-xs rounded-lg hover:bg-accent/90 transition"
               >

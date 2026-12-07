@@ -165,6 +165,8 @@ model User {
   createdProjectIdeas ProjectIdea[]
   decisions          DecisionLog[]
   opportunityNotes   OpportunityNote[]
+  assignedOpportunityTasks OpportunityTask[] @relation("OpportunityTaskAssignee")
+  createdOpportunityTasks  OpportunityTask[] @relation("OpportunityTaskCreatedBy")
   @@index([deletionRequestedAt])
   @@index([deletedAt])
 }
@@ -1448,6 +1450,7 @@ model Opportunity {
   internalApproval InternalApproval?
   decisionLog  DecisionLog[]
   noteEntries  OpportunityNote[]
+  tasks        OpportunityTask[]
   @@unique([id, tenantId])
   @@index([deletedAt])
 }
@@ -1694,6 +1697,40 @@ model OpportunityNote {
   author        User?       @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
   @@index([tenantId, opportunityId, createdAt])
   @@index([authorUserId])
+}
+
+// NG-464 — a task on a pipeline card: a title, the tenant member it is assigned to, a due instant
+// and a status. Composite (opportunityId, tenantId) foreign key, as OpportunityNote: a foreign key
+// check does not go through RLS. The assignee and the creator are plain user references, SET NULL
+// when the account is erased; that the assignee is a member of this tenant (and of the card's
+// workspace) is checked by the server action, not by the browser (src/lib/k5-pipeline/opportunity-tasks.ts).
+// `dueAt` is UTC; `dueTz` is the IANA zone the person who set it was in (CLAUDE.md rule 10).
+model OpportunityTask {
+  id              String                @id @default(cuid())
+  tenantId        String
+  opportunityId   String
+  title           String
+  assigneeUserId  String?
+  dueAt           DateTime?
+  dueTz           String?
+  status          OpportunityTaskStatus @default(TODO)
+  doneAt          DateTime?
+  createdByUserId String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  opportunity     Opportunity           @relation(fields: [opportunityId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  assignee        User?                 @relation("OpportunityTaskAssignee", fields: [assigneeUserId], references: [id], onDelete: SetNull)
+  createdBy       User?                 @relation("OpportunityTaskCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  @@index([tenantId, opportunityId, createdAt])
+  @@index([tenantId, assigneeUserId, status])
+  @@index([assigneeUserId])
+  @@index([createdByUserId])
+}
+
+enum OpportunityTaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
 }
 
 enum DecisionKind {

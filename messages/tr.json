@@ -214,7 +214,6 @@
       "scoreReasons": "Puan Gerekçeleri",
       "intendedRole": "Hedeflenen Rol",
       "roleUnset": "Belirlenmedi",
-      "tasksTemplateNote": "T-6 plan şablonu. Bu adımlar bir şablondur; henüz gerçek görevlere bağlı değildir.",
       "archive": {
         "action": "Arşivle",
         "confirmTitle": "“{title}” arşivlensin mi?",
@@ -257,15 +256,41 @@
           "EFFORT_SAVE_FAILED": "Efor kaydedilemedi. Lütfen tekrar deneyin."
         }
       },
+      "tasksTab": {
+        "field": {
+          "title": "Görev",
+          "titlePlaceholder": "örn. Ortak mektuplarını topla",
+          "assignee": "Atanan kişi",
+          "due": "Son tarih",
+          "status": "Durum"
+        },
+        "unassigned": "Atanmadı",
+        "unknownUser": "Bilinmiyor",
+        "noDue": "Son tarih yok",
+        "saving": "Kaydediliyor…",
+        "submit": "Görev Ekle",
+        "status": {
+          "TODO": "Yapılacak",
+          "IN_PROGRESS": "Sürüyor",
+          "DONE": "Tamamlandı"
+        },
+        "empty": {
+          "title": "Bu fırsat için henüz görev yok.",
+          "hint": "Yukarıdaki formla ilk görevi ekleyip bir ekip üyesine atayın."
+        },
+        "error": {
+          "TENANT_SCOPE_REQUIRED": "Oturumunuz bir çalışma alanına bağlı değil. Lütfen yeniden giriş yapın.",
+          "TASK_INVALID_INPUT": "Görev başlığı boş olamaz; son tarih geçerli bir tarih olmalı.",
+          "OPPORTUNITY_NOT_FOUND": "Bu fırsat veritabanında bulunamadı; görev eklenemez.",
+          "TASK_NOT_FOUND": "Görev bulunamadı. Sayfayı yenileyip tekrar deneyin.",
+          "ASSIGNEE_NOT_MEMBER": "Seçilen kişi bu çalışma alanının üyesi değil; görev ona atanamaz.",
+          "TASK_SAVE_FAILED": "Görev kaydedilemedi. Lütfen tekrar deneyin."
+        }
+      },
       "tab": {
         "overview": "Genel Bakış",
-        "tasks": "T-6 Görevleri",
+        "tasks": "Görevler",
         "effort": "Efor Kaydı"
-      },
-      "taskStep": {
-        "T-6": "Çalışma programını oku",
-        "T-5": "Ortakları belirle",
-        "T-4": "Konsept notu taslağı"
       },
       "error": {
         "TENANT_SCOPE_REQUIRED": "Oturumunuz bir çalışma alanına bağlı değil. Lütfen yeniden giriş yapın.",
@@ -472,6 +497,7 @@
       "noTopic": "Bağlı çağrı konusu yok",
       "notesTitle": "Notlar & Güncellemeler",
       "notesCount": "{count} Not",
+      "notesLimited": "Son {limit} not gösteriliyor. Arama yalnız gösterilen notlarda yapılır.",
       "noNotes": "Henüz bu göreve not eklenmedi.",
       "noteAuthor": "Not Yazan",
       "notePlaceholder": "Not veya güncelleme yazın...",
@@ -648,14 +674,32 @@
       "saving": "Kaydediliyor...",
       "export": "DOCX Olarak Dışa Aktar",
       "exporting": "Dışa aktarılıyor...",
-      "generated": "Taslak oluşturuldu. Üretilen metni görmek için sayfayı yenileyin.",
+      "generated": "Taslak oluşturuldu ve kaydedildi. Bölümleri düzenleyip yeniden kaydedebilirsiniz.",
+      "generatedUngrounded": "Taslak oluşturuldu, ancak arka plan belgesi yoktu: rakamları, ortak adlarını ve tutarları kaynaklarla doğrulayın. Kaydetmeden önce kontrol edin.",
+      "generatedPartlyUngrounded": "Taslak oluşturuldu, ancak bazı bölümlerde arka plan belgesi yoktu: aşağıda işaretli bölümleri kaynaklarla doğrulayın. Kaydetmeden önce kontrol edin.",
+      "sectionNeedsReview": "Arka plan belgesi olmadan yazıldı ve rakam, tutar ya da yüzde içeriyor: kaynaklarla doğrulayın.",
       "saved": "Taslak kaydedildi.",
       "failed": "İşlem başarısız: {message}",
       "sectionLabel": "{label} (en fazla {max} kelime)",
       "placeholder": "{label} bölümünü yazın...",
       "words": "Kelime: {count} / {max}",
       "noTemplate": "Sistemde konsept notu şablonu bulunamadı. Seed verisini yükleyin.",
-      "invalidSection": "Taslak üretilemedi: şablondaki \"{section}\" bölümünün kelime sınırı geçersiz. Şablonu düzeltip yeniden deneyin. Kredi harcanmadı."
+      "invalidSection": "Taslak üretilemedi: şablondaki \"{section}\" bölümünün kelime sınırı geçersiz. Şablonu düzeltip yeniden deneyin. Kredi harcanmadı.",
+      "backToOpportunity": "← Fırsata dön",
+      "draftErrors": {
+        "AI_NOT_CONFIGURED": "Taslak üretilemedi: bu ortamda yapay zekâ hizmeti yapılandırılmamış. Yöneticinize bildirin. Kredi harcanmadı.",
+        "INSUFFICIENT_CREDITS": "Taslak üretilemedi: yapay zekâ krediniz yetersiz. Kredi ekleyin ya da planınızı yükseltin.",
+        "PLAN_LIMIT": "Taslak üretilemedi: planınızın bu ayki yapay zekâ kullanım hakkı doldu.",
+        "RETRIEVAL_FAILED": "Taslak üretilemedi: arka plan bilgileri şu anda alınamıyor. Birkaç dakika sonra yeniden deneyin.",
+        "NOT_FOUND": "Taslak üretilemedi: fırsat ya da şablon bulunamadı. Sayfayı yenileyip yeniden deneyin.",
+        "UNKNOWN": "Taslak üretilemedi. Lütfen yeniden deneyin; sorun sürerse yöneticinize bildirin."
+      },
+      "saveErrors": {
+        "NOT_FOUND": "Kaydedilemedi: not, fırsat ya da şablon bulunamadı. Sayfayı yenileyip yeniden deneyin.",
+        "templateUnavailable": "Kaydedilemedi: bu notun şablonu artık size açık değil. Değişiklikleriniz kaydedilmedi; metni kopyalayıp yöneticinize bildirin.",
+        "INVALID": "Kaydedilemedi: gönderilen içerik geçersiz.",
+        "UNKNOWN": "Kaydedilemedi. Lütfen yeniden deneyin."
+      }
     },
     "status": {
       "draft": "Taslak",
@@ -1557,7 +1601,8 @@
           "REJECTED": "Uygunluk: uygun değil (iç ön değerlendirme)"
         },
         "revoke": "Atamayı kaldır",
-        "revokeLabel": "Atamayı kaldır: {expert}, {target}"
+        "revokeLabel": "Atamayı kaldır: {expert}, {target}",
+        "inactive": "Pasif: bu kişi artık uzman üyesi değil; koltuğu yeniden kullanılamaz"
       },
       "eligibility": {
         "title": "Çağrı uygunluk onayı",
@@ -2672,6 +2717,8 @@
     "resultsCount": "Toplam {count} çağrı bulundu ({page}. sayfa)",
     "resultsCountUpTo": "En fazla {count} çağrı ({page}. sayfa; son tarihi geçenler listeden çıkarıldı)",
     "windowNote": "İlk {count, number} sonuç gösteriliyor, aramayı daraltın.",
+    "sortRelevanceReset": "Alaka sırasına dön",
+    "sortRelevanceScope": "Alaka sırası yalnızca bu sayfadaki sonuçlar için geçerlidir.",
     "colStatus": "Durum",
     "colTopic": "Çağrı Başlığı & Kodu",
     "colActionType": "Eylem Tipi",
@@ -2714,7 +2761,8 @@
     "budgetUnknown": "Bütçe bilinmiyor",
     "brusselsTime": "Brüksel saati",
     "lumpSum": "Götürü Bedel",
-    "stageNumber": "Aşama {stage}"
+    "stageNumber": "{stage}. aşama",
+    "finalDeadline": "Son başvuru"
   },
   "billingPanels": {
     "cart": {
@@ -6040,7 +6088,31 @@
     "uploading": "Yükleniyor...",
     "save": "Kanıtı Kaydet",
     "pageTitle": "Kanıt & Yetkinlik Deposu (Evidence Pack)",
-    "pageDescription": "Kuruluşunuzun temel yetkinliklerini, sertifikalarını, mali raporlarını ve geçmiş proje başarılarını tek bir merkezde toplayın. Doğrulanmış belgeleri yükleyerek AB teklif yazımında doğrudan kanıt belgesi olarak kullanın."
+    "pageDescription": "Kuruluşunuzun temel yetkinliklerini, sertifikalarını, mali raporlarını ve geçmiş proje başarılarını tek bir merkezde toplayın. Doğrulanmış belgeleri yükleyerek AB teklif yazımında doğrudan kanıt belgesi olarak kullanın.",
+    "topicStat": {
+      "title": "Konuya göre başarı oranları",
+      "description": "Horizon Dashboard'dan içe aktarılan konu bazlı istatistiktir. Bu oranlar sizin kanıtınız değildir; kurum tipine göre karşılaştırma içindir.",
+      "highlightNote": "Öne çıkan tip, profilinizdeki kurum tipinden gelir; filtreden değiştirebilirsiniz.",
+      "filterLabel": "Kurum tipi",
+      "filterAll": "Tümü",
+      "highlightBadge": "Kurumunuzun tipi",
+      "unspecified": "Kurum tipi belirtilmemiş",
+      "unknownGroup": "Diğer / tanınmayan kod: {code}",
+      "truncated": "Yalnız en yeni {limit} kayıt gösteriliyor; daha eski kayıtlar bu ekranda yer almıyor.",
+      "allCountries": "Tüm ülkeler",
+      "rateLabel": "Başarı oranı",
+      "proposalsFunded": "Başarılı {funded} / başvuru {proposals}",
+      "sourceLabel": "Kaynak: {source}",
+      "recordLabel": "Kayıt: {id}",
+      "empty": "Bu filtre için oranı olan konu kaydı yok.",
+      "org": {
+        "HES": "Yükseköğretim / eğitim kurumu",
+        "REC": "Araştırma kuruluşu",
+        "PRC": "Özel sektör (KOBİ dahil)",
+        "PUB": "Kamu kurumu",
+        "OTH": "Diğer (STK, küme vb.)"
+      }
+    }
   },
   "pipelineBoard": {
     "unassigned": "Atanmadı"

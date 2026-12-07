@@ -34,6 +34,12 @@ export interface OpportunityItem {
   g0Passed?: boolean | null;
   notes?: string | null;
   notesList?: NoteEntry[];
+  /**
+   * Every note on the card, which can be more than `notesList` holds: the database loader keeps
+   * only the newest N (NG-467). Absent on the in-memory path, where `notesList` is the whole set;
+   * read it through `noteCountOf`, never directly.
+   */
+  noteCount?: number;
   createdAt: Date;
   updatedAt: Date;
 }

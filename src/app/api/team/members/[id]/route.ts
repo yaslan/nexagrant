@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { internalError } from '@/lib/api-error';
 import { withTenant } from '@/lib/db';
+import { revokeAllSeatsOf } from '@/lib/expert-assignment/server/admin';
 import { isPresentId } from '@/lib/required-id';
 import { MEMBER_REMOVED, NO_STORE, requireTeamManager } from '@/lib/team/access';
 
@@ -43,6 +44,9 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
       }
       const { count } = await tx.membership.deleteMany({ where: { id, tenantId } });
       if (count === 0) return 'not_found';
+      // NG-449: the seats were granted to this membership's EXPERT role. Close them in the same
+      // transaction, so a later re-invite cannot bring them back (NG-439 O-1).
+      await revokeAllSeatsOf(tx, { tenantId, actorId: userId, userId: target.userId, membershipId: target.id });
       await tx.auditEvent.create({
         data: { tenantId, actorId: userId, type: MEMBER_REMOVED, target: target.id, data: { role: target.role } },
       });

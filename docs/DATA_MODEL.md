@@ -182,7 +182,7 @@ Migration: `prisma/migrations/add-soft-delete.sql` (additive + idempotent) · ge
 - `deletionReason` değerleri: `subject_request` (kullanıcı talebi) · `policy` · `tenant_cascade`.
 - Yeni sütunlar mevcut satır-seviyesi politikaları değiştirmez: `prisma/rls.sql` politikaları `tenantId` üzerinden satır bazlı çalışır, sütun eklemek kapsamı etkilemez.
 
-#### 7.1.1 FK'siz `User.id` sütunları — imhada koparılan vs. saklanan
+#### 7.1.1 FK'siz `User.id` sütunları — imhada koparılan vs. saklanan (istisna: `OpportunityNote.authorUserId` FK'lidir, aşağıdaki satıra bakın)
 
 `DELETE FROM "User"` yabancı anahtarı olmayan sütunlara ulaşamaz; bu yüzden `purgeDueUsers()`
 her birini **elle** adlandırır. Kural: özneye ait satır silinir, kiracıya ait satır kalır ve
@@ -193,6 +193,7 @@ yalnız kişiye giden bağ koparılır.
 | `CalendarConnection.userId`, `SavedSearch.userId` | satır silinir | özneye ait veri |
 | `Effort.userId` | satır silinir | özneye ait veri |
 | `AiUsageLog.userId`, `AuditEvent.actorId`, `Opportunity.ownerId`, `Feedback.userId`, `ProposalUsage.usedByUserId` | `NULL` | kayıt kiracının; yalnız bağ kopar |
+| `OpportunityNote.authorUserId` | `NULL` (FK `ON DELETE SET NULL`, `add-opportunity-note.sql`) | not kiracının kaydıdır; yazar bağı kopar, metin kalır. Bu sütunun bir FK'si var, `DELETE FROM "User"` onu kendisi boşaltır; `purgeDueUsers` elle dokunmaz |
 | `Relationship.ownerUserId` | `NULL` | **aşağıya bakınız** |
 | `DualApprovalStep.actorUserId` (+ `actorName`) | **saklanır** | imza kaydı; `@@unique([followupDocId, actorUserId])` buna dayanır. Saklama `docs/legal/processing-register.md` §12'de **adıyla** beyan edilir |
 | `Consent.userId` | **saklanır** | aydınlatma/onay kaydı; bkz. §15. Bağı koparmak kaydın var olma sebebini yok eder — "birine gösterildi" ispatı, kimin olduğu silinince ispat olmaktan çıkar. Aynı dayanak: KVKK md.5/2-e / GDPR md.17(3)(e) |
@@ -1432,7 +1433,16 @@ Panodaki (`/[workspace]/pipeline`, `/[workspace]/firsatlar`) fırsat kartına ya
 - **Bellek tamponu:** not yazmaz. Veritabanı kesintisinde not eylemi hata döner; tampon yalnız kesintide reddedilen fırsat satırını tutmaya devam eder.
 - Migration `prisma/migrations/add-opportunity-note.sql` (yalnız ekler, idempotent), geri alma `add-opportunity-note.down.sql` (kayıplı: geri doldurulmayan notlar gider; dışa aktarma komutu dosyada).
 
-## 42. Benzer fonlanmış projeler: `CordisProject.searchVector` (NG-50 · BE-16)
+## 42. Fırsat görevleri: `OpportunityTask` (NG-464 · TASK-MXCEPNTKD98LZ)
+Fırsat detay sayfasındaki (`/[workspace]/pipeline/[id]`, "Görevler" sekmesi) görevler. Önceden sekme üç sabit şablon satırı (T-6/T-5/T-4) gösteriyordu; kimseye görev atanamıyordu.
+- **Alanlar:** `id`, `tenantId`, `opportunityId`, `title`, `assigneeUserId?`, `dueAt?` (UTC), `dueTz?` (son tarihi giren kişinin IANA saat dilimi), `status` (`OpportunityTaskStatus`: `TODO | IN_PROGRESS | DONE`, varsayılan `TODO`), `doneAt?` (DONE olunca damgalanır, yeniden açılınca boşalır), `createdByUserId?`, `createdAt`, `updatedAt`.
+- **Tek okur/yazar:** `src/lib/k5-pipeline/opportunity-tasks.ts` (`listOpportunityTasks`, `listTaskAssignees`, `createOpportunityTask`, `updateOpportunityTask`); hepsi çağıranın `withTenant` işleminde çalışır, her `where`'de `tenantId` var. Sunucu eylemleri `pipeline/[id]/task-actions.ts` (`createOpportunityTaskAction`, `updateOpportunityTaskAction`), izin `edit_proposal`; Zod `.strict()` ile doğrular.
+- **Atanan kişi (IDOR):** id tarayıcıdan gelir. `User` kiracıya bağlı olmadığından FK kiracı hakkında bir şey kanıtlamaz; yazmadan önce bu kiracıda `Membership` satırı olan, hesabı silinmemiş ve üyeliği kartın çalışma alanını kapsayan (`workspaceIds` boş = hepsi) kişi mi diye bakılır. Değilse `ASSIGNEE_NOT_MEMBER`, satır yazılmaz. Oluşturan oturum kullanıcısıdır (`scope.userId`).
+- **Kiracı sınırı:** strict `tenant_isolation` (migration + `prisma/rls.sql`). Fırsat bağı bileşik `(opportunityId, tenantId)` → `Opportunity(id, tenantId)`, `ON DELETE CASCADE`; atanan ve oluşturan `User`'a `ON DELETE SET NULL` (`tests/opportunity-task.live.test.ts`).
+- **Saat:** tarayıcı `datetime-local` değerini kendi saat diliminde UTC anına çevirir; sayfa son tarihi `dueTz`'de ve izleyenin saat diliminde (farklıysa) gösterir (`ZonedDateTime`).
+- Migration `prisma/migrations/add-opportunity-task.sql` (yalnız ekler, idempotent), geri alma `add-opportunity-task.down.sql` (kayıplı: tüm görevler gider; dışa aktarma komutu dosyada).
+
+## 43. Benzer fonlanmış projeler: `CordisProject.searchVector` (NG-50 · BE-16)
 
 - **Yeni tablo yok.** `GET /api/cordis/similar-projects?topic=<Topic.identifier>&limit=5..25` mevcut CORDIS grafiğinden okur (`src/lib/k2-cordis/similar-projects.ts`). Kapı ve plan özelliği `/api/cordis/projects` ile aynı (`similar_projects`, M1 arkası; `src/lib/billing/nexagrant/bindings.ts`).
 - **`CordisProject.searchVector`:** `tsvector` = `to_tsvector('english', title || ' ' || objective)`. Şemada `Unsupported("tsvector")?` + `@@index(type: Gin)` (`CordisProject_searchVector_idx`). Hiçbir içe aktarıcı yazmaz; `CordisProject_searchVector_trg` tetikleyicisi (`BEFORE INSERT OR UPDATE OF title, objective`) doldurur. `GENERATED ALWAYS … STORED` değil: Prisma 7 `db push` üretim ifadesini varsayılan sanıp düşürmeye çalışıyor, Postgres reddediyor ve `pnpm db:setup` ikinci kez koşamıyordu. Migration `add-cordis-project-search-vector.sql` (idempotent: `ADD COLUMN`/`CREATE INDEX IF NOT EXISTS`, `CREATE OR REPLACE FUNCTION`, tetikleyici düşür-kur, geri doldurma yalnız `NULL` satırlar; ikinci koşu `UPDATE 0`). Geri alma `add-cordis-project-search-vector.down.sql` (kayıpsız: değer başlık ve özetten türetilir). Kiracısız referans veri, RLS değişmez.
