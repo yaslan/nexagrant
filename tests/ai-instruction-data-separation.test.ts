@@ -52,6 +52,8 @@ vi.mock('@/lib/llm', async (importOriginal) => ({
   generateText: vi.fn(async (arg: unknown) => h.capture(arg)),
   generateCompletion: vi.fn(async (arg: unknown) => h.capture(arg)),
   embedText: vi.fn(async () => new Array(1536).fill(0.5)),
+  // NG-456: M2 skips its background search without an embedding key; on here so that path is covered.
+  embeddingConfigured: () => true,
 }));
 vi.mock('@/lib/tenant', () => ({
   requireTenantAction: vi.fn(async () => ({ tenantId: 'tenant-1', userId: 'user-1' })),
@@ -68,6 +70,7 @@ vi.mock('@/lib/db', () => ({
 }));
 vi.mock('@/modules/m2/server/templates', async (importOriginal) => ({
   sectionsWithWordLimit: (await importOriginal<typeof import('@/modules/m2/server/templates')>()).sectionsWithWordLimit,
+  firstInvalidSectionKey: (await importOriginal<typeof import('@/modules/m2/server/templates')>()).firstInvalidSectionKey,
   findAccessibleTemplate: vi.fn(async () => ({ id: 'tpl-1', schema: [] })),
   templateSections: vi.fn(() => [
     { key: 'objectives', labelKey: 'Objectives', promptKey: h.state.payload, maxWords: 250 },

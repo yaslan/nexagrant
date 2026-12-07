@@ -409,6 +409,11 @@ const FAKE_ANSWERS: Readonly<Record<string, string>> = {
   }),
   'M18:eligibility-pre-report-attempt':
     '### Özet / Summary\nE2E_FAKE_AI: sahte sağlayıcı yanıtı, hiçbir modele gidilmedi. / Fake provider answer; no model was called.',
+  // NG-456: the three sections of the platform `generic` concept-note template (prisma/seed.ts),
+  // so the M2 e2e can draft, save and find the note without a provider key.
+  'M2:Drafting section: summary': 'E2E_FAKE_AI yönetici özeti / executive summary — hiçbir modele gidilmedi.',
+  'M2:Drafting section: objectives': 'E2E_FAKE_AI hedefler / objectives — hiçbir modele gidilmedi.',
+  'M2:Drafting section: impact': 'E2E_FAKE_AI beklenen etki / expected impact — hiçbir modele gidilmedi.',
 };
 /** The canned answer for this call, or undefined: the fake answers only what {@link FAKE_ANSWERS} lists. */
 function fakeAnswerFor(module: string, purpose: string): string | undefined {
@@ -1054,6 +1059,16 @@ export class AiUsageLogWriteError extends Error {
 /** Only ever the hash reaches the database — never the text that was embedded. */
 function hashPrompt(text: string): string {
   return crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
+}
+
+/**
+ * Whether {@link embedText} has a provider key to call. For callers that use
+ * embeddings as optional background context (M2 concept-note drafting, NG-456)
+ * and should go on without it instead of failing on the throw below. Callers
+ * whose whole job is embedding keep relying on the throw.
+ */
+export function embeddingConfigured(): boolean {
+  return Boolean(env.OPENAI_API_KEY);
 }
 
 /**

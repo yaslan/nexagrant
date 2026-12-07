@@ -127,6 +127,9 @@ export const SANITISERS: Readonly<Record<string, string>> = {
   planFailureCode: 'src/app/[locale]/admin/billing/plans/failure-codes',
   // src/app/[locale]/admin/tenants/actions.test.ts: a TENANT_FAILURE_CODES entry.
   tenantFailureCode: 'src/app/[locale]/admin/tenants/failure-codes',
+  // src/modules/m2/server/draft-error.test.ts (NG-456): a ConceptDraftErrorCode, with
+  // only the llm-outcome / pilot-expired digest constants passed on, never the error's text.
+  classifyDraftError: 'src/modules/m2/server/draft-error',
 };
 
 /** Reads a repo-relative file, or `undefined` when there is none. */
