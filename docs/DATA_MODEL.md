@@ -182,7 +182,7 @@ Migration: `prisma/migrations/add-soft-delete.sql` (additive + idempotent) · ge
 - `deletionReason` değerleri: `subject_request` (kullanıcı talebi) · `policy` · `tenant_cascade`.
 - Yeni sütunlar mevcut satır-seviyesi politikaları değiştirmez: `prisma/rls.sql` politikaları `tenantId` üzerinden satır bazlı çalışır, sütun eklemek kapsamı etkilemez.
 
-#### 7.1.1 FK'siz `User.id` sütunları — imhada koparılan vs. saklanan
+#### 7.1.1 FK'siz `User.id` sütunları — imhada koparılan vs. saklanan (istisna: `OpportunityNote.authorUserId` FK'lidir, aşağıdaki satıra bakın)
 
 `DELETE FROM "User"` yabancı anahtarı olmayan sütunlara ulaşamaz; bu yüzden `purgeDueUsers()`
 her birini **elle** adlandırır. Kural: özneye ait satır silinir, kiracıya ait satır kalır ve
@@ -193,6 +193,7 @@ yalnız kişiye giden bağ koparılır.
 | `CalendarConnection.userId`, `SavedSearch.userId` | satır silinir | özneye ait veri |
 | `Effort.userId` | satır silinir | özneye ait veri |
 | `AiUsageLog.userId`, `AuditEvent.actorId`, `Opportunity.ownerId`, `Feedback.userId`, `ProposalUsage.usedByUserId` | `NULL` | kayıt kiracının; yalnız bağ kopar |
+| `OpportunityNote.authorUserId` | `NULL` (FK `ON DELETE SET NULL`, `add-opportunity-note.sql`) | not kiracının kaydıdır; yazar bağı kopar, metin kalır. Bu sütunun bir FK'si var, `DELETE FROM "User"` onu kendisi boşaltır; `purgeDueUsers` elle dokunmaz |
 | `Relationship.ownerUserId` | `NULL` | **aşağıya bakınız** |
 | `DualApprovalStep.actorUserId` (+ `actorName`) | **saklanır** | imza kaydı; `@@unique([followupDocId, actorUserId])` buna dayanır. Saklama `docs/legal/processing-register.md` §12'de **adıyla** beyan edilir |
 | `Consent.userId` | **saklanır** | aydınlatma/onay kaydı; bkz. §15. Bağı koparmak kaydın var olma sebebini yok eder — "birine gösterildi" ispatı, kimin olduğu silinince ispat olmaktan çıkar. Aynı dayanak: KVKK md.5/2-e / GDPR md.17(3)(e) |

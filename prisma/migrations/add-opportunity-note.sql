@@ -14,7 +14,7 @@
 -- opportunity is referenced by the composite (opportunityId, tenantId) → Opportunity (id, tenantId),
 -- the pattern of add-project-idea-decision-log.sql. Notes go with their opportunity (ON DELETE
 -- CASCADE). The author is a plain user reference, SET NULL when the account is erased: the note is
--- the tenant's record, the link to the person is what goes (docs/DATA_MODEL.md §5 erasure table).
+-- the tenant's record, the link to the person is what goes (docs/DATA_MODEL.md §7.1.1 table).
 --
 -- Backfill: every live opportunity with a non-blank "notes" value and no note row yet gets that
 -- text as its first note, dated with the opportunity's createdAt, with no author (none was ever
