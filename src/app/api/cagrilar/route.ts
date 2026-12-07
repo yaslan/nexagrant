@@ -5,6 +5,7 @@ import { SediaAdapter, type SediaSearchOptions, type SediaTopic } from '@/lib/ad
 import { parseTopicCode } from '@/lib/calls/resolve-topic';
 import { pinExactFirst } from '@/lib/calls-relevance';
 import { translateTopicsBatch } from '@/lib/translation';
+import { withCallTrlRange } from '@/lib/call-trl-text';
 import { requireTenantApi } from '@/lib/tenant';
 import { ngGateResponse } from '@/lib/billing/nexagrant/route-gate';
 import { logger } from '@/lib/logger';
@@ -215,10 +216,14 @@ export async function GET(request: NextRequest) {
     // the list is never half Turkish, half English; the list then stays English
     // with `translated: false` (MyMemory quota, timeout or error). Texts that were
     // translated before come from translation.ts's cache, so only new ones are sent.
-    if (lang === 'tr' && processedTopics.length > 0 && !signal.aborted) {
-      const batch = await translateTopicsBatch(processedTopics, 'tr', signal);
+    // NG-485: the TRL range is read from the ORIGINAL (English) text here, before any
+    // translation: the Turkish wording ("Teknoloji Hazırlık Seviyesi 6-8") is not parsed,
+    // so a range derived after translation would be lost.
+    let topicsOut = withCallTrlRange(processedTopics);
+    if (lang === 'tr' && topicsOut.length > 0 && !signal.aborted) {
+      const batch = await translateTopicsBatch(topicsOut, 'tr', signal);
       if (!signal.aborted && batch.untranslated === 0) {
-        processedTopics = batch.items;
+        topicsOut = batch.items;
         translated = true;
       }
     }
@@ -244,7 +249,7 @@ export async function GET(request: NextRequest) {
       totalIsUpperBound: totalIsUpper,
       pageNumber: result.pageNumber,
       pageSize: result.pageSize,
-      topics: withTopicTrl(processedTopics, trlByIdentifier),
+      topics: withTopicTrl(topicsOut, trlByIdentifier),
       translated,
     });
   } catch (error) {

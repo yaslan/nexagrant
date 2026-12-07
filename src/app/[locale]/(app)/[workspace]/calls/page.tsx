@@ -9,7 +9,7 @@ import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { SEDIA_RESULT_WINDOW, CALLS_SEARCH_MAX_LENGTH, clampSearchText, hasNextPage, lastReachablePage } from '@/lib/calls-paging';
 import { budgetDisplay, effectiveTopicStatus } from '@/lib/call-display';
 import { sortByRelevance } from '@/lib/calls-relevance';
-import { parseCallTrlRange } from '@/lib/call-trl-text';
+import { resolveTopicTrl } from '@/lib/call-trl-text';
 import { isEmptyPageWithMoreAhead } from '@/lib/calls-status-filter';
 import { deadlineDisplay } from '@/lib/deadline-display';
 import { dedupeDeadlineStages } from '@/lib/call-deadline-stages';
@@ -28,6 +28,8 @@ interface SediaTopic {
   isTwoStage?: boolean;
   /** NG-46: stored `Topic.trl` (1..9); null/absent = not known. */
   trl?: number | null;
+  /** NG-485: TRL range the ORIGINAL call text states (set by the API before translation). */
+  trlRange?: { min: number; max: number } | null;
   budgetPerProjectCents?: number;
   numProjects?: number;
   deadlines?: Array<{ stage: number; at: string; tz: string }>;
@@ -176,12 +178,9 @@ export default function CallsPage({
   const [savedSearchError, setSavedSearchError] = useState<string | null>(null);
   const errorText = useActionErrorText();
   const [selectedTopic, setSelectedTopic] = useState<SediaTopic | null>(null);
-  // NG-485: no stored Topic.trl → the TRL range the call text states (display only, never stored).
-  const selectedTrlRange = useMemo(
-    () =>
-      selectedTopic && typeof selectedTopic.trl !== 'number'
-        ? parseCallTrlRange(selectedTopic.description)
-        : null,
+  // NG-485: a stored Topic.trl wins; otherwise the range the original call text states.
+  const selectedTrl = useMemo(
+    () => (selectedTopic ? resolveTopicTrl(selectedTopic) : null),
     [selectedTopic]
   );
 
@@ -1049,16 +1048,13 @@ export default function CallsPage({
               <div>
                 <span className="text-muted block">{t('topicTrlLabel')}</span>
                 <span className="font-semibold text-ink" data-testid="topic-trl">
-                  {typeof selectedTopic.trl === 'number'
-                    ? t('topicTrlValue', { n: selectedTopic.trl })
-                    : selectedTrlRange === null
-                      ? t('topicTrlUnknown')
-                      : selectedTrlRange.min === selectedTrlRange.max
-                        ? t('topicTrlSingleFromText', { n: selectedTrlRange.min })
-                        : t('topicTrlRangeFromText', {
-                            min: selectedTrlRange.min,
-                            max: selectedTrlRange.max,
-                          })}
+                  {selectedTrl?.kind === 'stored'
+                    ? t('topicTrlValue', { n: selectedTrl.n })
+                    : selectedTrl?.kind === 'range'
+                      ? selectedTrl.min === selectedTrl.max
+                        ? t('topicTrlSingleFromText', { n: selectedTrl.min })
+                        : t('topicTrlRangeFromText', { min: selectedTrl.min, max: selectedTrl.max })
+                      : t('topicTrlUnknown')}
                 </span>
               </div>
             </div>
