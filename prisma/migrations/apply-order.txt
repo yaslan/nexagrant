@@ -118,4 +118,5 @@ add-consortium-seat-nda-withdrawal.sql
 add-role-expert.sql
 add-expert-assignment.sql
 add-expert-self-rls.sql
+add-opportunity-note.sql
 revoke-orphan-expert-seats.sql

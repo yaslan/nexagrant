@@ -3,7 +3,8 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { prisma, withTenant } from '@/lib/db';
-import { SediaAdapter } from '@/lib/adapters/sedia';
+import type { SediaTopic } from '@/lib/adapters/sedia';
+import { resolveTopicByCode } from '@/lib/calls/resolve-topic';
 import { formatMinorWhole } from '@/lib/money';
 import { requireTenantPage } from '@/lib/tenant';
 import { normalizeWorkspaceSlug, resolveScopedWorkspace } from '@/lib/workspaces';
@@ -84,10 +85,23 @@ export default async function CallDetailsPage({
   const now = new Date();
 
   try {
-    const dbTopic = await prisma.topic.findFirst({
+    const include = { call: { include: { programme: true } } } as const;
+    let dbTopic = await prisma.topic.findFirst({
       where: { OR: [{ id }, { identifier: id }] },
-      include: { call: { include: { programme: true } } },
+      include,
     });
+    // NG-454: a topic the nightly K1 run has not stored is looked up on SEDIA by **exact** code and
+    // stored (idempotent upsert). This used to be a free-text search with pageSize 5, which returned
+    // unrelated CREA-* topics for a code, so the page answered 404.
+    let liveTopic: SediaTopic | null = null;
+    if (!dbTopic) {
+      const resolved = await resolveTopicByCode(id);
+      if (resolved.kind === 'stored') {
+        dbTopic = await prisma.topic.findFirst({ where: { identifier: resolved.identifier }, include });
+      } else if (resolved.kind === 'live') {
+        liveTopic = resolved.topic;
+      }
+    }
 
     if (dbTopic) {
       call = {
@@ -129,12 +143,8 @@ export default async function CallDetailsPage({
         now,
       });
     } else {
-      // Try live SEDIA fetch for valid topic identifier
-      const adapter = new SediaAdapter();
-      const result = await adapter.searchSedia({ text: id, pageSize: 5 });
-      const matched = result.topics.find(
-        (top) => top.identifier.toLowerCase() === id.toLowerCase()
-      );
+      // SEDIA has it but the store failed: shown from the live record.
+      const matched = liveTopic;
 
       if (matched) {
         call = {

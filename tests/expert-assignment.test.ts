@@ -5,7 +5,7 @@ import { describe, expect, test } from 'vitest';
 import { Role } from '@prisma/client';
 
 import { assignmentTargetWhere, isLiveExpertGrant } from '@/lib/expert-assignment/server/access';
-import { catalogPageNumber } from '@/lib/expert-assignment/server/catalog';
+import { catalogPageNumber, clampCatalogPage } from '@/lib/expert-assignment/server/catalog';
 import { seatInvitationRole, seatMembershipWhere } from '@/lib/billing/seat-limit';
 import { can, canRoleApprove, type Action } from '@/lib/rbac';
 
@@ -125,5 +125,34 @@ describe('NG-441: catalogPageNumber (the ?sayfa= of the expert call catalogue)',
     for (const raw of [undefined, '', '0', '-1', '1.5', 'abc', '1e3', '9999999', []]) {
       expect(catalogPageNumber(raw as string | string[] | undefined)).toBe(1);
     }
+  });
+});
+
+describe('NG-443: clampCatalogPage (the last page is the ceiling of the catalogue)', () => {
+  test('a page inside the catalogue is kept', () => {
+    expect(clampCatalogPage(1, 120)).toBe(1);
+    expect(clampCatalogPage(3, 120)).toBe(3);
+  });
+
+  test('the last page is ceil(total / 50), and page 0 or negative falls to page 1', () => {
+    expect(clampCatalogPage(3, 101)).toBe(3);
+    expect(clampCatalogPage(0, 120)).toBe(1);
+    expect(clampCatalogPage(-5, 120)).toBe(1);
+    expect(clampCatalogPage(Number.NaN, 120)).toBe(1);
+  });
+
+  test('one past the last page reads the last page', () => {
+    expect(clampCatalogPage(4, 120)).toBe(3);
+    expect(clampCatalogPage(51, 100)).toBe(2);
+  });
+
+  test('?sayfa=999999 reads the last page, not an offset of about 50 million', () => {
+    expect(clampCatalogPage(999999, 120)).toBe(3);
+    expect(clampCatalogPage(999999, 1)).toBe(1);
+  });
+
+  test('an empty catalogue has one page', () => {
+    expect(clampCatalogPage(999999, 0)).toBe(1);
+    expect(clampCatalogPage(2, 0)).toBe(1);
   });
 });

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useTransition, useMemo, useEffect } from 'react';
+import React, { useState, useTransition, useMemo, useEffect, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { Gate } from '@prisma/client';
@@ -16,6 +16,9 @@ import type { NoteEntry, OpportunityItem, WorkspaceMember } from '@/lib/k5-pipel
 import { errorMessage } from '@/lib/errors';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { useGateReasonText } from '@/lib/hooks/use-gate-reason-text';
+import type { OpportunityPrefill } from '@/lib/calls/opportunity-prefill';
+import { formatMinorWhole } from '@/lib/money';
+import { ZonedDateTime } from '@/components/calls/ZonedDateTime';
 
 interface KanbanBoardProps {
   /**
@@ -26,6 +29,11 @@ interface KanbanBoardProps {
   opportunities: OpportunityItem[];
   workspace?: string;
   locale?: string;
+  /**
+   * NG-454: set when the page is reached from a call's "Proje Fırsatına Dönüştür" (`?fromCall=`).
+   * Built on the server from the topic record; the create form opens with it.
+   */
+  prefill?: OpportunityPrefill | null;
 }
 
 /**
@@ -48,13 +56,10 @@ const GATES: { key: Gate; color: string }[] = [
 ];
 
 /**
- * One card's note draft. `authorId` is REQUIRED, deliberately: the author
- * `<select>` below is controlled on this field, and React downgrades a
- * controlled select to an uncontrolled one the moment its `value` is
- * `undefined`. Making the field optional would legalise that; keeping it total
- * pushes the burden onto whoever writes the record — which is where it belongs.
+ * One card's note draft. Only the text: the author is the signed-in user, set by
+ * the server, so the draft has nothing else to carry (TASK-NG-450).
  */
-export type NoteInput = { text: string; authorId: string };
+export type NoteInput = { text: string };
 
 /**
  * Colour of the card's G0 score badge, decided by the latest G0 gate decision (NG-69).
@@ -68,32 +73,39 @@ export function g0BadgeTone(g0Passed: boolean | null | undefined): 'ok' | 'amber
 }
 
 /**
- * Clear a card's note text after the note has been posted, without dropping who
- * was writing it.
- *
- * This used to be `{ ...prev[oppId], text: '' }` inline. `prev[oppId]` is
- * `NoteInput | undefined`, and spreading the undefined case produced
- * `{ text: '' }` with no `authorId`. That object is truthy, so the
- * `noteInputs[opp.id] || { text: '', authorId: ... }` repair further down never
- * fired; the missing field reached the controlled select as `value={undefined}`
- * and made the card's next note fall back to `members[0]` — silently posting it
- * under the wrong name.
+ * Clear a card's draft after its note has been posted. Other cards' drafts are
+ * left as they are.
  */
-export function clearNoteText(
-  prev: Record<string, NoteInput>,
-  oppId: string,
-  fallbackAuthorId: string
-): Record<string, NoteInput> {
-  return {
-    ...prev,
-    [oppId]: { text: '', authorId: prev[oppId]?.authorId ?? fallbackAuthorId },
-  };
+export function clearNoteText(prev: Record<string, NoteInput>, oppId: string): Record<string, NoteInput> {
+  return { ...prev, [oppId]: { text: '' } };
+}
+
+// The viewer's zone never changes during a page view, so there is nothing to subscribe to.
+const noSubscribe = () => () => {};
+const readViewerTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
+
+/**
+ * When a note was posted, in the viewer's own time zone (CLAUDE.md rule 10). A stored note carries
+ * an ISO instant; the server and the hydration pass render it in UTC, so the first client render
+ * matches the server markup, and the viewer's zone applies right after. Anything that is not an
+ * ISO instant is shown as it is: `new Date('06.12.2026 21:00')` would read it as June.
+ */
+export function NoteTime({ iso, locale, className }: { iso: string; locale: string; className?: string }) {
+  const timeZone = useSyncExternalStore(noSubscribe, readViewerTz, () => 'UTC');
+  const date = /^\d{4}-\d{2}-\d{2}T/.test(iso) ? new Date(iso) : null;
+  if (!date || Number.isNaN(date.getTime())) return <span className={className}>{iso}</span>;
+  return (
+    <time dateTime={iso} className={className}>
+      {new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short', timeZone }).format(date)}
+    </time>
+  );
 }
 
 export default function KanbanBoard({
   opportunities: initialOpps,
   workspace = 'default',
   locale = 'tr',
+  prefill = null,
 }: KanbanBoardProps) {
   const t = useTranslations('pipeline');
   const tBoard = useTranslations('pipelineBoard');
@@ -105,11 +117,16 @@ export default function KanbanBoard({
   // Real tenant members and live call topics — fetched once on mount, since this
   // client component has no server context of its own to read them with.
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
+  // The signed-in user's own row: the only author a note can have (TASK-NG-450).
+  const [currentMember, setCurrentMember] = useState<WorkspaceMember | null>(null);
   const [suggestedTopics, setSuggestedTopics] = useState<{ identifier: string; title: string }[]>([]);
 
   useEffect(() => {
     getOpportunityFormMembers().then((res) => {
-      if (res.success) setMembers(res.members);
+      if (res.success) {
+        setMembers(res.members);
+        setCurrentMember(res.currentMember);
+      }
     });
     getSuggestedTopics().then((res) => {
       if (res.success) setSuggestedTopics(res.topics);
@@ -121,7 +138,7 @@ export default function KanbanBoard({
   const [allExpanded, setAllExpanded] = useState(false);
 
   // New Note Input State per Card
-  const [noteInputs, setNoteInputs] = useState<Record<string, { text: string; authorId: string }>>({});
+  const [noteInputs, setNoteInputs] = useState<Record<string, NoteInput>>({});
 
   const toggleExpand = (oppId: string) => {
     setExpandedCardIds((prev) => ({ ...prev, [oppId]: !prev[oppId] }));
@@ -142,8 +159,28 @@ export default function KanbanBoard({
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
   const [ownerFilter, setOwnerFilter] = useState<string>('all');
 
-  // Modal State
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  // Modal State. Opened on arrival when the page came from a call (NG-454).
+  const [isModalOpen, setIsModalOpen] = useState(prefill !== null);
+  const [callPrefill, setCallPrefill] = useState<OpportunityPrefill | null>(prefill);
+
+  // The `?fromCall=` query only seeds the form once: dropped from the address after a save or a
+  // cancel, so a reload does not open the form again. `history` rather than the router: a router
+  // navigation would re-render the page on the server and resolve the call again. The state
+  // argument must be null: Next syncs its router only then; with its own state object passed back
+  // it keeps the old URL and restores `?fromCall` on the next refresh (seen in the NG-454 e2e).
+  const dismissCallPrefill = () => {
+    if (!callPrefill) return;
+    setCallPrefill(null);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('fromCall')) {
+      url.searchParams.delete('fromCall');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
+  };
+  const closeCreateModal = () => {
+    setIsModalOpen(false);
+    dismissCallPrefill();
+  };
 
   // Full-Window Modal State
   const [selectedOppId, setSelectedOppId] = useState<string | null>(null);
@@ -191,8 +228,8 @@ export default function KanbanBoard({
 
   // New Opportunity Form
   const [formData, setFormData] = useState({
-    title: '',
-    topicId: '',
+    title: prefill?.status === 'found' ? prefill.title : '',
+    topicId: prefill?.code ?? '',
     intendedRole: 'coordinator',
     ownerId: '',
     notes: '',
@@ -299,8 +336,8 @@ export default function KanbanBoard({
     const cardInput = noteInputs[oppId];
     if (!cardInput || !cardInput.text.trim()) return;
 
-    const author = members.find((m) => m.id === cardInput.authorId) || members[0];
-    if (!author) {
+    // The author is the signed-in user; the server sets it again from the session.
+    if (!currentMember) {
       showToast(t('board.membersNotLoaded'), 'error');
       return;
     }
@@ -308,28 +345,26 @@ export default function KanbanBoard({
 
     startTransition(async () => {
       try {
-        const res = await addOpportunityNote({
-          opportunityId: oppId,
-          text,
-          authorName: author.name,
-          authorAvatar: author.avatar,
-        });
+        const res = await addOpportunityNote({ opportunityId: oppId, text });
 
-        if (res.success && res.note) {
+        if (res.success) {
+          const note = res.note;
           setOpps((prev) =>
             prev.map((o) => {
               if (o.id === oppId) {
                 const existingNotes = o.notesList || [];
-                return { ...o, notesList: [...existingNotes, res.note] };
+                return { ...o, notesList: [...existingNotes, note] };
               }
               return o;
             })
           );
 
           // Clear note input text for this card
-          setNoteInputs((prev) => clearNoteText(prev, oppId, author.id));
+          setNoteInputs((prev) => clearNoteText(prev, oppId));
 
-          showToast(t('board.noteAdded', { author: author.name }), 'success');
+          showToast(t('board.noteAdded', { author: note.authorName }), 'success');
+        } else {
+          showToast(t('board.noteFailed'), 'error');
         }
       } catch (err) {
         console.error(err);
@@ -360,7 +395,7 @@ export default function KanbanBoard({
         if (res.success && res.opportunity) {
           setOpps((prev) => [res.opportunity, ...prev]);
           setExpandedCardIds((prev) => ({ ...prev, [res.opportunity.id]: true }));
-          setIsModalOpen(false);
+          closeCreateModal();
           setFormData({
             title: '',
             topicId: '',
@@ -439,6 +474,10 @@ export default function KanbanBoard({
       {toast && (
         <div className="fixed top-5 right-5 z-50 animate-in slide-in-from-top-2">
           <div
+            // Announced by screen readers: an error interrupts, a confirmation waits its turn.
+            role={toast.type === 'error' ? 'alert' : 'status'}
+            data-testid="pipeline-toast"
+            data-toast-type={toast.type}
             className={`px-4 py-3 rounded-xl shadow-lg border text-sm font-semibold flex items-center gap-2 ${
               toast.type === 'success'
                 ? 'bg-ok/15 text-ok-ink border-ok/30'
@@ -580,7 +619,7 @@ export default function KanbanBoard({
                   const isSelected = selectedOppId === opp.id;
 
                   const notesList: NoteEntry[] = opp.notesList || [];
-                  const cardNoteInput = noteInputs[opp.id] || { text: '', authorId: members[0]?.id ?? '' };
+                  const cardNoteInput: NoteInput = noteInputs[opp.id] || { text: '' };
 
                   return (
                     <div
@@ -634,7 +673,8 @@ export default function KanbanBoard({
                           {notesList.length > 0 && (
                             <span
                               className="text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded-full flex items-center gap-0.5"
-                              title={`${notesList.length} Not Var`}
+                              title={t('board.noteCount', { count: notesList.length })}
+                              data-testid={`pipeline-note-count-${opp.id}`}
                             >
                               <span>💬</span>
                               <span>{notesList.length}</span>
@@ -758,9 +798,9 @@ export default function KanbanBoard({
                                     <div className="flex items-center justify-between text-[10px] text-muted font-medium">
                                       <span className="font-bold text-ink flex items-center gap-1">
                                         <span>{note.authorAvatar || '👤'}</span>
-                                        <span>{note.authorName}</span>
+                                        <span>{note.authorName || t('board.noteUnknownAuthor')}</span>
                                       </span>
-                                      <span className="font-mono text-[9px]">{note.createdAt}</span>
+                                      <NoteTime iso={note.createdAt} locale={locale} className="font-mono text-[9px]" />
                                     </div>
                                     <p className="text-ink-2 leading-tight">{note.text}</p>
                                   </div>
@@ -776,26 +816,14 @@ export default function KanbanBoard({
                             <div className="bg-ground border border-border rounded-xl p-2 space-y-2">
                               <div className="flex items-center justify-between gap-1 text-[10px]">
                                 <span className="text-muted font-semibold">{t('board.noteAuthor')}</span>
-                                <select
+                                {/* Read-only: the author is the signed-in user (TASK-NG-450). */}
+                                <span
                                   data-testid={`pipeline-note-author-${opp.id}`}
-                                  value={cardNoteInput.authorId}
-                                  onChange={(e) =>
-                                    setNoteInputs((prev) => ({
-                                      ...prev,
-                                      [opp.id]: {
-                                        ...cardNoteInput,
-                                        authorId: e.target.value,
-                                      },
-                                    }))
-                                  }
-                                  className="bg-surface border border-border rounded px-1.5 py-0.5 text-ink font-bold focus:outline-none"
+                                  className="font-bold text-ink flex items-center gap-1"
                                 >
-                                  {members.map((m) => (
-                                    <option key={m.id} value={m.id}>
-                                      {m.avatar} {m.name}
-                                    </option>
-                                  ))}
-                                </select>
+                                  <span>{currentMember?.avatar ?? '👤'}</span>
+                                  <span>{currentMember?.name ?? t('board.membersLoading')}</span>
+                                </span>
                               </div>
 
                               <div className="flex items-center gap-1.5">
@@ -1027,9 +1055,9 @@ export default function KanbanBoard({
                                           <div className="flex items-center justify-between text-[11px] text-muted">
                                             <span className="font-bold text-ink flex items-center gap-1.5">
                                               <span className="text-sm">{note.authorAvatar || '👤'}</span>
-                                              <span>{note.authorName}</span>
+                                              <span>{note.authorName || t('board.noteUnknownAuthor')}</span>
                                             </span>
-                                            <span className="font-mono text-[10px]">{note.createdAt}</span>
+                                            <NoteTime iso={note.createdAt} locale={locale} className="font-mono text-[10px]" />
                                           </div>
                                           <p className="text-ink-2 leading-relaxed">{note.text}</p>
                                         </div>
@@ -1045,26 +1073,14 @@ export default function KanbanBoard({
                                   <div className="bg-ground border border-border rounded-xl p-3 space-y-2.5">
                                     <div className="flex items-center justify-between text-xs">
                                       <span className="text-muted font-semibold">{t('modal.noteAuthor')}:</span>
-                                      <select
+                                      {/* Read-only: the author is the signed-in user (TASK-NG-450). */}
+                                      <span
                                         data-testid={`pipeline-note-author-${opp.id}`}
-                                        value={cardNoteInput.authorId}
-                                        onChange={(e) =>
-                                          setNoteInputs((prev) => ({
-                                            ...prev,
-                                            [opp.id]: {
-                                              ...cardNoteInput,
-                                              authorId: e.target.value,
-                                            },
-                                          }))
-                                        }
-                                        className="bg-surface border border-border rounded-lg px-2 py-1 text-xs text-ink font-bold focus:outline-none"
+                                        className="font-bold text-ink flex items-center gap-1.5"
                                       >
-                                        {members.map((m) => (
-                                          <option key={m.id} value={m.id}>
-                                            {m.avatar} {m.name}
-                                          </option>
-                                        ))}
-                                      </select>
+                                        <span>{currentMember?.avatar ?? '👤'}</span>
+                                        <span>{currentMember?.name ?? t('board.membersLoading')}</span>
+                                      </span>
                                     </div>
 
                                     <div className="flex items-center gap-2">
@@ -1286,7 +1302,7 @@ export default function KanbanBoard({
                 </p>
               </div>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={closeCreateModal}
                 className="text-muted hover:text-ink text-lg font-bold p-1 transition-colors"
               >
                 ✕
@@ -1310,6 +1326,50 @@ export default function KanbanBoard({
                   className="w-full text-xs bg-ground border border-border rounded-xl p-3 text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent"
                 />
               </div>
+
+              {/* NG-454: the call this opportunity comes from. Deadline and budget are the topic
+                  record's (shown, not copied into the opportunity: the record stays the source). */}
+              {callPrefill?.status === 'found' && (
+                <div
+                  data-testid="pipeline-create-from-call"
+                  className="rounded-xl border border-accent/30 bg-accent/5 p-3 text-xs space-y-1.5"
+                >
+                  <div className="font-bold text-accent">{t('board.fromCall.heading')}</div>
+                  <div className="flex gap-2">
+                    <span className="text-muted min-w-24">{t('board.fromCall.code')}</span>
+                    <span className="font-mono text-ink" data-testid="pipeline-create-call-code">{callPrefill.code}</span>
+                  </div>
+                  <div className="flex gap-2">
+                    <span className="text-muted min-w-24">{t('board.fromCall.deadline')}</span>
+                    <span className="text-ink" data-testid="pipeline-create-call-deadline">
+                      {callPrefill.deadlineAt ? (
+                        <ZonedDateTime iso={callPrefill.deadlineAt} locale={locale} zone={callPrefill.deadlineTz} />
+                      ) : (
+                        t('board.fromCall.unknown')
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex gap-2">
+                    <span className="text-muted min-w-24">{t('board.fromCall.budget')}</span>
+                    <span className="text-ink font-semibold" data-testid="pipeline-create-call-budget">
+                      {callPrefill.budgetPerProjectCents !== null
+                        ? formatMinorWhole(callPrefill.budgetPerProjectCents, callPrefill.currency, locale)
+                        : t('board.fromCall.unknown')}
+                    </span>
+                  </div>
+                </div>
+              )}
+              {callPrefill && callPrefill.status !== 'found' && (
+                <div
+                  data-testid="pipeline-create-call-notice"
+                  role="status"
+                  className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-ink"
+                >
+                  {callPrefill.status === 'unavailable'
+                    ? t('board.fromCall.unavailable', { code: callPrefill.code })
+                    : t('board.fromCall.notFound', { code: callPrefill.code })}
+                </div>
+              )}
 
               {/* Assigned Responsible User */}
               <div>
@@ -1340,6 +1400,7 @@ export default function KanbanBoard({
                 </div>
                 <input
                   type="text"
+                  data-testid="pipeline-create-topic"
                   placeholder={t('board.topicPlaceholder')}
                   value={formData.topicId}
                   onChange={(e) => setFormData({ ...formData, topicId: e.target.value })}
@@ -1384,10 +1445,12 @@ export default function KanbanBoard({
 
               {/* Initial Note */}
               <div>
-                <label className="block text-xs font-bold text-ink mb-1">
+                <label htmlFor="pipeline-create-notes" className="block text-xs font-bold text-ink mb-1">
                   {t('board.initialNoteLabel')}
                 </label>
                 <textarea
+                  id="pipeline-create-notes"
+                  data-testid="pipeline-create-notes"
                   rows={2}
                   placeholder={t('board.initialNotePlaceholder')}
                   value={formData.notes}
@@ -1400,7 +1463,7 @@ export default function KanbanBoard({
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-border">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={closeCreateModal}
                   className="px-4 py-2.5 text-xs font-semibold border border-border rounded-xl hover:bg-surface-hover text-ink-2 transition"
                 >
                   {t('board.cancel')}

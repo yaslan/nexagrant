@@ -419,6 +419,17 @@ describe('NG-441: the call catalogue is open to every expert, the tenant data is
     return out;
   }
 
+  test('NG-443: ?sayfa=999999 reads the last page of the real catalogue, not an empty offset', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const total = await rls(a.tenantId, (tx) => tx.call.count());
+    const lastPage = Math.max(1, Math.ceil(total / 50));
+    const p = await rls(a.tenantId, (tx) => expertCallCatalog(tx, 999999));
+    expect(p.page).toBe(lastPage);
+    expect(p.hasNext).toBe(false);
+    expect(p.calls.length).toBe(total - (lastPage - 1) * 50);
+    expect(p.calls.length).toBeGreaterThan(0);
+  });
+
   test('the catalogue lists unassigned calls too, its own tenant’s and every other’s, with catalogue columns only', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     const rows = await wholeCatalogue(a.tenantId);

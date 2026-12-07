@@ -78,7 +78,7 @@ beforeEach(() => {
 const WRITES: Array<[string, () => Promise<unknown>]> = [
   ['createOpportunity', () => createOpportunity({ workspaceSlug: 'w', title: 'Fırsat' })],
   ['assignOpportunityOwner', () => assignOpportunityOwner({ opportunityId: 'o-1', ownerId: 'u-1', ownerName: 'A' })],
-  ['addOpportunityNote', () => addOpportunityNote({ opportunityId: 'o-1', text: 'not', authorName: 'A', authorAvatar: 'A' })],
+  ['addOpportunityNote', () => addOpportunityNote({ opportunityId: 'o-1', text: 'not' })],
   ['moveOpportunityStage', () => moveOpportunityStage('o-1', 'G1')],
   ['evaluateOpportunityGate', () => evaluateOpportunityGate({ opportunityId: 'o-1', gate: 'G1' })],
   ['archiveOpportunity', () => archiveOpportunity({ opportunityId: 'o-1' })],

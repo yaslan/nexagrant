@@ -40,9 +40,20 @@ export function catalogPageNumber(raw: string | string[] | undefined): number {
   return n >= 1 ? n : 1;
 }
 
+/**
+ * NG-443 (SEC-NG F-1): a page past the last one reads the last page, so `?sayfa=` can never ask the
+ * database for an offset beyond the catalogue. With no calls the only page is 1. Pure.
+ */
+export function clampCatalogPage(page: number, total: number): number {
+  const lastPage = Math.max(1, Math.ceil(total / EXPERT_CATALOG_PAGE_SIZE));
+  const requested = Number.isInteger(page) && page >= 1 ? page : 1;
+  return Math.min(requested, lastPage);
+}
+
 /** One page of the whole call catalogue, ordered by identifier. Not filtered by assignment. */
 export async function expertCallCatalog(tx: TenantTx, page: number): Promise<ExpertCatalogPage> {
-  const safePage = Number.isInteger(page) && page >= 1 ? page : 1;
+  const total = await tx.call.count();
+  const safePage = clampCatalogPage(page, total);
   const rows = await tx.call.findMany({
     select: CATALOG_CALL_SELECT,
     orderBy: [{ callIdentifier: 'asc' }, { id: 'asc' }],
