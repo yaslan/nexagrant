@@ -36,7 +36,8 @@ const h = vi.hoisted(() => ({
   rows: [] as FakeRow[],
   failRead: false,
   /** NG-458: the PlatformSetting ingestion switch, as `isPartnerSearchIngestionEnabled` reads it. */
-  ingestion: false,
+  /** `null` = the flag row could not be read (NG-461). */
+  ingestion: false as boolean | null,
   /** Committed quota rows, `${tenantId}|${month}` → count. */
   quota: new Map<string, number>(),
   calls: { reads: 0, quota: 0, flagReads: 0, findManyWhere: [] as Record<string, unknown>[] },
@@ -47,9 +48,13 @@ const h = vi.hoisted(() => ({
 // tests/partner-search-flag.test.ts).
 vi.mock('@/modules/m1/server/partner-search/flag', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/modules/m1/server/partner-search/flag')>()),
-  isPartnerSearchIngestionEnabled: async () => {
+  readPartnerSearchIngestionFlag: async () => {
     h.calls.flagReads += 1;
     return h.ingestion;
+  },
+  isPartnerSearchIngestionEnabled: async () => {
+    h.calls.flagReads += 1;
+    return h.ingestion === true;
   },
 }));
 
@@ -356,6 +361,14 @@ describe('NG-458: the list says whether ingestion is on (read-only)', () => {
     const body = await (await list()).json();
     expect(body.meta.ingestionEnabled).toBe(true);
     expect(body.meta.total).toBe(2);
+  });
+
+  it('flag unreadable: no meta.ingestionEnabled at all, so the UI does not say "alım kapalı" (NG-461)', async () => {
+    h.ingestion = null;
+    h.rows = [];
+    const body = await (await list()).json();
+    expect(body.meta).not.toHaveProperty('ingestionEnabled');
+    expect(body.meta.total).toBe(0);
   });
 
   it('the organisation list carries the same field', async () => {

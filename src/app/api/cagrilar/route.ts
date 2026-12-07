@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { internalError } from '@/lib/api-error';
-import { SediaAdapter, type SediaSearchOptions } from '@/lib/adapters/sedia';
+import { SediaAdapter, type SediaSearchOptions, type SediaTopic } from '@/lib/adapters/sedia';
+import { parseTopicCode } from '@/lib/calls/resolve-topic';
+import { pinExactFirst } from '@/lib/calls-relevance';
 import { translateTopicsBatch } from '@/lib/translation';
 import { requireTenantApi } from '@/lib/tenant';
 import { ngGateResponse } from '@/lib/billing/nexagrant/route-gate';
@@ -37,6 +39,16 @@ const PageParamSchema = z
   .regex(/^[1-9]\d{0,3}$/)
   .transform(Number)
   .pipe(z.number().max(CAGRILAR_MAX_PAGE_NUMBER));
+
+/**
+ * The call with this exact topic code, from SEDIA, or null when SEDIA has no such topic or did not
+ * answer. Read only: it does not store the call (the nightly K1 job writes Topic, and this route
+ * never does).
+ */
+async function exactTopicFor(code: string, signal: AbortSignal): Promise<SediaTopic | null> {
+  const lookup = await new SediaAdapter().findTopicByIdentifier(code, { signal });
+  return lookup.status === 'found' ? lookup.topic : null;
+}
 
 /**
  * Total time one search may take, SEDIA and translation together
@@ -182,6 +194,19 @@ export async function GET(request: NextRequest) {
     // and send that status on. The total stays SEDIA's count, which is an upper bound whenever
     // a row can be dropped (totalIsUpperBound).
     let processedTopics = filterByEffectiveStatus(result.topics, requestedStatuses, new Date());
+
+    // NG-462 K-2: a search that is a full topic code finds that call on page 1 even when SEDIA's
+    // relevance puts it on a later page. The exact lookup is one SEDIA call that is not cached.
+    // A call that is not found or SEDIA not answering leaves the page as it was.
+    if (page === 1) {
+      const code = parseTopicCode(text);
+      if (code) {
+        const exact = await exactTopicFor(code, signal);
+        const exactInStatus = exact ? filterByEffectiveStatus([exact], requestedStatuses, new Date())[0] ?? null : null;
+        processedTopics = pinExactFirst(processedTopics, exactInStatus, CAGRILAR_MAX_PAGE_SIZE);
+      }
+    }
+
     const totalIsUpper = totalIsUpperBound(requestedStatuses);
     let translated = false;
 

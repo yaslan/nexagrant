@@ -519,7 +519,7 @@ export default async function PartnersPage({
           rewritten /tr/<ws>/ortaklar?tab=live from its prefetch cache without any request, so the
           address changed and the CORDIS content stayed (nexagrant.com, 6 Dec 2026). Held by
           tests/partners-tab-prefetch.test.ts; `next dev` does not prefetch. */}
-      <nav aria-label={tSignal('tabs.label')}className="flex gap-1 border-b border-border" data-testid="partners-tabs">
+      <nav aria-label={tSignal('tabs.label')} className="flex gap-1 border-b border-border" data-testid="partners-tabs">
         <Link
           href={partnersHref}
           prefetch={false}
