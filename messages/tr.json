@@ -1558,7 +1558,7 @@
         },
         "revoke": "Atamayı kaldır",
         "revokeLabel": "Atamayı kaldır: {expert}, {target}",
-        "inactive": "Pasif: bu kişi artık uzman üyesi değil; koltuğu yeniden kullanılamaz"
+        "inactive": "Pasif: bu kişi artık uzman üyesi değil; bu atamayı geri alın"
       },
       "eligibility": {
         "title": "Çağrı uygunluk onayı",
