@@ -304,6 +304,20 @@ describe('NG feature → route bindings (NG-250)', () => {
     }
   });
 
+  /**
+   * NG-478 B1 (review): the allow-list reads only a PIC-only file's own text. A PIC-only file that
+   * imports a helper which reads the partner tables would reach the rows through the excuse unseen,
+   * so no PIC-only file may import a file in the partner-data set.
+   */
+  it('NG-478 B1: no PIC-only file imports a partner-reading file', () => {
+    const known = new Set(['src/app', 'src/lib', 'src/modules'].flatMap(sourceFiles));
+    const data = partnerDataFiles();
+    for (const file of Object.keys(NG_PIC_ONLY_READERS)) {
+      const bad = importsOf(file, read(file), known).filter((d) => data.has(d));
+      expect(bad, `${file} imports a partner-reading file`).toEqual([]);
+    }
+  });
+
   /** NG-478: the allow-list against the three additions the NG-472 review named, and Ö-2 (any name). */
   describe('NG-478 PIC-only allow-list (fixtures)', () => {
     const ok = [
