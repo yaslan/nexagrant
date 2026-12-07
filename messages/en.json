@@ -2781,6 +2781,8 @@
     "topicTrlLabel": "Expected TRL:",
     "topicTrlValue": "TRL {n}",
     "topicTrlUnknown": "Unknown",
+    "topicTrlRangeFromText": "{min}–{max} (from the call text)",
+    "topicTrlSingleFromText": "{n} (from the call text)",
     "summaryScope": "Summary & Scope",
     "deadlineStages": "Deadline Stages",
     "convertToOpportunity": "Convert to Opportunity →",

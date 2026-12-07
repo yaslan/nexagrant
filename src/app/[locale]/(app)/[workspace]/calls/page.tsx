@@ -9,6 +9,7 @@ import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { SEDIA_RESULT_WINDOW, CALLS_SEARCH_MAX_LENGTH, clampSearchText, hasNextPage, lastReachablePage } from '@/lib/calls-paging';
 import { budgetDisplay, effectiveTopicStatus } from '@/lib/call-display';
 import { sortByRelevance } from '@/lib/calls-relevance';
+import { parseCallTrlRange } from '@/lib/call-trl-text';
 import { isEmptyPageWithMoreAhead } from '@/lib/calls-status-filter';
 import { deadlineDisplay } from '@/lib/deadline-display';
 import { dedupeDeadlineStages } from '@/lib/call-deadline-stages';
@@ -175,6 +176,14 @@ export default function CallsPage({
   const [savedSearchError, setSavedSearchError] = useState<string | null>(null);
   const errorText = useActionErrorText();
   const [selectedTopic, setSelectedTopic] = useState<SediaTopic | null>(null);
+  // NG-485: no stored Topic.trl → the TRL range the call text states (display only, never stored).
+  const selectedTrlRange = useMemo(
+    () =>
+      selectedTopic && typeof selectedTopic.trl !== 'number'
+        ? parseCallTrlRange(selectedTopic.description)
+        : null,
+    [selectedTopic]
+  );
 
   interface SavedSearchEntry {
     id: string;
@@ -1042,7 +1051,14 @@ export default function CallsPage({
                 <span className="font-semibold text-ink" data-testid="topic-trl">
                   {typeof selectedTopic.trl === 'number'
                     ? t('topicTrlValue', { n: selectedTopic.trl })
-                    : t('topicTrlUnknown')}
+                    : selectedTrlRange === null
+                      ? t('topicTrlUnknown')
+                      : selectedTrlRange.min === selectedTrlRange.max
+                        ? t('topicTrlSingleFromText', { n: selectedTrlRange.min })
+                        : t('topicTrlRangeFromText', {
+                            min: selectedTrlRange.min,
+                            max: selectedTrlRange.max,
+                          })}
                 </span>
               </div>
             </div>

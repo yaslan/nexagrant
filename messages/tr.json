@@ -2781,6 +2781,8 @@
     "topicTrlLabel": "Beklenen TRL:",
     "topicTrlValue": "TRL {n}",
     "topicTrlUnknown": "Bilinmiyor",
+    "topicTrlRangeFromText": "{min}–{max} (çağrı metninden)",
+    "topicTrlSingleFromText": "{n} (çağrı metninden)",
     "summaryScope": "Çağrı Özeti & Amaç",
     "deadlineStages": "Başvuru Aşamaları",
     "convertToOpportunity": "Proje Fırsatına Dönüştür →",
