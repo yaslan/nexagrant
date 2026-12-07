@@ -36,10 +36,13 @@ const s3 = env.R2_ACCOUNT_ID ? new S3Client({
 export const hasObjectStore = s3 !== null;
 
 // An explicit warning, not a crash: a production server without the store still boots, and every
-// evidence upload is refused with `object_store_unconfigured` (NG-487). Names only, never values.
+// evidence upload is refused with `object_store_unconfigured` (NG-487). The warning fires only when
+// R2_ACCOUNT_ID is blank (`hasObjectStore` is keyed on it). A set account with a blank access key or
+// secret builds the client anyway and the upload then fails with a signature error, so no warning.
+// Names only, never values.
 if (env.NODE_ENV === 'production' && !hasObjectStore) {
   console.warn(
-    '[R2 Storage] Object store is not configured: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY are required; evidence uploads are refused until they are set.',
+    '[R2 Storage] Object store is not configured: R2_ACCOUNT_ID is unset; evidence uploads are refused until it is set.',
   );
 }
 

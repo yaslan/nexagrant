@@ -32,11 +32,22 @@ describe('object store credentials come from env (NG-487)', () => {
     expect(storage.hasObjectStore).toBe(false);
   });
 
-  it('warns in production without a store, naming the variables and not their values', async () => {
+  it('warns in production without a store, naming R2_ACCOUNT_ID and not any value', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await loadStorage({ NODE_ENV: 'production' });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('R2_ACCOUNT_ID'));
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('R2_SECRET_ACCESS_KEY'));
+    expect(warn).toHaveBeenCalledWith(expect.not.stringContaining('secret'));
+  });
+
+  it('does not warn "not configured" in production when only the access key is blank (signature error, not unconfigured)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const storage = await loadStorage({
+      NODE_ENV: 'production',
+      R2_ACCOUNT_ID: 'acct-test',
+      R2_SECRET_ACCESS_KEY: 'secret-test',
+    });
+    expect(storage.hasObjectStore).toBe(true);
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('Object store is not configured'));
   });
 
   it('does not warn outside production', async () => {
