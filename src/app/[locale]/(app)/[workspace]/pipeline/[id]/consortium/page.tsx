@@ -305,6 +305,7 @@ export default async function ConsortiumPage({
         canConfirm={canConfirmSeat(role)}
         isPlatformAdmin={isPlatformAdmin}
         opportunityId={id}
+        profileBase={`/${locale}/${workspace}/pipeline/${id}/consortium/candidates`}
         seats={seats}
         candidates={candidates}
         orgMap={orgMap}

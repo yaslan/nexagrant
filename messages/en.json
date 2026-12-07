@@ -977,7 +977,8 @@
     "loi": {
       "missingBlocker": "No letter: blocks G1",
       "missingInfo": "No letter (info)"
-    }
+    },
+    "profileLink": "Candidate profile"
   },
   "Auth": {
     "signIn": "Sign In",
@@ -6624,6 +6625,40 @@
       "personNotFound": "Person record not found.",
       "contactDetailsInSummary": "The note contains an e-mail address or phone number. Remove the contact details; use the person record instead.",
       "invalidInput": "Invalid contact log entry."
+    }
+  },
+  "CandidateProfile": {
+    "back": "Back to the consortium",
+    "eyebrow": "Candidate profile · {title}",
+    "queryFailed": "The candidate profile could not be read. Please try again shortly.",
+    "standing": {
+      "listed": "On the candidate list",
+      "invited": "Invited, awaiting an answer",
+      "accepted": "Accepted the invitation",
+      "declined": "Declined the invitation"
+    },
+    "duplicate": {
+      "title": "Duplicate candidate",
+      "body": "This organisation is also invited to or confirmed in another consortium. For privacy, that consortium’s name and details are not shown."
+    },
+    "contact": {
+      "title": "Contact details",
+      "hidden": "Until the candidate accepts the invitation, contact details are visible only to the coordinator who invited it.",
+      "none": "No contact person is on record for this candidate.",
+      "email": "Email",
+      "phone": "Phone",
+      "doNotContact": "Do not contact"
+    },
+    "history": {
+      "title": "Contact history",
+      "empty": "No contact with this candidate is on record for this opportunity.",
+      "note": "Only contacts recorded with this candidate’s people on this opportunity are listed. Contact records cannot be exported in bulk."
+    },
+    "channel": {
+      "EMAIL": "Email",
+      "PHONE": "Phone",
+      "MEETING": "Meeting",
+      "OTHER": "Other"
     }
   }
 }

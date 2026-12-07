@@ -50,6 +50,7 @@ export const WORKSPACE_ROUTE_CATALOG = [
   'pipeline',
   'pipeline/[id]',
   'pipeline/[id]/consortium',
+  'pipeline/[id]/consortium/candidates/[seatId]/[org]',
   'pipeline/[id]/gates/[gate]',
   'proje-fikri',
   'relationships',

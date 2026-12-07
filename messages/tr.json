@@ -977,7 +977,8 @@
     "loi": {
       "missingBlocker": "Mektup yok: G1 engeli",
       "missingInfo": "Mektup yok (bilgi)"
-    }
+    },
+    "profileLink": "Aday profili"
   },
   "Auth": {
     "signIn": "Giriş Yap",
@@ -6624,6 +6625,40 @@
       "personNotFound": "Kişi kaydı bulunamadı.",
       "contactDetailsInSummary": "Not e-posta adresi veya telefon numarası içeriyor. İletişim bilgisini nottan çıkarın; kişi kaydını kullanın.",
       "invalidInput": "Geçersiz temas kaydı."
+    }
+  },
+  "CandidateProfile": {
+    "back": "Konsorsiyuma dön",
+    "eyebrow": "Aday profili · {title}",
+    "queryFailed": "Aday profili okunamadı. Lütfen birazdan tekrar deneyin.",
+    "standing": {
+      "listed": "Aday listesinde",
+      "invited": "Davet edildi, yanıt bekleniyor",
+      "accepted": "Daveti kabul etti",
+      "declined": "Daveti reddetti"
+    },
+    "duplicate": {
+      "title": "Mükerrer aday",
+      "body": "Bu kurum başka bir konsorsiyumda da davetli ya da onaylı. Gizlilik gereği o konsorsiyumun adı ve ayrıntısı gösterilmez."
+    },
+    "contact": {
+      "title": "İletişim bilgileri",
+      "hidden": "İletişim bilgileri aday daveti kabul edene kadar yalnız daveti yapan koordinatöre görünür.",
+      "none": "Bu aday için kayıtlı bir iletişim kişisi yok.",
+      "email": "E-posta",
+      "phone": "Telefon",
+      "doNotContact": "İletişime geçilmemeli"
+    },
+    "history": {
+      "title": "İletişim geçmişi",
+      "empty": "Bu fırsatta bu adayla kayıtlı bir temas yok.",
+      "note": "Yalnız bu fırsatta bu adayın kişileriyle kayda geçen temaslar listelenir. İletişim kayıtları toplu dışa aktarılamaz."
+    },
+    "channel": {
+      "EMAIL": "E-posta",
+      "PHONE": "Telefon",
+      "MEETING": "Toplantı",
+      "OTHER": "Diğer"
     }
   }
 }

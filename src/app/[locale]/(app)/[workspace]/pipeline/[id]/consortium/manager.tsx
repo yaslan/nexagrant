@@ -49,6 +49,11 @@ const MATCH_DIMENSIONS = ['topicExperience', 'geographicBalance', 'collabHistory
 
 interface Props {
   opportunityId: string;
+  /**
+   * NG-18: the URL prefix of this opportunity's candidate profiles
+   * (`…/consortium/candidates`); the screen appends `/<seatId>/<org key>`. No link without it.
+   */
+  profileBase?: string;
   seats: ConsortiumSeat[];
   candidates: SeatCandidate[];
   orgMap: Record<string, OrgInfo>;
@@ -384,11 +389,14 @@ function G1Band({
   );
 }
 
-export default function ConsortiumManager({ opportunityId, seats: initSeats, candidates: initCandidates, orgMap, canConfirm = false, liveDemandOrgIds = [], g1 = null, budgetShares = [], drafts = {}, isPlatformAdmin = false }: Props) {
+export default function ConsortiumManager({ opportunityId, profileBase, seats: initSeats, candidates: initCandidates, orgMap, canConfirm = false, liveDemandOrgIds = [], g1 = null, budgetShares = [], drafts = {}, isPlatformAdmin = false }: Props) {
   const liveDemand = new Set(liveDemandOrgIds);
   const t = useTranslations('Consortium');
   const format = useFormatter();
   const locale = useLocale();
+  // NG-18: the candidate profile of one organisation on one seat (a CORDIS PIC or `partner:<id>`).
+  const profileHref = (seatId: string, orgKey: string) =>
+    profileBase ? `${profileBase}/${encodeURIComponent(seatId)}/${encodeURIComponent(orgKey)}` : null;
   const roleLabelOf = (key: string) => {
     const k = ROLE_LABEL_KEYS[key];
     return k ? t(k) : key ? key.replace(/_/g, ' ') : t('role.unknown');
@@ -710,6 +718,14 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                       <span className="font-semibold text-ink">{org.shortName || org.name}</span>
                       <CountryChip code={org.country} testId="seat-country" />
                       {org.isSme && <span className="ml-2 text-[10px] bg-accent/15 text-accent-ink px-1.5 py-0.5 rounded font-bold">SME</span>}
+                      {(() => {
+                        const href = profileHref(seat.id, org.id);
+                        return href ? (
+                          <Link href={href} data-testid="m8-builder-seat-profile" className="ml-2 inline-flex min-h-11 items-center font-semibold text-accent-ink underline">
+                            {t('profileLink')}
+                          </Link>
+                        ) : null;
+                      })()}
                     </div>
                   ) : (
                     <button
@@ -937,6 +953,15 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                             <span className="font-bold text-accent text-xs">#{c.rank} </span>
                             <span className="font-semibold text-ink text-xs">{cOrg?.shortName || cOrg?.name || c.organizationId}</span>
                             <span className="text-muted text-xs ml-2">{cOrg?.country}</span>
+                            {c.organizationId && profileHref(seat.id, c.organizationId) && (
+                              <Link
+                                href={profileHref(seat.id, c.organizationId) ?? ''}
+                                data-testid="m8-builder-candidate-profile"
+                                className="ml-2 inline-flex min-h-11 items-center text-xs font-semibold text-accent-ink underline"
+                              >
+                                {t('profileLink')}
+                              </Link>
+                            )}
                             {cOrg?.isSme && <span className="ml-2 text-[10px] bg-accent/15 text-accent-ink px-1.5 py-0.5 rounded font-bold">SME</span>}
                             {liveDemand.has(c.organizationId) && (
                               // Informational badge, not part of the score (K-579560=A).

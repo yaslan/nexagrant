@@ -251,6 +251,9 @@ export const NG_DATA_FILE_EXCEPTIONS: Readonly<Record<string, string>> = {
   'src/app/[locale]/(app)/[workspace]/pipeline/[id]/consortium/page.tsx': M8_CONSORTIUM,
   'src/app/[locale]/(app)/[workspace]/pipeline/[id]/consortium/actions.ts': M8_CONSORTIUM,
   'src/app/[locale]/(app)/[workspace]/pipeline/[id]/consortium/manager.tsx': CONSORTIUM_CLIENT,
+  // NG-18: the candidate profile reads the one CordisOrganization row of an organisation already on
+  // a seat of the tenant's own proposal (by PIC), behind the same M8 gate and view_proposal door.
+  'src/app/[locale]/(app)/[workspace]/pipeline/[id]/consortium/candidates/[seatId]/[org]/page.tsx': M8_CONSORTIUM,
   'src/app/[locale]/(app)/[workspace]/settings/profile/page.tsx':
     "The tenant's own organisation profile: one CordisOrganization row by the tenant's own PIC (org_profile, granted on every tier), not a search.",
   'src/app/[locale]/(app)/[workspace]/settings/profile/actions.ts':
