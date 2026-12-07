@@ -2714,7 +2714,8 @@
     "budgetUnknown": "Bütçe bilinmiyor",
     "brusselsTime": "Brüksel saati",
     "lumpSum": "Götürü Bedel",
-    "stageNumber": "Aşama {stage}"
+    "stageNumber": "{stage}. aşama",
+    "finalDeadline": "Son başvuru"
   },
   "billingPanels": {
     "cart": {
