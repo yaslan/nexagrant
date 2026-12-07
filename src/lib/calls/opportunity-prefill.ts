@@ -23,10 +23,20 @@ export type OpportunityPrefill =
 
 type DeadlineLike = { at?: unknown; tz?: unknown };
 
+/**
+ * The UTC ISO string for a date the source sent, or null when it is not a date. Never throws: an
+ * unreadable date is "not published" on the form, not a failed lookup (NG-454 bulgu 1).
+ */
+function isoOrNull(value: unknown): string | null {
+  if (typeof value !== 'string' && !(value instanceof Date)) return null;
+  const time = new Date(value).getTime();
+  return Number.isNaN(time) ? null : new Date(time).toISOString();
+}
+
 function zoneFor(deadlines: unknown, at: string | null): string | null {
   if (!at || !Array.isArray(deadlines)) return null;
   const list = deadlines as DeadlineLike[];
-  const same = list.find((d) => typeof d?.at === 'string' && new Date(d.at).toISOString() === at);
+  const same = list.find((d) => isoOrNull(d?.at) === at);
   const pick = same ?? list[0];
   return typeof pick?.tz === 'string' && pick.tz ? pick.tz : null;
 }
@@ -60,7 +70,7 @@ export function prefillFromStoredTopic(topic: {
 }
 
 export function prefillFromLiveTopic(topic: SediaTopic): OpportunityPrefill {
-  const deadlineAt = topic.nextDeadlineAt ? new Date(topic.nextDeadlineAt).toISOString() : null;
+  const deadlineAt = isoOrNull(topic.nextDeadlineAt);
   return {
     status: 'found',
     code: topic.identifier,
