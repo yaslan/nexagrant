@@ -44,7 +44,11 @@ describe("handleQueueK2Import (NG-457)", () => {
     const res = await cordis.handleQueueK2Import();
 
     expect(res).toEqual({ ok: true, added: true, month: new Date().toISOString().slice(0, 7) });
-    expect(m.enqueueJob).toHaveBeenCalledWith("k2-monthly-cordis", { month: new Date().toISOString().slice(0, 7) });
+    expect(m.enqueueJob).toHaveBeenCalledWith(
+      "k2-monthly-cordis",
+      { month: new Date().toISOString().slice(0, 7) },
+      { replaceFailed: true }
+    );
     expect(m.runCordisImport).not.toHaveBeenCalled();
     expect(m.generatePartnerProfiles).not.toHaveBeenCalled();
     expect(m.auditCreate).toHaveBeenCalledWith(
@@ -55,6 +59,21 @@ describe("handleQueueK2Import (NG-457)", () => {
   test("a job already queued or running is reported as not added", async () => {
     m.enqueueJob.mockResolvedValue({ job: { id: "1" }, added: false });
     await expect(cordis.handleQueueK2Import()).resolves.toMatchObject({ ok: true, added: false });
+  });
+
+  test("a job that failed for good is replaced, so the press queues it (added: true, not 'already queued')", async () => {
+    // enqueueJob with replaceFailed deletes the failed row and inserts a new one: added is true.
+    m.enqueueJob.mockResolvedValue({ job: { id: "2" }, added: true });
+    await expect(cordis.handleQueueK2Import()).resolves.toMatchObject({ ok: true, added: true });
+    expect(m.enqueueJob.mock.calls[0]?.[2]).toEqual({ replaceFailed: true });
+  });
+
+  test("the queued job stays ok when the audit row cannot be written; the failure is logged, not returned", async () => {
+    m.auditCreate.mockRejectedValueOnce(new Error("audit table locked password=secret"));
+    const res = await cordis.handleQueueK2Import();
+    expect(res).toMatchObject({ ok: true, added: true });
+    expect(JSON.stringify(res)).not.toContain("secret");
+    expect(m.enqueueJob).toHaveBeenCalledTimes(1);
   });
 
   test("a queue that cannot be reached is a code, not the raw error", async () => {

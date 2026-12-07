@@ -156,7 +156,9 @@ export async function findCandidates(seatId: string): Promise<FindCandidatesResu
 
   revalidatePath(PIPELINE_PATH, 'page');
   if (created.length === 0) {
-    const reason = await withTenant<SeatMatchEmptyReason>(tenantId, (tx) => emptySeatMatchReason(tx));
+    const reason = await withTenant<SeatMatchEmptyReason>(tenantId, (tx) =>
+      emptySeatMatchReason(tx, { opportunityId: seat.opportunityId, tenantId })
+    );
     return { candidates: [], reason };
   }
   return {

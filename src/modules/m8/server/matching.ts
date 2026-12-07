@@ -423,13 +423,31 @@ export async function runSeatMatch(
 export type SeatMatchEmptyReason = 'NO_CORDIS_DATA' | 'NO_MATCH';
 
 /**
- * Asked only after a pass came back empty. `CordisParticipation` is the table the topic
- * experience is built from (see {@link runSeatMatch}); with no row there no seat can match.
- * One row is enough to answer, so it is a `findFirst`, not a count of a large table.
+ * Asked only after a pass came back empty. It asks the same question the matcher asks
+ * (see {@link runSeatMatch}): the topic experience is the CORDIS projects under this topic's
+ * call prefix that also have participations. If none exists, the import never covered this
+ * topic (`NO_CORDIS_DATA`). If it exists, nobody fits the seat (`NO_MATCH`).
+ * An opportunity whose topic cannot be resolved has no prefix, so the import state cannot be
+ * judged for it; that case answers `NO_MATCH`, whose text already points at the topic code.
+ * One row is enough to answer, so it is a `findFirst`, not a count.
  */
-export async function emptySeatMatchReason(tx: TenantTx): Promise<SeatMatchEmptyReason> {
-  const any = await tx.cordisParticipation.findFirst({ select: { projectId: true } });
-  return any ? 'NO_MATCH' : 'NO_CORDIS_DATA';
+export async function emptySeatMatchReason(
+  tx: TenantTx,
+  params: { opportunityId: string; tenantId: string }
+): Promise<SeatMatchEmptyReason> {
+  const opp = await tx.opportunity.findFirst({
+    where: { id: params.opportunityId, tenantId: params.tenantId },
+    select: { topicId: true },
+  });
+  const topic = await findOpportunityTopic(tx, opp?.topicId);
+  const prefix = topicPrefix(topic?.identifier);
+  if (!prefix) return 'NO_MATCH';
+
+  const experience = await tx.cordisProjectTopic.findFirst({
+    where: { topicCode: { startsWith: prefix }, project: { participations: { some: {} } } },
+    select: { projectId: true },
+  });
+  return experience ? 'NO_MATCH' : 'NO_CORDIS_DATA';
 }
 
 export async function generateSeatCandidates(

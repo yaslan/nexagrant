@@ -55,23 +55,35 @@ export type QueueK2ImportResult =
  * does not run inside the request. A second press while one is queued or running adds nothing
  * (`enqueueJob` dedupes on `k2-monthly-cordis:manual`); `added` says which. The queue error stays
  * in the server log, the screen gets a code.
+ *
+ * `replaceFailed`: a job with this key that failed for good (every attempt used) would otherwise
+ * block every later press, with the screen saying "already queued". Only that failed row is
+ * replaced; a queued or running job still dedupes, so `added: false` stays true.
+ *
+ * The audit row is written after the job is queued and is best-effort: if it fails, the job is
+ * still queued, so the answer stays `ok: true` and the failure goes to the server log only.
  */
 export async function handleQueueK2Import(): Promise<QueueK2ImportResult> {
   const { userId } = await requirePlatformAdmin();
   const month = new Date().toISOString().slice(0, 7);
+  let added: boolean;
   try {
-    const { added } = await enqueueJob('k2-monthly-cordis', { month });
+    ({ added } = await enqueueJob('k2-monthly-cordis', { month }, { replaceFailed: true }));
+  } catch (error) {
+    logger.error('[admin/cordis] k2 enqueue failed', error);
+    return { ok: false, error: 'enqueue_failed' };
+  }
+  try {
     // Platform-admin audit row: tenantId NULL, written under system scope (as admin/partner-search).
     await withSystemScope('platform-admin', 'admin-cordis.k2_import.queued', (tx) =>
       tx.auditEvent.create({
         data: { actorId: userId, type: 'cordis.k2_import.queued', target: 'k2-monthly-cordis', data: { month, added } },
       })
     );
-    return { ok: true, added, month };
   } catch (error) {
-    logger.error('[admin/cordis] k2 enqueue failed', error);
-    return { ok: false, error: 'enqueue_failed' };
+    logger.error('[admin/cordis] k2 queued audit write failed; job is queued', error);
   }
+  return { ok: true, added, month };
 }
 
 export async function handleGetK2Status() {

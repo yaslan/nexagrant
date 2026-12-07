@@ -1,8 +1,12 @@
 /**
- * NG-457 (P0 #4): an empty "Aday Bul" pass must say why. Before,  returned 
- * both when CORDIS was never imported and when nobody fit the seat, and the screen drew nothing.
- * The reason comes from  (src/modules/m8/server/matching.ts): no
- *  row at all = NO_CORDIS_DATA, otherwise NO_MATCH.
+ * NG-457 (P0 #4, B/O1 follow-up): an empty "Aday Bul" pass must say why.
+ * The reason comes from emptySeatMatchReason (src/modules/m8/server/matching.ts) and asks the
+ * matcher's own question: is there a CORDIS project under this topic's call prefix that has
+ * participations? Yes = NO_MATCH (data for the topic exists, nobody fits). No = NO_CORDIS_DATA
+ * (the import never covered this topic, including a partial import of other topics only).
+ * An unresolved topic has no prefix, so it answers NO_MATCH.
+ * The tx here is a fake: the cordisProjectTopic mock stands for the real `some: {}` filter, and
+ * the tests assert the filter arguments so the query stays the one the matcher reads.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,7 +14,9 @@ const h = vi.hoisted(() => ({
   generateSeatCandidates: vi.fn(),
   tx: {
     consortiumSeat: { findFirst: vi.fn() },
-    cordisParticipation: { findFirst: vi.fn() },
+    opportunity: { findFirst: vi.fn() },
+    topic: { findFirst: vi.fn() },
+    cordisProjectTopic: { findFirst: vi.fn() },
   },
 }));
 
@@ -40,18 +46,32 @@ const { findCandidates } = await import("@/app/[locale]/(app)/[workspace]/pipeli
 beforeEach(() => {
   h.generateSeatCandidates.mockReset().mockResolvedValue([]);
   h.tx.consortiumSeat.findFirst.mockReset().mockResolvedValue({ id: "seat1", opportunityId: "opp1" });
-  h.tx.cordisParticipation.findFirst.mockReset();
+  h.tx.opportunity.findFirst.mockReset().mockResolvedValue({ topicId: "HORIZON-CL5-2026-01-D2-01" });
+  h.tx.topic.findFirst.mockReset().mockResolvedValue({ identifier: "HORIZON-CL5-2026-01-D2-01", callId: null, eligibility: null });
+  h.tx.cordisProjectTopic.findFirst.mockReset();
 });
 
 describe("findCandidates empty reason (NG-457)", () => {
-  it("CORDIS never imported (no participation row) → NO_CORDIS_DATA", async () => {
-    h.tx.cordisParticipation.findFirst.mockResolvedValue(null);
+  it("CORDIS never imported (no project under the topic prefix) → NO_CORDIS_DATA", async () => {
+    h.tx.cordisProjectTopic.findFirst.mockResolvedValue(null);
     await expect(findCandidates("seat1")).resolves.toEqual({ candidates: [], reason: "NO_CORDIS_DATA" });
+    // The question is the matcher's: the prefix (first three parts) and a participation on the project.
+    expect(h.tx.cordisProjectTopic.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { topicCode: { startsWith: "HORIZON-CL5-2026" }, project: { participations: { some: {} } } },
+      })
+    );
   });
 
-  it("CORDIS loaded, matcher found nobody → NO_MATCH", async () => {
-    h.tx.cordisParticipation.findFirst.mockResolvedValue({ projectId: "p1" });
+  it("this topic's projects have participations, matcher found nobody → NO_MATCH", async () => {
+    h.tx.cordisProjectTopic.findFirst.mockResolvedValue({ projectId: "p1" });
     await expect(findCandidates("seat1")).resolves.toEqual({ candidates: [], reason: "NO_MATCH" });
+  });
+
+  it("unresolved topic (no prefix) → NO_MATCH, and CORDIS is not asked", async () => {
+    h.tx.opportunity.findFirst.mockResolvedValue({ topicId: null });
+    await expect(findCandidates("seat1")).resolves.toEqual({ candidates: [], reason: "NO_MATCH" });
+    expect(h.tx.cordisProjectTopic.findFirst).not.toHaveBeenCalled();
   });
 
   it("candidates found → reason null, CORDIS not asked again", async () => {
@@ -61,7 +81,7 @@ describe("findCandidates empty reason (NG-457)", () => {
     const res = await findCandidates("seat1");
     expect(res.reason).toBeNull();
     expect(res.candidates).toHaveLength(1);
-    expect(h.tx.cordisParticipation.findFirst).not.toHaveBeenCalled();
+    expect(h.tx.cordisProjectTopic.findFirst).not.toHaveBeenCalled();
   });
 
   it("a seat not in this tenant ran nothing → no reason", async () => {
