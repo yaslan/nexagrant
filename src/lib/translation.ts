@@ -106,7 +106,10 @@ async function translateWithDeepl(
     const data: unknown = await res.json();
     const first = (data as { translations?: Array<{ text?: unknown }> } | null)?.translations?.[0];
     const text = first?.text;
-    return typeof text === 'string' && text.trim() ? text : null;
+    if (typeof text !== 'string' || !text.trim()) return null;
+    // Provider evidence for operators: the provider and the size only, never the text or key.
+    logger.info(`translation: provider=deepl target=${targetLang.toUpperCase()} chars=${trimmed.length}`);
+    return text;
   } catch {
     // A client that gave up is not a DeepL failure: no pause for it.
     if (!signal?.aborted) pauseDeepl(DEEPL_ERROR_PAUSE_MS);
@@ -353,6 +356,7 @@ async function fetchFromService(
           return null;
         }
         recoverFromQuota();
+        logger.info(`translation: provider=mymemory target=${targetLang.toUpperCase()} chars=${trimmed.length}`);
         return text;
       } finally {
         clearTimeout(timeoutId);
