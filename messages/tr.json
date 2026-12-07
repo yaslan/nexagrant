@@ -558,6 +558,27 @@
     }
   },
   "Evidence": {
+    "orgType": {
+      "label": "Kurum tipi:",
+      "notStated": "Belirtilmemiş",
+      "saveFailed": "Kurum tipi kaydedilemedi. Değişiklik yapılmadı; yeniden deneyin.",
+      "source": {
+        "CORDIS": "CORDIS'ten",
+        "USER": "Kullanıcı seçti",
+        "NONE": "Kaynak yok"
+      },
+      "options": {
+        "SME": "KOBİ",
+        "LARGE": "Büyük işletme",
+        "UNIVERSITY": "Üniversite",
+        "RESEARCH": "Araştırma kurumu",
+        "PUBLIC": "Kamu kurumu",
+        "NGO": "Sivil toplum kuruluşu",
+        "CONSULTANCY": "Danışmanlık",
+        "CLUSTER": "Küme",
+        "MUNICIPALITY": "Belediye"
+      }
+    },
     "title": "Kanıt Çekmecesi",
     "addEvidence": "Kanıt Ekle",
     "expired": "Süresi Dolmuş",

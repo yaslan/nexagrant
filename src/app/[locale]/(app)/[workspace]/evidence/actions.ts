@@ -26,6 +26,8 @@ import { errorCode, errorMessage } from '@/lib/errors';
 import { EVIDENCE_READ_ACTION, evidenceReadWhere } from '@/lib/evidence-access';
 import { isPresentId } from '@/lib/required-id';
 import { EVIDENCE_SCAN_RETRY_WAITS_MS, enqueueEvidenceScan } from '@/lib/evidence-scan';
+import { cordisOrgTypeForTenant } from '@/lib/evidence/org-type-source';
+import { EvidenceOrgTypeInputSchema, userOrgTypeFields } from '@/lib/org-type';
 import type { EvidenceItemData } from './evidence-client';
 import { scanRemovedIds } from './data';
 
@@ -320,6 +322,9 @@ export async function confirmEvidenceUploadAction(data: {
         const copied = await copyIncomingObject(objectKey, finalKey, timeLeft);
         if (!copied.ok) return { kind: 'not_copied' as const, error: copied.error };
 
+        // NG-468: the tenant's CORDIS participant type, or "not stated" (both null).
+        const orgTypeFields = await cordisOrgTypeForTenant(tx, tenantId);
+
         const evidence = await tx.evidence.create({
           data: {
             tenantId,
@@ -355,6 +360,7 @@ export async function confirmEvidenceUploadAction(data: {
             },
             tags: extracted.tags,
             createdBy: userId,
+            ...orgTypeFields,
           },
         });
         return { kind: 'saved' as const, evidence };
@@ -443,9 +449,11 @@ export async function createEvidence(formData: FormData) {
   const extracted = await extractEvidenceMetadata();
 
   try {
-    const rawEvidence = await withTenant(tenantId, (tx) =>
+    const rawEvidence = await withTenant(tenantId, async (tx) =>
       tx.evidence.create({
       data: {
+        // NG-468: same source as the presigned path.
+        ...(await cordisOrgTypeForTenant(tx, tenantId)),
         tenantId,
         title: title || fileName || 'Kanıt Belgesi',
         kind,
@@ -550,6 +558,41 @@ export async function verifyEvidenceAction(evidenceId: string, status: string) {
 
   revalidatePath('/[locale]/(app)/[workspace]/evidence', 'page');
   return { success: updated > 0 };
+}
+
+/**
+ * NG-468 (K-590630 = C): a member sets, corrects or clears a document's organisation type.
+ *
+ * Same role as the other evidence writes (`edit_proposal`). The input is parsed with zod; the
+ * source is not an input: any type a member chooses — the CORDIS one included — is recorded as
+ * USER, and `null` clears both fields back to "not stated" (src/lib/org-type.ts). The row is
+ * matched by (id, tenantId), so another tenant's id updates nothing.
+ */
+export async function setEvidenceOrgTypeAction(input: unknown) {
+  const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+  const parsed = EvidenceOrgTypeInputSchema.safeParse(input);
+  if (!parsed.success) return { success: false as const, error: 'invalid_input' as const };
+  const { evidenceId, orgType } = parsed.data;
+  if (!isPresentId(evidenceId)) return { success: false as const, error: 'invalid_input' as const };
+  const fields = userOrgTypeFields(orgType);
+
+  let updated = 0;
+  try {
+    updated = await withTenant<number>(tenantId, async (tx) => {
+      const result = await tx.evidence.updateMany({
+        where: { id: evidenceId, tenantId },
+        data: fields,
+      });
+      return result.count;
+    });
+  } catch (error) {
+    console.warn(`[setEvidenceOrgTypeAction] DB error: ${errorMessage(error)}`);
+    return { success: false as const, error: 'save_failed' as const };
+  }
+  if (updated === 0) return { success: false as const, error: 'not_found' as const };
+
+  revalidatePath('/[locale]/(app)/[workspace]/evidence', 'page');
+  return { success: true as const, ...fields };
 }
 
 /**
