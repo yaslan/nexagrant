@@ -685,7 +685,7 @@
       "words": "Words: {count} / {max}",
       "noTemplate": "No concept note template found in the system. Run the seed.",
       "invalidSection": "The draft could not be generated: section \"{section}\" of the template has an invalid word limit. Fix the template and try again. No credits were used.",
-      "partialDraft": "The draft was saved in part. These sections were not written: {sections}. Write them by hand; credits for the sections above were already used.",
+      "partialDraft": "The draft was saved in part. These sections were not written: {sections}. Write them by hand. The sections that were written have already used their credits.",
       "backToOpportunity": "← Back to opportunity",
       "draftErrors": {
         "AI_NOT_CONFIGURED": "The draft could not be generated: the AI service is not configured in this environment. Tell your administrator. No credits were used.",
@@ -694,6 +694,7 @@
         "RETRIEVAL_FAILED": "The draft could not be generated: background information cannot be retrieved right now. Try again in a few minutes.",
         "NOT_FOUND": "The draft could not be generated: the opportunity or template was not found. Refresh the page and try again.",
         "EMPTY_DRAFT": "The draft could not be generated: the model returned no text for any section. Nothing was saved. Try again.",
+        "INVALID": "The draft could not be generated: the request is not valid. Refresh the page and try again. No credits were used.",
         "UNKNOWN": "The draft could not be generated. Please try again; if it keeps failing, tell your administrator."
       },
       "saveErrors": {

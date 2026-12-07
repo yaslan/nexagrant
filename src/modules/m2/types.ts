@@ -43,6 +43,7 @@ export type ConceptNoteContent = Record<string, string>;
  *   - NOT_FOUND            — the opportunity or template is not this tenant's.
  *   - INVALID_SECTION      — a template section has no usable word limit (`section` names it).
  *   - EMPTY_DRAFT          — the model returned no text for any section; nothing is saved (NG-466 Ö3).
+ *   - INVALID              — the call's input failed validation (NG-479); nothing is looked up or billed.
  *   - UNKNOWN              — anything else; `digest` carries a known refusal digest
  *                            (truncated or refused answer, role, pilot) when there is one.
  */
@@ -54,6 +55,7 @@ export type ConceptDraftErrorCode =
   | 'NOT_FOUND'
   | 'INVALID_SECTION'
   | 'EMPTY_DRAFT'
+  | 'INVALID'
   | 'UNKNOWN';
 
 export type ConceptDraftFailure = { ok: false; code: ConceptDraftErrorCode; section?: string; digest?: string };

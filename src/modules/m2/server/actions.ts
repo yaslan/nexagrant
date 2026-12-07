@@ -73,6 +73,19 @@ interface AiUsageLogRow {
  * tests/server-action-rbac.test.ts). On success the drafted sections come back
  * with the id, so the editor shows them without a reload.
  */
+/**
+ * NG-479: the draft action's input, checked before any call. `inputs` is the free-form
+ * answers object the template prompt reads; bounded like the save payload, because
+ * every value is written into a model prompt and a stored note.
+ */
+const generateConceptNoteDraftInput = z.object({
+  opportunityId: z.string().min(1).max(64),
+  templateId: z.string().min(1).max(64),
+  inputs: z
+    .record(z.string().max(64), z.string().max(100_000))
+    .refine((value) => Object.keys(value).length <= 50),
+});
+
 export async function generateConceptNoteDraft(
   opportunityId: string,
   templateId: string,
@@ -82,6 +95,10 @@ export async function generateConceptNoteDraft(
   // and debits CreditLedger, so a closed module checked later still costs credits.
   await assertModuleAccess('M2');
   const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
+
+  // NG-479: a malformed call is refused before the first lookup or model call.
+  const parsed = generateConceptNoteDraftInput.safeParse({ opportunityId, templateId, inputs });
+  if (!parsed.success) return { ok: false, code: 'INVALID' };
 
   let stage: DraftStage = 'setup';
   try {
@@ -157,7 +174,7 @@ async function draftConceptNote(
   const needsReview: Record<string, boolean> = {};
 
   type SectionOutcome =
-    | { ok: true; key: string; text: string; grounded: boolean }
+    | { ok: true; key: string; text: string; grounded: boolean; needsReview: boolean }
     | { ok: false; key: string; failure: ConceptDraftFailure };
 
   // Where each section is now (NG-474 Ö4): read by the log lines below, so a section
@@ -206,7 +223,12 @@ async function draftConceptNote(
         section: section.key,
         ...request
       });
-      return { ok: true, key: section.key, text: generatedText, grounded: sectionGrounded };
+      // NG-479 (NG-474 Ö2): the figure scan runs inside this section's guard. Outside it, a
+      // throw would lose the other sections and the credits already spent on them.
+      // Scanned before the note is saved: the prompt's "write no figures" rule is not
+      // enforced by the model, so the output is checked here (B1).
+      const needsReview = needsFigureReview(generatedText, sectionGrounded);
+      return { ok: true, key: section.key, text: generatedText, grounded: sectionGrounded, needsReview };
     } catch (error) {
       // The raw reason stays in the server log; the answer carries the code only.
       const sectionStage = stageBySection.get(section.key) ?? 'retrieval';
@@ -249,11 +271,11 @@ async function draftConceptNote(
   let failure: ConceptDraftFailure | null = null;
   for (const outcome of outcomes) {
     if (outcome.ok) {
+      // Plain writes, computed inside the section's guard above: a section that
+      // succeeded is kept, and a section that failed has no key here at all.
       groundedSections[outcome.key] = outcome.grounded;
       content[outcome.key] = outcome.text;
-      // Scanned before the note is saved: the prompt's "write no figures" rule is
-      // not enforced by the model, so the output is checked here (B1).
-      needsReview[outcome.key] = needsFigureReview(outcome.text, outcome.grounded);
+      needsReview[outcome.key] = outcome.needsReview;
     } else if (!failure) {
       failure = outcome.failure;
     }
