@@ -11,6 +11,7 @@ import { budgetDisplay, effectiveTopicStatus } from '@/lib/call-display';
 import { sortByRelevance } from '@/lib/calls-relevance';
 import { isEmptyPageWithMoreAhead } from '@/lib/calls-status-filter';
 import { deadlineDisplay } from '@/lib/deadline-display';
+import { dedupeDeadlineStages } from '@/lib/call-deadline-stages';
 import { getWorkspaceRoute } from '@/lib/routes';
 
 interface SediaTopic {
@@ -494,6 +495,12 @@ export default function CallsPage({
     const d = deadlineDisplay(dateStr, intlLocale);
     if (!d.known) return t('notSpecified');
     return `${d.local} · ${t('brusselsTime')}: ${d.brussels}`;
+  };
+  // SEDIA sends the programme as a numeric code (43108390); show its name when it is one we know.
+  const programmeName = (code?: string | null) => {
+    if (!code) return null;
+    const known = FRAMEWORK_PROGRAMMES.find((p) => p.id !== 'ALL' && p.id === code);
+    return known ? t(`framework.${known.labelKey}`) : code;
   };
   return (
     <div className="max-w-7xl mx-auto py-3 sm:p-6 md:p-8 overflow-x-hidden">
@@ -1008,8 +1015,8 @@ export default function CallsPage({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-ground p-4 rounded-xl border border-border mb-6 text-xs">
               <div>
                 <span className="text-muted block">{t('programmeLabel')}</span>
-                <span className="font-semibold text-ink">
-                  {selectedTopic.frameworkProgramme || tDetails('unknownValue')}
+                <span className="font-semibold text-ink" data-testid="topic-programme">
+                  {programmeName(selectedTopic.frameworkProgramme) || tDetails('unknownValue')}
                 </span>
               </div>
               <div>
@@ -1051,21 +1058,29 @@ export default function CallsPage({
               </div>
             )}
 
-            {selectedTopic.deadlines && selectedTopic.deadlines.length > 0 && (
-              <div className="mb-6">
-                <h3 className="text-xs font-bold text-muted uppercase tracking-wider mb-2">
-                  {t('deadlineStages')}
-                </h3>
-                <div className="space-y-2">
-                  {selectedTopic.deadlines.map((dl, i) => (
-                    <div key={i} className="flex justify-between items-center bg-ground px-3 py-2 rounded-lg text-xs">
-                      <span className="font-medium text-ink">{t('stageNumber', { stage: dl.stage })}</span>
-                      <span className="font-mono text-accent font-semibold">{formatDeadline(dl.at)}</span>
-                    </div>
-                  ))}
+            {/* One row per distinct date. A single date is "Son başvuru"; only real
+                multi-stage topics list "1. aşama", "2. aşama". */}
+            {(() => {
+              const stages = dedupeDeadlineStages(selectedTopic.deadlines ?? []);
+              if (stages.length === 0) return null;
+              return (
+                <div className="mb-6">
+                  <h3 className="text-xs font-bold text-muted uppercase tracking-wider mb-2">
+                    {t('deadlineStages')}
+                  </h3>
+                  <div className="space-y-2" data-testid="topic-deadline-stages">
+                    {stages.map((dl) => (
+                      <div key={dl.at} className="flex justify-between items-center bg-ground px-3 py-2 rounded-lg text-xs">
+                        <span className="font-medium text-ink">
+                          {stages.length === 1 ? t('finalDeadline') : t('stageNumber', { stage: dl.stage })}
+                        </span>
+                        <span className="font-mono text-accent font-semibold">{formatDeadline(dl.at)}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             <div className="flex justify-between items-center pt-4 border-t border-border">
               {/* NG-454: opens the new-opportunity form filled from this topic (was the call detail

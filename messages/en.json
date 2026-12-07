@@ -2741,7 +2741,8 @@
     "budgetUnknown": "Budget unknown",
     "brusselsTime": "Brussels time",
     "lumpSum": "Lump Sum",
-    "stageNumber": "Stage {stage}"
+    "stageNumber": "Stage {stage}",
+    "finalDeadline": "Final deadline"
   },
   "billingPanels": {
     "cart": {
