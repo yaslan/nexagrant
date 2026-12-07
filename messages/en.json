@@ -864,6 +864,11 @@
     "seatNotFound": "This seat or opportunity was not found in this workspace. Refresh the page and try again.",
     "noCandidatesYet": "No candidates computed for this seat yet. Press \"Find Candidates\".",
     "partnerDataMissing": "The CORDIS partner database has not been imported yet, so no candidate can be produced. Ask your administrator to run the K2 import.",
+    "emptyState": {
+      "noCordisDataAdmin": "The CORDIS partner database has not been imported yet, so no candidate can be produced. You can queue the import from the CORDIS page of the Admin Console.",
+      "openCordisAdmin": "Open the CORDIS import page",
+      "noMatch": "No organisation in the CORDIS data fits this seat. Check the opportunity's topic code and the seat's role."
+    },
     "dimension": {
       "topicExperience": "Topic experience",
       "geographicBalance": "Geographic balance",
@@ -4423,6 +4428,14 @@
       "importSuccess": "Import and M1 profiles updated successfully!",
       "importSkipped": "ℹ️ Dataset is already up to date (file hash matched, import skipped).",
       "importCounts": "Processed: {projects} projects, {organizations} organizations, {participations} participations. Duration: {durationMs}ms.",
+      "queueTitle": "Queue the full import",
+      "queueBody": "Adds the monthly K2 job (full Horizon Europe dump + M1 partner profiles) to the job queue; the job worker runs the import in the background. When it finishes, the status and counts above change; reload the page.",
+      "queueImport": "Queue the import",
+      "queueImportBusy": "Queueing...",
+      "queued": "The job is queued ({month}). The counts change once the job worker has run it.",
+      "alreadyQueued": "A K2 import is already waiting or running; no new job was added.",
+      "queueFailed": "The job could not be queued. The details are in the server log.",
+      "testImportTitle": "Limited trial import (runs inside the request)",
       "m1DependencyTitle": "M1 Partner Intelligence module dependency",
       "m1DependencyBody": "The M1 \"Joint Search\" screens use the <code>cordis_partner_profile</code> table that the K2 CORDIS layer derives. When K2 data has not been imported, the M1 module shows a \"K2 dependency off\" warning."
     },
@@ -5941,6 +5954,8 @@
     "footerVersionLabel": "v1.1.0"
   },
   "adminNav": {
+    "cordisLabel": "CORDIS Partner Data",
+    "cordisDesc": "K2 import status and queueing",
     "modulesLabel": "Module State Manager",
     "modulesDesc": "OFF, DEV, PILOT, ON transitions",
     "tenantsLabel": "Tenant Accounts",

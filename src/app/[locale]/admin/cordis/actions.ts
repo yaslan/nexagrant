@@ -8,6 +8,9 @@ import { syncCordisBigData, aggregateCordisMetrics } from '@/lib/cordis-sync';
 import { fetchLiveCordisDelta, getCordisLiveStreamLogs } from '@/lib/cordis-delta';
 import { retrieveChunks, formatRagContext } from '@/lib/rag';
 import { requirePlatformAdmin } from '@/lib/tenant';
+import { enqueueJob } from '@/lib/jobs/enqueue';
+import { withSystemScope } from '@/lib/system-scope';
+import { logger } from '@/lib/logger';
 
 /**
  * CORDIS console actions. They start imports and syncs, read the corpus
@@ -39,6 +42,48 @@ export async function handleRunCordisImportAction(dataset: 'HORIZON' | 'H2020', 
     importDurationMs: importRes.durationMs,
     profilesUpdated: profileRes.updatedProfiles,
   };
+}
+
+export type QueueK2ImportResult =
+  | { ok: true; added: boolean; month: string }
+  | { ok: false; error: 'enqueue_failed' };
+
+/**
+ * NG-457: the Admin Console trigger for the K2 CORDIS import. It queues one run of the scheduled
+ * job (`k2-monthly-cordis`, the same body the 04:00 UTC cron on the 1st runs: HORIZON import, then
+ * the M1 partner profiles) and returns; the job worker runs it. A full dump takes minutes, so it
+ * does not run inside the request. A second press while one is queued or running adds nothing
+ * (`enqueueJob` dedupes on `k2-monthly-cordis:manual`); `added` says which. The queue error stays
+ * in the server log, the screen gets a code.
+ *
+ * `replaceFailed`: a job with this key that failed for good (every attempt used) would otherwise
+ * block every later press, with the screen saying "already queued". Only that failed row is
+ * replaced; a queued or running job still dedupes, so `added: false` stays true.
+ *
+ * The audit row is written after the job is queued and is best-effort: if it fails, the job is
+ * still queued, so the answer stays `ok: true` and the failure goes to the server log only.
+ */
+export async function handleQueueK2Import(): Promise<QueueK2ImportResult> {
+  const { userId } = await requirePlatformAdmin();
+  const month = new Date().toISOString().slice(0, 7);
+  let added: boolean;
+  try {
+    ({ added } = await enqueueJob('k2-monthly-cordis', { month }, { replaceFailed: true }));
+  } catch (error) {
+    logger.error('[admin/cordis] k2 enqueue failed', error);
+    return { ok: false, error: 'enqueue_failed' };
+  }
+  try {
+    // Platform-admin audit row: tenantId NULL, written under system scope (as admin/partner-search).
+    await withSystemScope('platform-admin', 'admin-cordis.k2_import.queued', (tx) =>
+      tx.auditEvent.create({
+        data: { actorId: userId, type: 'cordis.k2_import.queued', target: 'k2-monthly-cordis', data: { month, added } },
+      })
+    );
+  } catch (error) {
+    logger.error('[admin/cordis] k2 queued audit write failed; job is queued', error);
+  }
+  return { ok: true, added, month };
 }
 
 export async function handleGetK2Status() {

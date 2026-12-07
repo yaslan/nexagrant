@@ -4,7 +4,7 @@ import { withTenant } from '@/lib/db';
 import { ForbiddenRoleError, requireTenantAction } from '@/lib/tenant';
 import { isPresentId } from '@/lib/required-id';
 import { detectConflicts } from '@/lib/scoring/consortium';
-import { generateSeatCandidates } from '@/modules/m8/server/matching';
+import { emptySeatMatchReason, generateSeatCandidates, type SeatMatchEmptyReason } from '@/modules/m8/server/matching';
 import { revalidatePath } from 'next/cache';
 import { errorMessage } from '@/lib/errors';
 import {
@@ -114,7 +114,23 @@ export async function addSeat(opportunityId: string, roleKey: string, required: 
   return seat;
 }
 
-export async function findCandidates(seatId: string) {
+export type FoundCandidate = {
+  id: string;
+  seatId: string;
+  organizationId: string;
+  rank: number;
+  score: number;
+  breakdown: Record<string, unknown>;
+};
+
+/**
+ * `reason` is set only when `candidates` is empty after the matcher ran (NG-457): an empty list
+ * alone could not tell "import CORDIS first" from "nobody fits this seat", and the screen drew
+ * nothing for either. A refused seat id is `reason: null`: nothing ran, so there is nothing to say.
+ */
+export type FindCandidatesResult = { candidates: FoundCandidate[]; reason: SeatMatchEmptyReason | null };
+
+export async function findCandidates(seatId: string): Promise<FindCandidatesResult> {
   // Not `readOnly`: the scorer deletes the seat's SeatCandidate rows and writes
   // new ones, and the flag only skips the pilot check. An expired pilot is
   // refused here, before anything is read or deleted (TASK-MUN3W76B4XEJE; the
@@ -122,7 +138,7 @@ export async function findCandidates(seatId: string) {
   const { tenantId } = await requireTenantAction({ can: 'manage_workspaces' });
   // Client-supplied: with `seatId` missing the lookup finds any seat and the
   // scorer's clear wipes every seat's candidates (TASK-MUN2KUHP1BP18).
-  if (!isPresentId(seatId)) return [];
+  if (!isPresentId(seatId)) return { candidates: [], reason: null };
 
   const seat = await withTenant<{ id: string; opportunityId: string } | null>(tenantId, (tx) =>
     tx.consortiumSeat.findFirst({
@@ -131,7 +147,7 @@ export async function findCandidates(seatId: string) {
     })
   );
 
-  if (!seat) return [];
+  if (!seat) return { candidates: [], reason: null };
 
   // K-579560=A: the button runs the M8 matcher, the same rule and the same
   // SeatCandidate writes as the M8 "Aday Bul" (matching.ts `runSeatMatch`), so one
@@ -139,15 +155,24 @@ export async function findCandidates(seatId: string) {
   const created = await generateSeatCandidates(seat.opportunityId, seatId, tenantId, 5);
 
   revalidatePath(PIPELINE_PATH, 'page');
-  return created.map((row) => ({
-    id: row.id,
-    seatId: row.seatId,
-    // The matcher only writes rows with an organisation (runSeatMatch takes them from CORDIS).
-    organizationId: row.organizationId as string,
-    rank: row.rank,
-    score: row.score,
-    breakdown: row.breakdown as Record<string, unknown>,
-  }));
+  if (created.length === 0) {
+    const reason = await withTenant<SeatMatchEmptyReason>(tenantId, (tx) =>
+      emptySeatMatchReason(tx, { opportunityId: seat.opportunityId, tenantId })
+    );
+    return { candidates: [], reason };
+  }
+  return {
+    candidates: created.map((row) => ({
+      id: row.id,
+      seatId: row.seatId,
+      // The matcher only writes rows with an organisation (runSeatMatch takes them from CORDIS).
+      organizationId: row.organizationId as string,
+      rank: row.rank,
+      score: row.score,
+      breakdown: row.breakdown as Record<string, unknown>,
+    })),
+    reason: null,
+  };
 }
 
 export async function assignSeat(seatId: string, organizationId: string) {

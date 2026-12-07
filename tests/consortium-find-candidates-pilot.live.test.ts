@@ -212,6 +212,7 @@ describe('consortium findCandidates on a pilot tenant', () => {
     // Written by the current matcher, so every reader shows and uses them (K-580035=A).
     expect(after.every((r) => seatBreakdownWriter(r.breakdown) === 'match')).toBe(true);
     // The action returns what it wrote.
-    expect(returned.map((r) => r.id).sort()).toEqual(after.map((r) => r.id).sort());
+    expect(returned.reason).toBeNull();
+    expect(returned.candidates.map((r) => r.id).sort()).toEqual(after.map((r) => r.id).sort());
   });
 });
