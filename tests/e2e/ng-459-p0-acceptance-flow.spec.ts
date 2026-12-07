@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 
-import { prisma } from '../../src/lib/db';
+import { prisma, withTenant } from '../../src/lib/db';
 import { shotsDir } from './fixtures/shots';
 import { expectHydrated } from './fixtures/hydration';
 import { cleanupIdentity, seedIdentity, signInAs } from './fixtures/session';
@@ -14,18 +14,16 @@ import tr from '../../messages/tr.json';
  *   1. call search by code → the exact code is the first row (NG-462)
  *   2. call detail → "Proje Fırsatına Dönüştür" → prefilled form + first note → card in G0 (NG-454, NG-455)
  *   3. a note on the card survives a reload, under the session user (NG-455, NG-451)
- *   3b. the composer's "Not yazarı" names the session user on a card someone else owns
- *        → test.fixme: bug NG-469, found by this run (the label shows the card owner)
+ *   3b. the composer's "Not yazarı" names the session user on a card someone else owns (NG-469)
  *   4. three tasks, one per team member, survive a reload (NG-464)
  *   5. concept note: "YZ ile Taslak Üret" fills three sections, Save, back link, list (NG-456)
- *        → test.fixme: PR #531 is not on dev yet
  *   6a. consortium "Aday Bul" with no CORDIS data says so (NG-457)
- *        → test.fixme: PR #541 is not on dev yet
  *   6b. consortium "Aday Bul" with CORDIS data lists ranked candidates
  *
  * Hermetic: `/api/cagrilar` is answered by `page.route` (no SEDIA call), the topic and the CORDIS
- * rows are this spec's own fixture rows, removed in afterAll. Steps share one opportunity, so the
- * describe is serial: a red step stops the ones after it, which is the point of an acceptance run.
+ * rows are this spec's own fixture rows, removed in afterAll. The M2/M5/M8 ModuleState rows of the
+ * demo tenant are put back as they were. Steps share one opportunity, so the describe is serial:
+ * a red step stops the ones after it, which is the point of an acceptance run.
  */
 const SHOTS = shotsDir('NG-459-evidence');
 
@@ -67,6 +65,29 @@ const ORG_NAME = { a: 'NG459E2E Zanaat Enstitüsü', b: 'NG459E2E Döngüsel KOB
 
 /** Shared by the steps: the opportunity step 2 creates. */
 let oppId = '';
+
+const MODULES = ['M2', 'M5', 'M8'] as const;
+type ModuleRow = { status: 'OFF' | 'DEV' | 'PILOT' | 'ON'; changedBy: string | null; changedAt: Date };
+/** The demo tenant's rows before beforeAll turned the modules on; `null` = there was no row. */
+const priorModuleState = new Map<string, ModuleRow | null>();
+
+// The fake provider still goes through the real price reservation (llm.ts reserveCallCredits), so
+// step 5 needs credits: without them the draft is refused with "krediniz yetersiz" (the first
+// rebase run of 7 Dec). The grant and this run's M2 draft debits are removed afterwards, the same
+// way concept-note-ai-draft.spec.ts does it.
+const GRANT_REF = 'ng459-e2e-grant';
+// Read when the worker loads this file, just before its tests: no debit of this run is older.
+const startedAt = new Date();
+
+async function removeCreditRows() {
+  await withTenant(TENANT, async (tx) => {
+    await tx.creditLedger.deleteMany({ where: { tenantId: TENANT, refId: GRANT_REF } });
+    // The reservations this run's drafts wrote (llm.ts refId `M2:<purpose>:<uuid>`).
+    await tx.creditLedger.deleteMany({
+      where: { tenantId: TENANT, refId: { startsWith: 'M2:Drafting section:' }, createdAt: { gte: startedAt } },
+    });
+  });
+}
 
 const API_TOPICS = {
   success: true,
@@ -132,12 +153,18 @@ async function rollback() {
 test.describe.serial('NG-459 P0 acceptance: call code → opportunity → note → tasks → concept note → consortium', () => {
   test.beforeAll(async () => {
     await rollback();
+    await removeCreditRows();
     await seedIdentity(OWNER, WS);
     const ws = await prisma.workspace.findFirstOrThrow({ where: { tenantId: TENANT, slug: WS.slug }, select: { id: true } });
     for (const m of TEAM) {
       await seedIdentity({ ...m, role: 'MEMBER', tenantId: TENANT, workspaceIds: [ws.id] });
     }
-    for (const moduleId of ['M2', 'M5', 'M8']) {
+    for (const moduleId of MODULES) {
+      const prior = await prisma.moduleState.findUnique({
+        where: { tenantId_moduleId: { tenantId: TENANT, moduleId } },
+        select: { status: true, changedBy: true, changedAt: true },
+      });
+      priorModuleState.set(moduleId, prior);
       await prisma.moduleState.upsert({
         where: { tenantId_moduleId: { tenantId: TENANT, moduleId } },
         create: { tenantId: TENANT, moduleId, status: 'ON', changedBy: 'NG-459 e2e' },
@@ -163,9 +190,18 @@ test.describe.serial('NG-459 P0 acceptance: call code → opportunity → note �
 
   test.afterAll(async () => {
     await rollback();
+    await removeCreditRows();
     await prisma.auditEvent.deleteMany({ where: { tenantId: TENANT, actorId: OWNER.userId } });
     await cleanupIdentity([OWNER.userId, ...TEAM.map((m) => m.userId)]);
     await prisma.workspace.deleteMany({ where: { tenantId: TENANT, slug: WS.slug } });
+    // Put the demo tenant's modules back: a row that was there gets its old values, a row this
+    // spec created is removed. Only the modules beforeAll actually read are touched.
+    for (const [moduleId, prior] of priorModuleState) {
+      const where = { tenantId_moduleId: { tenantId: TENANT, moduleId } };
+      if (prior) await prisma.moduleState.update({ where, data: prior });
+      else await prisma.moduleState.deleteMany({ where: { tenantId: TENANT, moduleId } });
+    }
+    priorModuleState.clear();
     await prisma.$disconnect();
   });
 
@@ -274,14 +310,12 @@ test.describe.serial('NG-459 P0 acceptance: call code → opportunity → note �
     ]);
   });
 
-  // Found by this run (NG-459, 7 Dec 2026): on a card the user does not own, the composer's
-  // "Not yazarı" names the opportunity OWNER, not the signed-in user who will be the author.
-  // board.tsx:614 declares `const currentMember = members.find(m => m.id === opp.ownerId)` inside
-  // the card loop, which shadows the session `currentMember` state (board.tsx:121) that both
-  // composer labels (board.tsx:821, :1078) mean to read. The stored author is right (step 3);
-  // the label is wrong. Created from a call, the card's owner defaults to `members[0]`, so this
-  // flow always hits it. Drop `.fixme` once NG-469 is fixed.
-  test.fixme('3b. the note composer names the signed-in user as author on a card owned by someone else (bug NG-469)', async ({ page }) => {
+  // Found by this run (NG-459, 7 Dec 2026), fixed by NG-469 (PR #547): on a card the user does not
+  // own, the composer's "Not yazarı" named the opportunity OWNER (a loop-local `currentMember`
+  // shadowed the session one). Created from a call, the card's owner defaults to `members[0]`,
+  // so this flow always reaches a card someone else owns.
+  test('3b. the note composer names the signed-in user as author on a card owned by someone else (NG-469)', async ({ page }) => {
+    expect(oppId, 'step 2 created the opportunity').not.toBe('');
     await signIn(page);
     await page.goto(`/tr/${WS.slug}/firsatlar`);
     await expandCard(page);
@@ -328,25 +362,38 @@ test.describe.serial('NG-459 P0 acceptance: call code → opportunity → note �
     );
   });
 
-  // PR #531 (NG-456) is open, not on dev: on dev the draft throws "Minified React error #441"
-  // (live test, 6 December) and the editor has no `concept-note-save` / `concept-note-back`.
-  // The body is the expected behaviour, written against #531's testids; drop `.fixme` once it lands.
-  test.fixme('5. concept note: "YZ ile Taslak Üret" fills three sections, Save, back link, listed (waits for PR #531, NG-456)', async ({ page }) => {
+  // NG-456 (PR #531): the live test of 6 December got "Minified React error #441" here and the
+  // editor had no Save button or way back to the opportunity.
+  test('5. concept note: "YZ ile Taslak Üret" fills three sections, Save, back link, listed (NG-456)', async ({ page }) => {
     test.skip(process.env.E2E_FAKE_AI !== 'true', 'needs the fake provider of the dev e2e server');
+    expect(oppId, 'step 2 created the opportunity').not.toBe('');
+    await withTenant(TENANT, (tx) =>
+      tx.creditLedger.create({ data: { tenantId: TENANT, delta: 100, reason: 'purchase', refId: GRANT_REF } }),
+    );
     await signIn(page);
     await page.goto(`/tr/${WS.slug}/opportunities/${oppId}/m2`);
     await expect(page.getByTestId('concept-note-back')).toHaveAttribute('href', `/tr/${WS.slug}/pipeline/${oppId}`);
-    await page.getByRole('button', { name: 'YZ ile Taslak Üret' }).click();
+    const generate = page.getByRole('button', { name: tr.ConceptNote.editor.generate });
+    await expectHydrated(generate);
+    await generate.click();
+    // Wait for the draft's answer before judging it: the three textareas are on screen before any
+    // draft, and "no error yet" right after the click is true of a failed draft too. The fixture has
+    // no background documents, so a draft that worked says it is ungrounded (B1).
+    await expect(page.getByTestId('concept-note-result')).toContainText('arka plan belgesi yoktu', { timeout: 60_000 });
     await expect(page.getByTestId('concept-note-error')).toHaveCount(0);
     await expect(page.locator('body')).not.toContainText('React error');
     const editors = page.locator('textarea');
-    await expect(editors).toHaveCount(3, { timeout: 60_000 });
+    await expect(editors).toHaveCount(3);
+    await expect(editors.nth(0)).toHaveValue(/yönetici özeti/);
+    await expect(editors.nth(1)).toHaveValue(/hedefler/);
+    await expect(editors.nth(2)).toHaveValue(/beklenen etki/);
+    await page.screenshot({ path: `${SHOTS}/07-concept-note-three-sections.png`, fullPage: true });
     await page.getByTestId('concept-note-save').click();
     await expect(page.getByTestId('concept-note-result')).toHaveText('Taslak kaydedildi.');
     const note = await prisma.conceptNote.findFirstOrThrow({ where: { tenantId: TENANT, opportunityId: oppId } });
     await page.goto(`/tr/${WS.slug}/konsept-notlar`);
     await expect(page.locator(`a[href="/tr/${WS.slug}/concept-notes/${note.id}"]`)).toBeVisible();
-    await page.screenshot({ path: `${SHOTS}/07-concept-note-listed.png`, fullPage: true });
+    await page.screenshot({ path: `${SHOTS}/07b-concept-note-listed.png`, fullPage: true });
   });
 
   /** From the board card's consortium link to an open research seat. */
@@ -368,10 +415,15 @@ test.describe.serial('NG-459 P0 acceptance: call code → opportunity → note �
     return seat;
   }
 
-  // PR #541 (NG-457) is open, not on dev: on dev "Aday Bul" with an empty CORDIS graph answers 200
-  // and changes nothing on screen (live test, 6 December). Body written against #541's testids.
-  test.fixme('6a. consortium "Aday Bul" with no CORDIS data says so (waits for PR #541, NG-457)', async ({ page }) => {
-    expect(await prisma.cordisParticipation.count(), 'CORDIS must be empty for this variant').toBe(0);
+  // NG-457 (PR #541): in the live test of 6 December "Aday Bul" with an empty CORDIS graph
+  // answered 200 and changed nothing on screen.
+  test('6a. consortium "Aday Bul" with no CORDIS data says so (NG-457)', async ({ page }) => {
+    expect(oppId, 'step 2 created the opportunity').not.toBe('');
+    // The no-data answer is judged per call prefix (matching.ts emptySeatMatchReason), so the
+    // precondition is that no CORDIS project sits under this call's prefix, not an empty CORDIS.
+    const prefix = CALL.code.split('-').slice(0, 3).join('-'); // E2E-NG459-2027, as topicPrefix() reads it
+    const prefixed = await prisma.cordisProjectTopic.count({ where: { topicCode: { startsWith: prefix } } });
+    expect(prefixed, 'no CORDIS project under the fixture call prefix').toBe(0);
     const seat = await openResearchSeat(page);
     await seat.getByRole('button', { name: /Aday Bul/ }).click();
     const box = page.getByTestId('seat-candidates-empty');
