@@ -427,6 +427,8 @@
       "assignedToast": "Fırsat {owner} kişisine atandı!",
       "assignFailed": "Atama sırasında hata oluştu.",
       "membersNotLoaded": "Kullanıcı listesi henüz yüklenmedi, lütfen tekrar deneyin.",
+      "membersLoadFailed": "Üye listesi yüklenemedi.",
+      "membersRetry": "Yeniden dene",
       "noteAdded": "{author} kullanıcısının notu eklendi!",
       "noteFailed": "Not kaydedilemedi. Sayfayı yenileyip tekrar deneyin.",
       "noteUnknownAuthor": "Yazarı bilinmiyor",

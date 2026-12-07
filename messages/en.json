@@ -427,6 +427,8 @@
       "assignedToast": "Opportunity assigned to {owner}.",
       "assignFailed": "Could not assign the opportunity.",
       "membersNotLoaded": "The user list has not loaded yet. Please try again.",
+      "membersLoadFailed": "The member list could not be loaded.",
+      "membersRetry": "Try again",
       "noteAdded": "Note added for {author}.",
       "noteFailed": "The note was not saved. Reload the page and try again.",
       "noteUnknownAuthor": "Unknown author",
