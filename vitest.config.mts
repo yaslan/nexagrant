@@ -58,6 +58,17 @@ export default defineConfig({
     // budget still sets it; a test that hangs still fails.
     testTimeout: 30_000,
     hookTimeout: 60_000,
+    // NG-470 — the gate's worktree Postgres keeps the image default
+    // max_connections=100. Unbounded, vitest starts cpus-1 workers (23 here); each
+    // live file holds 1–3 connections and the pool-saturating files hold far more
+    // (service-busy-pool fills the 10-connection app pool, agency-invite redeems
+    // over two pools at once, evidence-confirm-store-faults opens three clients):
+    // 22 and 17 in one process. Measured unfiltered pg_stat_activity peaks were
+    // 72–83 at 23 workers, 77 at 16, 63 at 12, 42 at 8, and "Too many database
+    // connections" (and "remaining connection slots are reserved") reached the gate.
+    // At 10 five full runs peaked at 36–52 in 70–95 s (23 workers: ~72 s).
+    // `--maxWorkers` on the command line overrides it.
+    maxWorkers: 10,
     exclude: ['**/node_modules/**', '**/dist/**', '**/tests/e2e/**', '**/.next/**', '**/docs/**', '**/.claude/worktrees/**', '**/.claude-fo49/**', '**/_workspace/**'],
     alias: {
       '@': path.resolve(root, './src'),
