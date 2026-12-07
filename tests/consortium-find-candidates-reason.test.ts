@@ -4,8 +4,9 @@
  * matcher's own two questions: are there CORDIS projects under this topic's call prefix, and do
  * those projects have participations? Projects and participations = NO_MATCH (data for the topic
  * exists, nobody fits). No projects, or none with participations = NO_CORDIS_DATA (the import never
- * covered this topic). An unresolved topic has no prefix: then only the import state is asked (any
- * participation at all = NO_MATCH, none = NO_CORDIS_DATA), which is what the e2e spec expects.
+ * covered this topic). An unresolved topic has no prefix: then it is NO_TOPIC (NG-473).
+ * NG-473: an unresolved topic (no prefix) is NO_TOPIC whatever the import state, because the
+ * CORDIS import cannot fix it. Priority: NO_TOPIC > NO_CORDIS_DATA > NO_MATCH.
  * The tx here is a fake: each mock returns what the real query would return; the tests assert the
  * query arguments so they stay the ones the matcher reads.
  */
@@ -80,17 +81,24 @@ describe("findCandidates empty reason (NG-457)", () => {
     await expect(findCandidates("seat1")).resolves.toEqual({ candidates: [], reason: "NO_MATCH" });
   });
 
-  it("unresolved topic (no prefix) and CORDIS never imported (no participation at all) → NO_CORDIS_DATA", async () => {
+  it("unresolved topic (no prefix) and CORDIS never imported (no participation at all) → NO_TOPIC", async () => {
     h.tx.opportunity.findFirst.mockResolvedValue({ topicId: null });
     h.tx.cordisParticipation.findFirst.mockResolvedValue(null);
-    await expect(findCandidates("seat1")).resolves.toEqual({ candidates: [], reason: "NO_CORDIS_DATA" });
+    await expect(findCandidates("seat1")).resolves.toEqual({ candidates: [], reason: "NO_TOPIC" });
     expect(h.tx.cordisProjectTopic.findMany).not.toHaveBeenCalled();
   });
 
-  it("unresolved topic (no prefix) but CORDIS has data → NO_MATCH", async () => {
+  it("unresolved topic (no prefix) but CORDIS has data → NO_TOPIC (the topic is the problem, not the import)", async () => {
     h.tx.opportunity.findFirst.mockResolvedValue({ topicId: null });
     h.tx.cordisParticipation.findFirst.mockResolvedValue({ projectId: "p9" });
-    await expect(findCandidates("seat1")).resolves.toEqual({ candidates: [], reason: "NO_MATCH" });
+    await expect(findCandidates("seat1")).resolves.toEqual({ candidates: [], reason: "NO_TOPIC" });
+    expect(h.tx.cordisProjectTopic.findMany).not.toHaveBeenCalled();
+  });
+
+  it("topic row with an empty identifier (no prefix) → NO_TOPIC even with CORDIS data", async () => {
+    h.tx.topic.findFirst.mockResolvedValue({ identifier: "", callId: null, eligibility: null });
+    h.tx.cordisParticipation.findFirst.mockResolvedValue({ projectId: "p9" });
+    await expect(findCandidates("seat1")).resolves.toEqual({ candidates: [], reason: "NO_TOPIC" });
     expect(h.tx.cordisProjectTopic.findMany).not.toHaveBeenCalled();
   });
 

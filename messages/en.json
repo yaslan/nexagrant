@@ -867,6 +867,8 @@
     "emptyState": {
       "noCordisDataAdmin": "The CORDIS partner database has not been imported yet, so no candidate can be produced. You can queue the import from the CORDIS page of the Admin Console.",
       "openCordisAdmin": "Open the CORDIS import page",
+      "noTopic": "This opportunity's call/topic code was not recognised, so no candidate can be searched in CORDIS. Check the opportunity's topic code.",
+      "openOpportunity": "Open the opportunity page",
       "noMatch": "No organisation in the CORDIS data fits this seat. Check the opportunity's topic code and the seat's role."
     },
     "dimension": {

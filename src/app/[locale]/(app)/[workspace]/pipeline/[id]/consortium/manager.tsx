@@ -72,9 +72,14 @@ interface Props {
    * /admin/cordis, so only they get the link when "Aday Bul" finds no CORDIS data.
    */
   isPlatformAdmin?: boolean;
+  /**
+   * NG-473: the opportunity's page (where its topic code is edited), built on the server from
+   * the workspace. Shown when "Aday Bul" finds no topic code. Left out = no link.
+   */
+  opportunityHref?: string;
 }
 
-type EmptyReason = 'NO_CORDIS_DATA' | 'NO_MATCH';
+type EmptyReason = 'NO_TOPIC' | 'NO_CORDIS_DATA' | 'NO_MATCH';
 
 const noopSubscribe = () => () => {};
 
@@ -384,7 +389,7 @@ function G1Band({
   );
 }
 
-export default function ConsortiumManager({ opportunityId, seats: initSeats, candidates: initCandidates, orgMap, canConfirm = false, liveDemandOrgIds = [], g1 = null, budgetShares = [], drafts = {}, isPlatformAdmin = false }: Props) {
+export default function ConsortiumManager({ opportunityId, seats: initSeats, candidates: initCandidates, orgMap, canConfirm = false, liveDemandOrgIds = [], g1 = null, budgetShares = [], drafts = {}, isPlatformAdmin = false, opportunityHref }: Props) {
   const liveDemand = new Set(liveDemandOrgIds);
   const t = useTranslations('Consortium');
   const format = useFormatter();
@@ -906,7 +911,20 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                   data-reason={emptyReasonMap[seat.id]}
                   className="border-t border-amber-300 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 px-4 py-3 text-xs"
                 >
-                  {emptyReasonMap[seat.id] === 'NO_MATCH' ? (
+                  {emptyReasonMap[seat.id] === 'NO_TOPIC' ? (
+                    // NG-473: the topic code is the problem, for every role. No CORDIS link: importing cannot fix it.
+                    <>
+                      {t('emptyState.noTopic')}
+                      {opportunityHref && (
+                        <>
+                          {' '}
+                          <Link href={opportunityHref} className="font-semibold underline">
+                            {t('emptyState.openOpportunity')}
+                          </Link>
+                        </>
+                      )}
+                    </>
+                  ) : emptyReasonMap[seat.id] === 'NO_MATCH' ? (
                     t('emptyState.noMatch')
                   ) : isPlatformAdmin ? (
                     <>
