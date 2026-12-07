@@ -25,6 +25,8 @@ import { nextStageOf } from '@/lib/gates/transition';
 import { g0BoxMode, g0ReasonsVisible, type SavedG0Decision } from '@/lib/gates/latest-g0-decision';
 import { errorMessage } from '@/lib/errors';
 import { EffortTracker, type EffortEntry } from './effort';
+import { OpportunityTasks } from './tasks';
+import type { TaskAssignee, TaskEntry } from '@/lib/k5-pipeline/opportunity-tasks';
 
 /**
  * What the G0 scorer produced for this opportunity, already computed on the server.
@@ -75,12 +77,12 @@ export interface DecisionEntry {
   decidedAt: string;
 }
 
-const TASK_TEMPLATE = ['T-6', 'T-5', 'T-4'] as const;
-
 export function OpportunityDetailClient({
   opportunity,
   g0,
   efforts,
+  tasks,
+  taskAssignees,
   decisions,
   canArchive,
   backHref,
@@ -94,6 +96,10 @@ export function OpportunityDetailClient({
   savedG0: SavedG0Decision | null;
   /** Rows from the `Effort` table for this opportunity — empty is a real answer, not an error. */
   efforts: EffortEntry[];
+  /** Rows from `OpportunityTask` for this opportunity, oldest first (NG-464). */
+  tasks: TaskEntry[];
+  /** Members who may be assigned a task on this card (live, covering its workspace). */
+  taskAssignees: TaskAssignee[];
   /** The `decision_log` rows for this opportunity, oldest first (NG-15). */
   decisions: DecisionEntry[];
   /** Whether this session may archive. The server action re-checks; this only hides the control. */
@@ -824,20 +830,12 @@ export function OpportunityDetailClient({
           )}
 
           {activeTab === 'tasks' && (
-            <div className="space-y-3">
-              <p className="text-muted text-sm mb-4">{t('detail.tasksTemplateNote')}</p>
-              <ul className="space-y-2 text-sm text-ink-2">
-                {TASK_TEMPLATE.map((step) => (
-                  <li
-                    key={step}
-                    className="flex items-center gap-2.5 bg-ground p-3 rounded-lg border border-border"
-                  >
-                    <span className="font-mono text-xs text-muted">{step}</span>
-                    <span>{t(`detail.taskStep.${step}`)}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <OpportunityTasks
+              opportunityId={opportunity.id}
+              tasks={tasks}
+              assignees={taskAssignees}
+              locale={locale}
+            />
           )}
 
           {activeTab === 'effort' && (

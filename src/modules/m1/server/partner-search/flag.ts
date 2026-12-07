@@ -12,7 +12,12 @@ import { logger } from '@/lib/logger';
  */
 export const PARTNER_SEARCH_FLAG_KEY = 'partner_search_ingestion_enabled';
 
-export async function isPartnerSearchIngestionEnabled(): Promise<boolean> {
+/**
+ * The flag as a three-way answer: `true` / `false` when the row was read, `null` when the read
+ * failed. The UI needs the third state: a failed read must not look like "ingestion is off"
+ * (NG-461). Use `isPartnerSearchIngestionEnabled` for any decision that acts on the flag.
+ */
+export async function readPartnerSearchIngestionFlag(): Promise<boolean | null> {
   try {
     const row = await prisma.platformSetting.findUnique({
       where: { key: PARTNER_SEARCH_FLAG_KEY },
@@ -20,10 +25,14 @@ export async function isPartnerSearchIngestionEnabled(): Promise<boolean> {
     });
     return row?.value === true;
   } catch (error) {
-    // A flag we cannot read is a flag that is off: never ingest on a guess.
-    logger.error('[partner-search] could not read ingestion flag; treating as OFF', error);
-    return false;
+    logger.error('[partner-search] could not read ingestion flag', error);
+    return null;
   }
+}
+
+export async function isPartnerSearchIngestionEnabled(): Promise<boolean> {
+  // A flag we cannot read is a flag that is off: never ingest on a guess.
+  return (await readPartnerSearchIngestionFlag()) === true;
 }
 
 /** The one method the writer needs; a full PrismaClient satisfies it. */
