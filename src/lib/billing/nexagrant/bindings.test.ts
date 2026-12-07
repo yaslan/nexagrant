@@ -58,13 +58,17 @@ const PARTNER_TABLE = new RegExp(
   ].join('|'),
   'i'
 );
-/** `from '…'` and `import('…')` specifiers. */
-const IMPORT_SPEC = /\bfrom\s*['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
+/**
+ * Every module specifier a file loads: `from '…'` (import and re-export), `import '…'` (a side-effect
+ * import, NG-478 B1 E1), `import('…')` and `require('…')` (E7). Each form has its own capture group.
+ */
+const IMPORT_SPEC =
+  /\bfrom\s*['"]([^'"]+)['"]|\bimport\s*['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)|\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
 
 /** The repo source files a file imports (`@/…` alias or relative), resolved to existing files. */
 const importsOf = (file: string, src: string, known: ReadonlySet<string>): string[] =>
   [...src.matchAll(IMPORT_SPEC)].flatMap((m) => {
-    const spec = m[1] ?? m[2] ?? '';
+    const spec = m[1] ?? m[2] ?? m[3] ?? m[4] ?? '';
     const base = spec.startsWith('@/')
       ? `src/${spec.slice(2)}`
       : spec.startsWith('.')
@@ -116,8 +120,53 @@ const scanPartnerData = (
   }
   return data;
 };
+/**
+ * NG-478 B1: the roots every partner-data scan walks. src/core and src/actions were outside the
+ * scan before, so a reader there was in neither the data set nor the known set (review E6).
+ */
+const SCAN_ROOTS = ['src/app', 'src/core', 'src/actions', 'src/lib', 'src/modules'] as const;
 const partnerDataFiles = (): Set<string> =>
-  scanPartnerData(['src/app', 'src/lib', 'src/modules'].flatMap(sourceFiles), read, new Set(Object.keys(NG_PIC_ONLY_READERS)));
+  scanPartnerData(SCAN_ROOTS.flatMap(sourceFiles), read, new Set(Object.keys(NG_PIC_ONLY_READERS)));
+
+/** NG-478 B1: how many import hops the walk from a PIC-only file follows (E5 needs 2). */
+const PIC_REACH_DEPTH = 3;
+/**
+ * Registry files the walk does not enter: the job runner's task registry (tasks/index.ts) imports
+ * every task, and worker.ts loads that registry. A walk through them would flag every caller of
+ * the runner, so they are recorded here instead (the lead's NG-478 decision: a record file is excluded).
+ */
+const PIC_REACH_SKIP: ReadonlySet<string> = new Set(['src/lib/jobs/tasks/index.ts', 'src/lib/jobs/worker.ts']);
+
+/**
+ * NG-478 B1: a breadth-first walk of the imports from one PIC-only file, at most `depth` hops, not
+ * through `skip`. A reached file that is in the partner-data set, or names the partner tables, is a
+ * violation. Returns the violations and how many files the walk visited (0 would mean a vacuous pass).
+ */
+const picReach = (
+  pic: string,
+  known: ReadonlySet<string>,
+  source: (f: string) => string,
+  data: ReadonlySet<string>,
+  depth = PIC_REACH_DEPTH,
+  skip: ReadonlySet<string> = PIC_REACH_SKIP
+): { violations: string[]; visited: number } => {
+  const seen = new Set([pic]);
+  const violations: string[] = [];
+  let frontier = [pic];
+  for (let hop = 1; hop <= depth && frontier.length > 0; hop++) {
+    const next: string[] = [];
+    for (const f of frontier) {
+      for (const dep of importsOf(f, source(f), known)) {
+        if (seen.has(dep) || skip.has(dep)) continue;
+        seen.add(dep);
+        next.push(dep);
+        if (data.has(dep) || PARTNER_TABLE.test(source(dep))) violations.push(`${dep} (hop ${hop}, from ${f})`);
+      }
+    }
+    frontier = next;
+  }
+  return { violations, visited: seen.size - 1 };
+};
 
 /** Reader files under src/app that no NexaGrant binding or excuse covers. */
 const unaccountedReaders = (
@@ -309,13 +358,58 @@ describe('NG feature → route bindings (NG-250)', () => {
    * imports a helper which reads the partner tables would reach the rows through the excuse unseen,
    * so no PIC-only file may import a file in the partner-data set.
    */
-  it('NG-478 B1: no PIC-only file imports a partner-reading file', () => {
-    const known = new Set(['src/app', 'src/lib', 'src/modules'].flatMap(sourceFiles));
+  it(`NG-478 B1: no PIC-only file reaches a partner-reading file within ${PIC_REACH_DEPTH} import hops`, () => {
+    const known = new Set(SCAN_ROOTS.flatMap(sourceFiles));
     const data = partnerDataFiles();
     for (const file of Object.keys(NG_PIC_ONLY_READERS)) {
-      const bad = importsOf(file, read(file), known).filter((d) => data.has(d));
-      expect(bad, `${file} imports a partner-reading file`).toEqual([]);
+      const { violations, visited } = picReach(file, known, read, data);
+      // Non-vacuous: the walk really followed imports from the file (the real file imports its types).
+      expect(visited, `${file}: the walk visited no file`).toBeGreaterThan(0);
+      expect(violations, `${file} reaches a partner-reading file`).toEqual([]);
     }
+  });
+
+  /**
+   * NG-478 B1 fixtures: the four shapes the review named as escapes (E1 side-effect import, E5 two
+   * hops, E6 a reader under src/core, E7 require). Each must be rejected; the allowed case proves the
+   * walk does not flag an ordinary helper.
+   */
+  describe('NG-478 B1 reach (fixtures)', () => {
+    const PIC = 'src/lib/evidence/org-type-source.ts';
+    const JOB = 'src/lib/k2-cordis/partnerProfileJob.ts';
+    const ZZA = 'src/lib/evidence/zz-tmp-a.ts';
+    const ZZB = 'src/lib/evidence/zz-tmp-b.ts';
+    const CORE = 'src/core/zz-tmp-core.ts';
+    const ORG = 'src/lib/org-type.ts';
+    const jobText = 'export const run = () => prisma.cordisPartnerProfile.findMany();\n';
+    const reach = (files: Record<string, string>) => {
+      const paths = Object.keys(files).sort();
+      const source = (f: string) => files[f] ?? '';
+      const known = new Set(paths);
+      const data = scanPartnerData(paths, source, new Set([PIC]));
+      return picReach(PIC, known, source, data).violations;
+    };
+
+    it('allowed: a PIC file that imports an ordinary helper is not flagged', () => {
+      expect(reach({ [PIC]: "import { x } from '@/lib/org-type';\n", [ORG]: 'export const x = 1;\n' })).toEqual([]);
+    });
+
+    it.each([
+      ['E1 side-effect import', `import "@/lib/k2-cordis/partnerProfileJob";\nexport const p = 1;\n`],
+      ['E7 require', `const j = require("@/lib/k2-cordis/partnerProfileJob");\nexport const p = 1;\n`],
+      ['E5 two-hop chain', `export * from "@/lib/evidence/zz-tmp-a";\n`],
+      ['E6 reader under src/core', `import { rows } from "@/core/zz-tmp-core";\nexport const p = rows;\n`],
+    ])('rejected: %s', (_name, picSrc) => {
+      const files: Record<string, string> = {
+        [PIC]: picSrc,
+        [JOB]: jobText,
+        [ZZA]: 'export * from "./zz-tmp-b";\n',
+        [ZZB]: 'export * from "@/lib/k2-cordis/partnerProfileJob";\n',
+        [CORE]: 'export const rows = () => prisma.cordisOrganization.findMany();\n',
+      };
+      // Only the PIC file's own text decides the route: the other files are the targets it can reach.
+      expect(reach(files)).not.toEqual([]);
+    });
   });
 
   /** NG-478: the allow-list against the three additions the NG-472 review named, and Ö-2 (any name). */
