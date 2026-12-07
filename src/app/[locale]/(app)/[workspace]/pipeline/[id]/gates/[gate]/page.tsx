@@ -92,12 +92,20 @@ export default async function GateScreenPage({
     ]);
     // A confirmed partner is a commitment made for the next stage (consortium, G1).
     laterWorkStarted = confirmedSeats > 0;
+    const viewer = asRole(role);
     g0 = {
       score: computation?.score ?? null,
       minScore: DEFAULT_GATE_RULES.G0.minScore,
       readiness: { pic: readiness.pic, euLogin: readiness.euLogin, lear: readiness.lear },
       participationApproved: approval?.approved ?? false,
       participationDecidedAt: approval?.approvedAt ?? null,
+      participationRef: approval?.decisionRef ?? null,
+      cofinancingCents: approval?.cofinancingCents ?? null,
+      currency: approval?.currency ?? 'EUR',
+      canWriteReadiness: can(viewer, 'manage_users'),
+      canWriteApproval: can(viewer, 'approve_dual_approval'),
+      picSettingsHref: `/${locale}/${workspace}/settings/profile`,
+      topicStatsHref: `/${locale}/admin/topic-stats`,
     };
   } else {
     const inputs = await withTenant(tenantId, async (tx) => {

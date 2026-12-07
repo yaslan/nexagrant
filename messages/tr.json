@@ -6566,7 +6566,20 @@
       "lear": "LEAR",
       "participation": "Katılım kararı",
       "participationYes": "Alındı ({date})",
-      "participationNo": "Alınmadı"
+      "participationNo": "Alınmadı",
+      "scoreHint": "Puan; konu eşleşmesi ve kurum geçmişinden hesaplanır. Veri yoksa puan çıkmaz.",
+      "topicStatsLink": "Konu başarı oranlarını yönet (yönetici)",
+      "picLink": "PIC'i profil ayarlarında düzenle"
+    },
+    "input": {
+      "saveFailed": "Kayıt yapılamadı; yeniden deneyin.",
+      "saving": "Kaydediliyor…",
+      "save": "Kaydet",
+      "saved": "Kaydedildi",
+      "participationForm": "Katılım kararı",
+      "participationApproved": "Katılım onaylandı",
+      "decisionAt": "Karar tarihi",
+      "decisionRef": "Karar referansı"
     },
     "g1": {
       "partners": "Ortak sayısı",

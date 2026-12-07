@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useState, useTransition, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
@@ -8,6 +8,7 @@ import { AlertTriangle, CheckCircle2, Circle, Clock } from 'lucide-react';
 import type { Gate } from '@prisma/client';
 
 import { evaluateOpportunityGate } from '../../../actions';
+import { ParticipationField, ReadinessAnswerField } from './g0-inputs';
 import { useGateReasonText } from '@/lib/hooks/use-gate-reason-text';
 import type { GateReason } from '@/lib/gates/reasons';
 import type { GateScreenState } from '@/lib/gates/gate-screen';
@@ -34,6 +35,16 @@ export type G0Facts = {
   readiness: { pic: 'present' | 'missing'; euLogin: Answer; lear: Answer };
   participationApproved: boolean;
   participationDecidedAt: string | null;
+  participationRef: string | null;
+  /** Kept as stored: the participation save sends them back unchanged. */
+  cofinancingCents: number | null;
+  currency: string;
+  /** Who may write each record, decided by the server (`can`), never here. */
+  canWriteReadiness: boolean;
+  canWriteApproval: boolean;
+  /** Where the PIC is edited (the profile form) and where the topic success rate is managed. */
+  picSettingsHref: string;
+  topicStatsHref: string;
 };
 
 export type G1Facts = {
@@ -54,7 +65,15 @@ export type G1Facts = {
  */
 /** `ok: null` = a count, not a condition: no state icon, never listed as missing. */
 type RowRule = 'enforced' | 'pending' | 'off' | null;
-type CheckRow = { key: string; label: string; value: string; ok: boolean | null; rule: RowRule };
+type CheckRow = {
+  key: string;
+  label: string;
+  value: string;
+  ok: boolean | null;
+  rule: RowRule;
+  /** The input or link shown beside the row's value; absent when the user may not act on it. */
+  control?: ReactNode;
+};
 
 export function GateScreenClient({
   view,
@@ -95,10 +114,47 @@ export function GateScreenClient({
         // The engine's answer, not a comparison made here: the score holds unless it refused on it.
         ok: g0.score !== null && !view.reasons.some((r) => r.code === 'G0_SCORE_BELOW' || r.code === 'G0_NO_EVIDENCE'),
         rule: 'enforced',
+        control: (
+          <span className="flex flex-col gap-1 items-start">
+            <span className="text-xs text-ink-2">{t('g0.scoreHint')}</span>
+            <Link href={g0.topicStatsHref} className="text-sm text-accent hover:underline min-h-11 inline-flex items-center">
+              {t('g0.topicStatsLink')}
+            </Link>
+          </span>
+        ),
       },
-      { key: 'pic', label: t('g0.pic'), value: t(`pic.${g0.readiness.pic}`), ok: g0.readiness.pic === 'present', rule: 'pending' },
-      { key: 'euLogin', label: t('g0.euLogin'), value: answer(g0.readiness.euLogin), ok: g0.readiness.euLogin === 'yes', rule: 'pending' },
-      { key: 'lear', label: t('g0.lear'), value: answer(g0.readiness.lear), ok: g0.readiness.lear === 'yes', rule: 'pending' },
+      {
+        key: 'pic',
+        label: t('g0.pic'),
+        value: t(`pic.${g0.readiness.pic}`),
+        ok: g0.readiness.pic === 'present',
+        rule: 'pending',
+        control: (
+          <Link href={g0.picSettingsHref} className="text-sm text-accent hover:underline min-h-11 inline-flex items-center">
+            {t('g0.picLink')}
+          </Link>
+        ),
+      },
+      {
+        key: 'euLogin',
+        label: t('g0.euLogin'),
+        value: answer(g0.readiness.euLogin),
+        ok: g0.readiness.euLogin === 'yes',
+        rule: 'pending',
+        control: g0.canWriteReadiness ? (
+          <ReadinessAnswerField field="euLoginReady" label={t('g0.euLogin')} value={g0.readiness.euLogin} />
+        ) : undefined,
+      },
+      {
+        key: 'lear',
+        label: t('g0.lear'),
+        value: answer(g0.readiness.lear),
+        ok: g0.readiness.lear === 'yes',
+        rule: 'pending',
+        control: g0.canWriteReadiness ? (
+          <ReadinessAnswerField field="learReady" label={t('g0.lear')} value={g0.readiness.lear} />
+        ) : undefined,
+      },
       {
         key: 'participation',
         label: t('g0.participation'),
@@ -109,6 +165,16 @@ export function GateScreenClient({
           : t('g0.participationNo'),
         ok: g0.participationApproved,
         rule: 'pending',
+        control: g0.canWriteApproval ? (
+          <ParticipationField
+            opportunityId={view.opportunityId}
+            approved={g0.participationApproved}
+            decidedAt={g0.participationDecidedAt}
+            decisionRef={g0.participationRef}
+            cofinancingCents={g0.cofinancingCents}
+            currency={g0.currency}
+          />
+        ) : undefined,
       },
     );
   }
@@ -285,6 +351,7 @@ export function GateScreenClient({
                 {(row.rule === 'pending' || row.rule === 'off') && (
                   <span className="block text-xs text-ink-2">{ruleNote(row.rule)}</span>
                 )}
+                {row.control && <div className="mt-2 sm:flex sm:justify-end">{row.control}</div>}
               </dd>
             </div>
           ))}
