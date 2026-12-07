@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { generateConceptNoteDraft, saveConceptNote, exportToDocx } from '../server/actions';
+import { groundingLevel } from '../server/ungrounded-figures';
 import { errorMessage } from '@/lib/errors';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 
@@ -37,6 +38,9 @@ export default function ConceptNoteEditor({
   backHref
 }: ConceptNoteEditorProps) {
   const [content, setContent] = useState<Record<string, string>>(initialContent);
+  // NG-456 B1: sections drafted without background text that still contain a
+  // figure. Set by the last generate; not stored with the note.
+  const [needsReview, setNeedsReview] = useState<Record<string, boolean>>({});
   const [currentNoteId, setCurrentNoteId] = useState<string | undefined>(noteId);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -60,9 +64,14 @@ export default function ConceptNoteEditor({
       if (result.ok) {
         setCurrentNoteId(result.noteId);
         setContent(result.content);
+        setNeedsReview(result.needsReview);
         // B1: without background documents the numbers and names are the model's
-        // own, so the editor says so next to the success message.
-        setNotice({ kind: 'ok', text: result.grounded ? t('generated') : t('generatedUngrounded') });
+        // own, so the editor says so next to the success message. "Some sections"
+        // and "no section" are different warnings (Bulgu 2).
+        const level = groundingLevel(result.groundedSections);
+        const text =
+          level === 'full' ? t('generated') : level === 'partial' ? t('generatedPartlyUngrounded') : t('generatedUngrounded');
+        setNotice({ kind: 'ok', text });
       } else if (result.code === 'INVALID_SECTION') {
         const section = result.section ?? '';
         setNotice({
@@ -93,7 +102,9 @@ export default function ConceptNoteEditor({
         setCurrentNoteId(result.noteId);
         setNotice({ kind: 'ok', text: t('saved') });
       } else {
-        setNotice({ kind: 'error', text: t(`saveErrors.${result.code}`) });
+        // NG-456 O2: the note's template is no longer available; nothing was saved.
+        const key = result.code === 'NOT_FOUND' && result.reason === 'TEMPLATE' ? 'templateUnavailable' : result.code;
+        setNotice({ kind: 'error', text: t(`saveErrors.${key}`) });
       }
     } catch (err) {
       setNotice({ kind: 'error', text: errorText(err, () => t('saveErrors.UNKNOWN')) });
@@ -183,12 +194,20 @@ export default function ConceptNoteEditor({
             <label className="block text-sm font-medium text-ink-2">
               {t('sectionLabel', { label: section.labelKey, max: section.maxWords })}
             </label>
+            {needsReview[section.key] && (
+              <p data-testid="needs-review" className="text-xs text-amber-700 flex items-center gap-1">
+                <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>{t('sectionNeedsReview')}</span>
+              </p>
+            )}
             <textarea
               rows={6}
               value={content[section.key] || ''}
               onChange={(e) => setContent({ ...content, [section.key]: e.target.value })}
               placeholder={t('placeholder', { label: section.labelKey })}
-              className="w-full rounded-md border-border shadow-sm focus:border-blue-500 focus:ring-blue-500 border p-3"
+              className={`w-full rounded-md shadow-sm focus:border-blue-500 focus:ring-blue-500 border p-3 ${
+                needsReview[section.key] ? 'border-amber-500' : 'border-border'
+              }`}
             />
             <div className="text-xs text-muted text-right">
               {t('words', {

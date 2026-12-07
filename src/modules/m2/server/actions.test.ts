@@ -103,6 +103,8 @@ describe('m2 actions — phantom relation regression', () => {
         noteId: 'note_1',
         content: { summary: 'generated section text' },
         grounded: false,
+        groundedSections: { summary: false },
+        needsReview: { summary: false },
       });
 
       const findFirstArgs = vi.mocked(prisma.opportunity.findFirst).mock.calls[0]?.[0];
@@ -244,6 +246,43 @@ describe('m2 actions — phantom relation regression', () => {
         noteId: 'note_1',
         content: { summary: 'S text', objectives: 'O text', impact: 'I text' },
         grounded: false,
+        groundedSections: { summary: false, objectives: false, impact: false },
+        needsReview: { summary: false, objectives: false, impact: false },
+      });
+    });
+
+    it('flags only the ungrounded section that came back with a figure (B1, Bulgu 2)', async () => {
+      vi.mocked(prisma.opportunity.findFirst).mockResolvedValue(
+        partialRow<Opportunity>({ id: 'opp_1', title: 'T', topicId: null })
+      );
+      vi.mocked(prisma.conceptTemplate.findFirst).mockResolvedValue(
+        partialRow<ConceptTemplate>({
+          id: 'tpl_1',
+          schema: [
+            { key: 'summary', labelKey: 'Summary', maxWords: 100, promptKey: 'p' },
+            { key: 'objectives', labelKey: 'Objectives', maxWords: 100, promptKey: 'p' },
+            { key: 'impact', labelKey: 'Impact', maxWords: 100, promptKey: 'p' },
+          ],
+        })
+      );
+      vi.mocked(prisma.conceptNote.create).mockResolvedValue(partialRow<ConceptNote>({ id: 'note_p' }));
+      // Only the summary had a document; objectives and impact had none.
+      vi.mocked(retrieveChunks)
+        .mockResolvedValueOnce([{ text: 'Pilot on 40 farms.' }] as never)
+        .mockResolvedValueOnce([] as never)
+        .mockResolvedValueOnce([] as never);
+      vi.mocked(generateText)
+        .mockResolvedValueOnce('Pilot on 40 farms in two regions.')
+        .mockResolvedValueOnce('Three partners will deliver 35% of the work.')
+        .mockResolvedValueOnce('The impact is described in general terms.');
+
+      const result = await generateConceptNoteDraft('opp_1', 'tpl_1', {});
+
+      expect(result).toMatchObject({
+        ok: true,
+        grounded: true,
+        groundedSections: { summary: true, objectives: false, impact: false },
+        needsReview: { summary: false, objectives: true, impact: false },
       });
     });
 
@@ -262,7 +301,13 @@ describe('m2 actions — phantom relation regression', () => {
 
       const result = await generateConceptNoteDraft('opp_1', 'tpl_1', {});
 
-      expect(result).toMatchObject({ ok: true, noteId: 'note_g', grounded: true });
+      expect(result).toMatchObject({
+        ok: true,
+        noteId: 'note_g',
+        grounded: true,
+        groundedSections: { summary: true },
+        needsReview: { summary: false },
+      });
     });
 
     it.each([
@@ -310,6 +355,8 @@ describe('m2 actions — phantom relation regression', () => {
         noteId: 'note_1',
         content: { summary: 'S text', objectives: 'O text', impact: 'I text' },
         grounded: false,
+        groundedSections: { summary: false, objectives: false, impact: false },
+        needsReview: { summary: false, objectives: false, impact: false },
       });
       expect(retrieveChunks).not.toHaveBeenCalled();
       expect(generateText).toHaveBeenCalledTimes(3);
@@ -381,6 +428,21 @@ describe('m2 actions — phantom relation regression', () => {
         tenantId: 'tenant_1',
       });
       expect(prisma.conceptNote.create).not.toHaveBeenCalled();
+    });
+
+    it('a note whose template this tenant can no longer use is NOT_FOUND with reason TEMPLATE, and nothing is written (O2)', async () => {
+      vi.mocked(prisma.conceptNote.findFirst).mockResolvedValue(partialRow<ConceptNote>({ templateId: 'tpl_1' }));
+      vi.mocked(prisma.conceptTemplate.findFirst).mockResolvedValue(null);
+
+      await expect(
+        saveConceptNote({
+          noteId: 'note_1',
+          opportunityId: 'opp_1',
+          templateId: 'tpl_1',
+          content: { summary: 'edited' },
+        })
+      ).resolves.toEqual({ ok: false, code: 'NOT_FOUND', reason: 'TEMPLATE' });
+      expect(prisma.conceptNote.updateMany).not.toHaveBeenCalled();
     });
 
     it('update keeps only the note template sections (ghost keys dropped, missing ones empty)', async () => {

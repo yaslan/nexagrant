@@ -70,7 +70,14 @@ describe('ConceptNoteEditor — result band instead of alert()', () => {
   });
 
   test('a generated draft shows a status band, no dialog', async () => {
-    actions.generateConceptNoteDraft.mockResolvedValue({ ok: true, noteId: 'note-1', content: { summary: 'x' }, grounded: true });
+    actions.generateConceptNoteDraft.mockResolvedValue({
+      ok: true,
+      noteId: 'note-1',
+      content: { summary: 'x' },
+      grounded: true,
+      groundedSections: { summary: true },
+      needsReview: { summary: false },
+    });
     renderEditor('tr');
     fireEvent.click(screen.getByRole('button', { name: trMessages.ConceptNote.editor.generate }));
 
@@ -81,12 +88,56 @@ describe('ConceptNoteEditor — result band instead of alert()', () => {
 
   // B1: a draft with no background documents says its figures need checking.
   test('a draft without background documents shows the ungrounded warning', async () => {
-    actions.generateConceptNoteDraft.mockResolvedValue({ ok: true, noteId: 'note-1', content: { summary: 'x' }, grounded: false });
+    actions.generateConceptNoteDraft.mockResolvedValue({
+      ok: true,
+      noteId: 'note-1',
+      content: { summary: 'x' },
+      grounded: false,
+      groundedSections: { summary: false },
+      needsReview: { summary: false },
+    });
     renderEditor('tr');
     fireEvent.click(screen.getByRole('button', { name: trMessages.ConceptNote.editor.generate }));
 
     const band = await screen.findByRole('status');
     expect(band.textContent).toBe(trMessages.ConceptNote.editor.generatedUngrounded);
+  });
+
+  // NG-456 Bulgu 2: "some sections had no source" is a different warning from "none had one".
+  test('a draft where only some sections had background documents says so, not that none did', async () => {
+    actions.generateConceptNoteDraft.mockResolvedValue({
+      ok: true,
+      noteId: 'note-1',
+      content: { summary: 'x', impact: 'y' },
+      grounded: true,
+      groundedSections: { summary: true, impact: false },
+      needsReview: { summary: false, impact: false },
+    });
+    renderEditor('tr');
+    fireEvent.click(screen.getByRole('button', { name: trMessages.ConceptNote.editor.generate }));
+
+    const band = await screen.findByRole('status');
+    expect(band.textContent).toBe(trMessages.ConceptNote.editor.generatedPartlyUngrounded);
+    expect(band.textContent).not.toBe(trMessages.ConceptNote.editor.generatedUngrounded);
+  });
+
+  // NG-456 B1: a section without background text that came back with a figure is marked in the editor.
+  test('a section the scan flagged is marked in the editor, in the viewer language', async () => {
+    actions.generateConceptNoteDraft.mockResolvedValue({
+      ok: true,
+      noteId: 'note-1',
+      content: { summary: 'Three partners will deliver 35%.' },
+      grounded: false,
+      groundedSections: { summary: false },
+      needsReview: { summary: true },
+    });
+    renderEditor('en');
+    expect(screen.queryByTestId('needs-review')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: enMessages.ConceptNote.editor.generate }));
+
+    await screen.findByRole('status');
+    const marker = screen.getByTestId('needs-review');
+    expect(marker.textContent).toContain(enMessages.ConceptNote.editor.sectionNeedsReview);
   });
 
   test.each([
@@ -207,6 +258,9 @@ describe('ConceptNoteEditor — NG-456 draft, save and way back', () => {
       ok: true,
       noteId: 'note-9',
       content: { summary: 'Özet metni', objectives: 'Hedef metni', impact: 'Etki metni' },
+      grounded: false,
+      groundedSections: { summary: false, objectives: false, impact: false },
+      needsReview: { summary: false, objectives: false, impact: false },
     });
     renderEditor('tr', undefined, three);
     fireEvent.click(screen.getByRole('button', { name: tr.generate }));
@@ -279,6 +333,21 @@ describe('ConceptNoteEditor — NG-456 draft, save and way back', () => {
     fireEvent.click(screen.getByRole('button', { name: tr.save }));
 
     expect((await screen.findByRole('alert')).textContent).toBe(tr.saveErrors.NOT_FOUND);
+  });
+
+  // NG-456 O2: the template of an existing note is no longer usable. The code stays
+  // NOT_FOUND; the editor shows a message that names the template and says nothing was saved.
+  test.each([
+    ['tr', trMessages],
+    ['en', enMessages],
+  ] as const)('a note whose template is unavailable says nothing was saved (%s)', async (locale, messages) => {
+    actions.saveConceptNote.mockResolvedValue({ ok: false, code: 'NOT_FOUND', reason: 'TEMPLATE' });
+    renderEditor(locale, 'note-existing', three);
+    fireEvent.click(screen.getByRole('button', { name: messages.ConceptNote.editor.save }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(messages.ConceptNote.editor.saveErrors.templateUnavailable);
+    expect(alert.textContent).not.toBe(messages.ConceptNote.editor.saveErrors.NOT_FOUND);
   });
 
   test('a link leads back to the opportunity', () => {

@@ -13,6 +13,7 @@ import { PRODUCT_NAME } from '@/lib/brand';
 import { z } from 'zod';
 import { findAccessibleTemplate, firstInvalidSectionKey, sectionsWithWordLimit, templateSections } from './templates';
 import { classifyDraftError, type DraftStage } from './draft-error';
+import { needsFigureReview } from './ungrounded-figures';
 import type { ConceptDraftResult, ConceptNoteContent, ConceptSaveResult } from '../types';
 
 /**
@@ -147,7 +148,11 @@ async function draftConceptNote(
     console.warn('[M2] embedding key not set; drafting the concept note without background search');
   }
 
-  let grounded = false;
+  // NG-456 B1/Bulgu 2: per section, not per draft. `groundedSections` says which
+  // sections had background text; `needsReview` marks the ones that had none and
+  // still came back with a figure, so the editor can point at them.
+  const groundedSections: Record<string, boolean> = {};
+  const needsReview: Record<string, boolean> = {};
   for (const section of schema) {
     let contextStr = '';
     if (useRetrieval) {
@@ -158,7 +163,8 @@ async function draftConceptNote(
         contextStr = ragResults.map(r => r.text).join('\n\n');
       }
     }
-    if (contextStr.trim() !== '') grounded = true;
+    const sectionGrounded = contextStr.trim() !== '';
+    groundedSections[section.key] = sectionGrounded;
 
     // `String(...)` keeps what the template literal printed for a missing topic or
     // promptKey ("undefined"). `section` comes from a template a tenant can own, so
@@ -189,7 +195,11 @@ async function draftConceptNote(
     });
     
     content[section.key] = generatedText;
+    // Scanned before the note is saved: the prompt's "write no figures" rule is
+    // not enforced by the model, so the output is checked here (B1).
+    needsReview[section.key] = needsFigureReview(generatedText, sectionGrounded);
   }
+  const grounded = Object.values(groundedSections).some(Boolean);
 
   // 4. Save to db
   enter('setup');
@@ -207,9 +217,10 @@ async function draftConceptNote(
     })
   );
 
-  // `grounded: false` means the model had no background documents for this
-  // draft: its numbers and names are not from the tenant's sources (B1).
-  return { ok: true, noteId: note.id, content, grounded };
+  // `grounded: false` means no section had background documents: its numbers and
+  // names are not from the tenant's sources (B1). `groundedSections` gives the
+  // per-section picture, and `needsReview` marks the figures to check.
+  return { ok: true, noteId: note.id, content, grounded, groundedSections, needsReview };
 }
 
 /**
@@ -264,7 +275,9 @@ export async function saveConceptNote(input: unknown): Promise<ConceptSaveResult
       );
       if (!existing) return { ok: false, code: 'NOT_FOUND' };
       const template = await findAccessibleTemplate(existing.templateId, tenantId);
-      if (!template) return { ok: false, code: 'NOT_FOUND' };
+      // Still NOT_FOUND, with a reason, so the editor can say the template is the
+      // problem and that nothing was saved (NG-456 O2).
+      if (!template) return { ok: false, code: 'NOT_FOUND', reason: 'TEMPLATE' };
       // `updateMany` keeps tenantId in the WHERE clause (see saveConceptNoteDraft).
       const updated = await withTenant(tenantId, (tx) =>
         tx.conceptNote.updateMany({

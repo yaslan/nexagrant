@@ -56,15 +56,36 @@ export type ConceptDraftErrorCode =
 
 export type ConceptDraftFailure = { ok: false; code: ConceptDraftErrorCode; section?: string; digest?: string };
 
-/** `generateConceptNoteDraft`'s answer: the saved note and its sections, or why there is none. */
+/**
+ * `generateConceptNoteDraft`'s answer: the saved note and its sections, or why there is none.
+ *
+ *   - `grounded`: at least one section had background text (kept for callers that
+ *     only need a yes or no).
+ *   - `groundedSections`: per section, whether it had background text (NG-456 Bulgu 2).
+ *   - `needsReview`: per section, true when it had no background text and its output
+ *     still contains a figure, a percentage or an amount (NG-456 B1). Not persisted:
+ *     the editor shows it for the draft just generated.
+ */
 export type ConceptDraftResult =
-  | { ok: true; noteId: string; content: ConceptNoteContent; grounded: boolean }
+  | {
+      ok: true;
+      noteId: string;
+      content: ConceptNoteContent;
+      grounded: boolean;
+      groundedSections: Record<string, boolean>;
+      needsReview: Record<string, boolean>;
+    }
   | ConceptDraftFailure;
 
-/** `saveConceptNote`'s answer: the note written (created when there was none), or why not. */
+/**
+ * `saveConceptNote`'s answer: the note written (created when there was none), or why not.
+ * `reason: 'TEMPLATE'` on a NOT_FOUND means the note's template is no longer
+ * available to this tenant, so the update was refused and nothing was saved (NG-456 O2).
+ */
 export type ConceptSaveResult =
   | { ok: true; noteId: string }
-  | { ok: false; code: 'NOT_FOUND' | 'INVALID' | 'UNKNOWN' };
+  | { ok: false; code: 'NOT_FOUND'; reason?: 'TEMPLATE' }
+  | { ok: false; code: 'INVALID' | 'UNKNOWN' };
 
 /** `model ConceptTemplate` — platform or tenant catalogue entry. */
 export interface ConceptTemplateRow {

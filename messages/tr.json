@@ -640,6 +640,8 @@
       "exporting": "Dışa aktarılıyor...",
       "generated": "Taslak oluşturuldu ve kaydedildi. Bölümleri düzenleyip yeniden kaydedebilirsiniz.",
       "generatedUngrounded": "Taslak oluşturuldu, ancak arka plan belgesi yoktu: rakamları, ortak adlarını ve tutarları kaynaklarla doğrulayın. Kaydetmeden önce kontrol edin.",
+      "generatedPartlyUngrounded": "Taslak oluşturuldu, ancak bazı bölümlerde arka plan belgesi yoktu: aşağıda işaretli bölümleri kaynaklarla doğrulayın. Kaydetmeden önce kontrol edin.",
+      "sectionNeedsReview": "Arka plan belgesi olmadan yazıldı ve rakam, tutar ya da yüzde içeriyor: kaynaklarla doğrulayın.",
       "saved": "Taslak kaydedildi.",
       "failed": "İşlem başarısız: {message}",
       "sectionLabel": "{label} (en fazla {max} kelime)",
@@ -658,6 +660,7 @@
       },
       "saveErrors": {
         "NOT_FOUND": "Kaydedilemedi: not, fırsat ya da şablon bulunamadı. Sayfayı yenileyip yeniden deneyin.",
+        "templateUnavailable": "Kaydedilemedi: bu notun şablonu artık size açık değil. Değişiklikleriniz kaydedilmedi; metni kopyalayıp yöneticinize bildirin.",
         "INVALID": "Kaydedilemedi: gönderilen içerik geçersiz.",
         "UNKNOWN": "Kaydedilemedi. Lütfen yeniden deneyin."
       }

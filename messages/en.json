@@ -640,6 +640,8 @@
       "exporting": "Exporting...",
       "generated": "Draft generated and saved. You can edit the sections and save again.",
       "generatedUngrounded": "Draft generated, but there were no background documents: check its figures, partner names and amounts against your sources before you save.",
+      "generatedPartlyUngrounded": "Draft generated, but some sections had no background documents: check the sections marked below against your sources before you save.",
+      "sectionNeedsReview": "Written without background documents and contains figures, amounts or percentages: check them against your sources.",
       "saved": "Draft saved.",
       "failed": "Action failed: {message}",
       "sectionLabel": "{label} (max {max} words)",
@@ -658,6 +660,7 @@
       },
       "saveErrors": {
         "NOT_FOUND": "Could not save: the note, opportunity or template was not found. Refresh the page and try again.",
+        "templateUnavailable": "Could not save: this note's template is no longer available to you. Your changes were not saved; copy the text and tell your administrator.",
         "INVALID": "Could not save: the content sent is not valid.",
         "UNKNOWN": "Could not save. Please try again."
       }
