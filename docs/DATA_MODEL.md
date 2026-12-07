@@ -95,6 +95,11 @@ yüzden bir tasarım ortağının hattında ya da KPI panosunda **görünmez**. 
   CORDIS bağı yoksa NULL kalır; üye `setEvidenceOrgTypeAction` (zod, `edit_proposal`) ile seçer ya da CORDIS
   değerini düzeltir → kaynak `USER`; `null` ikisini de temizler. Mevcut satırlar doldurulmaz (NULL, ekranda
   "Belirtilmemiş"). `CordisOrganization` sistem-geneli başvuru verisidir, yalnız okunur.
+  **Anlık kopya (NG-472):** `orgType` yükleme anındaki kopyadır; `Tenant.pic` sonradan değişirse ya da CORDIS
+  satırı yenilenirse eski `Evidence` satırları güncellenmez (yeniden eşleme yok; kiracı kurumunu değiştirirse
+  eski kanıt kendi kurum tipini korur, düzeltmek için üye `USER` ile seçer). Okuma yolu yalnız
+  `src/lib/evidence/org-type-source.ts` (kiracının kendi PIC satırı); ters-kapsam testinde
+  `NG_PIC_ONLY_READERS` ile tek dosya olarak muaf, evidence rotaları değil.
 - `Evidence` virüs taraması (NG-239, §18.3; migration `add-evidence-scan-status.sql`, mevcut `tenant_isolation`
   politikası kapsar): `scanStatus EvidenceScanStatus` (`PENDING|CLEAN|INFECTED|ERROR`, varsayılan `PENDING`),
   `scannedAt` (son taramanın bittiği an), `scanSignature` (yalnız `INFECTED`'de clamd imza adı), `scanAttempts`

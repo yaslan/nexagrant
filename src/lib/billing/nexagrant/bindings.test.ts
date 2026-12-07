@@ -9,7 +9,13 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { NG_FEATURE_MODULE } from './authz';
-import { NG_DATA_FILE_EXCEPTIONS, NG_KEY_ROUTES, NG_ROUTE_BINDINGS, NG_UNBOUND_FEATURES } from './bindings';
+import {
+  NG_DATA_FILE_EXCEPTIONS,
+  NG_KEY_ROUTES,
+  NG_PIC_ONLY_READERS,
+  NG_ROUTE_BINDINGS,
+  NG_UNBOUND_FEATURES,
+} from './bindings';
 import { NG_FEATURE_KEYS } from './features';
 
 const ROOT = path.resolve(__dirname, '../../../..');
@@ -82,14 +88,20 @@ const importsOf = (file: string, src: string, known: ReadonlySet<string>): strin
  *   the directory order, so a route behind an excused helper cannot slip through by its name.
  * The paths are sorted first, so the answer is the same for any listing order.
  */
-const scanPartnerData = (paths: readonly string[], source: (f: string) => string): Set<string> => {
+const scanPartnerData = (
+  paths: readonly string[],
+  source: (f: string) => string,
+  picOnly: ReadonlySet<string> = new Set()
+): Set<string> => {
   const files = [...new Set(paths)].sort();
   const known = new Set(files);
   const src = new Map(files.map((f) => [f, source(f)] as const));
   const deps = new Map(files.map((f) => [f, importsOf(f, src.get(f) ?? '', known)] as const));
-  const named = new Set(files.filter((f) => PARTNER_TABLE.test(src.get(f) ?? '')));
+  // NG-472: a PIC-only file (NG_PIC_ONLY_READERS) is neither a reader nor a helper, so the scan
+  // does not climb through it; every other file is judged on its own text and imports.
+  const named = new Set(files.filter((f) => !picOnly.has(f) && PARTNER_TABLE.test(src.get(f) ?? '')));
   const helpers = new Set(
-    files.filter((f) => !f.startsWith('src/app/') && (deps.get(f) ?? []).some((d) => named.has(d)))
+    files.filter((f) => !picOnly.has(f) && !f.startsWith('src/app/') && (deps.get(f) ?? []).some((d) => named.has(d)))
   );
   const data = new Set([...named, ...helpers]);
   for (let changed = true; changed; ) {
@@ -105,7 +117,7 @@ const scanPartnerData = (paths: readonly string[], source: (f: string) => string
   return data;
 };
 const partnerDataFiles = (): Set<string> =>
-  scanPartnerData(['src/app', 'src/lib', 'src/modules'].flatMap(sourceFiles), read);
+  scanPartnerData(['src/app', 'src/lib', 'src/modules'].flatMap(sourceFiles), read, new Set(Object.keys(NG_PIC_ONLY_READERS)));
 
 /** Reader files under src/app that no NexaGrant binding or excuse covers. */
 const unaccountedReaders = (
@@ -252,6 +264,20 @@ describe('NG feature → route bindings (NG-250)', () => {
     }
   });
 
+  /**
+   * NG-472 (NG-468 review Ö-1): the excuse is per file and narrow. Each PIC-only file must still
+   * exist and must still hold exactly the one-row PIC read it is excused for; a file that starts to
+   * read other partner rows loses the excuse. The fixture below proves the other half.
+   */
+  it('NG-472: every PIC-only reader exists and reads the tenant PIC row only', () => {
+    for (const [file, reason] of Object.entries(NG_PIC_ONLY_READERS)) {
+      const text = read(file);
+      expect(reason.length, file).toBeGreaterThan(20);
+      expect(text, `${file} reads the CORDIS table by PIC`).toMatch(/cordisOrganization\.findUnique\(\{\s*where:\s*\{\s*organisationId: pic\s*\}/);
+      expect(text, `${file} has a findMany or a raw read`).not.toMatch(/cordisOrganization\.findMany|cordisPartnerProfile|partnerSearchAnnouncement/);
+    }
+  });
+
   it('B1: the partner pages and the two partner-search API routes are bound to partner_search', () => {
     const want = [
       ['page', 'src/app/[locale]/(app)/[workspace]/partners/page.tsx'],
@@ -318,6 +344,40 @@ describe('NG-388 partner-data scan (fixtures)', () => {
     ['unrelated code', 'const a = 1; // nothing here', false],
   ])('K2-2 pattern: %s → %s', (_name, text, expected) => {
     expect(PARTNER_TABLE.test(text)).toBe(expected);
+  });
+
+  /**
+   * NG-472: the PIC-only excuse is per file. An evidence route that imports the PIC-only helper is
+   * NOT a reader by that import alone; but the same route with a partner findMany added IS flagged
+   * (the negative case: the excuse must not widen to the evidence files).
+   */
+  describe('NG-472 PIC-only excuse (fixtures)', () => {
+    const PIC = 'src/lib/evidence/org-type-source.ts';
+    const EVIDENCE = 'src/app/[locale]/(app)/[workspace]/evidence/actions.ts';
+    const picText = "export const pic = (tx) => tx.cordisOrganization.findUnique({ where: { organisationId: pic }, select: {} });\n";
+    const evidenceText = "import { pic } from '@/lib/evidence/org-type-source';\nexport async function upload() { return pic(tx); }\n";
+    const fixture = (evidence: string) => {
+      const files: Record<string, string> = { [PIC]: picText, [EVIDENCE]: evidence };
+      const paths = Object.keys(files).sort();
+      return { paths, source: (f: string) => files[f] ?? '' };
+    };
+    const picOnly = new Set([PIC]);
+
+    it('an evidence route that only imports the PIC helper is not a reader', () => {
+      const { paths, source } = fixture(evidenceText);
+      expect([...scanPartnerData(paths, source, picOnly)]).toEqual([]);
+    });
+
+    it('without the excuse the same import makes the evidence route a reader (the old wide excuse was needed)', () => {
+      const { paths, source } = fixture(evidenceText);
+      expect([...scanPartnerData(paths, source)].sort()).toEqual([PIC, EVIDENCE].sort());
+    });
+
+    it('negative: a partner findMany added to the evidence route is flagged even with the PIC excuse', () => {
+      const bad = evidenceText + 'export const leak = () => prisma.cordisOrganization.findMany();\n';
+      const { paths, source } = fixture(bad);
+      expect(unaccountedReaders(scanPartnerData(paths, source, picOnly), new Set(), {})).toEqual([EVIDENCE]);
+    });
   });
 
   it('K2-2: the real m1 manifest, which lists the table names as metadata, is not a reader', () => {
