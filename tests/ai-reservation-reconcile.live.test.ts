@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
-import { presentIds } from './helpers/teardown-guard';
+import { presentIds, requireId } from './helpers/teardown-guard';
 
 /**
  * NG-498 (NG-202 B3) — credit reservations left open by a crashed process, on a real Postgres through the
@@ -61,8 +61,11 @@ async function makeTenant(key: string, grant: number): Promise<string> {
 }
 
 /** Moves the reservation's rows out of the in-flight window: they are "old" from the reconciler's view. */
-async function backdate(refId: string) {
-  await admin!.creditLedger.updateMany({ where: { refId }, data: { createdAt: new Date(Date.now() - 60 * MIN) } });
+async function backdate(tenantId: string, refId: string) {
+  await admin!.creditLedger.updateMany({
+    where: { tenantId: requireId(tenantId, 'tenantId'), refId: requireId(refId, 'refId') },
+    data: { createdAt: new Date(Date.now() - 60 * MIN) },
+  });
 }
 
 /** The tenant's ledger without the opening purchase, oldest first. */
@@ -123,7 +126,7 @@ describe('AI credit reservations left open by a crash (NG-498)', () => {
     const tenantId = await makeTenant('crash', 10);
     const { refId } = await reserveM18Action(tenantId, 'enrich-organization');
     // The process dies here: no refund, no settle.
-    await backdate(refId);
+    await backdate(tenantId, refId);
     expect(await balance(tenantId)).toBe(10 - price);
 
     const dry = await reconcileAiReservations({ ...WINDOW(), modules: ['M18'], apply: false });
@@ -154,7 +157,7 @@ describe('AI credit reservations left open by a crash (NG-498)', () => {
     const tenantId = await makeTenant('settled', 10);
     const { refId } = await reserveM18Action(tenantId, 'enrich-organization');
     await settleM18Action(tenantId, refId);
-    await backdate(refId);
+    await backdate(tenantId, refId);
 
     const result = await reconcileAiReservations({ ...WINDOW(), modules: ['M18'], apply: true });
 
