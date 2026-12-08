@@ -285,6 +285,10 @@ psql -Atq "$DATABASE_URL" -c "SELECT id FROM \"User\" WHERE \"staleDigestOn\" >=
 ```
 Aynı UTC gününün sonunda `psql -Atq "$DATABASE_URL" -f m4-claims.sql | comm -12 m4-user-today.txt - | wc -l` iki özet alan kullanıcı sayısını verir (izole DB'de denendi: doğru kullanıcıyı buldu). İleri yayın aynı gün yapıldıysa 2a (c) listesindekileri çıkarın.
 
+### 3.4 Yayın sonrası kimlik kontrolü (NG-488)
+
+- [ ] Yayından sonra `curl -s https://nexagrant.com/api/health` çıktısındaki `commit` alanı, yayınlanan commit'in kısa hâliyle aynı mı (`git rev-parse --short=8 <commit>`)? `builtAt` de yayın saatine yakın olmalı. `commit: "unknown"` ise build'e `FB_BUILD_COMMIT` (cPanel: `build-package.sh` → `SRC_COMMIT`; VPS: `GIT_REVISION=$(git rev-parse HEAD)`) verilmemiş demektir; yayını geri almadan önce düzeltin.
+
 ---
 
 ## 4. Yedekleme ve felaket kurtarma — betik var, canlı sunucu kararı bekliyor
