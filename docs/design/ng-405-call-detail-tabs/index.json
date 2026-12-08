@@ -1,0 +1,23 @@
+{
+  "indexVersion": 1,
+  "task": "ng-405-call-detail-tabs",
+  "dir": "//wsl.localhost/Ubuntu-24.04/home/aslan/alan/FONBRIDGE-dev/docs/design/ng-405-call-detail-tabs",
+  "generatedAt": "2026-11-29T20:58:39.563Z",
+  "artboards": [
+    {
+      "version": 1,
+      "file": "v1.html",
+      "sourceHash": "fnv1a64-65a3e586713b891d",
+      "bytes": 11731,
+      "canvas": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 900
+      },
+      "regions": [],
+      "thumb": "v1.ana.thumb.webp",
+      "capturedAt": "2026-11-29T20:58:39.563Z"
+    }
+  ]
+}
