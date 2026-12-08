@@ -190,6 +190,13 @@ const envSchema = z.object({
    */
   AUTH_SECRET: blankToUndefined(z.string().optional()),
   NEXTAUTH_SECRET: blankToUndefined(z.string().optional()),
+  /**
+   * NG-518. The session-signing key AUTH_SECRET replaced, kept only while sessions signed with it
+   * are still live: during a rotation it is still accepted for DECODING (never for signing).
+   * Same length rule as AUTH_SECRET's startup check. Unset/blank = no rotation window. Read via
+   * {@link authSessionSecret}; remove it once the old sessions have expired.
+   */
+  AUTH_SECRET_PREVIOUS: blankToUndefined(z.string().min(32).optional()),
   STRIPE_SECRET_KEY: z.string().optional(),
   STRIPE_WEBHOOK_SECRET: z.string().optional(),
   STRIPE_PUBLISHABLE_KEY: z.string().optional(),
@@ -538,6 +545,19 @@ export const declaredNodeEnv: 'development' | 'test' | 'production' | undefined 
  */
 export function authSecret(): string | null {
   return env.AUTH_SECRET ?? env.NEXTAUTH_SECRET ?? null;
+}
+
+/**
+ * NG-518. The keys a session JWT is decoded with: the current key first (it signs), then the
+ * previous one during a rotation (AUTH_SECRET_PREVIOUS). This is the ONE value both Auth.js
+ * (`authConfig.secret`) and readSignedInUser (the NG-515 check) take, so they accept the same
+ * cookies. If they ever read different keys, the check refuses a cookie Auth.js accepts, or the
+ * reverse, and the NG-515 guard fails open. Null when no key is configured.
+ */
+export function authSessionSecret(): string | string[] | null {
+  const current = authSecret();
+  if (!current) return null;
+  return env.AUTH_SECRET_PREVIOUS ? [current, env.AUTH_SECRET_PREVIOUS] : current;
 }
 
 /** The key of the opt-out links: its own when set, otherwise the session key. */
