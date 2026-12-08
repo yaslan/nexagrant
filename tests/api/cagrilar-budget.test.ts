@@ -134,8 +134,39 @@ describe('/api/cagrilar time budget', () => {
     const body = await res.json();
     expect(res.status).toBe(200);
     expect(body).toMatchObject({ success: true, translated: false });
-    // A half-translated list is thrown away, not mixed into the answer.
+    // A cancelled batch is not applied: the answer stays the original English.
     expect(body.topics[0].title).toBe('Clean energy');
+  });
+
+  test('a partly translated list is kept: Turkish texts stay, the rest is English, translationPartial is true', async () => {
+    mocks.translate.mockImplementation(async (topics: Array<typeof TOPIC>) => ({
+      items: topics.map((t) => ({ ...t, title: `TR ${t.title}` })),
+      untranslated: 1,
+      overBudget: 0,
+    }));
+
+    const body = await (await get()).json();
+
+    expect(body).toMatchObject({ success: true, translated: false, translationPartial: true });
+    expect(body.topics[0].title).toBe('TR Clean energy');
+  });
+
+  test('a description cut by the cost cap shows the note, translationPartial is true, and the Turkish part is kept', async () => {
+    mocks.translate.mockImplementation(async (topics: Array<typeof TOPIC>) => ({
+      items: topics.map((t) => ({ ...t, title: `TR ${t.title}`, description: 'Türkçe kısım. English tail.' })),
+      untranslated: 0,
+      overBudget: 1,
+    }));
+
+    const body = await (await get()).json();
+
+    expect(body).toMatchObject({ success: true, translated: false, translationPartial: true });
+    expect(body.topics[0].description).toBe('Türkçe kısım. English tail.');
+  });
+
+  test('a complete translation has translationPartial false', async () => {
+    const body = await (await get()).json();
+    expect(body).toMatchObject({ success: true, translated: true, translationPartial: false });
   });
 
   test('the budget signal reaches SEDIA: it fires at CAGRILAR_BUDGET_MS and not before', async () => {

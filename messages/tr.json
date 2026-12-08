@@ -2749,6 +2749,7 @@
     "resultsCount": "Toplam {count} çağrı bulundu ({page}. sayfa)",
     "resultsCountUpTo": "En fazla {count} çağrı ({page}. sayfa; son tarihi geçenler listeden çıkarıldı)",
     "windowNote": "İlk {count, number} sonuç gösteriliyor, aramayı daraltın.",
+    "translationPartial": "Devamı İngilizce: çeviri kotası, uzunluk sınırı ya da zaman aşımı nedeniyle bazı metinler özgün dilde gösteriliyor.",
     "sortRelevanceReset": "Alaka sırasına dön",
     "sortRelevanceScope": "Alaka sırası yalnızca bu sayfadaki sonuçlar için geçerlidir.",
     "colStatus": "Durum",
