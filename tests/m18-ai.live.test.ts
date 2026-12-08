@@ -36,7 +36,20 @@ const state = vi.hoisted(() => ({
   rls: undefined as PrismaClient | undefined,
   replies: [] as string[],
   requests: 0,
+  /** NG-505: when true, `settleAiReservation` throws (fault injection through the test only). */
+  failSettle: false,
 }));
+
+vi.mock('@/lib/llm', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/llm')>();
+  return {
+    ...actual,
+    settleAiReservation: async (...args: Parameters<typeof actual.settleAiReservation>) => {
+      if (state.failSettle) throw new Error('simulated settle failure');
+      return actual.settleAiReservation(...args);
+    },
+  };
+});
 
 vi.mock('@/lib/env', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/env')>();
@@ -358,6 +371,47 @@ describe('M18 AI actions through the real llm.ts (NG-136)', () => {
         { save: async () => { throw new Error('simulated write failure'); } },
       ),
     ).rejects.toThrow(/simulated write failure/);
+    expect(await balance(owner.tenantId)).toBe(10);
+    expectRefundedPair(await moves(owner.tenantId), price);
+    expect(await admin!.leadEligibilityReport.count({ where: { tenantId: owner.tenantId } })).toBe(0);
+  }, 30_000);
+
+  test('NG-505 a: settle throws inside the save transaction → no DRAFT, no settle row, reservation refunded', async () => {
+    if (!ready) return;
+    const price = aiCreditEntry('M18', 'eligibility-pre-report')!.credits;
+    const owner = await makeTenant('settle-throw', 10);
+    const callId = await makeCall('SETTLE-THROW');
+    stubProvider();
+    state.replies = ['### Özet\nBelirsiz.'];
+    const subject = await withTenant(owner.tenantId, (tx) => eligibility.loadEligibilitySubject(tx, owner.tenantId, owner.organizationId, callId));
+    state.failSettle = true;
+    try {
+      await expect(
+        eligibility.createEligibilityReport({ tenantId: owner.tenantId, userId: owner.userId, subject: subject!, locale: 'tr' }),
+      ).rejects.toThrow(/simulated settle failure/);
+    } finally {
+      state.failSettle = false;
+    }
+    expect(state.requests).toBe(1);
+    expect(await balance(owner.tenantId)).toBe(10);
+    expectRefundedPair(await moves(owner.tenantId), price);
+    expect(await admin!.leadEligibilityReport.count({ where: { tenantId: owner.tenantId } })).toBe(0);
+  }, 30_000);
+
+  test('NG-505 b: a real DB write failure inside the save transaction → no settle row, reservation refunded', async () => {
+    if (!ready) return;
+    const price = aiCreditEntry('M18', 'eligibility-pre-report')!.credits;
+    const owner = await makeTenant('save-throw', 10);
+    const callId = await makeCall('SAVE-THROW');
+    stubProvider();
+    state.replies = ['### Özet\nBelirsiz.'];
+    const subject = await withTenant(owner.tenantId, (tx) => eligibility.loadEligibilitySubject(tx, owner.tenantId, owner.organizationId, callId));
+    // A call id that does not exist: the INSERT into LeadEligibilityReport violates its FK inside the real transaction.
+    const missingCall = { ...subject!, call: { ...subject!.call, id: `${RUN}-no-such-call` } };
+    await expect(
+      eligibility.createEligibilityReport({ tenantId: owner.tenantId, userId: owner.userId, subject: missingCall, locale: 'tr' }),
+    ).rejects.toThrow(/LeadEligibilityReport_callId_fkey|Foreign key constraint/i);
+    expect(state.requests).toBe(1);
     expect(await balance(owner.tenantId)).toBe(10);
     expectRefundedPair(await moves(owner.tenantId), price);
     expect(await admin!.leadEligibilityReport.count({ where: { tenantId: owner.tenantId } })).toBe(0);
