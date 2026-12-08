@@ -109,6 +109,8 @@ test('NG-422 K2-3: the drafted invitation is on the seat; with the switch off th
   await expect(drafts.getByTestId('seat-outreach-draft')).toHaveCount(1);
   await expect(drafts).toContainText('Davet (1. gün)');
   await expect(drafts).toContainText('Taslak');
+  // The draft carries the project title (the subject of the invite).
+  await expect(drafts.getByTestId('seat-outreach-draft')).toContainText(PROJECT_TITLE);
   // Due time is shown in Europe/Brussels, labelled as such.
   await expect(drafts.getByTestId('outreach-due')).toContainText('Brüksel saati');
 
@@ -149,6 +151,8 @@ test('NG-97 (NG-422 follow-up): with the switch on, the draft shows the app send
   await expect(send.getByTestId('first-message-missing')).toBeVisible();
   await expect(send.getByTestId('first-message-send')).toBeDisabled();
   await expect(drafts.getByTestId('seat-outreach-mailto')).toHaveCount(0);
+  // The preview is the TR invite template filled with the organisation name (the page is tr).
+  await expect(send.getByTestId('first-message-sender')).toContainText(`Sayın ${ORG_NAME} ekibi,`);
 
   // The five parts are saved (the settings page does this through saveFirstContactAction; the e2e of
   // that page is ng511-first-message-settings.spec.ts). Here the same shape is written directly.
@@ -169,7 +173,11 @@ test('NG-97 (NG-422 follow-up): with the switch on, the draft shows the app send
   await page.reload();
   await expect(send.getByTestId('first-message-missing')).toHaveCount(0, { timeout: 30_000 });
   // The recipient box is there and the send button is still closed until an address is typed.
-  await expect(send.getByTestId('first-message-recipient')).toBeVisible();
+  const recipient = send.getByTestId('first-message-recipient');
+  await expect(recipient).toBeVisible();
+  // Keyboard reaches the recipient box and it can be focused (the replacement of the old mailto focus check).
+  await recipient.focus();
+  await expect(recipient).toBeFocused();
   await expect(send.getByTestId('first-message-send')).toBeDisabled();
   await expect(drafts.getByTestId('seat-outreach-mailto')).toHaveCount(0);
 

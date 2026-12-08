@@ -838,8 +838,7 @@
       "dueLabel": "Due",
       "yourTime": "your time",
       "brusselsTime": "Brussels time",
-      "subjectLabel": "Subject",
-      "openMail": "Open in e-mail"
+      "subjectLabel": "Subject"
     },
     "title": "Consortium Builder",
     "findCandidates": "Find Candidates",

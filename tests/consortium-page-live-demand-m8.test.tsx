@@ -165,7 +165,7 @@ describe('consortium page — a draft of a declined or reassigned seat is not sh
     // step id and the subject/body text, not a mailto string.
     const drafts = props?.drafts as Record<string, Array<{ id: string; subject: string }>>;
     expect(drafts['s-1']?.[0]?.id).toBe('st-1');
-    expect(typeof drafts['s-1']?.[0]?.subject).toBe('string');
+    expect(drafts['s-1']?.[0]?.subject).not.toBe('');
   });
 });
 
