@@ -15,6 +15,7 @@ import { findAccessibleTemplate, firstInvalidSectionKey, sectionsWithWordLimit, 
 import { classifyDraftError, type DraftStage } from './draft-error';
 import { hasDraftText, missingSectionKeys } from './draft-text';
 import { needsFigureReview } from './ungrounded-figures';
+import { CONCEPT_SECTION_CONCURRENCY, mapWithConcurrency } from './bounded-concurrency';
 import type { ConceptDraftFailure, ConceptDraftResult, ConceptNoteContent, ConceptSaveResult } from '../types';
 
 /**
@@ -72,6 +73,19 @@ interface AiUsageLogRow {
  * tests/server-action-rbac.test.ts). On success the drafted sections come back
  * with the id, so the editor shows them without a reload.
  */
+/**
+ * NG-479: the draft action's input, checked before any call. `inputs` is the free-form
+ * answers object the template prompt reads; bounded like the save payload, because
+ * every value is written into a model prompt and a stored note.
+ */
+const generateConceptNoteDraftInput = z.object({
+  opportunityId: z.string().min(1).max(64),
+  templateId: z.string().min(1).max(64),
+  inputs: z
+    .record(z.string().max(64), z.string().max(100_000))
+    .refine((value) => Object.keys(value).length <= 50),
+});
+
 export async function generateConceptNoteDraft(
   opportunityId: string,
   templateId: string,
@@ -81,6 +95,10 @@ export async function generateConceptNoteDraft(
   // and debits CreditLedger, so a closed module checked later still costs credits.
   await assertModuleAccess('M2');
   const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
+
+  // NG-479: a malformed call is refused before the first lookup or model call.
+  const parsed = generateConceptNoteDraftInput.safeParse({ opportunityId, templateId, inputs });
+  if (!parsed.success) return { ok: false, code: 'INVALID' };
 
   let stage: DraftStage = 'setup';
   try {
@@ -155,20 +173,22 @@ async function draftConceptNote(
   const groundedSections: Record<string, boolean> = {};
   const needsReview: Record<string, boolean> = {};
 
-  // NG-466 (NG-456 Ö1): every section is a paid call. A section that fails after
-  // earlier ones were drafted used to throw, and the drafted text was lost although
-  // its credits were spent. Now the loop stops there, the sections drafted so far
-  // are kept, and the answer lists what is missing. The failure is returned as is
-  // only when no section was drafted at all.
-  let failure: ConceptDraftFailure | null = null;
-  let sectionStage: DraftStage = 'retrieval';
-  for (const section of schema) {
+  type SectionOutcome =
+    | { ok: true; key: string; text: string; grounded: boolean; needsReview: boolean }
+    | { ok: false; key: string; failure: ConceptDraftFailure };
+
+  // Where each section is now (NG-474 Ö4): read by the log lines below, so a section
+  // failure names its own stage, not the draft's outer stage.
+  const stageBySection = new Map<string, DraftStage>();
+
+  // One section, errors caught and returned as a value (never thrown), so one failed
+  // section cannot cancel the others in `mapWithConcurrency`.
+  const draftOneSection = async (section: (typeof schema)[number]): Promise<SectionOutcome> => {
+    stageBySection.set(section.key, 'retrieval');
     try {
       let contextStr = '';
       if (useRetrieval) {
         const searchQuery = `${opp.title} ${topic?.title || ''} ${section.promptKey}`;
-        sectionStage = 'retrieval';
-        enter(sectionStage);
         const ragResults = await retrieveChunks(searchQuery, 3, tenantId, { userId });
         if (ragResults && Array.isArray(ragResults)) {
           contextStr = ragResults.map(r => r.text).join('\n\n');
@@ -193,8 +213,7 @@ async function draftConceptNote(
         locale
       );
 
-      sectionStage = 'generation';
-      enter(sectionStage);
+      stageBySection.set(section.key, 'generation');
       const generatedText = await generateText({
         tenantId,
         userId,
@@ -204,17 +223,61 @@ async function draftConceptNote(
         section: section.key,
         ...request
       });
-
-      groundedSections[section.key] = sectionGrounded;
-      content[section.key] = generatedText;
-      // Scanned before the note is saved: the prompt's "write no figures" rule is
-      // not enforced by the model, so the output is checked here (B1).
-      needsReview[section.key] = needsFigureReview(generatedText, sectionGrounded);
+      // NG-479 (NG-474 Ö2): the figure scan runs inside this section's guard. Outside it, a
+      // throw would lose the other sections and the credits already spent on them.
+      // Scanned before the note is saved: the prompt's "write no figures" rule is not
+      // enforced by the model, so the output is checked here (B1).
+      const needsReview = needsFigureReview(generatedText, sectionGrounded);
+      return { ok: true, key: section.key, text: generatedText, grounded: sectionGrounded, needsReview };
     } catch (error) {
       // The raw reason stays in the server log; the answer carries the code only.
+      const sectionStage = stageBySection.get(section.key) ?? 'retrieval';
       console.error(`[M2] concept note section ${section.key} failed at ${sectionStage}`, error);
-      failure = classifyDraftError(error, sectionStage);
-      break;
+      return { ok: false, key: section.key, failure: classifyDraftError(error, sectionStage) };
+    }
+  };
+
+  // NG-474: sections are drafted in parallel, at most CONCEPT_SECTION_CONCURRENCY in
+  // flight. Results come back in template order, so the saved note keeps the template's
+  // section order whatever order the model calls finished in.
+  //
+  // NG-466 partial-draft contract kept: a section that fails is left blank and named in
+  // `missingSections`; the sections that succeeded are saved. The first failure in
+  // template order becomes `partialReason`. Every section is attempted (a failure no
+  // longer stops the rest), because each one is its own call with its own debit.
+  enter('generation');
+  // A section whose own catch threw (NG-474 Ö1) is kept blank like any failed one, and
+  // the others' text is not lost. The raw reason only reaches the server log, and the
+  // code it becomes is recorded here; `failed` reads that code back, so no caught value
+  // is returned from this action.
+  const rejectedFailure = new Map<number, ConceptDraftFailure>();
+  const outcomes = await mapWithConcurrency(
+    schema,
+    CONCEPT_SECTION_CONCURRENCY,
+    draftOneSection,
+    (index) => (reason) => {
+      const key = schema[index]?.key ?? `#${index}`;
+      const sectionStage = stageBySection.get(key) ?? 'retrieval';
+      console.error(`[M2] concept note section ${key} failed outside its guard at ${sectionStage}`, reason);
+      rejectedFailure.set(index, classifyDraftError(reason, sectionStage));
+    },
+    (section, index): SectionOutcome => ({
+      ok: false,
+      key: section.key,
+      failure: rejectedFailure.get(index) ?? { ok: false, code: 'UNKNOWN' },
+    })
+  );
+
+  let failure: ConceptDraftFailure | null = null;
+  for (const outcome of outcomes) {
+    if (outcome.ok) {
+      // Plain writes, computed inside the section's guard above: a section that
+      // succeeded is kept, and a section that failed has no key here at all.
+      groundedSections[outcome.key] = outcome.grounded;
+      content[outcome.key] = outcome.text;
+      needsReview[outcome.key] = outcome.needsReview;
+    } else if (!failure) {
+      failure = outcome.failure;
     }
   }
 

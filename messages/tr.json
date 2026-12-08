@@ -706,7 +706,7 @@
       "words": "Kelime: {count} / {max}",
       "noTemplate": "Sistemde konsept notu şablonu bulunamadı. Seed verisini yükleyin.",
       "invalidSection": "Taslak üretilemedi: şablondaki \"{section}\" bölümünün kelime sınırı geçersiz. Şablonu düzeltip yeniden deneyin. Kredi harcanmadı.",
-      "partialDraft": "Taslak kısmen kaydedildi. Yazılamayan bölümler: {sections}. Bu bölümleri elle yazın; yukarıdaki bölümler için krediler zaten harcandı.",
+      "partialDraft": "Taslak kısmen kaydedildi. Yazılamayan bölümler: {sections}. Bu bölümleri elle yazın. Yazılabilen bölümlerin kredisi zaten harcandı.",
       "backToOpportunity": "← Fırsata dön",
       "draftErrors": {
         "AI_NOT_CONFIGURED": "Taslak üretilemedi: bu ortamda yapay zekâ hizmeti yapılandırılmamış. Yöneticinize bildirin. Kredi harcanmadı.",
@@ -715,6 +715,7 @@
         "RETRIEVAL_FAILED": "Taslak üretilemedi: arka plan bilgileri şu anda alınamıyor. Birkaç dakika sonra yeniden deneyin.",
         "NOT_FOUND": "Taslak üretilemedi: fırsat ya da şablon bulunamadı. Sayfayı yenileyip yeniden deneyin.",
         "EMPTY_DRAFT": "Taslak üretilemedi: model hiçbir bölüm için metin döndürmedi. Hiçbir şey kaydedilmedi. Yeniden deneyin.",
+        "INVALID": "Taslak üretilemedi: istek geçersiz. Sayfayı yenileyip yeniden deneyin. Kredi harcanmadı.",
         "UNKNOWN": "Taslak üretilemedi. Lütfen yeniden deneyin; sorun sürerse yöneticinize bildirin."
       },
       "saveErrors": {

@@ -79,17 +79,21 @@ describe('missingSectionKeys (NG-466 Ö1)', () => {
 });
 
 describe('generateConceptNoteDraft partial failure (NG-466 Ö1)', () => {
-  test('a section failing after earlier ones keeps the drafted text and saves a draft', async () => {
+  // NG-474: sections run in parallel, and a failed section no longer stops the others.
+  // Each section is its own paid call, so each is attempted; the failed one is blank
+  // and named in missingSections, and the rest are saved.
+  test('a section failing does not drop the others: their text is saved, the failed one is blank and named', async () => {
     h.generateText
       .mockResolvedValueOnce('Objectives text')
-      .mockRejectedValueOnce(new Error('Insufficient AI credits for this call'));
+      .mockRejectedValueOnce(new Error('Insufficient AI credits for this call'))
+      .mockResolvedValueOnce('Budget text');
 
     const result = await generateConceptNoteDraft('opp-1', 'tpl-1', {});
 
     expect(result).toMatchObject({
       ok: true,
       noteId: 'note-1',
-      missingSections: ['impact', 'budget'],
+      missingSections: ['impact'],
       partialReason: 'INSUFFICIENT_CREDITS',
     });
     expect(h.conceptNoteCreate).toHaveBeenCalledTimes(1);
@@ -97,20 +101,22 @@ describe('generateConceptNoteDraft partial failure (NG-466 Ö1)', () => {
     expect(data.status).toBe('draft');
     expect(data.content.objectives).toBe('Objectives text');
     expect(data.content.impact).toBe('');
+    expect(data.content.budget).toBe('Budget text');
   });
 
-  test('stops at the failing section: no further credit is spent', async () => {
+  test('every section is attempted once, even after one fails', async () => {
     h.generateText
       .mockResolvedValueOnce('Objectives text')
-      .mockRejectedValueOnce(new Error('Insufficient AI credits for this call'));
+      .mockRejectedValueOnce(new Error('Insufficient AI credits for this call'))
+      .mockResolvedValueOnce('Budget text');
 
     await generateConceptNoteDraft('opp-1', 'tpl-1', {});
 
-    expect(h.generateText).toHaveBeenCalledTimes(2);
+    expect(h.generateText).toHaveBeenCalledTimes(3);
   });
 
-  test('when the first section fails there is nothing to keep: the failure is returned and nothing is saved', async () => {
-    h.generateText.mockRejectedValueOnce(new Error('Insufficient AI credits for this call'));
+  test('when every section fails there is nothing to keep: the failure is returned and nothing is saved', async () => {
+    h.generateText.mockRejectedValue(new Error('Insufficient AI credits for this call'));
 
     const result = await generateConceptNoteDraft('opp-1', 'tpl-1', {});
 
