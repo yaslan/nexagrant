@@ -22,6 +22,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { cleanTree, docsOnly, lockHash, readPass, treeHash, writePass } from './gate-cache.mjs'
+import { formatReport, realPreflight } from './gate-preflight.mjs'
 
 const LOCK_DIR = process.env.FONBRIDGE_GATE_LOCK_DIR || path.join(os.homedir(), '.cache', 'fonbridge-gate.lock')
 const OWNER_FILE = path.join(LOCK_DIR, 'owner.json')
@@ -181,8 +182,12 @@ function estimateMs() {
       .readFileSync(HISTORY_FILE, 'utf8')
       .split('\n')
       .filter(Boolean)
+      .slice(-40)
+      .map((l) => JSON.parse(l))
+      // NG-477 (B): adım kayıtları (kind:"step") ETA'ya girmez; yalnız tam koşu kayıtları (kind yok) sayılır.
+      .filter((r) => r.kind !== 'step')
       .slice(-20)
-      .map((l) => JSON.parse(l).ms)
+      .map((r) => r.ms)
       .filter((n) => Number.isFinite(n) && n > 0)
   } catch {
     runs = []
@@ -361,6 +366,17 @@ async function main() {
   let e2ePort
   // FO-397: sembolik bağlı node_modules ile tam gate kuyruğa girmeden açık hatayla durur (15-60 dk kayıp olmasın).
   if (isGate) assertRealNodeModules()
+  // NG-477 (A): ön koşul kontrolü kilidi almadan ve kuyruğa girmeden önce; eksik ortam 35 dk'lık koşudan
+  // sonra değil şimdi görünsün. Önbellek kısa yolu bu noktadan önce döner; tam gate'te çalışır.
+  // FONBRIDGE_GATE_PREFLIGHT=0 yalnız test koşucuları içindir (sahte kök, git deposu değil); gerçek push'ta ayarlanmaz.
+  if (isGate && !nested && process.env.FONBRIDGE_GATE_PREFLIGHT !== '0') {
+    const report = realPreflight(process.cwd())
+    console.log(`push ön koşul kontrolü:\n${formatReport(report)}`)
+    if (!report.ok) {
+      console.error('✖ Ön koşul tutmadı; gate kilidi alınmadı, kapı koşmadı.')
+      process.exit(1)
+    }
+  }
   if (!nested) {
     await acquire()
     process.on('exit', release)

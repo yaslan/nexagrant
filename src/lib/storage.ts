@@ -19,20 +19,32 @@ import { evidenceScanRefusal } from '@/lib/evidence-scan-gate';
 // any real file.
 // R2_REGION: R2 ignores the region ('auto'); another S3-compatible store
 // (Supabase Storage) signs with its project's region and refuses any other.
-const s3 = process.env.R2_ACCOUNT_ID ? new S3Client({
-  region: process.env.R2_REGION?.trim() || 'auto',
-  endpoint: process.env.R2_ENDPOINT || `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-  forcePathStyle: Boolean(process.env.R2_ENDPOINT),
+// Credentials come from the validated `env` (NG-487), not from process.env.
+const s3 = env.R2_ACCOUNT_ID ? new S3Client({
+  region: env.R2_REGION?.trim() || 'auto',
+  endpoint: env.R2_ENDPOINT || `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+  forcePathStyle: Boolean(env.R2_ENDPOINT),
   requestChecksumCalculation: 'WHEN_REQUIRED',
   responseChecksumValidation: 'WHEN_REQUIRED',
   credentials: {
-    accessKeyId: process.env.R2_ACCESS_KEY_ID || '',
-    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || '',
+    accessKeyId: env.R2_ACCESS_KEY_ID || '',
+    secretAccessKey: env.R2_SECRET_ACCESS_KEY || '',
   },
 }) : null;
 
 /** Whether uploads go to a real object store; false means the local dev stand-in. */
 export const hasObjectStore = s3 !== null;
+
+// An explicit warning, not a crash: a production server without the store still boots, and every
+// evidence upload is refused with `object_store_unconfigured` (NG-487). The warning fires only when
+// R2_ACCOUNT_ID is blank (`hasObjectStore` is keyed on it). A set account with a blank access key or
+// secret builds the client anyway and the upload then fails with a signature error, so no warning.
+// Names only, never values.
+if (env.NODE_ENV === 'production' && !hasObjectStore) {
+  console.warn(
+    '[R2 Storage] Object store is not configured: R2_ACCOUNT_ID is unset; evidence uploads are refused until it is set.',
+  );
+}
 
 /**
  * True when this is a production server with no object store configured.

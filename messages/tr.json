@@ -706,6 +706,7 @@
       "words": "Kelime: {count} / {max}",
       "noTemplate": "Sistemde konsept notu şablonu bulunamadı. Seed verisini yükleyin.",
       "invalidSection": "Taslak üretilemedi: şablondaki \"{section}\" bölümünün kelime sınırı geçersiz. Şablonu düzeltip yeniden deneyin. Kredi harcanmadı.",
+      "partialDraft": "Taslak kısmen kaydedildi. Yazılamayan bölümler: {sections}. Bu bölümleri elle yazın. Yazılabilen bölümlerin kredisi zaten harcandı.",
       "backToOpportunity": "← Fırsata dön",
       "draftErrors": {
         "AI_NOT_CONFIGURED": "Taslak üretilemedi: bu ortamda yapay zekâ hizmeti yapılandırılmamış. Yöneticinize bildirin. Kredi harcanmadı.",
@@ -713,12 +714,15 @@
         "PLAN_LIMIT": "Taslak üretilemedi: planınızın bu ayki yapay zekâ kullanım hakkı doldu.",
         "RETRIEVAL_FAILED": "Taslak üretilemedi: arka plan bilgileri şu anda alınamıyor. Birkaç dakika sonra yeniden deneyin.",
         "NOT_FOUND": "Taslak üretilemedi: fırsat ya da şablon bulunamadı. Sayfayı yenileyip yeniden deneyin.",
+        "EMPTY_DRAFT": "Taslak üretilemedi: model hiçbir bölüm için metin döndürmedi. Hiçbir şey kaydedilmedi. Yeniden deneyin.",
+        "INVALID": "Taslak üretilemedi: istek geçersiz. Sayfayı yenileyip yeniden deneyin. Kredi harcanmadı.",
         "UNKNOWN": "Taslak üretilemedi. Lütfen yeniden deneyin; sorun sürerse yöneticinize bildirin."
       },
       "saveErrors": {
         "NOT_FOUND": "Kaydedilemedi: not, fırsat ya da şablon bulunamadı. Sayfayı yenileyip yeniden deneyin.",
         "templateUnavailable": "Kaydedilemedi: bu notun şablonu artık size açık değil. Değişiklikleriniz kaydedilmedi; metni kopyalayıp yöneticinize bildirin.",
         "INVALID": "Kaydedilemedi: gönderilen içerik geçersiz.",
+        "EMPTY": "Kaydedilemedi: yeni bir konsept notu kaydetmeden önce en az bir bölüme metin yazın.",
         "UNKNOWN": "Kaydedilemedi. Lütfen yeniden deneyin."
       }
     },
@@ -888,7 +892,9 @@
     "emptyState": {
       "noCordisDataAdmin": "Ortak veritabanı (CORDIS) henüz içe aktarılmadı, bu yüzden aday üretilemiyor. İçe aktarımı Yönetici Konsolu'ndaki CORDIS sayfasından kuyruğa alabilirsiniz.",
       "openCordisAdmin": "CORDIS içe aktarma sayfasını aç",
-      "noMatch": "CORDIS verisinde bu koltuğa uyan aday bulunamadı. Fırsatın konu kodunu ve koltuğun rolünü kontrol edin."
+      "noMatch": "CORDIS verisinde bu koltuğa uyan aday bulunamadı. Fırsatın konu kodunu ve koltuğun rolünü kontrol edin.",
+      "noTopic": "Bu fırsatın çağrı/konu kodu tanınmadı, bu yüzden CORDIS'te aday aranamıyor. Fırsatın konu kodunu kontrol edin.",
+      "openOpportunity": "Fırsat sayfasını aç"
     },
     "dimension": {
       "topicExperience": "Konu deneyimi",
@@ -4622,7 +4628,7 @@
   "m7": {
     "tto": {
       "matchingStatLabel": "Çağrı Eşleştirme",
-      "matchingStatValue": "Kütüphane Yükleniyor",
+      "matchingStatValue": "Henüz eşleşme yok",
       "emptyPortfolio": "Portföyde henüz teknoloji kaydı bulunmamaktadır.",
       "emptyPortfolioHint": "Yukarıdaki form aracılığıyla yeni bir teknoloji ekleyerek başlayın.",
       "matchCalls": "AB Çağrıları Eşleştir",
@@ -6563,7 +6569,20 @@
       "lear": "LEAR",
       "participation": "Katılım kararı",
       "participationYes": "Alındı ({date})",
-      "participationNo": "Alınmadı"
+      "participationNo": "Alınmadı",
+      "scoreHint": "Puan; konu eşleşmesi ve kurum geçmişinden hesaplanır. Veri yoksa puan çıkmaz.",
+      "topicStatsLink": "Konu başarı oranlarını yönet (yönetici)",
+      "picLink": "PIC'i profil ayarlarında düzenle"
+    },
+    "input": {
+      "saveFailed": "Kayıt yapılamadı; yeniden deneyin.",
+      "saving": "Kaydediliyor…",
+      "save": "Kaydet",
+      "saved": "Kaydedildi",
+      "participationForm": "Katılım kararı",
+      "participationApproved": "Katılım onaylandı",
+      "decisionAt": "Karar tarihi",
+      "decisionRef": "Karar referansı"
     },
     "g1": {
       "partners": "Ortak sayısı",
@@ -6625,5 +6644,40 @@
       "contactDetailsInSummary": "Not e-posta adresi veya telefon numarası içeriyor. İletişim bilgisini nottan çıkarın; kişi kaydını kullanın.",
       "invalidInput": "Geçersiz temas kaydı."
     }
+  },
+  "SimilarProjects": {
+    "title": "Benzer fonlanmış projeler",
+    "subtitle": "Bu konuya yakın, CORDIS'te kayıtlı fonlanmış projeler; program, konsorsiyum ve bütçe CORDIS kaydından.",
+    "loading": "Benzer projeler aranıyor…",
+    "error": "Benzer projeler şu an yüklenemedi.",
+    "locked": "Benzer fonlanmış projeleri görmek için planınızı yükseltin.",
+    "upgradeCta": "Planı yükselt",
+    "noData": "Veri hazırlanıyor: CORDIS proje kayıtları henüz içe aktarılmadı; benzer projeler hazır olduğunda burada görünecek.",
+    "noMatch": "Bu konu için CORDIS'te benzer fonlanmış proje bulunamadı.",
+    "insufficient": "Yalnız {count, plural, other {# benzer proje}} bulundu (hedef en az {minimum, number}). Sonuçları dikkatle yorumlayın.",
+    "count": "{count, plural, other {# benzer fonlanmış proje}}",
+    "attribution": "Kaynak: CORDIS, Avrupa Komisyonu (CC BY 4.0)",
+    "attributionScoped": "Kaynak: CORDIS ({frameworks}), Avrupa Komisyonu (CC BY 4.0). Aranan programlar: {frameworks}.",
+    "unknown": "bilinmiyor",
+    "totalCost": "Toplam maliyet:",
+    "ecContribution": "AB katkısı:",
+    "consortium": "Konsorsiyum:",
+    "consortiumSummary": "{size, plural, other {# ortak}}, {countries, plural, other {# ülke}}",
+    "coordinator": "Koordinatör:",
+    "duration": "Süre:",
+    "durationMonths": "{count, plural, other {# ay}}",
+    "outputs": "Çıktılar:",
+    "outputsPreparing": "veri hazırlanıyor",
+    "matchedByLabel": "Neden listelendi",
+    "signal": {
+      "same_topic": "Aynı konu kodu",
+      "same_topic_other_year": "Aynı konu, başka yıl",
+      "same_cluster": "Aynı küme",
+      "keyword": "Anahtar kelime örtüşmesi"
+    },
+    "showMembers": "Konsorsiyumu göster ({count, plural, other {# ortak}})",
+    "roleCoordinator": "koordinatör",
+    "roleParticipant": "ortak",
+    "evidence": "Kayıt: CORDIS proje {id}"
   }
 }

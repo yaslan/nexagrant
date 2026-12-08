@@ -95,6 +95,11 @@ yüzden bir tasarım ortağının hattında ya da KPI panosunda **görünmez**. 
   CORDIS bağı yoksa NULL kalır; üye `setEvidenceOrgTypeAction` (zod, `edit_proposal`) ile seçer ya da CORDIS
   değerini düzeltir → kaynak `USER`; `null` ikisini de temizler. Mevcut satırlar doldurulmaz (NULL, ekranda
   "Belirtilmemiş"). `CordisOrganization` sistem-geneli başvuru verisidir, yalnız okunur.
+  **Anlık kopya (NG-472):** `orgType` yükleme anındaki kopyadır; `Tenant.pic` sonradan değişirse ya da CORDIS
+  satırı yenilenirse eski `Evidence` satırları güncellenmez (yeniden eşleme yok; kiracı kurumunu değiştirirse
+  eski kanıt kendi kurum tipini korur, düzeltmek için üye `USER` ile seçer). Okuma yolu yalnız
+  `src/lib/evidence/org-type-source.ts` (kiracının kendi PIC satırı); ters-kapsam testinde
+  `NG_PIC_ONLY_READERS` ile tek dosya olarak muaf, evidence rotaları değil.
 - `Evidence` virüs taraması (NG-239, §18.3; migration `add-evidence-scan-status.sql`, mevcut `tenant_isolation`
   politikası kapsar): `scanStatus EvidenceScanStatus` (`PENDING|CLEAN|INFECTED|ERROR`, varsayılan `PENDING`),
   `scannedAt` (son taramanın bittiği an), `scanSignature` (yalnız `INFECTED`'de clamd imza adı), `scanAttempts`
@@ -1452,7 +1457,16 @@ Fırsat detay sayfasındaki (`/[workspace]/pipeline/[id]`, "Görevler" sekmesi) 
 - **Saat:** tarayıcı `datetime-local` değerini kendi saat diliminde UTC anına çevirir; sayfa son tarihi `dueTz`'de ve izleyenin saat diliminde (farklıysa) gösterir (`ZonedDateTime`).
 - Migration `prisma/migrations/add-opportunity-task.sql` (yalnız ekler, idempotent), geri alma `add-opportunity-task.down.sql` (kayıplı: tüm görevler gider; dışa aktarma komutu dosyada).
 
-## 43. İletişim kaydı: `ContactLog` (NG-56 · BE-15 · şartname §17.3)
+## 43. Benzer fonlanmış projeler: `CordisProject.searchVector` (NG-50 · BE-16)
+
+- **Yeni tablo yok.** `GET /api/cordis/similar-projects?topic=<Topic.identifier>&limit=5..25` mevcut CORDIS grafiğinden okur (`src/lib/k2-cordis/similar-projects.ts`). Kapı ve plan özelliği `/api/cordis/projects` ile aynı (`similar_projects`, M1 arkası; `src/lib/billing/nexagrant/bindings.ts`).
+- **`CordisProject.searchVector`:** `tsvector` = `to_tsvector('english', title || ' ' || objective)`. Şemada `Unsupported("tsvector")?` + `@@index(type: Gin)` (`CordisProject_searchVector_idx`). Hiçbir içe aktarıcı yazmaz; `CordisProject_searchVector_trg` tetikleyicisi (`BEFORE INSERT OR UPDATE OF title, objective`) doldurur. `GENERATED ALWAYS … STORED` değil: Prisma 7 `db push` üretim ifadesini varsayılan sanıp düşürmeye çalışıyor, Postgres reddediyor ve `pnpm db:setup` ikinci kez koşamıyordu. Migration `add-cordis-project-search-vector.sql` (idempotent: `ADD COLUMN`/`CREATE INDEX IF NOT EXISTS`, `CREATE OR REPLACE FUNCTION`, tetikleyici düşür-kur, geri doldurma yalnız `NULL` satırlar; ikinci koşu `UPDATE 0`). Geri alma `add-cordis-project-search-vector.down.sql` (kayıpsız: değer başlık ve özetten türetilir). Kiracısız referans veri, RLS değişmez.
+- **Benzerlik sinyalleri ve puan:** aynı konu kodu (4), aynı konu başka yıl (`HORIZON-CL5-____-D4-01%`, 2), aynı küme (`HORIZON-CL5-%`, 1, yalnız artırır, tek başına aday yapmaz), konu metniyle anahtar kelime örtüşmesi (`ts_rank_cd`, normalize 32, 0–1). Aday = 1, 2 ya da 4. Sıra: puan ↓, `ecMaxContribution` ↓, `id` ↑. Her satır `similarity.matchedBy` ile neden listelendiğini söyler.
+- **"Fonlanmış":** `framework IN ('HORIZON','H2020')`, `status` `TERMINATED` değil, `ecMaxContribution > 0`. keep.eu'nun aynı tabloya yazdığı `INTERREG` satırları dışarıda (kart: kaynak yalnız CORDIS).
+- **Para:** CORDIS tam EUR saklar; yanıt her tutarı tam sayı sent olarak verir (`totalCostCents`, `ecMaxContributionCents`, üye `ecContributionCents`; `× 100` kesin, güvenli tamsayı dışı → `null`). Her satır `evidence: { source: 'CORDIS', projectId, importedAt }` taşır.
+- **Boş veri:** `status` = `ok` (≥ 5) · `insufficient` (1–4) · `no_match` (bu konu için yok) · `no_data` (hiç fonlanmış CORDIS hibesi yok, ör. DV-06 öncesi canlı). Hepsi `200`; ekran uyarı gösterir. Bilinmeyen konu `404 topic_not_found`, bozuk girdi `400 invalid_query`.
+
+## 44. İletişim kaydı: `ContactLog` (NG-56 · BE-15 · şartname §17.3)
 
 - **`ContactLog` (kiracıya özel, RLS `tenant_isolation`, `FORCE` açık):** bir fırsatta yapılan temasın kaydı. Alanlar: `tenantId`, `opportunityId` → `Opportunity` (bileşik FK `(opportunityId, tenantId)`, `ON DELETE CASCADE`), `channel` (`ContactChannel`: `EMAIL|PHONE|MEETING|OTHER`), `leadContactId?` (temasa geçilen kişi, `LeadContact`), `summary` (kısa not, en çok 1000 karakter), `contactedAt` (UTC), `createdById?` (`User`, `ON DELETE SET NULL`), `createdAt`. İndeksler: `(tenantId, opportunityId, contactedAt)`, `(tenantId, leadContactId)`, `(createdById)`.
 - **Tek yazıcı:** `src/lib/contact-log/records.ts` → `recordContactLog` (`withTenant`; kiracı kimliği yoksa önce hata). Satır yalnız eklenir, güncelleme ve silme yolu yok.

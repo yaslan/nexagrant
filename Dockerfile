@@ -24,7 +24,11 @@ ENV NODE_ENV=production
 # The client is generated here, not in deps: `next build` imports
 # .prisma/client (index-browser) and fails without it (İNCELEME-38 B-2).
 RUN node_modules/.bin/prisma generate
-RUN pnpm build
+# NG-488: the revision and the build instant are frozen into the web bundle (next.config.ts `env`);
+# GET /api/health reports them. Build with GIT_REVISION=$(git rev-parse HEAD), as for the labels below.
+ARG GIT_REVISION=unknown
+ENV FB_BUILD_COMMIT=$GIT_REVISION
+RUN FB_BUILD_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" pnpm build
 
 # Scheduled-job worker (ADR-0008): `docker build --target worker`.
 # Sits BEFORE `runner` on purpose: without --target, docker builds the LAST

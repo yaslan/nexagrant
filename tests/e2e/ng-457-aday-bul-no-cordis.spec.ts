@@ -20,10 +20,17 @@ import { presentIds, requireId } from '../helpers/teardown-guard';
 const SHOTS = shotsDir('NG-457-evidence');
 const TENANT = 'demo-tenant';
 const WS = { id: 'ng457-e2e-ws', slug: 'ng457-e2e', name: 'NG-457 e2e' };
+// NG-473: the opportunity has a topic code (so the CORDIS question is asked) that the seeded
+// topic row carries; no CORDIS rows exist for it, so the answer is NO_CORDIS_DATA.
+const TOPIC = 'HORIZON-CL5-2026-D4-01';
 const OPP = 'ng457-e2e-opp';
 const SEAT = 'ng457-e2e-seat-research';
 const SEAT_ROLE = 'research';
 const URL = `/tr/${WS.slug}/pipeline/${OPP}/consortium`;
+// NG-473: an opportunity whose topic code is empty → NO_TOPIC, whatever the CORDIS state.
+const OPP_NO_TOPIC = 'ng457-e2e-opp-notopic';
+const SEAT_NO_TOPIC = 'ng457-e2e-seat-notopic';
+const URL_NO_TOPIC = `/tr/${WS.slug}/pipeline/${OPP_NO_TOPIC}/consortium`;
 const ADMIN = { userId: 'ng457-e2e-admin', email: 'ng457.admin@e2e.fabrika.test', role: 'TENANT_OWNER' as const, tenantId: TENANT, isPlatformAdmin: true };
 const MEMBER = { userId: 'ng457-e2e-member', email: 'ng457.member@e2e.fabrika.test', role: 'TENANT_OWNER' as const, tenantId: TENANT };
 
@@ -46,16 +53,16 @@ async function removeQueuedK2Job() {
 
 async function rollback() {
   await removeQueuedK2Job();
-  await prisma.seatCandidate.deleteMany({ where: { seatId: { in: presentIds([SEAT]) } } });
-  await prisma.consortiumSeat.deleteMany({ where: { opportunityId: { in: presentIds([OPP]) } } });
-  await prisma.opportunity.deleteMany({ where: { id: { in: presentIds([OPP]) } } });
+  await prisma.seatCandidate.deleteMany({ where: { seatId: { in: presentIds([SEAT, SEAT_NO_TOPIC]) } } });
+  await prisma.consortiumSeat.deleteMany({ where: { opportunityId: { in: presentIds([OPP, OPP_NO_TOPIC]) } } });
+  await prisma.opportunity.deleteMany({ where: { id: { in: presentIds([OPP, OPP_NO_TOPIC]) } } });
 }
 
-async function openSeat(page: Page, who: typeof ADMIN | typeof MEMBER) {
+async function openSeat(page: Page, who: typeof ADMIN | typeof MEMBER, url = URL) {
   requireId(SEAT, 'SEAT');
   await signInAs(page, { id: who.userId, email: who.email, tenantId: TENANT, role: who.role });
-  await page.goto(URL);
-  await page.waitForURL(`**${URL}`, { timeout: 30_000 });
+  await page.goto(url);
+  await page.waitForURL(`**${url}`, { timeout: 30_000 });
   return page.getByTestId(`m8-builder-seat-${SEAT_ROLE}`);
 }
 
@@ -70,11 +77,20 @@ test.describe('NG-457 Aday Bul with no CORDIS data', () => {
       update: { status: 'ON' },
     });
     const ws = await prisma.workspace.findFirstOrThrow({ where: { tenantId: TENANT, slug: WS.slug }, select: { id: true } });
+    // Opportunity.topicId is a plain identifier (no FK); the matcher resolves it through the Topic
+    // row, which `pnpm db:seed` creates. Without that row the topic would count as unresolved.
+    await prisma.topic.findFirstOrThrow({ where: { identifier: TOPIC }, select: { id: true } });
     await prisma.opportunity.create({
-      data: { id: OPP, tenantId: TENANT, workspaceId: ws.id, title: 'NG-457 e2e — empty CORDIS', stage: 'G0', status: 'ACTIVE' },
+      data: { id: OPP, tenantId: TENANT, workspaceId: ws.id, topicId: TOPIC, title: 'NG-457 e2e — empty CORDIS', stage: 'G0', status: 'ACTIVE' },
     });
     await prisma.consortiumSeat.create({
       data: { id: SEAT, tenantId: TENANT, opportunityId: OPP, roleKey: SEAT_ROLE, status: 'OPEN' },
+    });
+    await prisma.opportunity.create({
+      data: { id: OPP_NO_TOPIC, tenantId: TENANT, workspaceId: ws.id, topicId: null, title: 'NG-473 e2e — no topic code', stage: 'G0', status: 'ACTIVE' },
+    });
+    await prisma.consortiumSeat.create({
+      data: { id: SEAT_NO_TOPIC, tenantId: TENANT, opportunityId: OPP_NO_TOPIC, roleKey: SEAT_ROLE, status: 'OPEN' },
     });
   });
 
@@ -142,5 +158,20 @@ test.describe('NG-457 Aday Bul with no CORDIS data', () => {
     await expect(box).toContainText('Yöneticinizden K2 içe aktarımını çalıştırmasını isteyin');
     await expect(box.getByRole('link')).toHaveCount(0);
     await page.screenshot({ path: `${SHOTS}/03-aday-bul-no-cordis-member.png`, fullPage: true });
+  });
+
+  // NG-473: a topic code that cannot be resolved is the problem, whatever the CORDIS state. The
+  // platform admin is told to fix the opportunity, not sent to the import page.
+  test('no topic code: NO_TOPIC for the admin too, opportunity link, no CORDIS link', async ({ page }) => {
+    const row = await openSeat(page, ADMIN, URL_NO_TOPIC);
+    await row.getByRole('button', { name: /Aday Bul/ }).click();
+
+    const box = page.getByTestId('seat-candidates-empty');
+    await expect(box).toBeVisible({ timeout: 30_000 });
+    await expect(box).toHaveAttribute('data-reason', 'NO_TOPIC');
+    await expect(box).toContainText('Bu fırsatın çağrı/konu kodu tanınmadı');
+    await expect(box.getByRole('link', { name: 'CORDIS içe aktarma sayfasını aç' })).toHaveCount(0);
+    await expect(box.getByRole('link', { name: 'Fırsat sayfasını aç' })).toHaveAttribute('href', `/tr/${WS.slug}/pipeline/${OPP_NO_TOPIC}`);
+    await page.screenshot({ path: `${SHOTS}/06-aday-bul-no-topic-admin.png`, fullPage: true });
   });
 });

@@ -20,6 +20,7 @@ import {
 import { ZonedDateTime } from '@/components/calls/ZonedDateTime';
 import AddToPipelineButton from './add-button';
 import { PartnerSignalBox } from '@/modules/m1/ui/partner-search/PartnerSignalBox';
+import { SimilarProjectsBox } from '@/modules/m1/ui/similar-projects/SimilarProjectsBox';
 import { createRelationship } from '../../relationships/actions';
 import { presentCallChanges } from '@/lib/calls/call-changes';
 import { listCallDocuments } from '@/lib/calls/call-documents';
@@ -240,6 +241,10 @@ export default async function CallDetailsPage({
               partnerHref: getWorkspaceRoute('partnerDetail', locale, workspace, ':pic'),
               addToRelationships: createRelationship,
             }}
+          />
+          <SimilarProjectsBox
+            topicIdentifier={call.id}
+            upgradeHref={getWorkspaceRoute('settingsBilling', locale, workspace)}
           />
         </div>
       ),

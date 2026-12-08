@@ -706,6 +706,7 @@
       "words": "Words: {count} / {max}",
       "noTemplate": "No concept note template found in the system. Run the seed.",
       "invalidSection": "The draft could not be generated: section \"{section}\" of the template has an invalid word limit. Fix the template and try again. No credits were used.",
+      "partialDraft": "The draft was saved in part. These sections were not written: {sections}. Write them by hand. The sections that were written have already used their credits.",
       "backToOpportunity": "← Back to opportunity",
       "draftErrors": {
         "AI_NOT_CONFIGURED": "The draft could not be generated: the AI service is not configured in this environment. Tell your administrator. No credits were used.",
@@ -713,12 +714,15 @@
         "PLAN_LIMIT": "The draft could not be generated: your plan's AI allowance for this month is used up.",
         "RETRIEVAL_FAILED": "The draft could not be generated: background information cannot be retrieved right now. Try again in a few minutes.",
         "NOT_FOUND": "The draft could not be generated: the opportunity or template was not found. Refresh the page and try again.",
+        "EMPTY_DRAFT": "The draft could not be generated: the model returned no text for any section. Nothing was saved. Try again.",
+        "INVALID": "The draft could not be generated: the request is not valid. Refresh the page and try again. No credits were used.",
         "UNKNOWN": "The draft could not be generated. Please try again; if it keeps failing, tell your administrator."
       },
       "saveErrors": {
         "NOT_FOUND": "Could not save: the note, opportunity or template was not found. Refresh the page and try again.",
         "templateUnavailable": "Could not save: this note's template is no longer available to you. Your changes were not saved; copy the text and tell your administrator.",
         "INVALID": "Could not save: the content sent is not valid.",
+        "EMPTY": "Could not save: write at least one section before saving a new concept note.",
         "UNKNOWN": "Could not save. Please try again."
       }
     },
@@ -888,6 +892,8 @@
     "emptyState": {
       "noCordisDataAdmin": "The CORDIS partner database has not been imported yet, so no candidate can be produced. You can queue the import from the CORDIS page of the Admin Console.",
       "openCordisAdmin": "Open the CORDIS import page",
+      "noTopic": "This opportunity's call/topic code was not recognised, so no candidate can be searched in CORDIS. Check the opportunity's topic code.",
+      "openOpportunity": "Open the opportunity page",
       "noMatch": "No organisation in the CORDIS data fits this seat. Check the opportunity's topic code and the seat's role."
     },
     "dimension": {
@@ -4622,7 +4628,7 @@
   "m7": {
     "tto": {
       "matchingStatLabel": "Call matching",
-      "matchingStatValue": "Library loading",
+      "matchingStatValue": "No matches yet",
       "emptyPortfolio": "No technologies in the portfolio yet.",
       "emptyPortfolioHint": "Start by adding a new technology with the form above.",
       "matchCalls": "Match EU calls",
@@ -6563,7 +6569,20 @@
       "lear": "LEAR",
       "participation": "Participation decision",
       "participationYes": "Taken ({date})",
-      "participationNo": "Not taken"
+      "participationNo": "Not taken",
+      "scoreHint": "The score is derived from topic match and institutional history. Without that data, no score is produced.",
+      "topicStatsLink": "Manage topic success rates (admin)",
+      "picLink": "Edit the PIC in profile settings"
+    },
+    "input": {
+      "saveFailed": "Could not save; try again.",
+      "saving": "Saving…",
+      "save": "Save",
+      "saved": "Saved",
+      "participationForm": "Participation decision",
+      "participationApproved": "Participation approved",
+      "decisionAt": "Decision date",
+      "decisionRef": "Decision reference"
     },
     "g1": {
       "partners": "Number of partners",
@@ -6625,5 +6644,40 @@
       "contactDetailsInSummary": "The note contains an e-mail address or phone number. Remove the contact details; use the person record instead.",
       "invalidInput": "Invalid contact log entry."
     }
+  },
+  "SimilarProjects": {
+    "title": "Similar funded projects",
+    "subtitle": "Funded projects in CORDIS close to this topic; programme, consortium and budget from the CORDIS record.",
+    "loading": "Looking for similar projects…",
+    "error": "Similar projects could not be loaded right now.",
+    "locked": "Upgrade your plan to see similar funded projects.",
+    "upgradeCta": "Upgrade plan",
+    "noData": "Data is being prepared: CORDIS project records have not been imported yet; similar projects will appear here once they are ready.",
+    "noMatch": "No similar funded project was found in CORDIS for this topic.",
+    "insufficient": "Only {count, plural, one {# similar project} other {# similar projects}} found (target at least {minimum, number}). Read the results with care.",
+    "count": "{count, plural, one {# similar funded project} other {# similar funded projects}}",
+    "attribution": "Source: CORDIS, European Commission (CC BY 4.0)",
+    "attributionScoped": "Source: CORDIS ({frameworks}), European Commission (CC BY 4.0). Searched programmes: {frameworks}.",
+    "unknown": "unknown",
+    "totalCost": "Total cost:",
+    "ecContribution": "EU contribution:",
+    "consortium": "Consortium:",
+    "consortiumSummary": "{size, plural, one {# partner} other {# partners}}, {countries, plural, one {# country} other {# countries}}",
+    "coordinator": "Coordinator:",
+    "duration": "Duration:",
+    "durationMonths": "{count, plural, other {# month(s)}}",
+    "outputs": "Outputs:",
+    "outputsPreparing": "data being prepared",
+    "matchedByLabel": "Why it is listed",
+    "signal": {
+      "same_topic": "Same topic code",
+      "same_topic_other_year": "Same topic, other year",
+      "same_cluster": "Same cluster",
+      "keyword": "Keyword overlap"
+    },
+    "showMembers": "Show consortium ({count, plural, one {# partner} other {# partners}})",
+    "roleCoordinator": "coordinator",
+    "roleParticipant": "partner",
+    "evidence": "Record: CORDIS project {id}"
   }
 }

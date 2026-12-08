@@ -65,13 +65,23 @@ export default function ConceptNoteEditor({
         setCurrentNoteId(result.noteId);
         setContent(result.content);
         setNeedsReview(result.needsReview);
-        // B1: without background documents the numbers and names are the model's
-        // own, so the editor says so next to the success message. "Some sections"
-        // and "no section" are different warnings (Bulgu 2).
-        const level = groundingLevel(result.groundedSections);
-        const text =
-          level === 'full' ? t('generated') : level === 'partial' ? t('generatedPartlyUngrounded') : t('generatedUngrounded');
-        setNotice({ kind: 'ok', text });
+        // NG-466 (NG-456 Ö1): a partial draft was saved. Name the sections that were
+        // not written and why generation stopped, so the user does not take it for a whole draft.
+        if (result.missingSections.length > 0) {
+          const labels = result.missingSections
+            .map((key) => schema.find((item) => item.key === key)?.labelKey || key)
+            .join(', ');
+          const reason = result.partialReason ? ` ${t(`draftErrors.${result.partialReason}`)}` : '';
+          setNotice({ kind: 'error', text: `${t('partialDraft', { sections: labels })}${reason}` });
+        } else {
+          // B1: without background documents the numbers and names are the model's
+          // own, so the editor says so next to the success message. "Some sections"
+          // and "no section" are different warnings (Bulgu 2).
+          const level = groundingLevel(result.groundedSections);
+          const text =
+            level === 'full' ? t('generated') : level === 'partial' ? t('generatedPartlyUngrounded') : t('generatedUngrounded');
+          setNotice({ kind: 'ok', text });
+        }
       } else if (result.code === 'INVALID_SECTION') {
         const section = result.section ?? '';
         setNotice({

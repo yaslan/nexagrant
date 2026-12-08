@@ -105,13 +105,16 @@ function countDecoded(stream: object, bytes: number): void {
   const had = m.perStream.get(stream) ?? 0;
   if (bytes <= had) return;
   const total = m.total + bytes - had;
-  if (bytes > m.limits.maxStreamInflatedBytes || total > m.limits.maxInflatedBytes) {
+  const streamOver = bytes > m.limits.maxStreamInflatedBytes;
+  if (streamOver || total > m.limits.maxInflatedBytes) {
     m.refused = {
       kind: 'limit',
       code: 'parse_too_heavy',
       detail: {
         maxInflatedMb: Math.round(m.limits.maxInflatedBytes / MB),
         maxStreamInflatedMb: Math.round(m.limits.maxStreamInflatedBytes / MB),
+        // Which cap refused: 1 = the one-stream cap, 0 = the all-streams cap. Lets a test name the cap.
+        streamCapRefused: streamOver ? 1 : 0,
       },
     };
     m.onRefused?.(m.refused);

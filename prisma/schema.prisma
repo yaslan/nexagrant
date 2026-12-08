@@ -1131,11 +1131,16 @@ model CordisProject {
   contentUpdateDate  DateTime?
   rawJson            Json?
   importedAt         DateTime   @default(now())
+  // NG-50: to_tsvector('english', title || ' ' || objective), kept by a DB trigger (no importer
+  // writes it). Read by src/lib/k2-cordis/similar-projects.ts.
+  // Migration: prisma/migrations/add-cordis-project-search-vector.sql (trigger + backfill).
+  searchVector       Unsupported("tsvector")?
 
   participations     CordisParticipation[]
   topics             CordisProjectTopic[]
   scivocs            CordisProjectSciVoc[]
 
+  @@index([searchVector], type: Gin, map: "CordisProject_searchVector_idx")
   @@index([startDate])
   @@index([masterCall])
   @@index([framework])

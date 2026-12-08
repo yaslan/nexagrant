@@ -42,6 +42,8 @@ export type ConceptNoteContent = Record<string, string>;
  *   - RETRIEVAL_FAILED     — the background-context search failed for another reason.
  *   - NOT_FOUND            — the opportunity or template is not this tenant's.
  *   - INVALID_SECTION      — a template section has no usable word limit (`section` names it).
+ *   - EMPTY_DRAFT          — the model returned no text for any section; nothing is saved (NG-466 Ö3).
+ *   - INVALID              — the call's input failed validation (NG-479); nothing is looked up or billed.
  *   - UNKNOWN              — anything else; `digest` carries a known refusal digest
  *                            (truncated or refused answer, role, pilot) when there is one.
  */
@@ -52,6 +54,8 @@ export type ConceptDraftErrorCode =
   | 'RETRIEVAL_FAILED'
   | 'NOT_FOUND'
   | 'INVALID_SECTION'
+  | 'EMPTY_DRAFT'
+  | 'INVALID'
   | 'UNKNOWN';
 
 export type ConceptDraftFailure = { ok: false; code: ConceptDraftErrorCode; section?: string; digest?: string };
@@ -65,6 +69,10 @@ export type ConceptDraftFailure = { ok: false; code: ConceptDraftErrorCode; sect
  *   - `needsReview`: per section, true when it had no background text and its output
  *     still contains a figure, a percentage or an amount (NG-456 B1). Not persisted:
  *     the editor shows it for the draft just generated.
+ *   - `missingSections`: template section keys with no text. Empty when the whole
+ *     draft was generated. Non-empty means the draft was saved as a partial draft
+ *     (NG-466 Ö1): the sections drafted before a failure are kept.
+ *   - `partialReason`: why generation stopped early, when it did.
  */
 export type ConceptDraftResult =
   | {
@@ -74,6 +82,8 @@ export type ConceptDraftResult =
       grounded: boolean;
       groundedSections: Record<string, boolean>;
       needsReview: Record<string, boolean>;
+      missingSections: string[];
+      partialReason?: ConceptDraftErrorCode;
     }
   | ConceptDraftFailure;
 
@@ -85,7 +95,8 @@ export type ConceptDraftResult =
 export type ConceptSaveResult =
   | { ok: true; noteId: string }
   | { ok: false; code: 'NOT_FOUND'; reason?: 'TEMPLATE' }
-  | { ok: false; code: 'INVALID' | 'UNKNOWN' };
+  // EMPTY: a new note with no text in any section is not saved (NG-466 Ö3).
+  | { ok: false; code: 'INVALID' | 'UNKNOWN' | 'EMPTY' };
 
 /** `model ConceptTemplate` — platform or tenant catalogue entry. */
 export interface ConceptTemplateRow {

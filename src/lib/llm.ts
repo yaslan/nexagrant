@@ -420,6 +420,20 @@ function fakeAnswerFor(module: string, purpose: string): string | undefined {
   return Object.hasOwn(FAKE_ANSWERS, `${module}:${purpose}`) ? FAKE_ANSWERS[`${module}:${purpose}`] : undefined;
 }
 
+/**
+ * NG-479: one scripted M2 section failure, so the partial-draft notice (NG-466 Ö1) can be clicked
+ * through in e2e. Only the section key `e2e-failing-section` is listed, and only the e2e test
+ * creates a template with it. The error is thrown where the provider's would be: the section guard
+ * in actions.ts catches it, and the reservation is refunded as for any failed call.
+ */
+const FAKE_FAILURES: Readonly<Record<string, string>> = {
+  'M2:Drafting section: e2e-failing-section': 'E2E_FAKE_AI: scripted section failure; no model was called.',
+};
+/** The scripted failure for this call, or undefined. Same flag and environment gate as {@link fakeAnswerFor}. */
+function fakeFailureFor(module: string, purpose: string): string | undefined {
+  return Object.hasOwn(FAKE_FAILURES, `${module}:${purpose}`) ? FAKE_FAILURES[`${module}:${purpose}`] : undefined;
+}
+
 /** The fake provider: a complete answer, at once, with no request made. */
 function fakeProviderAnswer(
   canned: string,
@@ -852,7 +866,8 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
   // NG-209 sec F4: the e2e fake answers only the M18 calls it has a canned answer for; every
   // other call goes the real way below, flag or not (no key → the usual hard failure).
   const fakeAnswer = fakeAiEnabled() ? fakeAnswerFor(options.module, options.purpose) : undefined;
-  if (fakeAnswer === undefined) requireApiKey(provider);
+  const fakeFailure = fakeAiEnabled() ? fakeFailureFor(options.module, options.purpose) : undefined;
+  if (fakeAnswer === undefined && fakeFailure === undefined) requireApiKey(provider);
 
   // FO-288 — the price is reserved BEFORE the provider is called, under the tenant's credit lock,
   // the same model M17 uses (FO-274). The old check read the balance outside any lock and only then
@@ -870,10 +885,12 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
   const signal = signalUntil(options.deadlineAt);
   const { outcome, refusalCategory, ...result } = await withRetry(
     // NG-209: the e2e fake provider replaces the request and nothing else.
-    async () =>
-      fakeAnswer !== undefined
+    async () => {
+      if (fakeFailure !== undefined) throw new Error(fakeFailure);
+      return fakeAnswer !== undefined
         ? fakeProviderAnswer(fakeAnswer, options.module, options.purpose, messages)
-        : callProvider(messages, { provider, model, maxTokens, signal }),
+        : callProvider(messages, { provider, model, maxTokens, signal });
+    },
     3,
     1000,
     options.deadlineAt,

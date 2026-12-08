@@ -415,20 +415,23 @@ export async function runSeatMatch(
 }
 
 /**
- * Why a match pass found nobody (NG-457). `NO_CORDIS_DATA`: the partner graph the matcher reads
- * was never imported, so no seat can get a candidate until a platform admin runs the K2 import.
- * `NO_MATCH`: the graph is there and nobody fits this seat (topic, coordinator rule, minimum
- * partners). The screen used to get `[]` for both and draw nothing.
+ * Why a match pass found nobody (NG-457, NG-473). `NO_TOPIC`: the opportunity's topic code cannot
+ * be resolved, so no CORDIS lookup is possible for it; only fixing the opportunity's topic helps.
+ * `NO_CORDIS_DATA`: the partner graph the matcher reads was never imported, so no seat can get a
+ * candidate until a platform admin runs the K2 import. `NO_MATCH`: the graph is there and nobody
+ * fits this seat (topic, coordinator rule, minimum partners). The screen used to get `[]` for
+ * all of them and draw nothing.
+ * Priority when several apply: `NO_TOPIC` > `NO_CORDIS_DATA` > `NO_MATCH`.
  */
-export type SeatMatchEmptyReason = 'NO_CORDIS_DATA' | 'NO_MATCH';
+export type SeatMatchEmptyReason = 'NO_TOPIC' | 'NO_CORDIS_DATA' | 'NO_MATCH';
 
 /**
  * Asked only after a pass came back empty. It asks the same question the matcher asks
  * (see {@link runSeatMatch}): the topic experience is the CORDIS projects under this topic's
  * call prefix that also have participations. If none exists, the import never covered this
  * topic (`NO_CORDIS_DATA`). If it exists, nobody fits the seat (`NO_MATCH`).
- * An opportunity whose topic cannot be resolved has no prefix, so the import state cannot be
- * judged for it; that case answers `NO_MATCH`, whose text already points at the topic code.
+ * An opportunity whose topic cannot be resolved has no prefix, so no CORDIS lookup exists for it:
+ * the answer is `NO_TOPIC` whether or not CORDIS was imported (NG-473). Importing cannot help it.
  * One row is enough to answer, so it is a `findFirst`, not a count.
  */
 export async function emptySeatMatchReason(
@@ -441,12 +444,8 @@ export async function emptySeatMatchReason(
   });
   const topic = await findOpportunityTopic(tx, opp?.topicId);
   const prefix = topicPrefix(topic?.identifier);
-  if (!prefix) {
-    // The topic cannot be resolved, so only the import state can be asked: no participation at all
-    // means CORDIS was never imported (NO_CORDIS_DATA); otherwise the data is there and nothing fits.
-    const anyParticipation = await tx.cordisParticipation.findFirst({ select: { projectId: true } });
-    return anyParticipation ? 'NO_MATCH' : 'NO_CORDIS_DATA';
-  }
+  // No prefix: the topic code is unknown, so the CORDIS import state does not matter (NG-473).
+  if (!prefix) return 'NO_TOPIC';
 
   // Same two steps as runSeatMatch: the projects under the prefix, then their participations.
   const topicRows = await tx.cordisProjectTopic.findMany({

@@ -326,6 +326,19 @@ const envSchema = z.object({
   R2_PUBLIC_BUCKET: blankToUndefined(z.string().optional()),
   R2_BUCKET: z.string().optional(),
   /**
+   * Object-store credentials for src/lib/storage.ts (NG-487). Moved here from
+   * `process.env`, so every config read goes through this schema. They are
+   * secrets: never log a value, never copy one into a file in the repo.
+   * Blank or unset = no object store (`hasObjectStore` false). They are not
+   * `optionalUrl`-validated on purpose: a malformed endpoint must not stop the
+   * whole app from booting; storage.ts reports the missing store instead.
+   */
+  R2_ACCOUNT_ID: blankToUndefined(z.string().optional()),
+  R2_ACCESS_KEY_ID: blankToUndefined(z.string().optional()),
+  R2_SECRET_ACCESS_KEY: blankToUndefined(z.string().optional()),
+  R2_ENDPOINT: blankToUndefined(z.string().optional()),
+  R2_REGION: blankToUndefined(z.string().optional()),
+  /**
    * How many *consecutive* failed runs of the daily orphan-alert sweep
    * (`src/lib/jobs/tasks/alerts-sweep.ts`) it takes before an `error`-level
    * alert is raised for the operator.
@@ -450,9 +463,22 @@ const envSchema = z.object({
       .refine((value) => Number(value) <= 60_000, 'DB_TX_MAX_WAIT_MS must be at most 60000')
       .optional()
   ),
+  /**
+   * Build identity (NG-488), frozen into the bundle by next.config.ts `env` at `next build`
+   * (cPanel: deploy/cpanel/container-build.sh; VPS: Dockerfile builder stage). Read by
+   * {@link buildIdentity} for GET /api/health. Blank or unset = `unknown` / `null`; never a boot failure.
+   */
+  FB_BUILD_COMMIT: blankToUndefined(z.string().optional()),
+  FB_BUILD_AT: blankToUndefined(z.string().optional()),
 });
 
-const _env = envSchema.safeParse(process.env);
+// The two FB_BUILD_* lines name the variables explicitly: next.config.ts `env` inlines
+// `process.env.NAME` member expressions only, so a bare `process.env` object would miss them.
+const _env = envSchema.safeParse({
+  ...process.env,
+  FB_BUILD_COMMIT: process.env.FB_BUILD_COMMIT,
+  FB_BUILD_AT: process.env.FB_BUILD_AT,
+});
 
 if (!_env.success) {
   // `issues` names the offending variable; `format()` renders as `{}` on zod v4.
@@ -468,6 +494,23 @@ if (!_env.success) {
 assertTaxIdKeyIsNotFixture(process.env.NODE_ENV === undefined ? undefined : _env.data.NODE_ENV, _env.data.TAX_ID_ENCRYPTION_KEY);
 
 export const env = _env.data;
+
+/**
+ * Build identity for GET /api/health (NG-488). `commit` is the first 8 hex digits of the
+ * git revision the bundle was built from, or `unknown` (not built with FB_BUILD_COMMIT, or
+ * a non-hex value). `builtAt` is the UTC build instant, or `null` when missing or not a
+ * real timestamp. Nothing secret: a commit id and a build time.
+ */
+export function buildIdentity(source: { FB_BUILD_COMMIT?: string; FB_BUILD_AT?: string } = env): {
+  commit: string;
+  builtAt: string | null;
+} {
+  const raw = (source.FB_BUILD_COMMIT ?? '').trim().toLowerCase();
+  const commit = /^[0-9a-f]{7,40}$/.test(raw) ? raw.slice(0, 8) : 'unknown';
+  const at = source.FB_BUILD_AT?.trim() ?? '';
+  const builtAt = at !== '' && isRealUtcTimestamp(at) ? at : null;
+  return { commit, builtAt };
+}
 
 /**
  * NODE_ENV as the process actually set it, before the schema's
