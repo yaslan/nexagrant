@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { withTenant } from '@/lib/db';
-import { creditBalanceIn, lockTenantCredits, releaseAiReservation, reserveAiAction, resolveCredits } from '@/lib/llm';
+import { creditBalanceIn, lockTenantCredits, releaseAiReservation, reserveAiAction, resolveCredits, settleAiReservation } from '@/lib/llm';
 import { recordAlert } from '@/lib/observability/system-alert';
 
 /**
@@ -39,6 +39,7 @@ export type M18CreditDeps = {
   precheck?: (tenantId: string, purpose: string) => Promise<void>;
   reserve?: (tenantId: string, purpose: string) => Promise<M18Reservation>;
   release?: (tenantId: string, refId: string) => Promise<void>;
+  settle?: (tenantId: string, refId: string) => Promise<void>;
 };
 
 /**
@@ -120,8 +121,51 @@ export async function refundM18Action(
 }
 
 /**
+ * Marks the reservation as delivered (a `settle:M18` row, see llm.ts settleAiReservation). The debit
+ * stands as the charge; the marker is what keeps the reconciler from refunding a delivered result.
+ */
+export async function settleM18Action(tenantId: string, refId: string): Promise<void> {
+  await withTenant(tenantId, async (tx) => {
+    await lockTenantCredits(tx, tenantId);
+    await settleAiReservation(tx, { tenantId, module: M18_MODULE, refId });
+  });
+}
+
+/**
+ * Writes the settle marker, retrying a failed write. Never throws: the result is already delivered
+ * and must not be reported as failed. A marker that still cannot be written leaves the reservation
+ * unmarked and opens an `llm-settle` SystemAlert so an operator can check it before the reconciler
+ * (which refunds unmarked reservations) is run on it.
+ */
+async function settleOrAlert(tenantId: string, purpose: string, refId: string, settle: (tenantId: string, refId: string) => Promise<void>): Promise<void> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= REFUND_ATTEMPTS; attempt++) {
+    try {
+      await settle(tenantId, refId);
+      return;
+    } catch (e) {
+      lastError = e;
+      if (attempt < REFUND_ATTEMPTS) await new Promise((res) => setTimeout(res, REFUND_RETRY_BASE_MS * attempt));
+    }
+  }
+  console.error('[m18-ai] settle marker failed after retries; reservation left unmarked', { module: M18_MODULE, purpose, refId }, lastError);
+  try {
+    await recordAlert({
+      level: 'error',
+      source: 'llm-settle',
+      message: 'AI credit reservation was delivered but its settle marker could not be written',
+      meta: { module: M18_MODULE, purpose, reservation: refId },
+      dedupeKey: `llm-settle:${refId}`,
+    });
+  } catch {
+    // Best-effort: an alert that cannot be written must not replace the delivered result.
+  }
+}
+
+/**
  * Runs `deliver` with the action's price reserved. `deliver` returns `{ keep: true, value }` when the
  * tenant got what it paid for; anything else (`keep: false`, or a throw) refunds the reservation.
+ * A kept result writes the settle marker so the reconciler does not treat the reservation as orphaned.
  */
 export async function withM18Reservation<T>(
   tenantId: string,
@@ -138,6 +182,10 @@ export async function withM18Reservation<T>(
     await refundM18Action(tenantId, purpose, reservation.refId, release);
     throw e;
   }
-  if (!outcome.keep) await refundM18Action(tenantId, purpose, reservation.refId, release);
+  if (!outcome.keep) {
+    await refundM18Action(tenantId, purpose, reservation.refId, release);
+  } else {
+    await settleOrAlert(tenantId, purpose, reservation.refId, deps.settle ?? settleM18Action);
+  }
   return outcome.value;
 }

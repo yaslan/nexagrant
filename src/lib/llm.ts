@@ -675,6 +675,32 @@ export async function releaseAiReservation(
 }
 
 /**
+ * Marks a reservation as DELIVERED (the run produced its result, so the debit stands as the charge).
+ * A zero-delta `settle:<module>` row with the same `refId`: the balance is unchanged, but the
+ * reconciler (src/lib/ai-reservation-reconcile.ts) can tell a successful run from a crashed one that
+ * never refunded. Idempotent; writes nothing when no debit exists for `refId`. Call with the tenant
+ * lock held, in the same transaction as the delivered result where the module allows it.
+ */
+export async function settleAiReservation(
+  tx: Prisma.TransactionClient,
+  params: { tenantId: string; module: string; refId: string },
+): Promise<void> {
+  const debit = await tx.creditLedger.findFirst({
+    where: { tenantId: params.tenantId, refId: params.refId, reason: `usage:${params.module}`, delta: { lt: 0 } },
+    select: { id: true },
+  });
+  if (!debit) return;
+  const settled = await tx.creditLedger.findFirst({
+    where: { tenantId: params.tenantId, refId: params.refId, reason: `settle:${params.module}` },
+    select: { id: true },
+  });
+  if (settled) return;
+  await tx.creditLedger.create({
+    data: { tenantId: params.tenantId, delta: 0, reason: `settle:${params.module}`, refId: params.refId },
+  });
+}
+
+/**
  * `promptHash` for an `AiUsageLog` row: sha256, full 64 hex digits, over every
  * message including the system prompt.
  *
