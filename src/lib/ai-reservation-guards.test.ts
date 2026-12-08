@@ -19,9 +19,9 @@ describe('assertReconcilable (NG-498 Ö-2, B-2)', () => {
     expect(() => assertReconcilable({ modules: ['M18', 'M17'], before })).not.toThrow();
   });
 
-  it('refuses an unknown module (M6 has no refId pattern: it would scan nothing and report clean)', () => {
+  it('refuses an unknown module (no refId pattern: it would scan nothing and report clean)', () => {
     const before = new Date(Date.now() - 60 * MIN);
-    expect(() => assertReconcilable({ modules: ['M6'], before })).toThrow(/unknown module M6/);
+    expect(() => assertReconcilable({ modules: ['M99'], before })).toThrow(/unknown module M99/);
   });
 
   it('refuses an empty module list', () => {
