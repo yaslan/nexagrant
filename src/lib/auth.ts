@@ -373,6 +373,10 @@ export const authConfig = {
       // in src/lib/oauth-registration.ts). Google is the only OAuth provider
       // (ADR-0006, owner decision 29.09: Microsoft Entra removed).
       allowDangerousEmailAccountLinking: true,
+      // NG-514 / TASK-MXEUPVUYJTJVK — without this Google reuses the browser's
+      // open Google session, so after a sign-out a different person silently
+      // gets the previous account. select_account forces the chooser each time.
+      authorization: { params: { prompt: "select_account" } },
     }),
     // TASK-MULSCEK4JHK8X — this provider checks no password, so it is only
     // registered when demo sign-in is on. Off, `/api/auth/callback/credentials`
