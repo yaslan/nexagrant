@@ -4627,7 +4627,7 @@
   "m7": {
     "tto": {
       "matchingStatLabel": "Call matching",
-      "matchingStatValue": "Library loading",
+      "matchingStatValue": "No matches yet",
       "emptyPortfolio": "No technologies in the portfolio yet.",
       "emptyPortfolioHint": "Start by adding a new technology with the form above.",
       "matchCalls": "Match EU calls",

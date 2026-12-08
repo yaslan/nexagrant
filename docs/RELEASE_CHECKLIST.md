@@ -78,7 +78,7 @@ Sonuç: **şemadaki her anahtar `.env.example`'da var.** Fark ters yönde ve şe
 
 | Değişken | Boşsa ne olur | Durum |
 |---|---|---|
-| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_HOST` | `src/lib/storage.ts` istemci `null` (`hasObjectStore=false`). Production'da presign erken reddeder (`object_store_unconfigured`, i18n'li mesaj + `[getPresignedUploadUrlAction] no object store configured in production` hata log'u); dev'e özel `/api/evidence/mock-upload` production'da hiç dağıtılmaz (TASK-MUSFO7ELD7WYF). Yani yükleme **kapalıdır**, sessizce kaybolmaz. Ayrıca `.env.example:109` `R2_BUCKET=fabrika`, kodun varsayılanı `fonbridge-evidence` (`storage.ts`) — biri seçilmeli | **PATRON** (R2 hesabı mı, başka depolama mı). Go-live kontrolü: canlıda bir PDF yükle → satır oluşmalı; "dosya deposu yapılandırılmamış" görülürse R2_* eksik |
+| `R2_ACCOUNT_ID` (yalnız bu değişken; `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` boşsa istemci kurulur ve yükleme imza hatasıyla düşer), `R2_BUCKET`, `R2_PUBLIC_HOST` | `R2_ACCOUNT_ID` boşsa `src/lib/storage.ts` istemci `null` (`hasObjectStore=false`). Production'da presign erken reddeder (`object_store_unconfigured`, i18n'li mesaj + `[getPresignedUploadUrlAction] no object store configured in production` hata log'u); dev'e özel `/api/evidence/mock-upload` production'da hiç dağıtılmaz (TASK-MUSFO7ELD7WYF). Yani yükleme **kapalıdır**, sessizce kaybolmaz. Ayrıca `.env.example:109` `R2_BUCKET=fabrika`, kodun varsayılanı `fonbridge-evidence` (`storage.ts`) — biri seçilmeli | **PATRON** (R2 hesabı mı, başka depolama mı). Go-live kontrolü: canlıda bir PDF yükle → satır oluşmalı; "dosya deposu yapılandırılmamış" görülürse R2_* eksik |
 | `WORKER_URL`, `WORKER_TOKEN` | `k2-monthly-cordis` (ayda bir, 1'i 04:00 UTC) `http://localhost:8000`'e gider → Python CORDIS servisi (`workers/cordis`) yoksa iş düşer, `job-queue` alarmı | PATRON (pilotta CORDIS aylık yenileme gerekli mi?) |
 | `FEEDBACK_DIGEST_TO` | haftalık geri bildirim özeti hesaplanır, gönderilmez | PATRON (adres) |
 | `JOBS_DATABASE_URL` | boş = `DATABASE_URL`. Worker ilk açılışta `graphile_worker` şemasını **kurar** → bu rolün şema oluşturma yetkisi olmalı; `fabrika_app`'in yoksa ayrı rol gerekir (ADR-0008 §6.6) | EKSİK (rol yetkisi canlı DB'de ölçülecek) |
@@ -103,6 +103,21 @@ Bunları üretimde doldurmak **hiçbir şeyi değiştirmez** (ör. `EMBEDDING_MO
 Kaldırılan servislerin (Sentry, Resend, Inngest, Entra, Outlook, SAML) hiçbir anahtarı `.env.example` ya da `src/lib/env.ts`'de **yok** (`grep -iE 'inngest|resend|sentry|entra|azure|outlook|saml|microsoft'` → boş). HAZIR.
 
 ---
+
+### 2.5 R2 anahtarları (kanıt yükleme) — NG-487
+
+Kanıt dosyaları Cloudflare R2'ye (ya da R2 uyumlu bir depoya) yazılır. Bu değişkenler **sunucu ortamında** ayarlanır; değerleri bu dosyaya, repoya, sohbete ya da log'a yazma. `src/lib/env.ts` doğrular, `src/lib/storage.ts` okur.
+
+Adlar (değer yok):
+
+- `R2_ACCOUNT_ID`
+- `R2_ACCESS_KEY_ID`
+- `R2_SECRET_ACCESS_KEY`
+- `R2_BUCKET`
+- `R2_ENDPOINT` (yalnız R2 dışı, S3 uyumlu depo için; R2'de boş)
+- `R2_REGION` (boş = `auto`)
+
+Kontrol: üretimde `R2_ACCOUNT_ID` boşsa sunucu açılır ama uyarı log'lanır (`[R2 Storage] Object store is not configured: R2_ACCOUNT_ID is unset …`) ve kanıt yüklemesi `object_store_unconfigured` ile reddedilir; kullanıcıya "dosya deposu yapılandırılmamış" görünür. Yalnız bu durumda çıkar. `R2_ACCOUNT_ID` doluyken `R2_ACCESS_KEY_ID` ya da `R2_SECRET_ACCESS_KEY` boşsa uyarı çıkmaz: istemci kurulur ve yükleme imza hatasıyla düşer (bu hata "dosya deposu yapılandırılmamış" metni değildir). Go-live kontrolü: canlıda bir PDF yükle, satır oluşmalı; "dosya deposu yapılandırılmamış" görülürse `R2_ACCOUNT_ID` eksiktir, imza hatası görülürse `R2_ACCESS_KEY_ID` ya da `R2_SECRET_ACCESS_KEY` eksiktir veya yanlıştır.
 
 ## 3. Şema: migration sırası ve geri dönüş
 

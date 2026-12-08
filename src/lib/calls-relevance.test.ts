@@ -45,6 +45,28 @@ describe('relevanceTier', () => {
     expect(relevanceTier({ identifier: 'X-1', description: 'İstanbul' }, 'istanbul')).toBe(RELEVANCE_TIER.TEXT);
   });
 
+  it('matches the Turkish capital I with the dotless ı (NG-487): "ışık" and "IŞIK" meet', () => {
+    expect(relevanceTier({ identifier: 'X-1', title: 'Işık kaynakları' }, 'IŞIK')).toBe(RELEVANCE_TIER.TITLE);
+    expect(relevanceTier({ identifier: 'X-1', title: 'IŞIK kaynakları' }, 'ışık')).toBe(RELEVANCE_TIER.TITLE);
+    expect(relevanceTier({ identifier: 'X-1', title: 'ışık' }, 'IŞIK')).toBe(RELEVANCE_TIER.TITLE);
+    expect(relevanceTier({ identifier: 'X-1', description: 'ışık' }, 'Işık')).toBe(RELEVANCE_TIER.TEXT);
+  });
+
+  it('folds dotless ı to i for search, both ways (NG-487 documented cost)', () => {
+    expect(relevanceTier({ identifier: 'X-1', title: 'ısı' }, 'isi')).toBe(RELEVANCE_TIER.TITLE);
+    expect(relevanceTier({ identifier: 'X-1', title: 'isi' }, 'ısı')).toBe(RELEVANCE_TIER.TITLE);
+  });
+
+  it('keeps Latin codes intact when the query is upper-case (no ı mangling of HORIZON)', () => {
+    expect(relevanceTier({ identifier: 'HORIZON-CL6-2027-01' }, 'horizon-cl6')).toBe(RELEVANCE_TIER.CODE_PREFIX);
+    expect(relevanceTier({ identifier: 'HORIZON-CL6-2027-01' }, 'HORIZON-CL6')).toBe(RELEVANCE_TIER.CODE_PREFIX);
+  });
+
+  it('still matches a capital İ with a lower-case i after the I mapping (NG-462 K-1 kept)', () => {
+    expect(relevanceTier({ identifier: 'X-1', title: 'İklim' }, 'iklim')).toBe(RELEVANCE_TIER.TITLE);
+    expect(relevanceTier({ identifier: 'X-1', title: 'İklim' }, 'İKLİM')).toBe(RELEVANCE_TIER.TITLE);
+  });
+
   it('treats a missing title, description or call code as empty', () => {
     expect(relevanceTier({ identifier: TOPIC, callIdentifier: null, title: null }, 'heritage')).toBe(RELEVANCE_TIER.NONE);
     expect(relevanceTier({ identifier: TOPIC, callIdentifier: null, title: null }, TOPIC)).toBe(RELEVANCE_TIER.CODE_EXACT);

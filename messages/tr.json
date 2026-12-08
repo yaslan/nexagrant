@@ -4627,7 +4627,7 @@
   "m7": {
     "tto": {
       "matchingStatLabel": "Çağrı Eşleştirme",
-      "matchingStatValue": "Kütüphane Yükleniyor",
+      "matchingStatValue": "Henüz eşleşme yok",
       "emptyPortfolio": "Portföyde henüz teknoloji kaydı bulunmamaktadır.",
       "emptyPortfolioHint": "Yukarıdaki form aracılığıyla yeni bir teknoloji ekleyerek başlayın.",
       "matchCalls": "AB Çağrıları Eşleştir",
