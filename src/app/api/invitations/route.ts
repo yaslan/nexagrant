@@ -124,7 +124,11 @@ export async function POST(req: Request) {
     const mailBaseUrl = invitationMailBaseUrl();
     // Read outside the tenant transaction: an unsubscribe is a NULL-tenant row
     // that a tenant session cannot see (src/lib/email/opt-out-store.ts).
-    const optedOut = mailer && mailBaseUrl ? await isEmailOptedOut(email, tenantId) : false;
+    // Without the opt-out key the check is not run here: isEmailOptedOut then
+    // reports "opted out", which would hide the NG-104 alert. The send step
+    // below refuses with OPT_OUT_SECRET_UNSET, so nothing is mailed either way.
+    const optOutKeyKnown = emailOptOutSecret() !== null;
+    const optedOut = mailer && mailBaseUrl && optOutKeyKnown ? await isEmailOptedOut(email, tenantId) : false;
 
     const result = await withTenant<{
       conflict: boolean;

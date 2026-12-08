@@ -28,7 +28,7 @@ export type OptOutSource = 'invitation' | 'beta-invite' | 'first-message';
 
 export interface OptOutPayload {
   kind: OptOutKind;
-  /** {@link emailOptOutHash} of the recipient. */
+  /** {@link emailOptOutHash} of the recipient (or, on a link issued before NG-502, {@link legacyEmailOptOutHash}). */
   hash: string;
   source: OptOutSource;
   /** The organisation the mail was sent for. */
@@ -61,16 +61,33 @@ const MAX_TOKEN_LENGTH = 600;
 const SOURCES: readonly OptOutSource[] = ['invitation', 'beta-invite', 'first-message'];
 const HEX64 = /^[0-9a-f]{64}$/;
 
+/** Separates the address-hash key from the token key and from every other HMAC of the same secret. */
+const TARGET_LABEL = 'fonbridge:email-opt-out-target:v1';
+
 /**
- * SHA-256 of the normalised address, as `AuditEvent.target`. Keyless on
- * purpose: a keyed hash would make every recorded opt-out unreachable the day
- * the key rotates, and an opt-out has to outlive a key.
+ * HMAC-SHA256 of the normalised address under the opt-out secret, as
+ * `AuditEvent.target` (NG-502 Ö-3). Replaces the keyless SHA-256 of NG-42: an
+ * address hash without a key can be recomputed from any address list, so anyone
+ * holding the table could test which addresses opted out.
  *
  * Takes a bare address or a `Name <address>` recipient and hashes the address
  * either way, so the token in a mail and the suppression check before it
  * cannot disagree over how `to` was written.
+ *
+ * The secret is EMAIL_OPTOUT_SECRET (or AUTH_SECRET when unset). Rotating it
+ * makes every HMAC opt-out unreachable: keep it fixed, as CONTACT_SUBJECT_HASH_KEY.
  */
-export function emailOptOutHash(recipient: string): string {
+export function emailOptOutHash(recipient: string, secret: string): string {
+  const key = createHmac('sha256', secret).update(TARGET_LABEL).digest();
+  return createHmac('sha256', key).update(normalisedRecipientAddress(recipient), 'utf8').digest('hex');
+}
+
+/**
+ * The NG-42 keyless SHA-256 of the address. Kept only to READ opt-outs recorded
+ * before NG-502 (their `AuditEvent.target` and the `h` of links already in mail
+ * do not change). Nothing writes it any more.
+ */
+export function legacyEmailOptOutHash(recipient: string): string {
   return createHash('sha256').update(`${KEY_LABEL}:${normalisedRecipientAddress(recipient)}`, 'utf8').digest('hex');
 }
 
@@ -147,7 +164,7 @@ export function withOptOut(
   }
 ): MailMessage {
   const { baseUrl, secret, source, tenantId, subjectHashKey } = options;
-  const hash = emailOptOutHash(message.to);
+  const hash = emailOptOutHash(message.to, secret);
   const subject = subjectHashKey ? contactSubjectHash(message.to, subjectHashKey) : undefined;
   const unsubscribe = optOutUrl(baseUrl, { kind: 'unsubscribe', hash, source, tenantId, ...(subject ? { subject } : {}) }, secret);
   const decline = optOutUrl(baseUrl, { kind: 'decline', hash, source, tenantId }, secret);

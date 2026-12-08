@@ -76,7 +76,7 @@ describe('contactSubjectHash (lawyer Q6: HMAC, never the address)', () => {
     const h = contactSubjectHash(address, KEY);
     expect(contactSubjectHash(address, 'x'.repeat(32))).not.toBe(h);
     expect(h).not.toBe(createHash('sha256').update(address).digest('hex'));
-    expect(h).not.toBe(emailOptOutHash(address));
+    expect(h).not.toBe(emailOptOutHash(address, KEY));
     expect(h).not.toContain('person');
   });
 });
@@ -137,7 +137,7 @@ describe('prepareFirstMessage (the opt-out link is in every first message)', () 
 
 describe('opt-out token, NG-54 field', () => {
   const secret = 's'.repeat(32);
-  const base = { kind: 'unsubscribe', hash: emailOptOutHash('a@example.invalid'), source: 'invitation', tenantId: 't1' } as const;
+  const base = { kind: 'unsubscribe', hash: emailOptOutHash('a@example.invalid', secret), source: 'invitation', tenantId: 't1' } as const;
 
   it('still verifies a token issued before NG-54 (no subject)', () => {
     expect(verifyOptOutToken(signOptOutToken(base, secret), secret)).toEqual(base);

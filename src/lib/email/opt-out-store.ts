@@ -1,6 +1,7 @@
 import { withSystemScope } from '@/lib/system-scope';
 import { insertContactBlock } from './contact-block';
-import { emailOptOutHash, type OptOutPayload } from './opt-out';
+import { emailOptOutHash, legacyEmailOptOutHash, type OptOutPayload } from './opt-out';
+import { emailOptOutSecret } from '@/lib/env';
 
 /**
  * The record of who opted out (NG-42), in `AuditEvent`, with
@@ -44,15 +45,24 @@ export async function recordOptOut(payload: OptOutPayload): Promise<void> {
   }
 }
 
-/** Whether a first message to `email` on behalf of `tenantId` must not be sent. */
+/**
+ * Whether a first message to `email` on behalf of `tenantId` must not be sent.
+ *
+ * Reads both targets (NG-502 Ö-3): the HMAC an opt-out gets now, and the NG-42
+ * SHA-256 of opt-outs recorded before it. Without the secret the HMAC cannot be
+ * computed, so the answer is "opted out" (fail closed): a mail that cannot be
+ * checked is not sent.
+ */
 export async function isEmailOptedOut(email: string, tenantId: string): Promise<boolean> {
-  const target = emailOptOutHash(email);
+  const secret = emailOptOutSecret();
+  if (!secret) return true;
+  const targets = [emailOptOutHash(email, secret), legacyEmailOptOutHash(email)];
   const row = await withSystemScope('subject-scoped', 'email.opt-out.check', (tx) =>
     tx.auditEvent.findFirst({
       where: {
         OR: [
-          { tenantId: null, type: EMAIL_UNSUBSCRIBED, target },
-          { tenantId, type: EMAIL_DECLINED, target },
+          { tenantId: null, type: EMAIL_UNSUBSCRIBED, target: { in: targets } },
+          { tenantId, type: EMAIL_DECLINED, target: { in: targets } },
         ],
       },
       select: { id: true },
