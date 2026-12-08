@@ -136,7 +136,7 @@ async function devOverlayText(page: Page): Promise<string> {
   });
 }
 
-test('a failed bell load is logged once, not left as an unhandled rejection', async ({ page }) => {
+test('a failed bell load is logged, not left as an unhandled rejection', async ({ page }) => {
   await signInAs(page, {
     id: F.userId,
     email: F.email,
@@ -168,6 +168,8 @@ test('a failed bell load is logged once, not left as an unhandled rejection', as
   // Give a late rejection time to surface as a pageerror before judging.
   await page.waitForTimeout(2_000);
 
+  // The failure is reported at least once; a repeat load (the bell refreshes on mount and on
+  // visibility) may log again, and that is not an error. What must never happen is a pageerror.
   expect(pageErrors).toEqual([]);
   await page.screenshot({ path: `${SHOTS}/01-bell-load-failed-board-usable.png`, fullPage: true });
 });
