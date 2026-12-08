@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, mkdirSync, rmSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { checkDatabaseUrl, checkGitDir, checkRemote, describeDbTarget, readDatabaseUrl, runPreflight } from '../scripts/gate-preflight.mjs';
+import { checkDatabaseUrl, checkGitDir, checkRemote, checkSchemaDrift, describeDbTarget, missingSchemaParts, readDatabaseUrl, runPreflight } from '../scripts/gate-preflight.mjs';
 
 // NG-477 (A): push ön koşul kontrolü. Her kontrol önce kırık girdiyle (fail), sonra sağlam girdiyle (pass) denenir.
 
@@ -143,6 +143,97 @@ describe('runPreflight', () => {
     const r = runPreflight({ cwd: root, env: {}, dotenvText: undefined, gitDirFn: () => null, lsRemoteFn: () => ({ status: null, stderr: '' }) });
     expect(r.ok).toBe(false);
     expect(r.checks.filter((c) => !c.ok)).toHaveLength(3);
+  });
+});
+
+// NG-482: izole DB şeması Prisma şemasının gerisindeyse push gate kilidinden önce durur.
+describe('missingSchemaParts', () => {
+  it('eksik tablo ve kolonu yakalar', () => {
+    const sql = '-- CreateTable\nCREATE TABLE "Foo" (\n  "id" TEXT NOT NULL\n);\n\n-- AlterTable\nALTER TABLE "Evidence" ADD COLUMN "orgType" TEXT NOT NULL;\n';
+    expect(missingSchemaParts(sql)).toEqual(['tablo Foo', 'Evidence.orgType']);
+  });
+
+  it('DROP, index, enum ve RLS farklarını yanlış alarm saymaz', () => {
+    const sql = 'DROP INDEX "x_idx";\nALTER TABLE "Evidence" DROP COLUMN "legacy";\nCREATE INDEX "y" ON "Evidence"("id");\nALTER TABLE "Evidence" ENABLE ROW LEVEL SECURITY;\nCREATE POLICY "p" ON "Evidence";\nALTER TYPE "Role" ADD VALUE \'x\';\n';
+    expect(missingSchemaParts(sql)).toEqual([]);
+  });
+});
+
+describe('checkSchemaDrift', () => {
+  const URL_SECRET = GOOD_URL;
+
+  it('fark yoksa geçer', () => {
+    const r = checkSchemaDrift(URL_SECRET, () => ({ status: 0, stdout: '-- This is an empty migration.' }));
+    expect(r.ok).toBe(true);
+  });
+
+  it('eksik kolonda durur, pnpm db:setup yazar, parolayı yazdırmaz', () => {
+    const r = checkSchemaDrift(URL_SECRET, () => ({ status: 0, stdout: 'ALTER TABLE "Evidence" ADD COLUMN "orgType" TEXT;' }));
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain('Evidence.orgType');
+    expect(r.message).toContain('pnpm db:setup');
+    expect(r.message).toContain('Gate kilidi alınmadı');
+    expect(r.message).not.toContain('s3cret-parola');
+  });
+
+  it('diff çalışmazsa (çıkış kodu 1) ya da zaman aşımında durur', () => {
+    expect(checkSchemaDrift(URL_SECRET, () => ({ status: 1, stdout: '' })).ok).toBe(false);
+    const t = checkSchemaDrift(URL_SECRET, () => ({ status: null, stdout: '' }));
+    expect(t.ok).toBe(false);
+    expect(t.message).toContain('bitmedi');
+  });
+
+  it('salt-okunur: diffFn yalnız URL alır ve tek kez çağrılır', () => {
+    let calls = 0;
+    checkSchemaDrift(URL_SECRET, (u: string) => {
+      calls++;
+      expect(u).toBe(URL_SECRET);
+      return { status: 0, stdout: '' };
+    });
+    expect(calls).toBe(1);
+  });
+});
+
+describe('runPreflight şema kontrolü', () => {
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(path.join(os.tmpdir(), 'preflight-schema-'));
+    mkdirSync(path.join(root, '.git'));
+  });
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('schemaFn verilmezse dört değil üç kontrol koşar (geriye dönük)', () => {
+    const r = runPreflight({ cwd: root, env: { DATABASE_URL: GOOD_URL }, dotenvText: undefined, gitDirFn: () => '.git', lsRemoteFn: () => ({ status: 0, stderr: '' }) });
+    expect(r.checks).toHaveLength(3);
+  });
+
+  it('şema farkı varsa tüm koşu başarısız olur', () => {
+    const r = runPreflight({
+      cwd: root,
+      env: { DATABASE_URL: GOOD_URL },
+      dotenvText: undefined,
+      gitDirFn: () => '.git',
+      lsRemoteFn: () => ({ status: 0, stderr: '' }),
+      schemaFn: () => ({ status: 0, stdout: 'CREATE TABLE "Bar" (\n);' }),
+    });
+    expect(r.checks).toHaveLength(4);
+    expect(r.ok).toBe(false);
+    expect(r.checks[3]?.message).toContain('tablo Bar');
+  });
+
+  it('URL yoksa şema kontrolü de durdurur', () => {
+    const r = runPreflight({
+      cwd: root,
+      env: {},
+      dotenvText: undefined,
+      gitDirFn: () => '.git',
+      lsRemoteFn: () => ({ status: 0, stderr: '' }),
+      schemaFn: () => ({ status: 0, stdout: '' }),
+    });
+    expect(r.ok).toBe(false);
+    expect(r.checks[3]?.message).toContain('şema karşılaştırması yapılamadı');
   });
 });
 

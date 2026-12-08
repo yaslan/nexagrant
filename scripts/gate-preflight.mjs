@@ -102,13 +102,71 @@ export function checkRemote(lsRemoteFn) {
   }
 }
 
+export const SCHEMA_TIMEOUT_MS = 120_000
+
+// NG-482: `prisma migrate diff --script` çıktısından yalnız EKSİK tablo ve kolonu alır
+// (DB'de yok, schema.prisma'da var). Fazla DB nesneleri (DROP), index, enum, RLS politikaları
+// ve rls.sql / migrations kaynaklı farklar yanlış alarm sayılmaz.
+export function missingSchemaParts(sql) {
+  const parts = []
+  for (const m of sql.matchAll(/^CREATE TABLE\s+"?([^"\s(]+)"?/gim)) parts.push(`tablo ${m[1]}`)
+  for (const m of sql.matchAll(/^ALTER TABLE\s+"?([^"\s]+)"?\s+ADD COLUMN\s+"?([^"\s]+)"?/gim)) {
+    parts.push(`${m[1]}.${m[2]}`)
+  }
+  return parts
+}
+
+// Salt-okunur: yalnız karşılaştırır, hiçbir şey uygulamaz. diffFn(dbUrl) → { status, stdout }.
+export function checkSchemaDrift(dbUrl, diffFn) {
+  const name = 'izole DB şeması'
+  const res = diffFn(dbUrl)
+  if (res.status === null) {
+    return { ok: false, name, message: `şema karşılaştırması ${SCHEMA_TIMEOUT_MS / 1000} sn içinde bitmedi. Gate başlatılmadı.` }
+  }
+  if (res.status !== 0) {
+    return {
+      ok: false,
+      name,
+      message: `şema karşılaştırması çalışmadı (prisma çıkış kodu ${res.status}); veritabanı erişilebilir mi kontrol et. Gate başlatılmadı.`,
+    }
+  }
+  const missing = missingSchemaParts(res.stdout ?? '')
+  if (missing.length === 0) return { ok: true, name, message: 'tablo ve kolonlar Prisma şemasıyla uyumlu.' }
+  const shown = missing.slice(0, 8).join(', ')
+  const more = missing.length > 8 ? ` (ve ${missing.length - 8} tane daha)` : ''
+  return {
+    ok: false,
+    name,
+    message: `izole DB şeması geride; eksik: ${shown}${more}. Önce "pnpm db:setup" koş, sonra yeniden push et. Gate kilidi alınmadı.`,
+  }
+}
+
 // Tüm kontroller; her biri bağımsız çalışır ki kullanıcı bir seferde tüm eksikleri görsün.
-export function runPreflight({ cwd, env, dotenvText, gitDirFn, lsRemoteFn }) {
+// schemaFn verilmezse şema kontrolü atlanır (testler ve eski çağrılar için); gerçek push'ta verilir.
+/**
+ * @param {{
+ *   cwd: string,
+ *   env: Record<string, string | undefined>,
+ *   dotenvText?: string,
+ *   gitDirFn: (cwd: string) => string | null,
+ *   lsRemoteFn: () => { status: number | null, stderr: string },
+ *   schemaFn?: (dbUrl: string) => { status: number | null, stdout?: string },
+ * }} opts
+ */
+export function runPreflight({ cwd, env, dotenvText, gitDirFn, lsRemoteFn, schemaFn }) {
   const checks = [
     checkGitDir(cwd, gitDirFn),
     checkDatabaseUrl(env, dotenvText),
     checkRemote(lsRemoteFn),
   ]
+  if (schemaFn) {
+    const url = readDatabaseUrl(env, dotenvText)
+    checks.push(
+      url
+        ? checkSchemaDrift(url, schemaFn)
+        : { ok: false, name: 'izole DB şeması', message: 'veritabanı URL yok; şema karşılaştırması yapılamadı.' },
+    )
+  }
   return { ok: checks.every((c) => c.ok), checks }
 }
 
@@ -129,6 +187,23 @@ export function realLsRemote(cwd) {
   return { status: res.error || res.signal ? null : res.status, stderr: res.stderr }
 }
 
+// URL'i argüman olarak değil ortam değişkeni üzerinden geçirir (parola süreç listesinde görünmesin).
+// --from-config-datasource: prisma.config.ts → DATABASE_URL. --script: SQL yazar, hiçbir şey uygulamaz.
+export function realSchemaDiff(cwd, dbUrl) {
+  const res = spawnSync(
+    'pnpm',
+    ['exec', 'prisma', 'migrate', 'diff', '--from-config-datasource', '--to-schema', 'prisma/schema.prisma', '--script'],
+    {
+      cwd,
+      env: { ...process.env, DATABASE_URL: dbUrl },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: SCHEMA_TIMEOUT_MS,
+    },
+  )
+  return { status: res.error || res.signal ? null : res.status, stdout: res.stdout ?? '' }
+}
+
 export function realPreflight(cwd = process.cwd()) {
   let dotenvText
   try {
@@ -142,6 +217,7 @@ export function realPreflight(cwd = process.cwd()) {
     dotenvText,
     gitDirFn: realGitDir,
     lsRemoteFn: () => realLsRemote(cwd),
+    schemaFn: (dbUrl) => realSchemaDiff(cwd, dbUrl),
   })
 }
 
