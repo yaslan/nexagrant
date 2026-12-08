@@ -6569,7 +6569,20 @@
       "lear": "LEAR",
       "participation": "Participation decision",
       "participationYes": "Taken ({date})",
-      "participationNo": "Not taken"
+      "participationNo": "Not taken",
+      "scoreHint": "The score is derived from topic match and institutional history. Without that data, no score is produced.",
+      "topicStatsLink": "Manage topic success rates (admin)",
+      "picLink": "Edit the PIC in profile settings"
+    },
+    "input": {
+      "saveFailed": "Could not save; try again.",
+      "saving": "Saving…",
+      "save": "Save",
+      "saved": "Saved",
+      "participationForm": "Participation decision",
+      "participationApproved": "Participation approved",
+      "decisionAt": "Decision date",
+      "decisionRef": "Decision reference"
     },
     "g1": {
       "partners": "Number of partners",
