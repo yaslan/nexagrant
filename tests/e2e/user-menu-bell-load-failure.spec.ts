@@ -90,23 +90,26 @@ test.afterAll(async () => {
 });
 
 /**
- * Server Action id of `listNotifications` in the dev build
- * (`.next/dev/server/server-reference-manifest.json`, `node` → exportedName `listNotifications`).
- * It changes whenever the action's module changes; refresh it from that manifest if this spec
- * starts passing without injecting anything (`served.count` stays 0).
- */
-const LIST_NOTIFICATIONS_ACTION = '40b4c2c46b74ecdd4af62f633c17be77574d15d5f4';
-
-/**
  * Answers only the bell's `listNotifications` Server Action with a 500 and lets every other action
  * through. Returns a counter of the 500s served, so a test can prove the fault was injected.
+ *
+ * The bell is found by its response body, not by its action id: the id is a hash of the build
+ * (`next dev` and `next build` assign different ids to the same action, so a hard-coded id only
+ * matched in dev and the `E2E_WEB_SERVER=start` run injected nothing). `listNotifications` is the
+ * only action whose body carries a `"notifications":` list. Each action POST is first sent to the
+ * real server, so the body can be read before it is answered.
  */
 async function failOnlyNotifications(page: Page) {
   const served = { count: 0 };
   await page.route('**/*', async (route: Route) => {
     const req = route.request();
-    if (req.method() !== 'POST' || req.headers()['next-action'] !== LIST_NOTIFICATIONS_ACTION) {
+    if (req.method() !== 'POST' || !req.headers()['next-action']) {
       return route.continue();
+    }
+    const real = await route.fetch();
+    const body = await real.text();
+    if (!body.includes('"notifications":')) {
+      return route.fulfill({ response: real, body });
     }
     served.count += 1;
     return route.fulfill({ status: 500, contentType: 'text/plain', body: 'NG-490 e2e: notifications load failed' });
