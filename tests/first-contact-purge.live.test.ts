@@ -134,6 +134,33 @@ describe('Ö-4: FirstContact rows older than the 365-day window are purged', () 
     await admin!.firstContact.deleteMany({ where: { id: forgedId } });
   });
 
+  test('NG-502 F-1: an open cross-tenant-job scope WITHOUT the seal is refused (42501) and deletes nothing', async () => {
+    // Both GUCs set, the scope is open (app.system_scope = on), but app.system_scope_token holds no seal:
+    // system_scope_sealed() is false. Only the seal check separates this from a legitimate purge, so this
+    // test is the one that goes red when the "AND public.system_scope_sealed()" line is removed.
+    const unsealedId = (await admin!.firstContact.create({
+      data: { tenantId, subjectHash: `${RUN}-unsealed`.padEnd(64, '0'), sentAt: new Date(NOW.getTime() - 400 * DAY) },
+      select: { id: true },
+    })).id;
+    let caught: unknown;
+    try {
+      await state.rls!.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.system_scope', 'on', true)`;
+        await tx.$executeRaw`SELECT set_config('app.system_scope_purpose', 'cross-tenant-job', true)`;
+        return tx.$queryRaw`SELECT first_contact_purge()`;
+      });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeDefined();
+    // SQLSTATE 42501 (insufficient_privilege) travels in the message or in Prisma's error meta.
+    const text = `${String((caught as Error).message)} ${JSON.stringify((caught as { meta?: unknown }).meta ?? {})}`;
+    expect(text).toMatch(/42501/);
+    expect(text).toMatch(/needs an open, sealed cross-tenant-job system scope/);
+    expect(await admin!.firstContact.count({ where: { id: unsealedId } })).toBe(1);
+    await admin!.firstContact.deleteMany({ where: { id: unsealedId } });
+  });
+
   test('the function refuses any scope but cross-tenant-job', async () => {
     await expect(
       withSystemScopeOn(state.rls!, 'platform-admin', 'test.wrong-purpose', (tx) => tx.$queryRaw`SELECT first_contact_purge()`)

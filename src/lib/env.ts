@@ -54,7 +54,8 @@ export function emailOptOutSecretMissing(source: {
   return !source.EMAIL_OPTOUT_SECRET?.trim();
 }
 
-const envSchema = z.object({
+// Exported for tests/env.opt-out-secret.test.ts (NG-502 F-2): the schema itself is what must refuse.
+export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL: optionalUrl,
   /**
