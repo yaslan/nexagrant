@@ -1,10 +1,10 @@
-# PROJECT.md — Fabrika: Avrupa Proje Fabrikası SaaS
+# PROJECT.md — NexaGrant: AB Proje Kapısı SaaS
 
 > Bu dosya projenin **tek doğruluk kaynağıdır**. Claude Code ve tüm geliştiriciler önce bunu, sonra `CLAUDE.md`'yi, sonra `docs/` altındaki ilgili dosyayı okur. Bir karar burada yazmıyorsa `docs/ROADMAP.md`'deki "Açık kararlar" bölümüne eklenir; asla sessizce varsayılmaz.
 
 ## 0. Özet
 
-**Fabrika**, KOBİ'lerin, danışmanlık firmalarının ve üniversite proje ofislerinin Avrupa fonlarına (Ufuk Avrupa, EIC, Eurostars/Eureka, CETPartnership, DUT, Erasmus+, Digital Europe, EIT, NEB, Missions) sürekli ve sistematik başvurmasını sağlayan çok kiracılı (multi-tenant) bir web SaaS'ıdır. Çekirdek altı veri katmanı (K1–K6) ve iş modüllerini içerir (güncel liste ve sayı: `src/lib/modules/registry.ts`, `getModuleCounts()`; henüz yayında olmayanlar `statusBadge: 'soon'`); modüller kiracı yöneticisi tarafından plana/eklentiye göre açılıp kapatılır. Gelir modeli: abonelik + modül eklentileri + hizmet paketleri + veri/API lisansı (`docs/BUSINESS_MODEL.md`; pazar yeri kaldırıldı — ADR-0005).
+**NexaGrant** (eski çalışma adları Fabrika ve FonBridge; ad 31.10.2026'da NexaGrant oldu, FO-275 — kodda `src/lib/brand.ts`), KOBİ'lerin, danışmanlık firmalarının ve üniversite proje ofislerinin Avrupa fonlarına (Ufuk Avrupa, EIC, Eurostars/Eureka, CETPartnership, DUT, Erasmus+, Digital Europe, EIT, NEB, Missions) sürekli ve sistematik başvurmasını sağlayan çok kiracılı (multi-tenant) bir web SaaS'ıdır. Çekirdek altı veri katmanı (K1–K6) ve iş modüllerini içerir (güncel liste ve sayı: `src/lib/modules/registry.ts`, `getModuleCounts()`; henüz yayında olmayanlar `statusBadge: 'soon'`); modüller kiracı yöneticisi tarafından plana/eklentiye göre açılıp kapatılır. Gelir modeli: abonelik + modül eklentileri + hizmet paketleri + veri/API lisansı (`docs/BUSINESS_MODEL.md`; pazar yeri kaldırıldı — ADR-0005).
 
 Dil: arayüz **Türkçe (varsayılan) ve İngilizce**; kod, tablo/alan adları ve commit mesajları **İngilizce**.
 
@@ -27,7 +27,7 @@ Dil: arayüz **Türkçe (varsayılan) ve İngilizce**; kod, tablo/alan adları v
 
 | Rol | Kapsam |
 |---|---|
-| `platform_admin` | Fabrika ekibi; tüm kiracılar, modül kataloğu, fiyat/plan tanımları, sistem işleri |
+| `platform_admin` | NexaGrant ekibi; tüm kiracılar, modül kataloğu, fiyat/plan tanımları, sistem işleri |
 | `tenant_owner` | Kiracının sahibi; faturalama, plan, kullanıcılar, **modül aç/kapa** |
 | `tenant_admin` | Sahip gibi ama faturalama hariç |
 | `pipeline_manager` | Tüm açık ve pilot modüller; kapı kararları; çalışma alanı yönetimi |
@@ -89,17 +89,17 @@ G0 puanlama ağırlıkları (100): uyum 30, taban oran 15, koordinatör geçmiş
 
 ## 7. Teknoloji yığını (bağlayıcı)
 
-- **Next.js 15 (App Router) + TypeScript (strict)**, React Server Components; UI: Tailwind + shadcn/ui; formlar: react-hook-form + zod.
-- **PostgreSQL 16** (Neon veya Supabase) + **Prisma** ORM + **pgvector**; RLS politikaları `prisma/rls.sql`.
-- **Auth:** Auth.js (NextAuth v5) — e-posta/şifre + Google + Microsoft; kurumsal SSO (SAML) faz 2.
+- **Next.js 16 (App Router) + TypeScript (strict)**, React Server Components; UI: Tailwind + shadcn/ui; formlar: react-hook-form + zod.
+- **PostgreSQL 16** (Hostinger VPS üzerinde Docker, `deploy/vps/RUNBOOK.md`) + **Prisma** ORM + **pgvector**; RLS politikaları `prisma/rls.sql`.
+- **Auth:** Auth.js (NextAuth v5) — kalıcı giriş yalnız Google OAuth (ADR-0006); kurumsal SSO (SAML) faz 2.
 - **İşler/cron:** graphile-worker (Postgres üstünde, ayrı süreç `pnpm jobs:worker`; ADR-0008, Inngest kaldırıldı) — K1 günlük, K2 aylık tetik, uyarı e-postaları ve temizlik işleri; takvim `src/lib/jobs/schedule.ts`. Stripe webhook'ları iş değil, Route Handler'dır (`src/app/api/webhooks`).
 - **Veri işleme (Python worker):** `workers/` altında Python 3.12 + DuckDB + pandas: CORDIS CSV → Parquet → Postgres; graf metrikleri (networkx). Node'dan HTTP ile tetiklenir.
 - **YZ:** `@anthropic-ai/sdk` varsayılan, OpenAI-uyumlu adaptör; embedding: `text-embedding-3-large` ya da Voyage; RAG: pgvector.
-- **E-posta:** Resend; **dosya:** S3 uyumlu (Cloudflare R2); **PDF:** `@react-pdf/renderer`; **DOCX:** `docx`.
+- **E-posta:** kendi SMTP sunucumuz, nodemailer (Resend 29.09.2026'da kaldırıldı); **dosya:** S3 uyumlu (Cloudflare R2); **PDF:** `@react-pdf/renderer`; **DOCX:** `docx`.
 - **Ödeme:** Stripe Billing + Customer Portal; iyzico faz 2.
-- **Gözlemlenebilirlik:** Sentry, OpenTelemetry, PostHog (ürün analitiği).
+- **Gözlemlenebilirlik:** iç `SystemAlert` mekanizması; Sentry ve PostHog kodda var ama anahtar girilene kadar kapalı (`docs/SECURITY_COMPLIANCE.md`).
 - **Test:** Vitest (birim), Playwright (e2e), Prisma test DB; CI GitHub Actions.
-- **Dağıtım:** Vercel (web) + Fly.io/Railway (Python worker) + Neon; önizleme ortamları PR başına.
+- **Dağıtım:** Hostinger KVM VPS, Docker ile Caddy + web + worker + Postgres (`deploy/vps/`, FO-244; ilk tasarımdaki Vercel/Fly.io/Neon seçilmedi).
 - **i18n:** next-intl; `messages/tr.json`, `messages/en.json`; tüm kullanıcıya görünen metin çeviri anahtarı ile.
 
 ## 8. Kabul kriterleri (MVP "bitti" tanımı)
@@ -118,7 +118,7 @@ G0 puanlama ağırlıkları (100): uyum 30, taban oran 15, koordinatör geçmiş
 ## 9. Depo yapısı
 
 ```
-fabrika/
+nexagrant/
   PROJECT.md            ← bu dosya
   CLAUDE.md             ← Claude Code çalışma kuralları
   README.md

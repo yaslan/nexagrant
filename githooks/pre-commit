@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fabrika commit gate.
+# NexaGrant commit gate.
 #
 # Every agent works in the SAME working tree on `dev`, so a whole-repo gate
 # would block you for a file a colleague is still halfway through editing.
