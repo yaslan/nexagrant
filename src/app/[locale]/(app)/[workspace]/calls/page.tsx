@@ -165,6 +165,9 @@ export default function CallsPage({
   // True when `totalResults` is SEDIA's count and some of its rows may be dropped by the deadline
   // filter, so it is a ceiling, not the number of calls shown (NG-404 K2-2).
   const [totalIsUpperBound, setTotalIsUpperBound] = useState(false);
+  // NG-486 B1: some texts of the list stayed English (quota, length limit, timeout), so the
+  // page shows the "devamı İngilizce" note. Set with the rows, like the list itself.
+  const [translationPartial, setTranslationPartial] = useState(false);
   // Set with the rows, after the await: why the list for `loadedQuery` could not be fetched,
   // or null when it was. It also drives the SEDIA badge, so the badge reports the last real
   // request instead of being green by default; no separate health probe is made.
@@ -337,6 +340,7 @@ export default function CallsPage({
           setTopics(data.topics || []);
           setTotalResults(data.totalResults || 0);
           setTotalIsUpperBound(data.totalIsUpperBound === true);
+          setTranslationPartial(data.translationPartial === true);
           setLoadFailure(null);
           // A page past the last one that has rows (a filter that shrank the list, or a `?page=`
           // that is inside the window but past the total) moves to the last page. The query for
@@ -346,6 +350,7 @@ export default function CallsPage({
         } else {
           setTopics([]);
           setTotalResults(0);
+          setTranslationPartial(false);
           setLoadFailure(res.ok ? { kind: 'unexpected' } : failureFromResponse(res, data?.error, data));
         }
       } catch (err) {
@@ -729,6 +734,11 @@ export default function CallsPage({
                 {pastWindow && (
                   <span data-testid="calls-window-note" className="block">
                     {t('windowNote', { count: SEDIA_RESULT_WINDOW })}
+                  </span>
+                )}
+                {translationPartial && (
+                  <span data-testid="calls-translation-note" className="block">
+                    {t('translationPartial')}
                   </span>
                 )}
               </span>

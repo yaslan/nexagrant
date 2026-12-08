@@ -2749,6 +2749,7 @@
     "resultsCount": "Found {count} calls (Page {page})",
     "resultsCountUpTo": "At most {count} calls (Page {page}; calls past their deadline are removed)",
     "windowNote": "Showing the first {count, number} results; narrow your search.",
+    "translationPartial": "Continued in English: because of the translation quota, a length limit or a timeout, some text is shown in its original language.",
     "sortRelevanceReset": "Back to relevance order",
     "sortRelevanceScope": "Relevance order applies only to the results on this page.",
     "colStatus": "Status",

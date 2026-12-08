@@ -277,6 +277,14 @@ const envSchema = z.object({
     .regex(/^(0|[1-9][0-9]*)(\.[0-9]+)?$/, 'K1_EMBEDDING_MAX_USD_PER_RUN must be a non-negative number of USD')
     .default('0.05'),
   ANTHROPIC_API_KEY: z.string().optional(),
+  /**
+   * DeepL API key for call-text translation (src/lib/translation.ts). Optional:
+   * unset or blank = the MyMemory path only. A key ending in `:fx` is a Free key
+   * (api-free.deepl.com); any other key goes to the Pro endpoint (api.deepl.com).
+   * The value is a credential: it is sent only in the Authorization header and
+   * never appears in a log line or an error message.
+   */
+  DEEPL_API_KEY: blankToUndefined(z.string().trim().optional()),
   /** keep.eu Open Data API authentication key for Interreg project data. */
   KEEP_EU_API_KEY: z.string().optional(),
   /**
