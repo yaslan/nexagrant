@@ -52,6 +52,12 @@ export interface SimilarProject {
     coordinator: SimilarProjectMember | null;
     members: SimilarProjectMember[];
   };
+  /**
+   * NG-16 — project outputs (deliverables, results). BE-16 does not send them yet:
+   * `undefined` or `null` means "not yet available" (the card shows "veri hazırlanıyor");
+   * an empty array means the record has none.
+   */
+  outputs?: string[] | null;
   evidence: { source: 'CORDIS'; projectId: string; importedAt: string };
 }
 

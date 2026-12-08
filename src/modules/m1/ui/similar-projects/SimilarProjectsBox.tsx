@@ -8,7 +8,7 @@ import type { SimilarProject } from '@/core/contracts/similar-projects';
 import { formatMinorWhole } from '@/lib/money';
 
 import { PartnerSearchBoundary } from '../partner-search/PartnerSearchBoundary';
-import { orderedMembers, readSimilarProjects, type SimilarProjectsView } from './model';
+import { durationMonths, orderedMembers, readSimilarProjects, type SimilarProjectsView } from './model';
 
 type State =
   | { kind: 'loading' }
@@ -143,6 +143,7 @@ function ProjectCard({ project: p }: { project: SimilarProject }) {
   const money = (cents: number | null) =>
     cents === null ? t('unknown') : formatMinorWhole(cents, p.budget.currency, locale);
   const coord = p.consortium.coordinator;
+  const months = durationMonths(p.startDate, p.endDate);
   return (
     <li
       className="rounded-lg border border-border bg-surface p-3 sm:p-4"
@@ -183,6 +184,22 @@ function ProjectCard({ project: p }: { project: SimilarProject }) {
           <dt className="inline font-semibold text-ink">{t('coordinator')}</dt>{' '}
           <dd className="inline" data-testid="similar-project-coordinator">
             {coord ? `${coord.name}${coord.country ? ` (${coord.country})` : ''}` : t('unknown')}
+          </dd>
+        </div>
+        <div>
+          <dt className="inline font-semibold text-ink">{t('duration')}</dt>{' '}
+          <dd className="inline" data-testid="similar-project-duration">
+            {months === null ? t('unknown') : t('durationMonths', { count: months })}
+          </dd>
+        </div>
+        <div className="sm:col-span-2">
+          <dt className="inline font-semibold text-ink">{t('outputs')}</dt>{' '}
+          <dd className="inline" data-testid="similar-project-outputs">
+            {p.outputs == null
+              ? t('outputsPreparing')
+              : p.outputs.length === 0
+                ? t('unknown')
+                : p.outputs.join('; ')}
           </dd>
         </div>
       </dl>

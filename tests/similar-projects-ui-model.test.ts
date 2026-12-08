@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { orderedMembers, readSimilarProjects } from '@/modules/m1/ui/similar-projects/model';
+import { durationMonths, orderedMembers, readSimilarProjects } from '@/modules/m1/ui/similar-projects/model';
 
 /**
  * NG-50 (BE-16) — the call-detail box reads `/api/cordis/similar-projects`
@@ -90,5 +90,30 @@ describe('orderedMembers', () => {
     );
     const p = view?.projects[0];
     expect(p && orderedMembers(p).map((m) => m.organisationId)).toEqual(['c', 'p']);
+  });
+});
+
+describe('NG-16 outputs and duration', () => {
+  test('outputs absent from the answer stay null (shown as "veri hazırlanıyor"), never an empty list', () => {
+    const view = readSimilarProjects(body('ok', [project('1')]));
+    expect(view?.projects[0]?.outputs).toBeNull();
+  });
+
+  test('outputs present: kept as strings; an empty array means the record has none', () => {
+    const view = readSimilarProjects(body('ok', [project('1', { outputs: ['Toolkit', 7, ''] }), project('2', { outputs: [] })]));
+    expect(view?.projects[0]?.outputs).toEqual(['Toolkit']);
+    expect(view?.projects[1]?.outputs).toEqual([]);
+  });
+
+  test('duration counts both ends in whole months', () => {
+    expect(durationMonths('2024-01-01', '2027-12-31')).toBe(48);
+    expect(durationMonths('2024-03-01', '2024-03-31')).toBe(1);
+  });
+
+  test('duration is null (shown as unknown) when a date is missing, unreadable or reversed', () => {
+    expect(durationMonths(null, '2027-12-31')).toBeNull();
+    expect(durationMonths('2024-01-01', null)).toBeNull();
+    expect(durationMonths('not-a-date', '2027-12-31')).toBeNull();
+    expect(durationMonths('2027-12-31', '2024-01-01')).toBeNull();
   });
 });

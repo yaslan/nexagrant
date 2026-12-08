@@ -92,8 +92,24 @@ function readProject(v: unknown): SimilarProject | null {
       coordinator: readMember(consortium.coordinator),
       members,
     },
+    // NG-16: outputs stay null until BE-16 sends them; an absent field is not an empty list.
+    outputs: Array.isArray(v.outputs) ? strings(v.outputs) : null,
     evidence: { source: 'CORDIS', projectId, importedAt: str(evidence.importedAt) ?? '' },
   };
+}
+
+/**
+ * NG-16 — project duration in whole months, both ends counted (2024-01-01 → 2027-12-31 = 48).
+ * Null when either date is missing or unreadable: the card then shows "bilinmiyor", not 0.
+ */
+export function durationMonths(startDate: string | null, endDate: string | null): number | null {
+  if (!startDate || !endDate) return null;
+  const start = new Date(startDate);
+  const end = new Date(endDate);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+  const months =
+    (end.getUTCFullYear() - start.getUTCFullYear()) * 12 + (end.getUTCMonth() - start.getUTCMonth()) + 1;
+  return months > 0 ? months : null;
 }
 
 /** The view of one answer, or null when the body is not a similar-projects answer at all. */
