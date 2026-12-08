@@ -678,8 +678,10 @@ export async function releaseAiReservation(
  * Marks a reservation as DELIVERED (the run produced its result, so the debit stands as the charge).
  * A zero-delta `settle:<module>` row with the same `refId`: the balance is unchanged, but the
  * reconciler (src/lib/ai-reservation-reconcile.ts) can tell a successful run from a crashed one that
- * never refunded. Idempotent; writes nothing when no debit exists for `refId`. Call with the tenant
- * lock held, in the same transaction as the delivered result where the module allows it.
+ * never refunded. Idempotent. Writes nothing (no-op) when no debit exists for `refId`, and when the
+ * reservation was ALREADY refunded: then the result is delivered for free, so an `llm-settle` SystemAlert
+ * is written instead of a silent no-op (NG-498 B-2). Call with the tenant lock held, in the same
+ * transaction as the delivered result where the module allows it.
  */
 export async function settleAiReservation(
   tx: Prisma.TransactionClient,
@@ -695,6 +697,24 @@ export async function settleAiReservation(
     select: { id: true },
   });
   if (settled) return;
+  const refunded = await tx.creditLedger.findFirst({
+    where: { tenantId: params.tenantId, refId: params.refId, reason: `refund:${params.module}` },
+    select: { id: true },
+  });
+  if (refunded) {
+    try {
+      await recordAlert({
+        level: 'error',
+        source: 'llm-settle',
+        message: 'AI result was delivered after its credit reservation had been refunded; the result was not charged',
+        meta: { module: params.module, reservation: params.refId },
+        dedupeKey: `llm-settle-after-refund:${params.refId}`,
+      });
+    } catch {
+      // Best-effort: the alert must not turn the delivered result into a failure.
+    }
+    return;
+  }
   await tx.creditLedger.create({
     data: { tenantId: params.tenantId, delta: 0, reason: `settle:${params.module}`, refId: params.refId },
   });

@@ -191,7 +191,8 @@ describe('M18 AI actions through the real llm.ts (NG-136)', () => {
     // The model call is the free attempt; the price is the one reservation, kept on success.
     expect(logs).toEqual([{ module: 'M18', purpose: 'enrich-organization-attempt', credits: 0, userId: owner.userId }]);
     const ledger = await moves(owner.tenantId);
-    expect(ledger.map((r) => [r.reason, r.delta])).toEqual([['usage:M18', -price]]);
+    // The delivered result is marked by its settle row (zero delta): the debit stands as the charge.
+    expect(ledger.map((r) => [r.reason, r.delta])).toEqual([['usage:M18', -price], ['settle:M18', 0]]);
     expect(res.ok && res.credits).toBe(price);
     // A proposal, not a write.
     const row = await admin!.leadOrganization.findUnique({ where: { id: owner.organizationId }, select: { legalName: true } });
@@ -262,7 +263,8 @@ describe('M18 AI actions through the real llm.ts (NG-136)', () => {
     expect(await balance(owner.tenantId)).toBe(10 - price);
     const logs = await admin!.aiUsageLog.findMany({ where: { tenantId: owner.tenantId }, select: { module: true, purpose: true, credits: true } });
     expect(logs).toEqual([{ module: 'M18', purpose: 'eligibility-pre-report-attempt', credits: 0 }]);
-    expect((await moves(owner.tenantId)).map((r) => [r.reason, r.delta])).toEqual([['usage:M18', -price]]);
+    // Saving the DRAFT and marking the delivery are one transaction (NG-498 Ö-3): the settle row is written with the report.
+    expect((await moves(owner.tenantId)).map((r) => [r.reason, r.delta])).toEqual([['usage:M18', -price], ['settle:M18', 0]]);
     expect(saved.credits).toBe(price);
 
     const row = await admin!.leadEligibilityReport.findUnique({ where: { id: saved.id }, select: { status: true, tenantId: true } });
@@ -378,7 +380,7 @@ describe('M18 AI actions through the real llm.ts (NG-136)', () => {
     expect(String(rejected[0]!.reason)).toMatch(/Insufficient AI credits/);
     expect(state.requests).toBe(1);
     expect(await balance(owner.tenantId)).toBe(1);
-    expect((await moves(owner.tenantId)).map((r) => [r.reason, r.delta])).toEqual([['usage:M18', -price]]);
+    expect((await moves(owner.tenantId)).map((r) => [r.reason, r.delta])).toEqual([['usage:M18', -price], ['settle:M18', 0]]);
     expect(await admin!.leadEligibilityReport.count({ where: { tenantId: owner.tenantId } })).toBe(1);
   }, 30_000);
 

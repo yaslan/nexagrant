@@ -36,6 +36,13 @@ export const RESERVATION_REF_PATTERNS: Readonly<Record<string, RegExp>> = {
   M18: /^M18:[^:\s]+:[0-9a-fA-F-]{36}$/,
 };
 
+/**
+ * The shortest `before` age a reconcile run accepts (NG-498 B-2). A reservation younger than a live run's
+ * longest possible life (MAX_RUN 5 min + 1 min stale claim, M17; the M18 call) may still be delivered, so
+ * refunding it can refund a result that is about to be kept. 30 minutes is well above both.
+ */
+export const MIN_IN_FLIGHT_MINUTES = 30;
+
 export interface ReservationDebit {
   tenantId: string;
   module: string;
@@ -167,6 +174,25 @@ export async function refundOrphanReservation(orphan: OrphanReservation): Promis
   });
 }
 
+/**
+ * Refuses a run that could refund a live reservation or that silently scans nothing:
+ *  - a module with no refId pattern (NG-498 Ö-2): `RESERVATION_REF_PATTERNS` has no entry, so the scan
+ *    would skip it and report a clean estate;
+ *  - a `before` younger than MIN_IN_FLIGHT_MINUTES (NG-498 B-2): an in-flight run could be refunded.
+ */
+export function assertReconcilable(options: Pick<ReconcileOptions, 'modules' | 'before'>): void {
+  if (options.modules.length === 0) throw new Error('modules is empty');
+  for (const name of options.modules) {
+    if (!RESERVATION_REF_PATTERNS[name]) {
+      throw new Error(`unknown module ${name}: no reservation refId pattern (known: ${Object.keys(RESERVATION_REF_PATTERNS).join(', ')})`);
+    }
+  }
+  const ageMs = Date.now() - options.before.getTime();
+  if (ageMs < MIN_IN_FLIGHT_MINUTES * 60_000) {
+    throw new Error(`before must be at least ${MIN_IN_FLIGHT_MINUTES} minutes in the past (a live run may still deliver)`);
+  }
+}
+
 export interface ReconcileOptions extends ReconcileWindow {
   modules: readonly string[];
   /** false (default): report only, write nothing. */
@@ -190,6 +216,7 @@ export interface ReconcileResult {
  * only when something was written.
  */
 export async function reconcileAiReservations(options: ReconcileOptions): Promise<ReconcileResult> {
+  assertReconcilable(options);
   const orphans = await scanOrphanReservations(options.modules, options);
   const result: ReconcileResult = {
     apply: options.apply,
