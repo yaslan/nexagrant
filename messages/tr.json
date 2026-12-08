@@ -810,7 +810,25 @@
   "Consortium": {
     "outreach": {
       "title": "Takip e-postası taslakları",
-      "note": "Taslaklar kendiliğinden gönderilmez. Bağlantıya tıklayınca e-posta kendi e-posta istemcinizde açılır; göndermeyi siz yaparsınız.",
+      "note": "Kendiliğinden hiçbir şey gönderilmez. Metni okuyup alıcı adresini girersiniz, her mesajı siz onaylarsınız; uygulama gönderir.",
+      "send": {
+        "button": "Onayla ve gönder",
+        "sending": "Gönderiliyor…",
+        "previewLabel": "Gönderilecek metin",
+        "recipientLabel": "Alıcı e-posta adresi",
+        "recipientHint": "Adres yalnızca bu tek gönderim için kullanılır, kaydedilmez.",
+        "missing": "Henüz gönderilemez. Eksik bilgiler: {fields}",
+        "sent": "E-posta sunucu tarafından kabul edildi. Teslim ve açılma buradan ölçülemez.",
+        "error": {
+          "disabled": "İlk mesaj gönderimi kapalı.",
+          "blocked": "Bu kişi platformdaki kuruluşlardan e-posta almamayı seçti.",
+          "wait": "Bu kişiye şu an ilk mesaj gönderilemez. Daha sonra yeniden deneyin.",
+          "incomplete": "Mesajın zorunlu bir parçası eksik. Gönderen bilgilerini ayarlardan kontrol edin.",
+          "notConfigured": "İlk mesaj kuralları yapılandırılmamış; gönderim kapalı.",
+          "smtpRefused": "E-posta sunucusu mesajı reddetti. Gönderildi olarak kaydedilmedi.",
+          "generic": "Mesaj gönderilemedi. Daha sonra yeniden deneyin."
+        }
+      },
       "kind": {
         "INVITE": "Davet (1. gün)",
         "REMINDER": "Hatırlatma"

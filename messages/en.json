@@ -810,7 +810,25 @@
   "Consortium": {
     "outreach": {
       "title": "Follow-up e-mail drafts",
-      "note": "Drafts are never sent automatically. The link opens the e-mail in your own mail client; you send it yourself.",
+      "note": "Nothing is sent automatically. You read the text, enter the recipient address and approve each message; the app sends it.",
+      "send": {
+        "button": "Approve and send",
+        "sending": "Sending…",
+        "previewLabel": "Text to be sent",
+        "recipientLabel": "Recipient e-mail address",
+        "recipientHint": "The address is used for this one send only and is not saved.",
+        "missing": "Cannot send yet. These details are missing: {fields}",
+        "sent": "The mail server accepted the message. Delivery and opens cannot be measured here.",
+        "error": {
+          "disabled": "Sending first messages is switched off.",
+          "blocked": "This recipient has chosen not to receive e-mail from the platform's organisations.",
+          "wait": "A first message cannot be sent to this recipient now. Try again later.",
+          "incomplete": "A required part of the message is missing. Check the sender details in the settings.",
+          "notConfigured": "The first-message rules are not configured; sending is off.",
+          "smtpRefused": "The mail server refused the message. Nothing was recorded as sent.",
+          "generic": "The message could not be sent. Try again later."
+        }
+      },
       "kind": {
         "INVITE": "Invitation (day 1)",
         "REMINDER": "Reminder"
