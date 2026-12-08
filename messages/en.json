@@ -1014,6 +1014,7 @@
       "disclosure_required": "To open a new account, first confirm on the Sign up tab that you have read the privacy notice.",
       "email_unverified": "An account with this email already exists, but the provider you signed in with did not report the address as verified. Sign in with the method you first used.",
       "OAuthAccountNotLinked": "An account with this email was opened with a different sign-in method. Sign in with the method you first used (email and password, or the other provider).",
+      "signed_in_as_other": "Another account is signed in on this browser. Sign out first, then sign in with the other account.",
       "generic": "Sign-in could not be completed. Please try again; if the problem continues, use another sign-in method."
     }
   },

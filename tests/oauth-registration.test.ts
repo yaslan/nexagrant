@@ -224,3 +224,87 @@ describe('decideOAuthSignIn (fake provider)', () => {
     expect(deps.probeInviteCode).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * NG-515 — 08.12 production: with user A signed in, "Sign in with Google" as a
+ * different Google account B linked B to A (Auth.js handleLoginOrRegister links
+ * a new OAuth account to the session user). From then on B opened A's account
+ * on every sign-in. A signed-in browser may only add an OAuth account whose
+ * address is the signed-in user's own; ADR-0006's verified-address linking stays.
+ */
+describe('decideOAuthSignIn with someone already signed in (NG-515)', () => {
+  const signedInAs = (email: string | null) => vi.fn(async () => ({ id: 'user-a', email }));
+  const googleB = {
+    provider: 'google',
+    providerAccountId: 'g-b',
+    email: 'b@example.com',
+    profile: { email: 'b@example.com', email_verified: true },
+  };
+
+  test('a Google account with another address is refused: sign out first', async () => {
+    const deps = fakeDeps({ readSignedInUser: signedInAs('a@example.com') });
+    expect(await decideOAuthSignIn(googleB, deps)).toEqual({
+      allow: false,
+      redirect: '/tr/giris?error=signed_in_as_other',
+    });
+    expect(deps.clearInvite).toHaveBeenCalled();
+  });
+
+  test('the address comparison ignores case and surrounding spaces only', async () => {
+    const deps = fakeDeps({
+      readSignedInUser: signedInAs(' B@Example.com '),
+      userExistsByEmail: vi.fn(async () => true),
+    });
+    expect(await decideOAuthSignIn(googleB, deps)).toEqual({ allow: true });
+  });
+
+  test('refused even when B would be a fresh registration with a parked acknowledgement', async () => {
+    const deps = fakeDeps({
+      readSignedInUser: signedInAs('a@example.com'),
+      readAcknowledged: vi.fn(async () => true),
+    });
+    expect(await decideOAuthSignIn(googleB, deps)).toMatchObject({ allow: false });
+  });
+
+  test('a signed-in user with no address, or a provider with no address, fails closed', async () => {
+    expect(
+      await decideOAuthSignIn(googleB, fakeDeps({ readSignedInUser: signedInAs(null) }))
+    ).toMatchObject({ allow: false });
+    expect(
+      await decideOAuthSignIn(
+        { ...googleB, email: null },
+        fakeDeps({ readSignedInUser: signedInAs('a@example.com') })
+      )
+    ).toMatchObject({ allow: false });
+  });
+
+  test('the refusal lands on the invite locale when one is parked', async () => {
+    const deps = fakeDeps({ readSignedInUser: signedInAs('a@example.com'), invite: okInvite(AGENCY_ACK, 'en') });
+    expect(await decideOAuthSignIn(googleB, deps)).toEqual({
+      allow: false,
+      redirect: '/en/giris?error=signed_in_as_other',
+    });
+    expect(deps.probeInviteCode).not.toHaveBeenCalled();
+  });
+
+  test('ADR-0006 unchanged: the same address links only when Google verified it', async () => {
+    const existing = { readSignedInUser: signedInAs('b@example.com'), userExistsByEmail: vi.fn(async () => true) };
+    expect(await decideOAuthSignIn(googleB, fakeDeps(existing))).toEqual({ allow: true });
+    expect(
+      await decideOAuthSignIn(
+        { ...googleB, profile: { email: 'b@example.com', email_verified: false } },
+        fakeDeps(existing)
+      )
+    ).toEqual({ allow: false, redirect: '/tr/giris?error=email_unverified' });
+  });
+
+  test('a returning login of an already-linked account is not decided here (Auth.js checks the owner)', async () => {
+    const deps = fakeDeps({ readSignedInUser: signedInAs('a@example.com'), accountExists: vi.fn(async () => true) });
+    expect(await decideOAuthSignIn(googleB, deps)).toEqual({ allow: true });
+  });
+
+  test('nobody signed in: unchanged', async () => {
+    const deps = fakeDeps({ readSignedInUser: vi.fn(async () => null), readAcknowledged: vi.fn(async () => true) });
+    expect(await decideOAuthSignIn(googleB, deps)).toEqual({ allow: true, plainRegistration: true });
+  });
+});
