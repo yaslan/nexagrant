@@ -8,6 +8,10 @@ import { exportLeadContactContactLog } from '@/lib/lead-contact/single-export';
  * (NG-496, avukat Q3). The administrator only; every export writes an AuditEvent. The path carries
  * one id, and the query string is not read: no parameter widens the answer to several people.
  * The bulk export at /api/contact-log/export stays refused (NG-56).
+ *
+ * Deliberately NO module or plan gate (`assertModuleAccess('M18')` / PlanEntitlement): an access
+ * request under KVKK/GDPR must be answerable even after the tenant turned M18 off or left the plan
+ * that includes it. The role check is the only gate (NG-496 fix1, review B4).
  */
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

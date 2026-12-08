@@ -45,7 +45,14 @@ const envSchema = z.object({
    * before the nightly purge deletes it for good, with its ContactLog rows. Counted from
    * `deletedAt`. Unset or blank: 180 (six months). Whole days, 1..3650.
    */
-  LEAD_CONTACT_PURGE_DAYS: blankToUndefined(z.string().regex(/^[1-9][0-9]{0,3}$/).default('180')),
+  LEAD_CONTACT_PURGE_DAYS: blankToUndefined(
+    z
+      .string()
+      .regex(/^[1-9][0-9]{0,3}$/, 'LEAD_CONTACT_PURGE_DAYS must be a positive whole number of days')
+      // Same bound as leadContactRetentionDays(): a bad value fails at start-up, not every night.
+      .refine((value) => Number(value) <= 3650, 'LEAD_CONTACT_PURGE_DAYS must be at most 3650 (ten years)')
+      .default('180')
+  ),
   /**
    * Password-less e-mail and demo-seat sign-in (src/lib/demo-login.ts). Only the
    * literal `true` turns it on; unset or blank is off. Anything else is rejected

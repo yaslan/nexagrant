@@ -2,12 +2,20 @@ import type { Prisma } from '@prisma/client';
 import { env } from '@/lib/env';
 import { prisma, withTenant, type TenantTx } from '@/lib/db';
 import { PURGE_BATCH_SIZE, purgeClock } from '@/lib/retention/purge-policy';
+import { recordAlert } from '@/lib/observability/system-alert';
+import { errorMessage } from '@/lib/errors';
 
 /**
  * NG-496 (avukat Q4, 08.12.2026) — how long a hidden LeadContact is kept.
  *
- * A LeadContact is hidden by setting `deletedAt` (a merge, an archive, a removal). A hidden
- * person is still a person: after the window the row is deleted for good, and its ContactLog rows
+ * A LeadContact counts as hidden once `deletedAt` is set. TODAY NO PRODUCT CODE PATH WRITES
+ * `LeadContact.deletedAt`: the M18 merge (src/modules/m18/server/merge-leads.ts) moves the people
+ * of the losing organisation to the winning one and soft-deletes only the losing
+ * `LeadOrganization`; there is no archive or "remove person" action. Until such a path exists this
+ * purge finds nothing and reports `deletedCount: 0` every night (NG-496 fix1, review B1). Do not
+ * read this file as proof that hidden people are deleted after six months.
+ *
+ * A hidden person is still a person: after the window the row is deleted for good, and its ContactLog rows
  * go with it (composite FK `(leadContactId, tenantId)` → `LeadContact`, ON DELETE CASCADE, see
  * prisma/migrations/add-contact-log.sql). The window is counted from `deletedAt`, so a person
  * hidden 181 days ago is purged and one hidden 179 days ago is kept.
@@ -72,8 +80,12 @@ export interface LeadContactPurgeResult {
  *
  * LeadContact has tenant RLS and no cross-tenant system-scope policy (prisma/rls.sql), so the
  * purge goes tenant by tenant through `withTenant`: the tenant list comes from `Tenant`, which
- * has no RLS. Each tenant runs in its own transaction, so a failure in one tenant rolls back only
- * that tenant and the error is rethrown for the job to record. Batches of PURGE_BATCH_SIZE.
+ * has no RLS. Each tenant runs in its own transaction and its own try/catch (NG-496 fix1, review
+ * B2): a failure in one tenant rolls back only that tenant, writes one `error` SystemAlert for that
+ * tenant (source `lead-contact-purge`, `meta.tenantId`), and the loop goes on, so the six-month
+ * promise to the other tenants does not depend on the broken one. After the loop, if any tenant
+ * failed, one `LeadContactPurgeError` naming the failed tenants is thrown so the job run is marked
+ * failed and retried. Batches of PURGE_BATCH_SIZE.
  *
  * Before a delete, `Deal.primaryContactId` pointing at a purged person is cleared: that foreign
  * key is ON DELETE NO ACTION (schema.prisma, Deal.primaryContact), so the delete would fail
@@ -93,14 +105,52 @@ export async function purgeHiddenLeadContacts(
   let deletedCount = 0;
   let contactLogCount = 0;
   let tenantCount = 0;
+  const failedTenantIds: string[] = [];
+  const errors: unknown[] = [];
   for (const { id: tenantId } of tenants) {
-    const result = await withTenant(tenantId, (tx) => purgeTenant(tx, tenantId, due, retentionDays, cutoff));
+    let result: { deletedCount: number; contactLogCount: number };
+    try {
+      result = await withTenant(tenantId, (tx) => purgeTenant(tx, tenantId, due, retentionDays, cutoff));
+    } catch (error) {
+      failedTenantIds.push(tenantId);
+      errors.push(error);
+      await recordAlert({
+        level: 'error',
+        source: LEAD_CONTACT_PURGE_ALERT_SOURCE,
+        message: `Lead contact purge failed for one tenant: ${errorMessage(error)}`,
+        meta: { tenantId },
+      });
+      continue;
+    }
     if (result.deletedCount === 0) continue;
     deletedCount += result.deletedCount;
     contactLogCount += result.contactLogCount;
     tenantCount += 1;
   }
-  return { deletedCount, contactLogCount, tenantCount, cutoff: cutoff.toISOString(), retentionDays };
+  const summary = { deletedCount, contactLogCount, tenantCount, cutoff: cutoff.toISOString(), retentionDays };
+  if (failedTenantIds.length > 0) throw new LeadContactPurgeError(failedTenantIds, errors, summary);
+  return summary;
+}
+
+/** SystemAlert source of the purge, per tenant and per run. */
+export const LEAD_CONTACT_PURGE_ALERT_SOURCE = 'lead-contact-purge';
+
+/**
+ * Thrown after the loop when one or more tenants failed. Each failed tenant already has its own
+ * SystemAlert; `partial` holds what the healthy tenants deleted in the same run.
+ */
+export class LeadContactPurgeError extends Error {
+  readonly failedTenantIds: readonly string[];
+  readonly errors: readonly unknown[];
+  readonly partial: LeadContactPurgeResult;
+
+  constructor(failedTenantIds: string[], errors: unknown[], partial: LeadContactPurgeResult) {
+    super(`Lead contact purge failed in ${failedTenantIds.length} tenant(s): ${failedTenantIds.join(', ')}`);
+    this.name = 'LeadContactPurgeError';
+    this.failedTenantIds = failedTenantIds;
+    this.errors = errors;
+    this.partial = partial;
+  }
 }
 
 async function purgeTenant(
