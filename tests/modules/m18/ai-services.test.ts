@@ -218,7 +218,7 @@ describe('eligibility pre-report', () => {
       userId: 'u1',
       locale: 'tr',
       draft: { content: '### Özet\nBelirsiz.', model: 'stub-model' },
-    });
+    }, 'ref:eligibility-pre-report');
     expect(saved).toEqual({ id: 'r1', credits: 2 });
     expect(credits.release).not.toHaveBeenCalled();
   });
