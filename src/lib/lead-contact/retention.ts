@@ -4,16 +4,17 @@ import { prisma, withTenant, type TenantTx } from '@/lib/db';
 import { PURGE_BATCH_SIZE, purgeClock } from '@/lib/retention/purge-policy';
 import { recordAlert } from '@/lib/observability/system-alert';
 import { errorMessage } from '@/lib/errors';
+import { logger } from '@/lib/logger';
 
 /**
  * NG-496 (avukat Q4, 08.12.2026) — how long a hidden LeadContact is kept.
  *
- * A LeadContact counts as hidden once `deletedAt` is set. TODAY NO PRODUCT CODE PATH WRITES
- * `LeadContact.deletedAt`: the M18 merge (src/modules/m18/server/merge-leads.ts) moves the people
- * of the losing organisation to the winning one and soft-deletes only the losing
- * `LeadOrganization`; there is no archive or "remove person" action. Until such a path exists this
- * purge finds nothing and reports `deletedCount: 0` every night (NG-496 fix1, review B1). Do not
- * read this file as proof that hidden people are deleted after six months.
+ * A LeadContact counts as hidden once `deletedAt` is set. The one product path that sets it is the
+ * administrator's "hide person" action (NG-516, src/modules/m18/server/lead-contact-hide.ts,
+ * `deletionReason: 'admin_hidden'`). The M18 merge (src/modules/m18/server/merge-leads.ts) does
+ * NOT hide people: it moves them to the winning organisation and soft-deletes only the losing
+ * `LeadOrganization`. There is no restore path: a hidden person stays hidden until the purge
+ * deletes the row (K-591271 = A).
  *
  * A hidden person is still a person: after the window the row is deleted for good, and its ContactLog rows
  * go with it (composite FK `(leadContactId, tenantId)` → `LeadContact`, ON DELETE CASCADE, see
@@ -114,12 +115,21 @@ export async function purgeHiddenLeadContacts(
     } catch (error) {
       failedTenantIds.push(tenantId);
       errors.push(error);
-      await recordAlert({
-        level: 'error',
-        source: LEAD_CONTACT_PURGE_ALERT_SOURCE,
-        message: `Lead contact purge failed for one tenant: ${errorMessage(error)}`,
-        meta: { tenantId },
-      });
+      // The alert is itself a write. If it fails too, the loop must still reach the next tenant
+      // (NG-516 Ö-3): the failure is logged instead and the run ends with LeadContactPurgeError below.
+      try {
+        await recordAlert({
+          level: 'error',
+          source: LEAD_CONTACT_PURGE_ALERT_SOURCE,
+          message: `Lead contact purge failed for one tenant: ${errorMessage(error)}`,
+          meta: { tenantId },
+        });
+      } catch (alertError) {
+        logger.error('[lead-contact-purge] could not record the SystemAlert for a failed tenant', alertError, {
+          tenantId,
+          purgeError: errorMessage(error),
+        });
+      }
       continue;
     }
     if (result.deletedCount === 0) continue;
