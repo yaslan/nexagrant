@@ -111,6 +111,29 @@ describe('sendFirstMessage (NG-97)', () => {
     expect(claim).toHaveBeenCalledTimes(1);
     expect(audit).toHaveBeenCalledWith(expect.objectContaining({ type: 'outreach.first_message.refused', data: expect.objectContaining({ code: 'smtp:EENVELOPE:550' }) }));
   });
+
+  it('accepted audit patlarsa ok:true, refused yok (NG-97 review B2)', async () => {
+    // The SMTP server accepted the message; only the audit write fails afterwards.
+    const send = vi.fn(async () => ({ messageId: '<ok-2@smtp.test>' }));
+    const audit = vi.fn(async (event: { type: string }) => {
+      if (event.type === 'outreach.first_message.accepted') throw new Error('db down');
+    });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const { base } = deps({ send, audit });
+      const result = await sendFirstMessage(DRAFT, OPTIONS, base);
+
+      expect(result).toEqual({ ok: true, messageId: '<ok-2@smtp.test>' });
+      expect(send).toHaveBeenCalledTimes(1);
+      const types = audit.mock.calls.map(([event]) => event.type);
+      expect(types).toEqual(['outreach.first_message.accepted']);
+      // The log carries the error class only, never its text.
+      expect(JSON.stringify(errors.mock.calls)).not.toContain('db down');
+      expect(JSON.stringify(errors.mock.calls)).toContain('Error');
+    } finally {
+      errors.mockRestore();
+    }
+  });
 });
 
 describe('isFirstMessageSendOn (NG-97 switch)', () => {

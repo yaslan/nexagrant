@@ -1,3 +1,4 @@
+import { logger } from '@/lib/logger';
 import type { FirstContactCheck, FirstMessageField, FirstMessageFields } from './first-contact';
 import { prepareFirstMessage } from './first-message';
 import { mailFailureCode, type Mailer } from './mailer';
@@ -97,17 +98,13 @@ export async function sendFirstMessage(
     return { ok: false, reason: check.reason };
   }
 
+  // Only the SMTP call sits in this try. The mail was accepted the moment it returns, so an audit
+  // failure after that must not turn a sent message into a "refused" record (NG-97 review B2).
+  let messageId: string;
   try {
     const receipt = await deps.mailer(prepared.message);
     // Acceptance by the SMTP server, not delivery to a mailbox.
-    const messageId = receipt?.messageId ?? '';
-    await deps.audit({
-      tenantId: draft.tenantId,
-      type: ACCEPTED_TYPE,
-      target,
-      data: { approvedByUserId: draft.approvedByUserId, smtpAccepted: true, messageId },
-    });
-    return { ok: true, messageId };
+    messageId = receipt?.messageId ?? '';
   } catch (error) {
     const code = mailFailureCode(error) ?? 'unknown_error';
     await deps.audit({
@@ -118,4 +115,20 @@ export async function sendFirstMessage(
     });
     return { ok: false, reason: 'smtp-refused', code };
   }
+
+  try {
+    await deps.audit({
+      tenantId: draft.tenantId,
+      type: ACCEPTED_TYPE,
+      target,
+      data: { approvedByUserId: draft.approvedByUserId, smtpAccepted: true, messageId },
+    });
+  } catch (error) {
+    // The message is out. Log the error class only: the audit payload holds the HMAC, and the
+    // error text could carry anything the database returned.
+    logger.error('[outreach][first-message] accepted audit failed', undefined, {
+      error: error instanceof Error ? error.name : 'unknown',
+    });
+  }
+  return { ok: true, messageId };
 }

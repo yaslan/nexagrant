@@ -1,52 +1,40 @@
 import { NextResponse } from 'next/server';
-import { z } from 'zod';
 import { internalError } from '@/lib/api-error';
+import { can, asRole } from '@/lib/rbac';
 import { withTenant } from '@/lib/db';
 import { appBaseUrl } from '@/lib/app-url';
 import { contactSubjectHashKey, emailOptOutSecret } from '@/lib/env';
 import { contactSubjectHash } from '@/lib/email/first-contact';
 import { claimFirstContact } from '@/lib/email/first-contact-store';
 import { sendFirstMessage } from '@/lib/email/first-message-send';
+import { FirstMessageBody } from '@/lib/email/first-message-request';
 import { readFirstMessageSendEnabled } from '@/lib/email/first-message-send-setting';
 import { smtpMailer } from '@/lib/email/mailer';
 import { requireTenantApi } from '@/lib/tenant';
 
 /**
  * NG-97 — POST /api/outreach/first-message: sends ONE approved first message to ONE candidate
- * partner. The coordinator's click on the exact draft is the approval, so `approved` must be
- * the literal `true`. There is no batch form and no list of recipients: one body, one address.
+ * partner. The coordinator's click on the exact draft is the approval (the body schema, in
+ * first-message-request.ts, requires the literal `approved: true`). There is no batch form and
+ * no list of recipients: one body, one address.
  *
  * The address is not stored. The audit rows carry only its HMAC (contactSubjectHash) and the
  * approving user's id. The response carries the SMTP message id and a reason code, never the
  * address and never the server's reply text (MailSendError keeps only the code).
  */
 
-const FieldText = z.string().trim().max(500);
-
-const Body = z
-  .object({
-    recipient: z.string().trim().email().max(320),
-    subject: z.string().trim().min(1).max(200),
-    html: z.string().min(1).max(100_000),
-    text: z.string().max(100_000).optional(),
-    approved: z.literal(true),
-    fields: z.object({
-      senderOrganization: FieldText,
-      senderPerson: FieldText,
-      dataSource: FieldText,
-      purpose: FieldText,
-      privacyPolicyUrl: FieldText,
-    }),
-  })
-  .strict();
-
 export async function POST(req: Request) {
   const scope = await requireTenantApi({ write: true });
   if (!scope.ok) return scope.response;
-  const { tenantId, userId } = scope.scope;
+  const { tenantId, userId, role } = scope.scope;
+
+  // NG-97 review B1: the write gate alone lets any member mail a third party. Owner and admin only.
+  if (!can(asRole(role), 'send_first_message')) {
+    return NextResponse.json({ success: false, reason: 'forbidden_role' }, { status: 403 });
+  }
 
   const raw = await req.json().catch(() => null);
-  const parsed = Body.safeParse(raw);
+  const parsed = FirstMessageBody.safeParse(raw);
   if (!parsed.success) {
     return NextResponse.json({ success: false, error: 'invalid_body' }, { status: 400 });
   }
