@@ -6636,6 +6636,16 @@
       "next": "Sonraki sayfa"
     }
   },
+  "ContactLog": {
+    "summaryRule": "Temas notuna kişinin adını yazmayın; yalnız kurum ve rolünü yazın (ör. \"Kurum A — satın alma sorumlusu\"). Kişi bilgisi için kişi kaydını kullanın.",
+    "refusal": {
+      "notFound": "Fırsat bulunamadı.",
+      "notApplied": "Kişiye bağlı temas notu yalnız başvuru kararından sonra yazılabilir.",
+      "personNotFound": "Kişi kaydı bulunamadı.",
+      "contactDetailsInSummary": "Not e-posta adresi veya telefon numarası içeriyor. İletişim bilgisini nottan çıkarın; kişi kaydını kullanın.",
+      "invalidInput": "Geçersiz temas kaydı."
+    }
+  },
   "SimilarProjects": {
     "title": "Benzer fonlanmış projeler",
     "subtitle": "Bu konuya yakın, CORDIS'te kayıtlı fonlanmış projeler; program, konsorsiyum ve bütçe CORDIS kaydından.",
