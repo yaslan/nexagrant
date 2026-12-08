@@ -27,7 +27,8 @@
     "homeLink": "Home",
     "planAndTrial": "Plan and trial",
     "expertAssignments": "My assignments",
-    "experts": "Experts"
+    "experts": "Experts",
+    "firstMessage": "First message"
   },
   "Common": {
     "loading": "Loading...",
@@ -1610,6 +1611,22 @@
           "INTERNAL_ERROR": "The invitation could not be sent because of a server error. Please try again in a moment."
         }
       }
+    },
+    "firstMessage": {
+      "title": "First message details",
+      "intro": "Every first contact e-mail you send from the Platform shows the recipient these five details. Enter them once. While a consortium candidate is missing any of them, the send button stays closed.",
+      "breadcrumbLabel": "Breadcrumb",
+      "breadcrumbMembers": "Members",
+      "form": {
+        "title": "Sender and purpose details"
+      },
+      "missing": "Missing details: {fields}. A first message cannot be sent without them.",
+      "complete": "All five details are entered. First message sending uses them.",
+      "save": "Save",
+      "saving": "Saving…",
+      "saved": "Details saved.",
+      "invalid": "Some details are invalid. Check the fields; links must start with https://.",
+      "optOutNote": "The one-click opt-out link is added to every message by the server; you do not enter it here."
     },
     "experts": {
       "title": "Expert assignments",

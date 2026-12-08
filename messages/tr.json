@@ -27,7 +27,8 @@
     "homeLink": "Ana Sayfa",
     "planAndTrial": "Plan ve deneme",
     "expertAssignments": "Atamalarım",
-    "experts": "Uzmanlar"
+    "experts": "Uzmanlar",
+    "firstMessage": "İlk mesaj"
   },
   "Common": {
     "loading": "Yükleniyor...",
@@ -1610,6 +1611,22 @@
           "INTERNAL_ERROR": "Sunucu hatası nedeniyle davet gönderilemedi. Lütfen biraz sonra tekrar deneyin."
         }
       }
+    },
+    "firstMessage": {
+      "title": "İlk mesaj bilgileri",
+      "intro": "Platform üzerinden gönderdiğiniz her ilk iletişim e-postası alıcıya bu beş bilgiyi açıkça gösterir. Bilgileri bir kez girin. Bir ortak adayında eksik bilgi varsa gönderim düğmesi kapalı kalır.",
+      "breadcrumbLabel": "Gezinti",
+      "breadcrumbMembers": "Üyeler",
+      "form": {
+        "title": "Gönderen ve amaç bilgileri"
+      },
+      "missing": "Eksik bilgiler: {fields}. Bunlar girilmeden ilk mesaj gönderilemez.",
+      "complete": "Beş bilgi de girilmiş. İlk mesaj gönderimi bu bilgileri kullanır.",
+      "save": "Kaydet",
+      "saving": "Kaydediliyor…",
+      "saved": "Bilgiler kaydedildi.",
+      "invalid": "Bilgilerde hata var. Alanları kontrol edin; bağlantılar https:// ile başlamalıdır.",
+      "optOutNote": "Tek tıkla ret bağlantısı sunucu tarafından her mesaja eklenir; burada girmeniz gerekmez."
     },
     "experts": {
       "title": "Uzman atamaları",
