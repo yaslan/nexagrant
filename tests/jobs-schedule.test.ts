@@ -40,6 +40,7 @@ describe('schedule (ADR-0008 §2)', () => {
     expect(Object.fromEntries(SCHEDULE.map((j) => [j.id, j.cron]))).toEqual({
       'k1-daily-calls': '0 2 * * *',
       'k2-monthly-cordis': '0 4 1 * *',
+      'lead-contact-purge': '5 4 * * *',
       'alerts-daily': '0 8 * * *',
       'credits-monthly-grant': '0 6 1 * *',
       'm4-weekly-summary': '0 9 * * 1',
