@@ -123,3 +123,4 @@ add-opportunity-task.sql
 revoke-orphan-expert-seats.sql
 add-evidence-org-type.sql
 add-cordis-project-search-vector.sql
+add-first-contact-rules.sql

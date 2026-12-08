@@ -1,4 +1,5 @@
 import { withSystemScope } from '@/lib/system-scope';
+import { insertContactBlock } from './contact-block';
 import { emailOptOutHash, type OptOutPayload } from './opt-out';
 
 /**
@@ -28,6 +29,10 @@ export async function recordOptOut(payload: OptOutPayload): Promise<void> {
         where: { tenantId, type, target: payload.hash },
         select: { id: true },
       });
+      // NG-54 (lawyer Q6): an unsubscribe that carries the HMAC also lands on the platform-wide
+      // block list, in the same transaction. Idempotent on its own, so it runs before the early return:
+      // a second click on a link whose first click predates NG-54 still adds the block.
+      if (unsubscribe && payload.subject) await insertContactBlock(tx, payload.subject, 'opt-out-link');
       if (existing) return;
       await tx.auditEvent.create({ data: { tenantId, type, target: payload.hash, data: { source: payload.source } } });
     });

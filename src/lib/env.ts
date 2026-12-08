@@ -152,6 +152,15 @@ const envSchema = z.object({
    * and then rotating AUTH_SECRET breaks them. 32+ random characters; not AUTH_SECRET.
    */
   EMAIL_OPTOUT_SECRET: blankToUndefined(z.string().min(32).optional()),
+  /**
+   * NG-54 (lawyer Q5/Q6, 2026-12-08): the HMAC key of a first-message recipient's address, as
+   * stored in `ContactBlock` and `FirstContact` (src/lib/email/first-contact.ts). The block list
+   * has no expiry, so this key must NEVER rotate: a new key makes every recorded block and every
+   * cooldown unreachable. No fallback to AUTH_SECRET on purpose (rotating the session key would
+   * silently lift every block). Unset = no first message can be checked, so none may go out
+   * (claimFirstContact answers `not-configured`). 32+ random characters; not AUTH_SECRET.
+   */
+  CONTACT_SUBJECT_HASH_KEY: blankToUndefined(z.string().min(32).optional()),
   WORKER_URL: z.string().optional(),
   WORKER_TOKEN: z.string().optional(),
   /** Where the weekly beta feedback digest goes. Unset = digest computes but does not send. */
@@ -543,6 +552,11 @@ export function authSecret(): string | null {
 /** The key of the opt-out links: its own when set, otherwise the session key. */
 export function emailOptOutSecret(): string | null {
   return env.EMAIL_OPTOUT_SECRET ?? authSecret();
+}
+
+/** NG-54: the key of the recipient HMAC, or `null` when unset (fail closed, no fallback). */
+export function contactSubjectHashKey(): string | null {
+  return env.CONTACT_SUBJECT_HASH_KEY ?? null;
 }
 
 /**

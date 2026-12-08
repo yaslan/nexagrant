@@ -691,6 +691,14 @@ const SYSTEM_SCOPE_TABLES: ReadonlyArray<{
         ? [`insert into "ProvinceLeadRoute" (id, province, "targetTenantId", active, "updatedAt") values ($1, 'Bolu', $2, false, now())`, [id, tenantId]]
         : null,
   },
+  {
+    // NG-54 (lawyer Q6): the platform-wide "do not write to me" list, HMAC only. Read and
+    // written under subject-scoped (src/lib/email/first-contact-store.ts, opt-out-store.ts).
+    table: 'ContactBlock',
+    migration: 'add-first-contact-rules.sql',
+    purpose: 'subject-scoped',
+    insert: (id) => [`insert into "ContactBlock" ("subjectHash", source) values ($1, 'manual')`, [id]],
+  },
 ];
 
 /**

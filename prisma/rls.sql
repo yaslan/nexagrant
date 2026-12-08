@@ -19,7 +19,8 @@ BEGIN
     'NotificationPreference','NotificationEmailItem',
     'LeadOrganization','LeadContact','LeadMatch','Deal','DealActivity','DealTask',
     'ServicePackage','ServiceQuote','FunderRule','LeadEligibilityReport',
-    'NgSubscription','NgAiQuotaHold','CallAiSummary','OutreachStep','ExpertAssignment','OpportunityNote','OpportunityTask'
+    'NgSubscription','NgAiQuotaHold','CallAiSummary','OutreachStep','ExpertAssignment','OpportunityNote','OpportunityTask',
+    'FirstContact'
   ] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
@@ -561,6 +562,32 @@ BEGIN
     CREATE POLICY system_scope ON public."CookieConsentRecord"
       USING ((SELECT public.system_scope_open('"CookieConsentRecord"'::regclass)))
       WITH CHECK ((SELECT public.system_scope_open('"CookieConsentRecord"'::regclass)));
+  END IF;
+END $$;
+
+-- ContactBlock (NG-54, lawyer Q6 2026-12-08): the platform-wide "do not write to me" list,
+-- keyed by an HMAC of the address (never the address). No tenant; read and written only inside
+-- withSystemScope('subject-scoped') (src/lib/email/first-contact-store.ts). Skipped on a database
+-- whose chain has not created the table yet; prisma/migrations/add-first-contact-rules.sql has
+-- the same block.
+DO $$
+BEGIN
+  IF to_regclass('public."ContactBlock"') IS NOT NULL THEN
+    ALTER TABLE public."ContactBlock" ENABLE ROW LEVEL SECURITY;
+    DROP POLICY IF EXISTS system_scope ON public."ContactBlock";
+    CREATE POLICY system_scope ON public."ContactBlock"
+      USING ((SELECT public.system_scope_open('"ContactBlock"'::regclass)))
+      WITH CHECK ((SELECT public.system_scope_open('"ContactBlock"'::regclass)));
+    -- A block is lifted by deleting it, never edited; db:rls-role grants UPDATE on every table.
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_app') THEN
+      REVOKE UPDATE, TRUNCATE ON public."ContactBlock" FROM fabrika_app;
+    END IF;
+  END IF;
+  -- FirstContact (NG-54, lawyer Q5): append-only for the app; a deleted row would reopen the
+  -- cooldown for other tenants. Its policies come from the tenant loop above.
+  IF to_regclass('public."FirstContact"') IS NOT NULL
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_app') THEN
+    REVOKE UPDATE, DELETE, TRUNCATE ON public."FirstContact" FROM fabrika_app;
   END IF;
 END $$;
 

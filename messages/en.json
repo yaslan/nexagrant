@@ -5854,6 +5854,22 @@
     "passwordless": "Passwordless session",
     "demoSignInArrow": "Sign in →"
   },
+  "FirstContact": {
+    "fields": {
+      "senderOrganization": "Sending organisation",
+      "senderPerson": "Sending person",
+      "dataSource": "Source of the person's data",
+      "purpose": "Purpose of the contact",
+      "privacyPolicyUrl": "Privacy policy link",
+      "optOutUrl": "One-click opt-out link"
+    },
+    "missingFields": "The first message is incomplete and cannot be saved or sent: {fields}",
+    "refusal": {
+      "blocked": "This person chose not to receive email from organisations on the platform.",
+      "wait": "A first message cannot be sent to this person right now. Try again later.",
+      "not-configured": "First-message rules are not configured; sending is off."
+    }
+  },
   "EmailOptOut": {
     "title": "Email preference",
     "invalidHeading": "This link is not valid",
