@@ -689,6 +689,14 @@ export const authConfig = {
               where: { provider_providerAccountId: { provider, providerAccountId } },
               select: { userId: true },
             })) !== null,
+          // NG-517 — who a linked provider account belongs to (by id, for the session check).
+          accountOwnerId: async (provider, providerAccountId) =>
+            (
+              await prisma.account.findUnique({
+                where: { provider_providerAccountId: { provider, providerAccountId } },
+                select: { userId: true },
+              })
+            )?.userId ?? null,
           userExistsByEmail: async (email) =>
             (await prisma.user.findUnique({ where: { email }, select: { id: true } })) !== null,
           readInvite: readRegistrationInvite,
