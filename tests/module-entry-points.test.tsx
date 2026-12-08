@@ -75,6 +75,8 @@ describe('SidebarNav — module entries from manifest nav[]', () => {
       'Partner REST API',
       'Üyeler',
       'Uzmanlar',
+      // NG-511: owner/admin only (canManageUsers), the first-message settings entry.
+      'İlk mesaj',
       'Ayarlar',
     ]);
     expect(screen.queryByText(/TTO/)).toBeNull();
