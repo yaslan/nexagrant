@@ -974,6 +974,14 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
     // and their WITH CHECK compares "tenantId" to app.tenant_id, which only
     // `withTenant` sets. A bare transaction is refused outright (42501).
     await withTenant(options.tenantId, async (tx: TenantTx) => {
+      // NG-501: a reserved call that delivered its answer is settled HERE, in the same transaction as
+      // its usage row. Without the `settle:<module>` marker the reconciler (ai-reservation-reconcile.ts)
+      // reads a delivered call as a crashed one and refunds it. The tenant lock is taken first, as
+      // settleAiReservation requires, so a concurrent reconcile refund cannot interleave.
+      if (reservation && credits > 0) {
+        await lockTenantCredits(tx, options.tenantId);
+        await settleAiReservation(tx, { tenantId: options.tenantId, module: options.module, refId: reservation });
+      }
       await tx.aiUsageLog.create({
         data: {
           tenantId: options.tenantId,

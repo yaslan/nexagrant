@@ -36,7 +36,7 @@ vi.mock('@/lib/llm', () => ({
 const mockAlert = vi.hoisted(() => ({ recordAlert: vi.fn() }));
 vi.mock('@/lib/observability/system-alert', () => ({ recordAlert: mockAlert.recordAlert }));
 
-import { findOrphanReservations, refundOrphanReservation, type ReservationDebit } from './ai-reservation-reconcile';
+import { findOrphanReservations, refundOrphanReservation, RESERVATION_REF_PATTERNS, type ReservationDebit } from './ai-reservation-reconcile';
 
 const debit = (over: Partial<ReservationDebit> & Pick<ReservationDebit, 'refId' | 'module'>): ReservationDebit => ({
   tenantId: 't1',
@@ -152,5 +152,57 @@ describe('refundOrphanReservation (refund gate)', () => {
     mockTx.creditLedger.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'refund-row' });
     await expect(refundOrphanReservation(orphan)).resolves.toBe('already_closed');
     expect(mockLlm.releaseAiReservation).not.toHaveBeenCalled();
+  });
+});
+
+describe('generic generateCompletion reservations (NG-501)', () => {
+  const win = { since, before };
+  const M2_REF = 'M2:Drafting section: impact:6f1c2a3e-1111-4222-8333-444455556666';
+  const M10_REF = 'M10:document_generation_brief:7a2d3b4f-1111-4222-8333-444455557777';
+  const PROPOSAL_UUID_REF = '9b8c7d6e-1111-4222-8333-444455558888';
+
+  it('finds an open M2 reservation whose purpose contains spaces and a colon (crashed call)', () => {
+    const orphans = findOrphanReservations([debit({ module: 'M2', refId: M2_REF })], [], win);
+    expect(orphans.map((o) => o.refId)).toEqual([M2_REF]);
+  });
+
+  it('does not report a delivered M2 reservation (settle:M2 marker keeps its charge)', () => {
+    const orphans = findOrphanReservations(
+      [debit({ module: 'M2', refId: M2_REF })],
+      [{ tenantId: 't1', refId: M2_REF, reason: 'settle:M2' }],
+      win,
+    );
+    expect(orphans).toEqual([]);
+  });
+
+  it('does not report a refunded M6 reservation (refund:M6 row)', () => {
+    const ref = 'M6:evaluation:7a2d3b4f-1111-4222-8333-444455557777';
+    const orphans = findOrphanReservations(
+      [debit({ module: 'M6', refId: ref })],
+      [{ tenantId: 't1', refId: ref, reason: 'refund:M6' }],
+      win,
+    );
+    expect(orphans).toEqual([]);
+  });
+
+  it('covers every module listed in the generic set (M2, M6, M7, M9, M10)', () => {
+    const refs = ['M2', 'M6', 'M7', 'M9', 'M10'].map((m) => ({ module: m, refId: `${m}:purpose x:6f1c2a3e-1111-4222-8333-444455556666` }));
+    const orphans = findOrphanReservations(refs.map((r) => debit(r)), [], win);
+    expect(orphans.map((o) => o.module).sort()).toEqual(['M10', 'M2', 'M6', 'M7', 'M9']);
+  });
+
+  it('skips an unreserved M10 debit whose refId is a bare proposal id (no module prefix)', () => {
+    const orphans = findOrphanReservations([debit({ module: 'M10', refId: PROPOSAL_UUID_REF })], [], win);
+    expect(orphans).toEqual([]);
+  });
+
+  it('skips a generic refId booked under another module (M10 ref under usage:M2)', () => {
+    const orphans = findOrphanReservations([debit({ module: 'M2', refId: M10_REF })], [], win);
+    expect(orphans).toEqual([]);
+  });
+
+  it('a module outside the generic set is still refused by the guard (no silent skip)', () => {
+    expect(RESERVATION_REF_PATTERNS['K1']).toBeUndefined();
+    expect(RESERVATION_REF_PATTERNS['M10']).toBeDefined();
   });
 });

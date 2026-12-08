@@ -34,7 +34,19 @@ import { errorMessage } from '@/lib/errors';
 export const RESERVATION_REF_PATTERNS: Readonly<Record<string, RegExp>> = {
   M17: /^[^:\s]+:\d+$/,
   M18: /^M18:[^:\s]+:[0-9a-fA-F-]{36}$/,
+  // NG-501: the generic `generateCompletion` reservation, `<module>:<purpose>:<uuid>` (llm.ts). A purpose
+  // may contain spaces and colons (e.g. `Drafting section: x`), so it is `.+`, not `[^:\s]+`.
+  M2: genericReservationRef('M2'),
+  M6: genericReservationRef('M6'),
+  M7: genericReservationRef('M7'),
+  M9: genericReservationRef('M9'),
+  M10: genericReservationRef('M10'),
 };
+
+/** The `generateCompletion` reservation refId of one module: `<module>:<purpose>:<uuid>`. */
+function genericReservationRef(module: string): RegExp {
+  return new RegExp(`^${module}:.+:[0-9a-fA-F-]{36}$`);
+}
 
 /**
  * The shortest `before` age a reconcile run accepts (NG-498 B-2). A reservation younger than a live run's

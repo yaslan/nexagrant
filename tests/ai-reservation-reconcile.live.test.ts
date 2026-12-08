@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { presentIds, requireId } from './helpers/teardown-guard';
@@ -37,7 +38,20 @@ vi.mock('@/lib/db', async (importOriginal) => {
 });
 
 const { createDbClient } = await import('@/lib/db');
+vi.mock('@/lib/env', async (importOriginal) => {
+  // NG-501: the real generateCompletion needs a provider key to reach `fetch`; only the key is supplied.
+  const actual = await importOriginal<typeof import('@/lib/env')>();
+  return {
+    ...actual,
+    env: new Proxy(actual.env, {
+      get: (target, prop) => (prop === 'ANTHROPIC_API_KEY' ? 'test-key' : Reflect.get(target, prop)),
+    }),
+  };
+});
+
 const { aiCreditEntry } = await import('@/lib/billing/catalog');
+const { withTenant } = await import('@/lib/db');
+const llm = await import('@/lib/llm');
 const { reconcileAiReservations } = await import('@/lib/ai-reservation-reconcile');
 const { reserveM18Action, releaseM18Action, settleM18Action } = await import('@/modules/m18/server/ai-credits');
 
@@ -196,7 +210,81 @@ describe('AI credit reservations left open by a crash (NG-498)', () => {
       reconcileAiReservations({ since: new Date(Date.now() - 60 * MIN), before: new Date(), modules: ['M18'], apply: false }),
     ).rejects.toThrow(/at least 30 minutes/);
     await expect(
-      reconcileAiReservations({ ...WINDOW(), modules: ['M6'], apply: false }),
-    ).rejects.toThrow(/unknown module M6/);
+      reconcileAiReservations({ ...WINDOW(), modules: ['M99'], apply: false }),
+    ).rejects.toThrow(/unknown module M99/);
+  });
+});
+
+describe('generic generateCompletion reservations (NG-501)', () => {
+  beforeAll(() => {
+    if (!ready) skipOrFailInCi(SUITE, skipReason || 'live database not ready');
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test('a delivered M2 call is settled in its usage transaction and is not refunded by the reconciler', async () => {
+    if (!ready) return;
+    const price = aiCreditEntry('M2', 'concept_note_draft')!.credits;
+    const tenantId = await makeTenant('m2-delivered', 10);
+    // Only the provider is replaced: the real generateCompletion runs against the real database.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ content: [{ type: 'text', text: 'generated' }], usage: { input_tokens: 100, output_tokens: 50 } }),
+      }),
+    );
+
+    const result = await llm.generateCompletion({
+      tenantId,
+      userId: users[users.length - 1]!,
+      module: 'M2',
+      purpose: 'concept_note_draft',
+      prompt: 'draft',
+      system: 'system',
+    });
+    expect(result.credits).toBe(price);
+
+    const log = await moves(tenantId);
+    const refId = log.find((m) => m.reason === 'usage:M2')?.refId;
+    expect(refId).toMatch(/^M2:concept_note_draft:[0-9a-fA-F-]{36}$/);
+    expect(log).toEqual([
+      expect.objectContaining({ reason: 'usage:M2', delta: -price, refId }),
+      expect.objectContaining({ reason: 'settle:M2', delta: 0, refId }),
+    ]);
+
+    await backdate(tenantId, refId!);
+    const run = await reconcileAiReservations({ ...WINDOW(), modules: ['M2'], apply: true });
+    expect(run.orphans.map((o) => o.refId)).not.toContain(refId);
+    expect(await balance(tenantId)).toBe(10 - price);
+  });
+
+  test('a crashed generic M2 reservation is refunded once; a second run refunds nothing and writes nothing', async () => {
+    if (!ready) return;
+    const price = aiCreditEntry('M2', 'concept_note_draft')!.credits;
+    const tenantId = await makeTenant('m2-crash', 10);
+    const refId = `M2:concept_note_draft:${randomUUID()}`;
+    await withTenant(tenantId, async (tx) => {
+      await llm.lockTenantCredits(tx, tenantId);
+      expect(await llm.reserveAiAction(tx, { tenantId, module: 'M2', purpose: 'concept_note_draft', refId })).toBe(true);
+    });
+    // The process dies here: no refund, no settle.
+    await backdate(tenantId, refId);
+    expect(await balance(tenantId)).toBe(10 - price);
+
+    const first = await reconcileAiReservations({ ...WINDOW(), modules: ['M2'], apply: true });
+    expect(first.orphans.map((o) => o.refId)).toContain(refId);
+    expect(first.failed).toBe(0);
+    expect(await balance(tenantId)).toBe(10);
+    expect(await moves(tenantId)).toEqual([
+      expect.objectContaining({ reason: 'usage:M2', delta: -price, refId }),
+      expect.objectContaining({ reason: 'refund:M2', delta: price, refId }),
+    ]);
+
+    const second = await reconcileAiReservations({ ...WINDOW(), modules: ['M2'], apply: true });
+    expect(second.orphans.map((o) => o.refId)).not.toContain(refId);
+    expect(await balance(tenantId)).toBe(10);
+    expect((await moves(tenantId)).length).toBe(2);
   });
 });
