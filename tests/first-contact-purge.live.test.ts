@@ -7,9 +7,10 @@ import { requireId } from './helpers/teardown-guard';
 /**
  * NG-502 Ö-4 — the FirstContact retention against the real database, over `fabrika_app`
  * (NOBYPASSRLS, asserted). fabrika_app holds no DELETE on FirstContact, so the purge runs
- * through the owner-run function first_contact_purge: this proves an old row goes, a row
- * inside the 365-day window stays, and the function refuses a wrong scope and a cutoff
- * nearer than 365 days.
+ * through the owner-run function first_contact_purge(). This proves: an old row goes, a row
+ * inside the 365-day window stays (boundary 364 / 366 days), a second run deletes nothing,
+ * the function takes no cutoff from the caller (Ö-2), and it refuses to run without an open,
+ * sealed cross-tenant-job scope — a forged purpose GUC alone deletes nothing (Ö-1).
  */
 
 const SUITE = 'first-contact-purge.live';
@@ -32,9 +33,7 @@ vi.mock('@/lib/system-scope', async (importOriginal) => {
 
 const { createDbClient } = await import('@/lib/db');
 const { withSystemScopeOn } = await import('@/lib/system-scope');
-const { purgeOldFirstContacts, firstContactPurgeCutoff, FIRST_CONTACT_RETENTION_DAYS } = await import(
-  '@/lib/email/first-contact-retention'
-);
+const { purgeOldFirstContacts, FIRST_CONTACT_RETENTION_DAYS } = await import('@/lib/email/first-contact-retention');
 
 let admin: PrismaClient | undefined;
 let ready = false;
@@ -42,6 +41,8 @@ let skipReason = '';
 let tenantId = '';
 let oldId = '';
 let recentId = '';
+let edgeInId = '';
+let edgeOutId = '';
 
 beforeAll(async () => {
   const rlsUrl = requireRlsTestUrl(RLS_URL, SUITE);
@@ -61,15 +62,16 @@ beforeAll(async () => {
   }
   await assertRlsSubjectRole(state.rls, SUITE);
   tenantId = (await admin.tenant.create({ data: { name: `${RUN} T`, slug: `${RUN}-t`, country: 'TR', kind: 'ORGANIZATION' }, select: { id: true } })).id;
-  // Both rows are written by the owner (the app role has no INSERT path for an old sentAt in a test).
-  oldId = (await admin.firstContact.create({
-    data: { tenantId, subjectHash: `${RUN}-old`.padEnd(64, '0'), sentAt: new Date(NOW.getTime() - 400 * DAY) },
-    select: { id: true },
-  })).id;
-  recentId = (await admin.firstContact.create({
-    data: { tenantId, subjectHash: `${RUN}-recent`.padEnd(64, '0'), sentAt: new Date(NOW.getTime() - 100 * DAY) },
-    select: { id: true },
-  })).id;
+  // Written by the owner (the app role has no INSERT path for an old sentAt in a test).
+  const row = (tag: string, days: number) =>
+    admin!.firstContact.create({
+      data: { tenantId, subjectHash: `${RUN}-${tag}`.padEnd(64, '0'), sentAt: new Date(NOW.getTime() - days * DAY) },
+      select: { id: true },
+    });
+  oldId = (await row('old', 400)).id;
+  recentId = (await row('recent', 100)).id;
+  edgeInId = (await row('edge-in', 364)).id;
+  edgeOutId = (await row('edge-out', 366)).id;
   ready = true;
 });
 
@@ -89,37 +91,52 @@ afterAll(async () => {
 describe('Ö-4: FirstContact rows older than the 365-day window are purged', () => {
   test('the window is the longest cooldown the setting accepts', () => {
     expect(FIRST_CONTACT_RETENTION_DAYS).toBe(365);
-    expect(firstContactPurgeCutoff(NOW).getTime()).toBe(NOW.getTime() - 365 * DAY);
   });
 
-  test('the old row is deleted, the row inside the window stays, and a second run deletes nothing more', async () => {
-    const first = await purgeOldFirstContacts({ now: NOW });
-    expect(first.deletedCount).toBeGreaterThanOrEqual(1);
-
-    const remaining = await admin!.firstContact.findMany({ where: { id: { in: [oldId, recentId] } }, select: { id: true } });
-    expect(remaining.map((r) => r.id)).toEqual([recentId]);
-
-    const second = await purgeOldFirstContacts({ now: NOW });
-    expect(second.deletedCount).toBe(0);
-    expect(await admin!.firstContact.count({ where: { id: recentId } })).toBe(1);
-  });
-
-  test('the function refuses a cutoff nearer than 365 days and deletes nothing', async () => {
-    const nearCutoff = new Date(NOW.getTime() - 10 * DAY);
+  test('Ö-2: the function takes no cutoff argument; a caller-supplied cutoff is refused', async () => {
+    const arity = await admin!.$queryRaw<{ n: number }[]>`SELECT pronargs::int AS n FROM pg_proc WHERE proname = 'first_contact_purge'`;
+    expect(arity.map((r) => r.n)).toEqual([0]);
+    const cutoff = new Date(NOW.getTime() - 400 * DAY);
     await expect(
-      withSystemScopeOn(state.rls!, 'cross-tenant-job', 'test.near-cutoff', (tx) =>
-        tx.$queryRaw`SELECT first_contact_purge(${nearCutoff}::timestamptz)`
+      withSystemScopeOn(state.rls!, 'cross-tenant-job', 'test.with-argument', (tx) =>
+        tx.$queryRaw`SELECT first_contact_purge(${cutoff}::timestamptz)`
       )
-    ).rejects.toThrow(/at least 365 days/);
-    expect(await admin!.firstContact.count({ where: { id: recentId } })).toBe(1);
+    ).rejects.toThrow(/first_contact_purge/);
+  });
+
+  test('the 365-day boundary: 364 days stays, 366 days goes, the 400-day row goes, a second run deletes nothing more', async () => {
+    const first = await purgeOldFirstContacts();
+    expect(first.deletedCount).toBeGreaterThanOrEqual(2);
+
+    const ids = [oldId, recentId, edgeInId, edgeOutId];
+    const remaining = await admin!.firstContact.findMany({ where: { id: { in: ids } }, select: { id: true } });
+    expect(remaining.map((r) => r.id).sort()).toEqual([recentId, edgeInId].sort());
+
+    const second = await purgeOldFirstContacts();
+    expect(second.deletedCount).toBe(0);
+    expect(await admin!.firstContact.count({ where: { id: { in: [recentId, edgeInId] } } })).toBe(2);
+  });
+
+  test('Ö-1: a forged purpose GUC without an open sealed scope deletes nothing (sec K2-1)', async () => {
+    // The purpose is a plain USERSET GUC: any session can SET it. The function must also require the
+    // open, sealed scope (app.system_scope = 'on' and system_scope_sealed()), like expert_prereg_verify.
+    const forgedId = (await admin!.firstContact.create({
+      data: { tenantId, subjectHash: `${RUN}-forged`.padEnd(64, '0'), sentAt: new Date(NOW.getTime() - 400 * DAY) },
+      select: { id: true },
+    })).id;
+    await expect(
+      state.rls!.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.system_scope_purpose', 'cross-tenant-job', true)`;
+        return tx.$queryRaw`SELECT first_contact_purge()`;
+      })
+    ).rejects.toThrow(/cross-tenant-job/);
+    expect(await admin!.firstContact.count({ where: { id: forgedId } })).toBe(1);
+    await admin!.firstContact.deleteMany({ where: { id: forgedId } });
   });
 
   test('the function refuses any scope but cross-tenant-job', async () => {
-    const cutoff = new Date(NOW.getTime() - 400 * DAY);
     await expect(
-      withSystemScopeOn(state.rls!, 'platform-admin', 'test.wrong-purpose', (tx) =>
-        tx.$queryRaw`SELECT first_contact_purge(${cutoff}::timestamptz)`
-      )
+      withSystemScopeOn(state.rls!, 'platform-admin', 'test.wrong-purpose', (tx) => tx.$queryRaw`SELECT first_contact_purge()`)
     ).rejects.toThrow(/cross-tenant-job/);
   });
 

@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createHash, createHmac } from 'node:crypto';
+
+// NG-502 Ö-5: withOptOut refuses a secret other than emailOptOutSecret(), so the env key is the
+// test secret (set before src/lib/env.ts is read at import).
+vi.hoisted(() => {
+  process.env.EMAIL_OPTOUT_SECRET = 's'.repeat(32);
+});
 
 import {
   contactSubjectHash,

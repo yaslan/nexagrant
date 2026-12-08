@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/db';
-import { contactSubjectHashKey } from '@/lib/env';
+import { contactSubjectHashKey, emailOptOutSecret } from '@/lib/env';
 import { logger } from '@/lib/logger';
 import { requireActionId } from '@/lib/required-id';
 import { withSystemScope } from '@/lib/system-scope';
@@ -52,7 +52,9 @@ async function decide(input: FirstContactInput, record: boolean): Promise<FirstC
   if (tenantId.trim() === '') throw new Error('first-contact: tenantId is required');
   const key = contactSubjectHashKey();
   const days = await readFirstContactCooldownDays();
-  if (!key || days === null) return { ok: false, reason: 'not-configured' };
+  // NG-502 Ö-6: without the opt-out key the suppression check cannot answer, so this is
+  // `not-configured` (the setup is missing), not `blocked` (the recipient opted out).
+  if (!key || days === null || emailOptOutSecret() === null) return { ok: false, reason: 'not-configured' };
 
   // NG-42 records: an unsubscribe (every tenant) or a decline of this tenant, made before
   // ContactBlock existed or through a link that carried no HMAC.

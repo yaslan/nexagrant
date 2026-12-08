@@ -5,6 +5,13 @@ import nodemailer from 'nodemailer';
 import { sendMail, type MailMessage, type SmtpConfig } from '../mailer';
 import { emailOptOutHash, legacyEmailOptOutHash, signOptOutToken, verifyOptOutToken, withOptOut } from '../opt-out';
 
+// NG-502 Ö-5: withOptOut refuses a secret other than emailOptOutSecret(). The env key is the
+// suite's test secret, set before src/lib/env.ts is read at import; the env-reading tests below
+// stub and re-import the module on their own.
+vi.hoisted(() => {
+  process.env.EMAIL_OPTOUT_SECRET = 'test-secret-at-least-thirty-two-characters';
+});
+
 /**
  * NG-42 — the opt-out link of a first message. `jsonTransport` runs nodemailer's
  * own message builder without a socket, so the header assertions read what
@@ -121,6 +128,17 @@ describe('opt-out token', () => {
 
 describe('withOptOut', () => {
   const out = withOptOut(message, { baseUrl, secret, source: 'invitation', tenantId: 't1' });
+
+  it('NG-502 Ö-5: refuses a secret that differs from emailOptOutSecret(), so the target hash cannot miss the suppression check', async () => {
+    vi.stubEnv('EMAIL_OPTOUT_SECRET', 'x'.repeat(32));
+    vi.resetModules();
+    const fresh = await import('../opt-out');
+    try {
+      expect(() => fresh.withOptOut(message, { baseUrl, secret, source: 'invitation', tenantId: 't1' })).toThrow(/emailOptOutSecret/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it('keeps the message and points the header at the one-click endpoint', () => {
     expect(out).toMatchObject({ to: message.to, subject: 's' });

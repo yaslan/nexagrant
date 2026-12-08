@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { escapeHtml } from '@/lib/feedback/digest';
+import { emailOptOutSecret } from '@/lib/env';
 import type { MailMessage } from './mailer';
 import { contactSubjectHash, normalisedRecipientAddress } from './first-contact';
 import trMessages from '../../../messages/tr.json';
@@ -164,6 +165,11 @@ export function withOptOut(
   }
 ): MailMessage {
   const { baseUrl, secret, source, tenantId, subjectHashKey } = options;
+  // NG-502 Ö-5: the suppression check looks the target up under emailOptOutSecret(). A mail hashed
+  // under any other key would carry an opt-out nobody reads, so a mismatch stops the send.
+  if (emailOptOutSecret() !== secret) {
+    throw new Error('withOptOut: secret differs from emailOptOutSecret(); the target hash would not match the suppression check');
+  }
   const hash = emailOptOutHash(message.to, secret);
   const subject = subjectHashKey ? contactSubjectHash(message.to, subjectHashKey) : undefined;
   const unsubscribe = optOutUrl(baseUrl, { kind: 'unsubscribe', hash, source, tenantId, ...(subject ? { subject } : {}) }, secret);

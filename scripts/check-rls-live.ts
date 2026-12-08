@@ -1930,6 +1930,45 @@ async function probeOwnRouteClose(admin: pg.Client, m: pg.Client): Promise<{ fai
   return { failures, checks };
 }
 
+/**
+ * NG-502 Ö-4: `first_contact_purge()` is the only door through which a FirstContact row leaves
+ * (fabrika_app holds no DELETE). Catalogue only, on the DATABASE_URL connection: it exists, takes no
+ * argument (Ö-2), SECURITY DEFINER, search_path fixed, EXECUTE not held by PUBLIC / anon /
+ * authenticated, held by fabrika_app. No behaviour probe: calling it deletes rows, and the purge's
+ * own live test (tests/first-contact-purge.live.test.ts) covers the behaviour.
+ */
+async function probeFirstContactPurgeCatalog(admin: pg.Client): Promise<{ failures: string[]; checks: string[] }> {
+  const failures: string[] = [];
+  const checks: string[] = [];
+  const fn = 'public.first_contact_purge()';
+  const cat = (
+    await admin.query<{ present: boolean; definer: boolean | null; config: string[] | null; pub: boolean | null; api: string[] | null; app: boolean | null; nargs: number | null }>(
+      `select p.oid is not null as present, p.prosecdef as definer, p.proconfig as config, p.pronargs as nargs,
+              exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE') as pub,
+              array(select r.rolname::text from pg_roles r where r.rolname in ('anon', 'authenticated') and has_function_privilege(r.oid, p.oid, 'EXECUTE')) as api,
+              case when exists (select 1 from pg_roles where rolname = 'fabrika_app') then has_function_privilege('fabrika_app', p.oid, 'EXECUTE') end as app
+         from (select to_regprocedure($1) as oid) f left join pg_proc p on p.oid = f.oid`,
+      [fn]
+    )
+  ).rows[0];
+  if (!cat?.present) {
+    failures.push(`ilk-temas-temizliği: ${fn} yok (prisma/migrations/add-first-contact-purge.sql uygulanmamış, NG-502 Ö-4)`);
+    return { failures, checks };
+  }
+  const bad: string[] = [];
+  if (cat.nargs !== 0) bad.push(`argüman sayısı ${cat.nargs} (beklenen 0: cutoff çağıranda olmamalı, NG-502 Ö-2)`);
+  if (!cat.definer) bad.push('SECURITY DEFINER değil');
+  if (!(cat.config ?? []).some((c) => c.startsWith('search_path='))) bad.push('search_path sabit değil');
+  if (cat.pub) bad.push('PUBLIC EXECUTE tutuyor');
+  if ((cat.api ?? []).length > 0) bad.push(`Supabase API rolleri EXECUTE tutuyor: ${(cat.api ?? []).join(', ')}`);
+  if (cat.app === false) bad.push('fabrika_app EXECUTE tutmuyor (gece temizliği çalışmaz)');
+  if (bad.length > 0) {
+    failures.push(`ilk-temas-temizliği: ${bad.join('; ')}`);
+    return { failures, checks };
+  }
+  checks.push('ilk-temas-temizliği: katalog doğru (argümansız, DEFINER, search_path, PUBLIC/anon/authenticated yok, fabrika_app EXECUTE)');
+  return { failures, checks };
+}
 
 async function main() {
   const dotenv = readDotenv();
@@ -2232,6 +2271,11 @@ async function main() {
       const ownRoute = await probeOwnRouteClose(client, measurer.client);
       failures.push(...ownRoute.failures);
       checks.push(...ownRoute.checks);
+    }
+    if (existing.has('FirstContact')) {
+      const purge = await probeFirstContactPurgeCatalog(client);
+      failures.push(...purge.failures);
+      checks.push(...purge.checks);
     }
 
     console.log(`\nÖlçüm rolü: ${describeCaps(measurer.caps)} — kaynak: ${measurer.source}`);

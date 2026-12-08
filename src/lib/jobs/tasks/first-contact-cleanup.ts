@@ -15,7 +15,7 @@ import { purgeOldFirstContacts, FIRST_CONTACT_RETENTION_DAYS } from '@/lib/email
  */
 export const firstContactCleanupTask = defineJob('first-contact-cleanup', async () => {
   try {
-    const { deletedCount, cutoff } = await purgeOldFirstContacts();
+    const { deletedCount } = await purgeOldFirstContacts();
 
     if (deletedCount > 0) {
       await recordAlert({
@@ -25,7 +25,6 @@ export const firstContactCleanupTask = defineJob('first-contact-cleanup', async 
         meta: {
           deletedCount,
           retentionDays: FIRST_CONTACT_RETENTION_DAYS,
-          cutoff,
         },
       });
     }
