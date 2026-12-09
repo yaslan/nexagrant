@@ -89,4 +89,35 @@ describe('FirstMessageDelivery (NG-512)', () => {
       trMessages.OutreachDelivery.mailtoTooLong,
     );
   });
+
+  // NG-524 fix1 (B-1): the too-long branch carries its own copy button (the consortium screen has none),
+  // labelled like the partner page's button and not pointing at a button "above".
+  it('too-long draft → a copy button with the draft (subject, blank line, body) and the TR label', () => {
+    const longBody = 'Uzun paragraf. '.repeat(200);
+    const root = render('tr', { enabled: false, canSend: true, fields: null, missing: [] });
+    expect(root.querySelector('[data-testid="outreach-copy"]')).toBeNull();
+    const html = renderToStaticMarkup(
+      <NextIntlClientProvider locale="tr" messages={trMessages}>
+        <FirstMessageDelivery subject={SUBJECT} body={longBody} control={{ enabled: false, canSend: true, fields: null, missing: [] }} />
+      </NextIntlClientProvider>,
+    );
+    const longRoot = document.createElement('div');
+    longRoot.innerHTML = html;
+    const button = longRoot.querySelector('[data-testid="outreach-copy"]');
+    expect(button).not.toBeNull();
+    expect(button?.textContent).toBe(trMessages.PartnerOutreach.copyEmail);
+    expect(trMessages.OutreachDelivery.mailtoTooLong).not.toContain('Yukarıdaki');
+  });
+
+  it('too-long draft, English UI: the English copy label', () => {
+    const html = renderToStaticMarkup(
+      <NextIntlClientProvider locale="en" messages={enMessages}>
+        <FirstMessageDelivery subject={SUBJECT} body={'Long paragraph. '.repeat(200)} control={null} />
+      </NextIntlClientProvider>,
+    );
+    const root = document.createElement('div');
+    root.innerHTML = html;
+    expect(root.querySelector('[data-testid="outreach-copy"]')?.textContent).toBe('Copy text');
+    expect(enMessages.OutreachDelivery.mailtoTooLong).not.toContain('above');
+  });
 });

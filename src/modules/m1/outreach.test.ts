@@ -31,15 +31,6 @@ const UPPER_BOUND_ASCII = {
   projectTitle: 'T'.repeat(200),
 };
 
-function mailtoLengths(
-  catalog: { PartnerOutreach: { templates: Record<string, { subject: string; body: string }> } },
-  values: typeof UPPER_BOUND_ASCII,
-): number[] {
-  return Object.values(catalog.PartnerOutreach.templates).map((tpl) =>
-    buildMailto(fillTemplate(tpl.subject, values), fillTemplate(tpl.body, values)).length,
-  );
-}
-
 describe('mailto length limit (NG-524 Ö-2)', () => {
   it('the limit is 2000 characters, and a link of exactly that length still fits', () => {
     expect(MAILTO_MAX_LENGTH).toBe(2000);
@@ -48,10 +39,17 @@ describe('mailto length limit (NG-524 Ö-2)', () => {
     expect(mailtoFits('S', 'a'.repeat(MAILTO_MAX_LENGTH - base + 1))).toBe(false);
   });
 
-  it('upper-bound ASCII drafts of every template fit the limit (EN and TR)', () => {
+  // NG-524 fix1 (Ö-2, lider kararı = c): no claim that every template fits. Measured sizes differ per
+  // template and language; a draft above the limit takes the copy branch (FirstMessageDelivery), so
+  // the test asserts that the fit decision follows the measured length exactly.
+  it('every template, EN and TR, at upper-bound ASCII inputs: fits exactly when the length is within the limit', () => {
     for (const catalog of [trMessages, enMessages]) {
-      for (const length of mailtoLengths(catalog, UPPER_BOUND_ASCII)) {
-        expect(length).toBeLessThanOrEqual(MAILTO_MAX_LENGTH);
+      const values = UPPER_BOUND_ASCII;
+      for (const [id, tpl] of Object.entries(catalog.PartnerOutreach.templates)) {
+        const subject = fillTemplate(tpl.subject, values);
+        const body = fillTemplate(tpl.body, values);
+        const length = buildMailto(subject, body).length;
+        expect(mailtoFits(subject, body), id).toBe(length <= MAILTO_MAX_LENGTH);
       }
     }
   });

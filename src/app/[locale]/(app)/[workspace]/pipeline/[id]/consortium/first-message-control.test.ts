@@ -1,12 +1,22 @@
 import { describe, expect, it } from 'vitest';
+import { Role } from '@prisma/client';
 import { missingFirstMessageFields } from '@/lib/email/first-contact';
 import { canSendFirstMessage, firstContactFieldsFromSettings } from './first-message-control';
 
 describe('canSendFirstMessage (NG-524 Ö-1, the send_first_message door)', () => {
-  it('owner and admin may send; every other role and an unknown role may not', () => {
+  it('owner and admin may send', () => {
     expect(canSendFirstMessage('TENANT_OWNER')).toBe(true);
     expect(canSendFirstMessage('TENANT_ADMIN')).toBe(true);
-    for (const role of ['MEMBER', 'WRITER', 'VIEWER', 'NOT_A_ROLE', '', null, undefined]) {
+  });
+
+  // Ö-5: iterate the real enum, so a role added later is covered without editing this test.
+  it('every other Role of the enum, and an unknown role, may not', () => {
+    const others = Object.values(Role).filter((r) => r !== 'TENANT_OWNER' && r !== 'TENANT_ADMIN');
+    expect(others.length).toBeGreaterThan(0);
+    for (const role of others) {
+      expect(canSendFirstMessage(role), role).toBe(false);
+    }
+    for (const role of ['NOT_A_ROLE', '', null, undefined]) {
       expect(canSendFirstMessage(role), String(role)).toBe(false);
     }
   });

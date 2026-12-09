@@ -4,6 +4,7 @@ import { useTranslations } from 'next-intl';
 
 import type { FirstMessageField, FirstMessageFields } from '@/lib/email/first-contact';
 import { buildMailto, firstMessageDeliveryMode, mailtoFits } from '@/modules/m1/outreach';
+import { CopyButton, outreachButtonClass } from './CopyButton';
 import { FirstMessageSender } from './FirstMessageSender';
 
 /**
@@ -37,11 +38,11 @@ export interface FirstMessageDeliveryProps {
   control: FirstMessageDeliveryControl | null | undefined;
 }
 
-const linkClass =
-  'inline-flex items-center justify-center rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-accent';
+const linkClass = outreachButtonClass;
 
 export function FirstMessageDelivery({ subject, body, control }: FirstMessageDeliveryProps) {
   const t = useTranslations('OutreachDelivery');
+  const tOutreach = useTranslations('PartnerOutreach');
 
   if (firstMessageDeliveryMode(control) === 'send' && control) {
     if (!control.canSend) {
@@ -57,10 +58,16 @@ export function FirstMessageDelivery({ subject, body, control }: FirstMessageDel
   }
 
   if (!mailtoFits(subject, body)) {
+    // NG-524 fix1 (B-1): the consortium screen has no other copy button, so the hint carries one.
     return (
-      <p className="text-xs text-amber-700" data-testid="outreach-mailto-too-long">
-        {t('mailtoTooLong')}
-      </p>
+      <div className="flex flex-col gap-1" data-testid="outreach-mailto-too-long-box">
+        <p className="text-xs text-amber-700" data-testid="outreach-mailto-too-long">
+          {t('mailtoTooLong')}
+        </p>
+        <div>
+          <CopyButton text={`${subject}\n\n${body}`} label={tOutreach('copyEmail')} />
+        </div>
+      </div>
     );
   }
 
