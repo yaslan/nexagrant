@@ -6,7 +6,9 @@
  *
  * --since           REQUIRED. The rollout of the settle marker (settleAiReservation). Debits older than this
  *                   were never marked, so a delivered result from before it would look like an orphan.
- *                   Must not be earlier than SETTLE_MARKER_FLOOR.
+ *                   Per module: must not be earlier than that module's settle-marker floor (settleFloor in
+ *                   src/lib/ai-reservation-reconcile.ts). The generic modules (M2/M6/M7/M9/M10) have no floor
+ *                   yet and are refused until GENERIC_SETTLE_FLOOR is set after the NG-501 merge.
  * --before-minutes  Debits younger than this may still be in flight and are skipped (default and minimum 30).
  * --modules         Comma list of reserving modules (default M18). An unknown module is an error, never a
  *                   silent empty scan. M17 is recovered by its own sweeper (m17-stale-runs, FO-317); include
@@ -18,15 +20,7 @@
 import 'dotenv/config';
 
 import { prisma } from '../src/lib/db';
-import { MIN_IN_FLIGHT_MINUTES, assertReconcilable, reconcileAiReservations } from '../src/lib/ai-reservation-reconcile';
-
-/**
- * The earliest `--since` the CLI accepts (NG-498 Ö-4): the commit that introduced the settle marker
- * (fe3df18a, 2026-12-08 10:07:31 UTC). No settle row can exist before that, so a `--since` earlier than
- * it would refund delivered history from before the marker. The real rollout (deploy time of the
- * marker) is later; pass that date, not this floor.
- */
-export const SETTLE_MARKER_FLOOR = new Date('2026-12-08T10:07:31Z');
+import { MIN_IN_FLIGHT_MINUTES, assertReconcilable, assertSinceAllowed, reconcileAiReservations } from '../src/lib/ai-reservation-reconcile';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -38,9 +32,6 @@ function parse(): { since: Date; before: Date; modules: string[]; apply: boolean
   if (!sinceRaw) throw new Error('--since <ISO> is required (the settle-marker rollout date).');
   const since = new Date(sinceRaw);
   if (Number.isNaN(since.getTime())) throw new Error(`--since is not a valid date: ${sinceRaw}`);
-  if (since < SETTLE_MARKER_FLOOR) {
-    throw new Error(`--since ${sinceRaw} is before the settle marker existed (${SETTLE_MARKER_FLOOR.toISOString()}); use the marker's deploy time`);
-  }
   const minutesRaw = arg('before-minutes') ?? String(MIN_IN_FLIGHT_MINUTES);
   const minutes = Number(minutesRaw);
   if (!Number.isInteger(minutes) || minutes < MIN_IN_FLIGHT_MINUTES) {
@@ -49,6 +40,7 @@ function parse(): { since: Date; before: Date; modules: string[]; apply: boolean
   const modules = (arg('modules') ?? 'M18').split(',').map((m) => m.trim()).filter(Boolean);
   const before = new Date(Date.now() - minutes * 60_000);
   assertReconcilable({ modules, before });
+  assertSinceAllowed({ modules, since });
   if (since >= before) throw new Error('--since must be earlier than now minus --before-minutes');
   return { since, before, modules, apply: process.argv.includes('--apply') };
 }

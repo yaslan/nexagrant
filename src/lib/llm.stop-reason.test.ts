@@ -114,8 +114,10 @@ describe('Anthropic stop_reason — finished answers', () => {
     expect(result.text).toBe('…and will notify TÜB');
     expect(result.credits).toBe(1);
     expect(usageRow().credits).toBe(1);
-    expect(mockPrisma.creditLedger.create).toHaveBeenCalledTimes(1);
+    // NG-501: the reserved debit, then the zero-delta settle marker written in the usage transaction.
+    expect(mockPrisma.creditLedger.create).toHaveBeenCalledTimes(2);
     expect(mockPrisma.creditLedger.create.mock.calls[0]?.[0]?.data.delta).toBe(-1);
+    expect(mockPrisma.creditLedger.create.mock.calls[1]?.[0]?.data).toMatchObject({ delta: 0, reason: 'settle:M10' });
   });
 
   it('an absent stop_reason is treated as finished, as before this card', async () => {
@@ -221,7 +223,8 @@ describe('OpenAI finish_reason — the same rule', () => {
     const result = await generateCompletion(openai);
     expect(result.stopReason).toBe('stop');
     expect(result.credits).toBe(1);
-    expect(mockPrisma.creditLedger.create).toHaveBeenCalledTimes(1);
+    // NG-501: the debit plus the settle marker (see the Anthropic case above).
+    expect(mockPrisma.creditLedger.create).toHaveBeenCalledTimes(2);
   });
 
   it('length: LlmTruncatedError, no credit, row with credits 0', async () => {
