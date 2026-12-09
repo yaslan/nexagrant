@@ -9,7 +9,8 @@ import { signInAs } from './fixtures/session';
 /**
  * NG-516 Faz 2 — "Kişiyi kaldır" on the lead detail page, real clicks.
  * Happy path: a TENANT_OWNER hides a contact through the confirm dialog; the contact leaves the
- * page and the row gets `deletedAt` + `admin_hidden`. Negative: a MEMBER never sees the button.
+ * page and the row gets `deletedAt` + `admin_hidden`. Negative: a PIPELINE_MANAGER (can write, not
+ * admin) never sees the button.
  * Own tenant; M18 is switched on with a PILOT ModuleState row (same pattern as NG-135).
  */
 const TENANT = 'ng516-e2e-tenant';
@@ -44,7 +45,7 @@ test.beforeAll(async () => {
   });
   for (const [id, email, name, role] of [
     [OWNER_ID, OWNER_EMAIL, 'NG516 Owner', 'TENANT_OWNER'],
-    [MEMBER_ID, MEMBER_EMAIL, 'NG516 Member', 'MEMBER'],
+    [MEMBER_ID, MEMBER_EMAIL, 'NG516 Pipeline Manager', 'PIPELINE_MANAGER'],
   ] as const) {
     await prisma.user.upsert({
       where: { id },
@@ -103,8 +104,10 @@ test('tenant owner hides a contact through the confirm dialog', async ({ page })
   expect(row.deletionReason).toBe('admin_hidden');
 });
 
-test('member does not see the hide button', async ({ page }) => {
-  await signInAs(page, { id: MEMBER_ID, email: MEMBER_EMAIL, tenantId: TENANT, role: 'MEMBER' });
+test('pipeline manager (writes, not admin) does not see the hide button', async ({ page }) => {
+  // PIPELINE_MANAGER passes the PILOT gate and can edit the pipeline, but holds no
+  // client_pipeline_admin, so the hide action is the one thing that must stay hidden from them.
+  await signInAs(page, { id: MEMBER_ID, email: MEMBER_EMAIL, tenantId: TENANT, role: 'PIPELINE_MANAGER' });
   await page.goto(`/tr/${WS}/musteri-hatti/leads/${orgId}`);
 
   await expect(page.getByRole('heading', { name: ORG_NAME })).toBeVisible();
