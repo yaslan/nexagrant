@@ -58,4 +58,27 @@ export function assertAuthSecretConfigured(
       'AUTH_SECRET is a retired key that is published in the git history. Rotate it with `openssl rand -base64 32`.'
     );
   }
+
+  // NG-518 (review Ö-1). AUTH_SECRET_PREVIOUS is still accepted for DECODING during a rotation,
+  // so it gets the same refusals: a published key kept "decode-only" would still let its holder
+  // mint a session cookie for any user, and a key equal to the current one only hides the rotation.
+  const previous = source.AUTH_SECRET_PREVIOUS;
+  if (previous !== undefined && previous.trim() !== '') {
+    if (previous.trim().length < MIN_AUTH_SECRET_LENGTH) {
+      throw new AuthSecretNotConfiguredError(
+        `AUTH_SECRET_PREVIOUS is too short (under ${MIN_AUTH_SECRET_LENGTH} characters). Remove it, or set the key it really was.`
+      );
+    }
+    if (previous === secret) {
+      throw new AuthSecretNotConfiguredError(
+        'AUTH_SECRET_PREVIOUS is the same as AUTH_SECRET. Remove AUTH_SECRET_PREVIOUS: the rotation window is closed.'
+      );
+    }
+    const previousDigest = createHash('sha256').update(previous).digest('hex');
+    if (retired.has(previousDigest)) {
+      throw new AuthSecretNotConfiguredError(
+        'AUTH_SECRET_PREVIOUS is a retired key that is published in the git history. Remove it; it must never decode a session again.'
+      );
+    }
+  }
 }

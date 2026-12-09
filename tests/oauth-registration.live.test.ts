@@ -92,11 +92,16 @@ function fakeProvider(id: 'google' | 'microsoft-entra-id') {
  */
 async function callback(
   provider: 'google' | 'microsoft-entra-id',
-  claims: Claims
+  claims: Claims,
+  /** NG-515 — a browser that is already signed in sends its session cookie along. */
+  cookieHeader?: string
 ): Promise<{ status: number; location: string | null; sessionSet: boolean }> {
   nextClaims = claims;
   const { handlers } = NextAuthFn!({ ...authConfig!, providers: [fakeProvider(provider)] } as never);
-  const req = new NextRequestCtor!(`http://localhost:3000/api/auth/callback/${provider}?code=fake-code`);
+  const req = new NextRequestCtor!(
+    `http://localhost:3000/api/auth/callback/${provider}?code=fake-code`,
+    cookieHeader ? { headers: { cookie: cookieHeader } } : undefined
+  );
   const res = await handlers.GET(req);
   const setCookie = res.headers.getSetCookie?.() ?? [];
   return {
@@ -104,6 +109,22 @@ async function callback(
     location: res.headers.get('location'),
     sessionSet: setCookie.some((c) => c.includes('session-token=') && !c.includes('session-token=;')),
   };
+}
+
+/**
+ * NG-515 — the session cookie Auth.js itself sets for `userId` on plain http
+ * (the callback requests here are http://localhost): same name, same salt,
+ * same secret, so Auth.js reads it back as a signed-in user.
+ */
+async function sessionCookieFor(userId: string, email: string): Promise<{ cookieName: string; value: string }> {
+  const { encode } = await import('next-auth/jwt');
+  const cookieName = 'authjs.session-token';
+  const value = await encode({
+    token: { sub: userId, id: userId, email },
+    secret: process.env.AUTH_SECRET!,
+    salt: cookieName,
+  });
+  return { cookieName, value };
 }
 
 function newEmail(tag: string): string {
@@ -384,6 +405,122 @@ describe('OAuth registration with an agency invite code (fake provider, fabrika_
     expect(after!.memberships).toHaveLength(0);
     const row = await admin!.agencyInviteCode.findUniqueOrThrow({ where: { id: codeId }, select: { usedCount: true } });
     expect(row.usedCount).toBe(0);
+  });
+
+  /**
+   * NG-515 — 08.12 production: A was signed in, B ("Sign in with Google" with
+   * another Google account) was linked to A, and B opened A's account from
+   * then on. Auth.js links a new OAuth account to whoever the session cookie
+   * names (handleLoginOrRegister), so the session is put on the request (what
+   * Auth.js reads) and in the cookie jar (what the signIn callback reads) —
+   * in a real request they are the same cookie.
+   */
+  test('NG-515: signed in as A, Google account B with another address is refused and no Account row is written', async () => {
+    const emailA = newEmail('ng515-a');
+    const emailB = newEmail('ng515-b');
+    const a = await admin!.user.create({ data: { email: emailA, name: 'Signed In A' } });
+    const { cookieName, value } = await sessionCookieFor(a.id, emailA);
+    jar.set(cookieName, value);
+    // B passes every registration rule (ticked notice, verified address), so
+    // only the signed-in session can stop the link — as on 08.12.
+    jar.set(lib.ack.REGISTRATION_ACK_COOKIE, lib.consent.registrationAcknowledgementToken());
+
+    const res = await callback(
+      'google',
+      { sub: `${RUN}-ng515-b`, email: emailB, email_verified: true, name: 'Other B' },
+      `${cookieName}=${value}`
+    );
+    console.log(
+      `NG-515 signed-in other account: ${res.status} ${res.location}; ` +
+        `Account rows on A: ${await admin!.account.count({ where: { userId: a.id } })}`
+    );
+
+    expect(res.location).toMatch(/\/tr\/giris\?error=signed_in_as_other$/);
+    expect(res.sessionSet).toBe(false);
+    expect(await admin!.account.count({ where: { userId: a.id } })).toBe(0);
+    expect(
+      await admin!.account.count({ where: { provider: 'google', providerAccountId: `${RUN}-ng515-b` } })
+    ).toBe(0);
+    // No account for B was opened behind the refusal either.
+    expect(await userByEmail(emailB)).toBeNull();
+  });
+
+  test('NG-515: signed in as A, a Google account with A\'s own verified address still links to A', async () => {
+    const emailA = newEmail('ng515-same');
+    const a = await admin!.user.create({ data: { email: emailA, name: 'Signed In A' } });
+    const { cookieName, value } = await sessionCookieFor(a.id, emailA);
+    jar.set(cookieName, value);
+
+    const res = await callback(
+      'google',
+      { sub: `${RUN}-ng515-same`, email: emailA, email_verified: true },
+      `${cookieName}=${value}`
+    );
+    expect(res.location ?? '').not.toContain('error=');
+    expect(res.sessionSet).toBe(true);
+    const after = await userByEmail(emailA);
+    expect(after!.accounts.map((acc) => [acc.provider, acc.providerAccountId])).toEqual([
+      ['google', `${RUN}-ng515-same`],
+    ]);
+  });
+
+  /**
+   * NG-517 (NG-515 Ö-1) — A is signed in, and B's Google account is already
+   * linked to B (its own user). The provider account exists, so the earlier
+   * `accountExists` return used to let it through to Auth.js, which refused it
+   * with OAuthAccountNotLinked: the wrong message ("another sign-in method").
+   * The right one is signed_in_as_other, and nothing is written either way.
+   */
+  test('NG-517: signed in as A, B\'s Google account already linked to B → signed_in_as_other, no rows', async () => {
+    const emailA = newEmail('ng517-a');
+    const emailB = newEmail('ng517-b');
+    const subB = `${RUN}-ng517-b`;
+    const a = await admin!.user.create({ data: { email: emailA, name: 'Signed In A' } });
+    const b = await admin!.user.create({
+      data: { email: emailB, name: 'Owner B', accounts: { create: { type: 'oauth', provider: 'google', providerAccountId: subB } } },
+    });
+    const { cookieName, value } = await sessionCookieFor(a.id, emailA);
+    jar.set(cookieName, value);
+    jar.set(lib.ack.REGISTRATION_ACK_COOKIE, lib.consent.registrationAcknowledgementToken());
+    // Counts are scoped to this run's rows (RUN prefix): the suite's files run in
+    // parallel on one database, so a global count moves under another file's cleanup.
+    const runAccounts = () => admin!.account.count({ where: { providerAccountId: { startsWith: RUN } } });
+    const runUsers = () => admin!.user.count({ where: { email: { startsWith: RUN } } });
+    const accountsBefore = await runAccounts();
+    const usersBefore = await runUsers();
+
+    const res = await callback('google', { sub: subB, email: emailB, email_verified: true, name: 'Owner B' }, `${cookieName}=${value}`);
+    console.log(
+      `NG-517 signed-in, B-linked account: ${res.status} ${res.location}; ` +
+        `Account rows on A: ${await admin!.account.count({ where: { userId: a.id } })}`
+    );
+
+    expect(res.location).toMatch(/\/tr\/giris\?error=signed_in_as_other$/);
+    expect(res.sessionSet).toBe(false);
+    expect(await admin!.account.count({ where: { userId: a.id } })).toBe(0);
+    expect(await runAccounts()).toBe(accountsBefore);
+    expect(await runUsers()).toBe(usersBefore);
+    // B's own link is untouched and still points at B.
+    const linkB = await admin!.account.findUniqueOrThrow({
+      where: { provider_providerAccountId: { provider: 'google', providerAccountId: subB } },
+      select: { userId: true },
+    });
+    expect(linkB.userId).toBe(b.id);
+  });
+
+  test('NG-517: signed in as B, B\'s own linked Google account still signs B in', async () => {
+    const emailB = newEmail('ng517-own');
+    const subB = `${RUN}-ng517-own`;
+    const b = await admin!.user.create({
+      data: { email: emailB, name: 'Owner B', accounts: { create: { type: 'oauth', provider: 'google', providerAccountId: subB } } },
+    });
+    const { cookieName, value } = await sessionCookieFor(b.id, emailB);
+    jar.set(cookieName, value);
+
+    const res = await callback('google', { sub: subB, email: emailB, email_verified: true, name: 'Owner B' }, `${cookieName}=${value}`);
+    expect(res.location ?? '').not.toContain('error=');
+    expect(res.sessionSet).toBe(true);
+    expect(await admin!.account.count({ where: { userId: b.id } })).toBe(1);
   });
 
   test('without a code, a plain acknowledgement still registers (2 consent rows, no agency)', async () => {

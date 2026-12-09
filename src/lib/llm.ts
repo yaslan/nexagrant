@@ -886,6 +886,11 @@ async function refundOrAlert(options: LlmGenerateOptions, refId: string): Promis
  * the provider is owed for it. Any other throw from this function means nothing
  * was spent (TASK-MTVBM0C2QWPCL).
  *
+ * On this path the reservation's debit is NOT refunded here (NG-501 Ö-2): the usage transaction rolled
+ * back, so its `settle:<module>` row went with it. The debit stands until the reconciler
+ * (ai-reservation-reconcile.ts) finds the open reservation and refunds it, after its in-flight age
+ * (MIN_IN_FLIGHT_MINUTES). The refund is delayed, not skipped; no duplicate charge arises.
+ *
  * A reservation that cannot be refunded changes none of this: the refund is retried, then recorded
  * as an `llm-refund` SystemAlert, and the error thrown is still the one described above (FO-319).
  */
@@ -974,6 +979,14 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
     // and their WITH CHECK compares "tenantId" to app.tenant_id, which only
     // `withTenant` sets. A bare transaction is refused outright (42501).
     await withTenant(options.tenantId, async (tx: TenantTx) => {
+      // NG-501: a reserved call that delivered its answer is settled HERE, in the same transaction as
+      // its usage row. Without the `settle:<module>` marker the reconciler (ai-reservation-reconcile.ts)
+      // reads a delivered call as a crashed one and refunds it. The tenant lock is taken first, as
+      // settleAiReservation requires, so a concurrent reconcile refund cannot interleave.
+      if (reservation && credits > 0) {
+        await lockTenantCredits(tx, options.tenantId);
+        await settleAiReservation(tx, { tenantId: options.tenantId, module: options.module, refId: reservation });
+      }
       await tx.aiUsageLog.create({
         data: {
           tenantId: options.tenantId,
