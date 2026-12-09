@@ -60,4 +60,38 @@ describe('assertAuthSecretConfigured', () => {
     expect(entries.length).toBeGreaterThan(0);
     for (const e of entries) expect(e).toMatch(/^[0-9a-f]{64}$/);
   });
+
+  // NG-518 (review Ö-1): AUTH_SECRET_PREVIOUS gets the same refusals as AUTH_SECRET.
+  describe('AUTH_SECRET_PREVIOUS (rotation window)', () => {
+    const CURRENT = 'current-signing-key-0123456789abcdef-x';
+    const OLD = 'previous-signing-key-fedcba9876543210-y';
+
+    it('accepts a long, distinct previous key next to the current one', () => {
+      expect(() => assertAuthSecretConfigured({ AUTH_SECRET: CURRENT, AUTH_SECRET_PREVIOUS: OLD })).not.toThrow();
+    });
+
+    it('treats a blank previous key as no rotation window', () => {
+      expect(() => assertAuthSecretConfigured({ AUTH_SECRET: CURRENT, AUTH_SECRET_PREVIOUS: '   ' })).not.toThrow();
+    });
+
+    it('refuses a short previous key', () => {
+      expect(() => assertAuthSecretConfigured({ AUTH_SECRET: CURRENT, AUTH_SECRET_PREVIOUS: 'short' })).toThrow(
+        /AUTH_SECRET_PREVIOUS is too short/
+      );
+    });
+
+    it('refuses a previous key equal to the current one', () => {
+      expect(() => assertAuthSecretConfigured({ AUTH_SECRET: CURRENT, AUTH_SECRET_PREVIOUS: CURRENT })).toThrow(
+        /same as AUTH_SECRET/
+      );
+    });
+
+    it('refuses a previous key on the retired list, even though it only decodes', () => {
+      const retiredKey = 'a-previous-key-this-test-pretends-was-committed-to-git';
+      const retired = new Set([createHash('sha256').update(retiredKey).digest('hex')]);
+      expect(() =>
+        assertAuthSecretConfigured({ AUTH_SECRET: CURRENT, AUTH_SECRET_PREVIOUS: retiredKey }, retired)
+      ).toThrow(/AUTH_SECRET_PREVIOUS is a retired key/);
+    });
+  });
 });

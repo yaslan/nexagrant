@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
@@ -36,7 +36,20 @@ const state = vi.hoisted(() => ({
   rls: undefined as PrismaClient | undefined,
   replies: [] as string[],
   requests: 0,
+  /** NG-505: when true, `settleAiReservation` throws (fault injection through the test only). */
+  failSettle: false,
 }));
+
+vi.mock('@/lib/llm', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/llm')>();
+  return {
+    ...actual,
+    settleAiReservation: async (...args: Parameters<typeof actual.settleAiReservation>) => {
+      if (state.failSettle) throw new Error('simulated settle failure');
+      return actual.settleAiReservation(...args);
+    },
+  };
+});
 
 vi.mock('@/lib/env', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/env')>();
@@ -171,6 +184,11 @@ describe('M18 AI actions through the real llm.ts (NG-136)', () => {
     if (!ready) skipOrFailInCi(SUITE, skipReason || 'live database not ready');
   });
 
+  beforeEach(() => {
+    // NG-520: a fault flag left open by an earlier test would silently change every later one.
+    expect(state.failSettle, 'state.failSettle sızdı: önceki bir test fault bayrağını açık bıraktı').toBe(false);
+  });
+
   test('enrichment: one AiUsageLog row, the catalogue price debited, nothing written to the record', async () => {
     if (!ready) return;
     const price = aiCreditEntry('M18', 'enrich-organization')!.credits;
@@ -191,7 +209,8 @@ describe('M18 AI actions through the real llm.ts (NG-136)', () => {
     // The model call is the free attempt; the price is the one reservation, kept on success.
     expect(logs).toEqual([{ module: 'M18', purpose: 'enrich-organization-attempt', credits: 0, userId: owner.userId }]);
     const ledger = await moves(owner.tenantId);
-    expect(ledger.map((r) => [r.reason, r.delta])).toEqual([['usage:M18', -price]]);
+    // The delivered result is marked by its settle row (zero delta): the debit stands as the charge.
+    expect(ledger.map((r) => [r.reason, r.delta])).toEqual([['usage:M18', -price], ['settle:M18', 0]]);
     expect(res.ok && res.credits).toBe(price);
     // A proposal, not a write.
     const row = await admin!.leadOrganization.findUnique({ where: { id: owner.organizationId }, select: { legalName: true } });
@@ -262,7 +281,8 @@ describe('M18 AI actions through the real llm.ts (NG-136)', () => {
     expect(await balance(owner.tenantId)).toBe(10 - price);
     const logs = await admin!.aiUsageLog.findMany({ where: { tenantId: owner.tenantId }, select: { module: true, purpose: true, credits: true } });
     expect(logs).toEqual([{ module: 'M18', purpose: 'eligibility-pre-report-attempt', credits: 0 }]);
-    expect((await moves(owner.tenantId)).map((r) => [r.reason, r.delta])).toEqual([['usage:M18', -price]]);
+    // Saving the DRAFT and marking the delivery are one transaction (NG-498 Ö-3): the settle row is written with the report.
+    expect((await moves(owner.tenantId)).map((r) => [r.reason, r.delta])).toEqual([['usage:M18', -price], ['settle:M18', 0]]);
     expect(saved.credits).toBe(price);
 
     const row = await admin!.leadEligibilityReport.findUnique({ where: { id: saved.id }, select: { status: true, tenantId: true } });
@@ -361,6 +381,51 @@ describe('M18 AI actions through the real llm.ts (NG-136)', () => {
     expect(await admin!.leadEligibilityReport.count({ where: { tenantId: owner.tenantId } })).toBe(0);
   }, 30_000);
 
+  test('NG-505 a: settle throws inside the save transaction → no DRAFT, no settle row, reservation refunded', async () => {
+    if (!ready) return;
+    const price = aiCreditEntry('M18', 'eligibility-pre-report')!.credits;
+    const owner = await makeTenant('settle-throw', 10);
+    const callId = await makeCall('SETTLE-THROW');
+    stubProvider();
+    state.replies = ['### Özet\nBelirsiz.'];
+    const subject = await withTenant(owner.tenantId, (tx) => eligibility.loadEligibilitySubject(tx, owner.tenantId, owner.organizationId, callId));
+    state.failSettle = true;
+    try {
+      await expect(
+        eligibility.createEligibilityReport({ tenantId: owner.tenantId, userId: owner.userId, subject: subject!, locale: 'tr' }),
+      ).rejects.toThrow(/simulated settle failure/);
+    } finally {
+      state.failSettle = false;
+    }
+    expect(state.requests).toBe(1);
+    expect(await balance(owner.tenantId)).toBe(10);
+    expectRefundedPair(await moves(owner.tenantId), price);
+    expect(await admin!.leadEligibilityReport.count({ where: { tenantId: owner.tenantId } })).toBe(0);
+  }, 30_000);
+
+  test('NG-505 b: a real DB write failure inside the save transaction → no settle row, reservation refunded', async () => {
+    if (!ready) return;
+    const price = aiCreditEntry('M18', 'eligibility-pre-report')!.credits;
+    const owner = await makeTenant('save-throw', 10);
+    const callId = await makeCall('SAVE-THROW');
+    stubProvider();
+    state.replies = ['### Özet\nBelirsiz.'];
+    const subject = await withTenant(owner.tenantId, (tx) => eligibility.loadEligibilitySubject(tx, owner.tenantId, owner.organizationId, callId));
+    // A call id that does not exist: the INSERT into LeadEligibilityReport violates its FK inside the real transaction.
+    const missingCall = { ...subject!, call: { ...subject!.call, id: `${RUN}-no-such-call` } };
+    const err = await eligibility
+      .createEligibilityReport({ tenantId: owner.tenantId, userId: owner.userId, subject: missingCall, locale: 'tr' })
+      .then(() => null, (e: unknown) => e);
+    // NG-520: the Prisma error code is the primary check (P2003 = foreign key constraint failed);
+    // the message regex is secondary, so a renamed FK fails here only if the code also changes.
+    expect(err).toMatchObject({ code: 'P2003' });
+    expect(String(err)).toMatch(/LeadEligibilityReport_callId_fkey|Foreign key constraint/i);
+    expect(state.requests).toBe(1);
+    expect(await balance(owner.tenantId)).toBe(10);
+    expectRefundedPair(await moves(owner.tenantId), price);
+    expect(await admin!.leadEligibilityReport.count({ where: { tenantId: owner.tenantId } })).toBe(0);
+  }, 30_000);
+
   test('eligibility: two concurrent runs on credits for one never take the balance below zero', async () => {
     if (!ready) return;
     const price = aiCreditEntry('M18', 'eligibility-pre-report')!.credits;
@@ -378,7 +443,7 @@ describe('M18 AI actions through the real llm.ts (NG-136)', () => {
     expect(String(rejected[0]!.reason)).toMatch(/Insufficient AI credits/);
     expect(state.requests).toBe(1);
     expect(await balance(owner.tenantId)).toBe(1);
-    expect((await moves(owner.tenantId)).map((r) => [r.reason, r.delta])).toEqual([['usage:M18', -price]]);
+    expect((await moves(owner.tenantId)).map((r) => [r.reason, r.delta])).toEqual([['usage:M18', -price], ['settle:M18', 0]]);
     expect(await admin!.leadEligibilityReport.count({ where: { tenantId: owner.tenantId } })).toBe(1);
   }, 30_000);
 

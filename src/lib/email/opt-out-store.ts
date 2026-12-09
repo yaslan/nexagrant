@@ -1,4 +1,5 @@
-import { withSystemScope } from '@/lib/system-scope';
+import { withSystemScope, type SystemTx } from '@/lib/system-scope';
+import { insertContactBlock } from './contact-block';
 import { emailOptOutHash, type OptOutPayload } from './opt-out';
 
 /**
@@ -24,10 +25,19 @@ export async function recordOptOut(payload: OptOutPayload): Promise<void> {
   const tenantId = unsubscribe ? null : payload.tenantId;
   try {
     await withSystemScope('subject-scoped', 'email.opt-out.record', async (tx) => {
+      // NG-97 Ö2: the same advisory lock as claimFirstContact (first-contact-store.ts, key
+      // hashtextextended(subjectHash, 54)). An opt-out written while a claim for this person is
+      // between its read and its ledger row would otherwise be missed by that claim. Only an
+      // unsubscribe carries the subject HMAC (OptOutPayload.subject); a decline has no key here.
+      if (payload.subject) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${payload.subject}, 54))`;
       const existing = await tx.auditEvent.findFirst({
         where: { tenantId, type, target: payload.hash },
         select: { id: true },
       });
+      // NG-54 (lawyer Q6): an unsubscribe that carries the HMAC also lands on the platform-wide
+      // block list, in the same transaction. Idempotent on its own, so it runs before the early return:
+      // a second click on a link whose first click predates NG-54 still adds the block.
+      if (unsubscribe && payload.subject) await insertContactBlock(tx, payload.subject, 'opt-out-link');
       if (existing) return;
       await tx.auditEvent.create({ data: { tenantId, type, target: payload.hash, data: { source: payload.source } } });
     });
@@ -39,19 +49,25 @@ export async function recordOptOut(payload: OptOutPayload): Promise<void> {
   }
 }
 
+/**
+ * The opt-out lookup on a transaction the caller already holds (inside its system scope). Lets
+ * the NG-54 claim read the opt-out under its advisory lock (NG-97 review B5).
+ */
+export async function optedOutIn(tx: SystemTx, email: string, tenantId: string): Promise<boolean> {
+  const target = emailOptOutHash(email);
+  const row = await tx.auditEvent.findFirst({
+    where: {
+      OR: [
+        { tenantId: null, type: EMAIL_UNSUBSCRIBED, target },
+        { tenantId, type: EMAIL_DECLINED, target },
+      ],
+    },
+    select: { id: true },
+  });
+  return row !== null;
+}
+
 /** Whether a first message to `email` on behalf of `tenantId` must not be sent. */
 export async function isEmailOptedOut(email: string, tenantId: string): Promise<boolean> {
-  const target = emailOptOutHash(email);
-  const row = await withSystemScope('subject-scoped', 'email.opt-out.check', (tx) =>
-    tx.auditEvent.findFirst({
-      where: {
-        OR: [
-          { tenantId: null, type: EMAIL_UNSUBSCRIBED, target },
-          { tenantId, type: EMAIL_DECLINED, target },
-        ],
-      },
-      select: { id: true },
-    })
-  );
-  return row !== null;
+  return withSystemScope('subject-scoped', 'email.opt-out.check', (tx) => optedOutIn(tx, email, tenantId));
 }

@@ -19,7 +19,8 @@ BEGIN
     'NotificationPreference','NotificationEmailItem',
     'LeadOrganization','LeadContact','LeadMatch','Deal','DealActivity','DealTask',
     'ServicePackage','ServiceQuote','FunderRule','LeadEligibilityReport',
-    'NgSubscription','NgAiQuotaHold','CallAiSummary','OutreachStep','ExpertAssignment','OpportunityNote','OpportunityTask'
+    'NgSubscription','NgAiQuotaHold','CallAiSummary','OutreachStep','ExpertAssignment','OpportunityNote','OpportunityTask',
+    'ContactLog','FirstContact'
   ] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
@@ -414,6 +415,11 @@ AS $fn$
               AND ((tbl = to_regclass('public."PublicLead"')) IS NOT TRUE
                    OR coalesce(current_setting('app.system_scope_purpose', true), '')
                         IN ('public-intake', 'platform-admin', 'cross-tenant-job'))
+              -- NG-54 Ö-2 (lawyer Q6): the platform-wide do-not-write list opens only for the
+              -- person's own request (subject-scoped), the platform console and the retention job.
+              AND ((tbl = to_regclass('public."ContactBlock"')) IS NOT TRUE
+                   OR coalesce(current_setting('app.system_scope_purpose', true), '')
+                        IN ('subject-scoped', 'platform-admin', 'cross-tenant-job'))
               -- NG-9: the cookie consent records (anonymous visitor id) open only for the banner's
               -- write, the platform-admin console and a retention job. NG-367 Ö-3: the write
               -- has its own purpose; public-intake no longer reaches this table.
@@ -432,7 +438,7 @@ AS $fn$
 $fn$;
 
 COMMENT ON FUNCTION public.system_scope_open(regclass) IS
-  'system_scope RLS predicate: app.system_scope is on AND (caller holds the table owner''s privileges OR app.system_scope_token is this transaction''s seal from enter_system_scope). Purpose public-intake opens only ExpertPreRegistration, ExpertFounderCounter, ExpertPreRegAttempt and PublicLead (FO-52, FO-26, NG-175); purpose cookie-consent opens only CookieConsentRecord (NG-367); ExpertPreRegistration and ExpertPreRegAttempt open only for public-intake, platform-admin, platform-aggregate and cross-tenant-job (FO-92); PublicLead only for public-intake, platform-admin and cross-tenant-job (NG-175); CookieConsentRecord only for cookie-consent, platform-admin and cross-tenant-job (NG-9, NG-367); ProvinceLeadRoute only for platform-admin and cross-tenant-job (NG-175); expert-directory opens nothing here (NG-52; its one read is the view ExpertDirectoryEntry, NG-188). TASK-MUOGMQK3JAH4Y.';
+  'system_scope RLS predicate: app.system_scope is on AND (caller holds the table owner''s privileges OR app.system_scope_token is this transaction''s seal from enter_system_scope). Purpose public-intake opens only ExpertPreRegistration, ExpertFounderCounter, ExpertPreRegAttempt and PublicLead (FO-52, FO-26, NG-175); purpose cookie-consent opens only CookieConsentRecord (NG-367); ExpertPreRegistration and ExpertPreRegAttempt open only for public-intake, platform-admin, platform-aggregate and cross-tenant-job (FO-92); PublicLead only for public-intake, platform-admin and cross-tenant-job (NG-175); ContactBlock only for subject-scoped, platform-admin and cross-tenant-job (NG-54); CookieConsentRecord only for cookie-consent, platform-admin and cross-tenant-job (NG-9, NG-367); ProvinceLeadRoute only for platform-admin and cross-tenant-job (NG-175); expert-directory opens nothing here (NG-52; its one read is the view ExpertDirectoryEntry, NG-188). TASK-MUOGMQK3JAH4Y.';
 
 -- The policy itself, over every table that already carries one of the two
 -- tenant policies. Derived from pg_policies rather than a third hand-kept table
@@ -561,6 +567,32 @@ BEGIN
     CREATE POLICY system_scope ON public."CookieConsentRecord"
       USING ((SELECT public.system_scope_open('"CookieConsentRecord"'::regclass)))
       WITH CHECK ((SELECT public.system_scope_open('"CookieConsentRecord"'::regclass)));
+  END IF;
+END $$;
+
+-- ContactBlock (NG-54, lawyer Q6 2026-12-08): the platform-wide "do not write to me" list,
+-- keyed by an HMAC of the address (never the address). No tenant; read and written only inside
+-- withSystemScope('subject-scoped') (src/lib/email/first-contact-store.ts). Skipped on a database
+-- whose chain has not created the table yet; prisma/migrations/add-first-contact-rules.sql has
+-- the same block.
+DO $$
+BEGIN
+  IF to_regclass('public."ContactBlock"') IS NOT NULL THEN
+    ALTER TABLE public."ContactBlock" ENABLE ROW LEVEL SECURITY;
+    DROP POLICY IF EXISTS system_scope ON public."ContactBlock";
+    CREATE POLICY system_scope ON public."ContactBlock"
+      USING ((SELECT public.system_scope_open('"ContactBlock"'::regclass)))
+      WITH CHECK ((SELECT public.system_scope_open('"ContactBlock"'::regclass)));
+    -- A block is lifted by deleting it, never edited; db:rls-role grants UPDATE on every table.
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_app') THEN
+      REVOKE UPDATE, TRUNCATE ON public."ContactBlock" FROM fabrika_app;
+    END IF;
+  END IF;
+  -- FirstContact (NG-54, lawyer Q5): append-only for the app; a deleted row would reopen the
+  -- cooldown for other tenants. Its policies come from the tenant loop above.
+  IF to_regclass('public."FirstContact"') IS NOT NULL
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_app') THEN
+    REVOKE UPDATE, DELETE, TRUNCATE ON public."FirstContact" FROM fabrika_app;
   END IF;
 END $$;
 

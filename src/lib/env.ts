@@ -41,6 +41,19 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL: optionalUrl,
   /**
+   * NG-496 (avukat Q4, 08.12.2026): days a soft-hidden LeadContact (`deletedAt` set) is kept
+   * before the nightly purge deletes it for good, with its ContactLog rows. Counted from
+   * `deletedAt`. Unset or blank: 180 (six months). Whole days, 1..3650.
+   */
+  LEAD_CONTACT_PURGE_DAYS: blankToUndefined(
+    z
+      .string()
+      .regex(/^[1-9][0-9]{0,3}$/, 'LEAD_CONTACT_PURGE_DAYS must be a positive whole number of days')
+      // Same bound as leadContactRetentionDays(): a bad value fails at start-up, not every night.
+      .refine((value) => Number(value) <= 3650, 'LEAD_CONTACT_PURGE_DAYS must be at most 3650 (ten years)')
+      .default('180')
+  ),
+  /**
    * Password-less e-mail and demo-seat sign-in (src/lib/demo-login.ts). Only the
    * literal `true` turns it on; unset or blank is off. Anything else is rejected
    * at boot, so a typo such as `ture` or `1` cannot leave an operator believing
@@ -152,6 +165,15 @@ const envSchema = z.object({
    * and then rotating AUTH_SECRET breaks them. 32+ random characters; not AUTH_SECRET.
    */
   EMAIL_OPTOUT_SECRET: blankToUndefined(z.string().min(32).optional()),
+  /**
+   * NG-54 (lawyer Q5/Q6, 2026-12-08): the HMAC key of a first-message recipient's address, as
+   * stored in `ContactBlock` and `FirstContact` (src/lib/email/first-contact.ts). The block list
+   * has no expiry, so this key must NEVER rotate: a new key makes every recorded block and every
+   * cooldown unreachable. No fallback to AUTH_SECRET on purpose (rotating the session key would
+   * silently lift every block). Unset = no first message can be checked, so none may go out
+   * (claimFirstContact answers `not-configured`). 32+ random characters; not AUTH_SECRET.
+   */
+  CONTACT_SUBJECT_HASH_KEY: blankToUndefined(z.string().min(32).optional()),
   WORKER_URL: z.string().optional(),
   WORKER_TOKEN: z.string().optional(),
   /** Where the weekly beta feedback digest goes. Unset = digest computes but does not send. */
@@ -563,6 +585,11 @@ export function authSessionSecret(): string | string[] | null {
 /** The key of the opt-out links: its own when set, otherwise the session key. */
 export function emailOptOutSecret(): string | null {
   return env.EMAIL_OPTOUT_SECRET ?? authSecret();
+}
+
+/** NG-54: the key of the recipient HMAC, or `null` when unset (fail closed, no fallback). */
+export function contactSubjectHashKey(): string | null {
+  return env.CONTACT_SUBJECT_HASH_KEY ?? null;
 }
 
 /**

@@ -124,6 +124,15 @@
     },
     {
       "check": "D",
+      "file": "src/lib/email/first-contact-store.ts",
+      "subject": "system-scope:subject-scoped",
+      "count": 3,
+      "kind": "system-scope",
+      "class": "subject-scoped",
+      "reason": "NG-54, lawyer answers Q5/Q6 of 2026-12-08. Every query is about ONE person, keyed by the HMAC of their address (CONTACT_SUBJECT_HASH_KEY), across all tenants. (1) decide(): the 14-day first-contact rule must see whether ANOTHER tenant wrote to the person, which tenant_isolation hides; it reads ContactBlock (tenant-less, system_scope only) and FirstContact rows of that one hash, returns only ok / blocked / wait (never the other tenant's id or date) and, for a claim, inserts the caller's own tenant row under an advisory lock. (2) blockContact writes the platform-wide block of one hash. (3) unblockContactBySubject deletes the block of one hash, the person's own choice via a signed link."
+    },
+    {
+      "check": "D",
       "file": "src/lib/email/opt-out-store.ts",
       "subject": "system-scope:subject-scoped",
       "count": 2,

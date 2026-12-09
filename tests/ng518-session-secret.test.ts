@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { encode } from 'next-auth/jwt';
+import type { OAuthSignInDeps } from '../src/lib/oauth-registration';
 
 /**
  * NG-518 — one source for the session-signing key. `authConfig.secret` (Auth.js) and
@@ -118,5 +119,42 @@ describe('NG-518 session secret: one source for Auth.js and readSignedInUser', (
     // reports MissingSecret on the first request; no non-empty key may appear here.
     const secret: unknown = authConfig.secret;
     expect(secret === undefined || (Array.isArray(secret) && secret.length === 0)).toBe(true);
+  });
+
+  // NG-518 Ö-2 — the decision, not only the reader. The NG-517 refusal (`signed_in_as_other`)
+  // runs on the real readSignedInUser, fed by a cookie signed with the PREVIOUS key.
+  describe('decision: decideOAuthSignIn with a rotation-window cookie', () => {
+    const OTHER_OWNER = 'user-ng518-owner-of-the-linked-account';
+
+    function depsFor(accountOwnerId: string, readSignedInUser: () => Promise<{ id: string; email: string | null } | null>) {
+      return {
+        readSignedInUser,
+        accountExists: async () => true,
+        accountOwnerId: async () => accountOwnerId,
+        readInvite: async () => ({ status: 'none' }),
+        clearInvite: async () => {},
+      } as unknown as OAuthSignInDeps;
+    }
+
+    const googleInput = { provider: 'google', providerAccountId: 'g-123', email: 'owner@example.test', profile: undefined };
+
+    test('signed in (cookie signed with PREVIOUS) → an account linked to another user is refused with signed_in_as_other', async () => {
+      setSecrets({ AUTH_SECRET: CURRENT, AUTH_SECRET_PREVIOUS: PREVIOUS });
+      state.cookieValue = await sessionCookie(PREVIOUS, USER_ID);
+      const { readSignedInUser } = await import('../src/lib/auth');
+      const { decideOAuthSignIn } = await import('../src/lib/oauth-registration');
+      await expect(decideOAuthSignIn(googleInput, depsFor(OTHER_OWNER, readSignedInUser))).resolves.toEqual({
+        allow: false,
+        redirect: '/tr/giris?error=signed_in_as_other',
+      });
+    });
+
+    test('signed in (cookie signed with PREVIOUS) → an account linked to that same user is allowed', async () => {
+      setSecrets({ AUTH_SECRET: CURRENT, AUTH_SECRET_PREVIOUS: PREVIOUS });
+      state.cookieValue = await sessionCookie(PREVIOUS, USER_ID);
+      const { readSignedInUser } = await import('../src/lib/auth');
+      const { decideOAuthSignIn } = await import('../src/lib/oauth-registration');
+      await expect(decideOAuthSignIn(googleInput, depsFor(USER_ID, readSignedInUser))).resolves.toEqual({ allow: true });
+    });
   });
 });

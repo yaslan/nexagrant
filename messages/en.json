@@ -27,7 +27,8 @@
     "homeLink": "Home",
     "planAndTrial": "Plan and trial",
     "expertAssignments": "My assignments",
-    "experts": "Experts"
+    "experts": "Experts",
+    "firstMessage": "First message"
   },
   "Common": {
     "loading": "Loading...",
@@ -810,7 +811,25 @@
   "Consortium": {
     "outreach": {
       "title": "Follow-up e-mail drafts",
-      "note": "Drafts are never sent automatically. The link opens the e-mail in your own mail client; you send it yourself.",
+      "note": "Nothing is sent automatically. You read the text, enter the recipient address and approve each message; the app sends it.",
+      "send": {
+        "button": "Approve and send",
+        "sending": "Sending…",
+        "previewLabel": "Text to be sent",
+        "recipientLabel": "Recipient e-mail address",
+        "recipientHint": "The address is used for this one send only and is not saved.",
+        "missing": "Cannot send yet. These details are missing: {fields}",
+        "sent": "The mail server accepted the message. Delivery and opens cannot be measured here.",
+        "error": {
+          "disabled": "Sending first messages is switched off.",
+          "blocked": "This recipient has chosen not to receive e-mail from the platform's organisations.",
+          "wait": "A first message cannot be sent to this recipient now. Try again later.",
+          "incomplete": "A required part of the message is missing. Check the sender details in the settings.",
+          "notConfigured": "The first-message rules are not configured; sending is off.",
+          "smtpRefused": "The mail server refused the message. Nothing was recorded as sent.",
+          "generic": "The message could not be sent. Try again later."
+        }
+      },
       "kind": {
         "INVITE": "Invitation (day 1)",
         "REMINDER": "Reminder"
@@ -819,8 +838,7 @@
       "dueLabel": "Due",
       "yourTime": "your time",
       "brusselsTime": "Brussels time",
-      "subjectLabel": "Subject",
-      "openMail": "Open in e-mail"
+      "subjectLabel": "Subject"
     },
     "title": "Consortium Builder",
     "findCandidates": "Find Candidates",
@@ -1593,6 +1611,22 @@
           "INTERNAL_ERROR": "The invitation could not be sent because of a server error. Please try again in a moment."
         }
       }
+    },
+    "firstMessage": {
+      "title": "First message details",
+      "intro": "Every first contact e-mail you send from the Platform shows the recipient these five details. Enter them once. While a consortium candidate is missing any of them, the send button stays closed.",
+      "breadcrumbLabel": "Breadcrumb",
+      "breadcrumbMembers": "Members",
+      "form": {
+        "title": "Sender and purpose details"
+      },
+      "missing": "Missing details: {fields}. A first message cannot be sent without them.",
+      "complete": "All five details are entered. First message sending uses them.",
+      "save": "Save",
+      "saving": "Saving…",
+      "saved": "Details saved.",
+      "invalid": "Some details are invalid. Check the fields; links must start with https://.",
+      "optOutNote": "The one-click opt-out link is added to every message by the server; you do not enter it here."
     },
     "experts": {
       "title": "Expert assignments",
@@ -5855,6 +5889,22 @@
     "passwordless": "Passwordless session",
     "demoSignInArrow": "Sign in →"
   },
+  "FirstContact": {
+    "fields": {
+      "senderOrganization": "Sending organisation",
+      "senderPerson": "Sending person",
+      "dataSource": "Source of the person's data",
+      "purpose": "Purpose of the contact",
+      "privacyPolicyUrl": "Privacy policy link",
+      "optOutUrl": "One-click opt-out link"
+    },
+    "missingFields": "The first message is incomplete and cannot be saved or sent: {fields}",
+    "refusal": {
+      "blocked": "This person chose not to receive email from organisations on the platform.",
+      "wait": "A first message cannot be sent to this person right now. Try again later.",
+      "not-configured": "First-message rules are not configured; sending is off."
+    }
+  },
   "EmailOptOut": {
     "title": "Email preference",
     "invalidHeading": "This link is not valid",
@@ -6635,6 +6685,16 @@
       "pages": "Catalogue pages",
       "previous": "Previous page",
       "next": "Next page"
+    }
+  },
+  "ContactLog": {
+    "summaryRule": "Do not write a person's name in the contact note; write only the organisation and role (e.g. \"Organisation A — procurement lead\"). Use the person record for who was contacted.",
+    "refusal": {
+      "notFound": "Opportunity not found.",
+      "notApplied": "A contact note linked to a person can be written only after the APPLY decision.",
+      "personNotFound": "Person record not found.",
+      "contactDetailsInSummary": "The note contains an e-mail address or phone number. Remove the contact details; use the person record instead.",
+      "invalidInput": "Invalid contact log entry."
     }
   },
   "SimilarProjects": {

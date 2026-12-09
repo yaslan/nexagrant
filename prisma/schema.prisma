@@ -62,6 +62,7 @@ model Tenant {
   interregAnalyses InterregAnalysis[]
   orgReadiness  OrgReadiness[]
   projectIdeas  ProjectIdea[]
+  contactLogs   ContactLog[]
   notificationPreferences NotificationPreference[]
   notificationEmailItems  NotificationEmailItem[]
   // M18 Client Pipeline (NG-143). Tenant-level; no workspace scope (lead assumption, K4).
@@ -84,6 +85,8 @@ model Tenant {
   agency        Tenant?  @relation("AgencyMembers", fields: [agencyId], references: [id], onDelete: SetNull)
   agencyMembers Tenant[] @relation("AgencyMembers")
   agencyInviteCodes AgencyInviteCode[]
+  // NG-54: the first messages this tenant sent, by recipient hash (cross-tenant 14-day rule).
+  firstContacts FirstContact[]
   @@index([deletedAt])
   @@index([agencyId])
 }
@@ -164,6 +167,7 @@ model User {
   withdrawnSeats     ConsortiumSeat[] @relation("SeatWithdrawnBy")
   createdProjectIdeas ProjectIdea[]
   decisions          DecisionLog[]
+  contactLogs        ContactLog[]
   opportunityNotes   OpportunityNote[]
   assignedOpportunityTasks OpportunityTask[] @relation("OpportunityTaskAssignee")
   createdOpportunityTasks  OpportunityTask[] @relation("OpportunityTaskCreatedBy")
@@ -1022,6 +1026,38 @@ model ExpertPreRegAttempt {
   @@index([ipHash, createdAt])
 }
 
+/// NG-54 (lawyer Q6, 2026-12-08): the platform-wide "do not write to me" list. No tenant: a
+/// block binds every tenant, indefinitely, until the person lifts it. `subjectHash` is
+/// HMAC-SHA256(CONTACT_SUBJECT_HASH_KEY, normalised address), never the address: a keyless hash
+/// of an address is reversed with a dictionary. Deliberately no FK to LeadContact, so the
+/// 6-month purge of a hidden contact (lawyer Q4) cannot take the block with it.
+/// SYSTEM_WIDE, RLS on with `system_scope` only (SYSTEM_SCOPE_POLICY); read and written only in
+/// withSystemScope('subject-scoped') by src/lib/email/first-contact-store.ts.
+/// Migration: prisma/migrations/add-first-contact-rules.sql.
+model ContactBlock {
+  subjectHash String   @id
+  /// Which path recorded it: 'opt-out-link' | 'manual'. A fixed identifier, never free text.
+  source      String
+  createdAt   DateTime @default(now())
+}
+
+/// NG-54 (lawyer Q5, 2026-12-08): one row per first message a tenant sent to a person, keyed by
+/// the same HMAC as ContactBlock. Read across tenants (withSystemScope('subject-scoped')) for
+/// one yes/no question only: did ANOTHER tenant send this person a first message inside the
+/// cooldown (PlatformSetting `first_contact_cooldown_days`)? Which tenant it was is never
+/// returned. Tenant-scoped otherwise (tenant_isolation). Written only by
+/// src/lib/email/first-contact-store.ts claimFirstContact.
+model FirstContact {
+  id          String   @id @default(cuid())
+  tenantId    String
+  subjectHash String
+  sentAt      DateTime
+  createdAt   DateTime @default(now())
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  @@index([subjectHash, sentAt])
+  @@index([tenantId, sentAt])
+}
+
 /// NG-9 (FE-1.5): one row per cookie choice a visitor saves (banner or preference panel).
 /// The proof of consent KVKK / GDPR art. 7(1) asks for, kept in our own database. No
 /// account and no tenant: `visitorId` is a random UUID minted in the browser when the
@@ -1449,6 +1485,7 @@ model Opportunity {
   meetingBriefs MeetingBrief[]
   internalApproval InternalApproval?
   decisionLog  DecisionLog[]
+  contactLogs  ContactLog[]
   noteEntries  OpportunityNote[]
   tasks        OpportunityTask[]
   @@unique([id, tenantId])
@@ -1678,6 +1715,38 @@ model DecisionLog {
   @@index([opportunityId, tenantId, decidedAt])
   @@index([tenantId])
   @@index([decidedById])
+}
+
+// NG-56 (BE-15, spec §17.3): the contact log of an opportunity. Append-only; the one writer is
+// src/lib/contact-log/records.ts (recordContactLog). A row that names a person (`leadContactId`)
+// is person-data processing: the writer refuses it unless the opportunity has an APPLY decision
+// and is not WITHDRAWN. A row without one is organisation-level and needs no decision. The
+// composite key is the tenant boundary: a foreign key check does not go through RLS. The
+// (leadContactId, tenantId) → LeadContact FK is in add-contact-log.sql, not here: Prisma will not
+// model a composite key whose first column is optional.
+model ContactLog {
+  id            String         @id @default(cuid())
+  tenantId      String
+  opportunityId String
+  channel       ContactChannel
+  leadContactId String?
+  summary       String
+  contactedAt   DateTime
+  createdById   String?
+  createdAt     DateTime       @default(now())
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  opportunity   Opportunity    @relation(fields: [opportunityId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  createdBy     User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  @@index([tenantId, opportunityId, contactedAt])
+  @@index([tenantId, leadContactId])
+  @@index([createdById])
+}
+
+enum ContactChannel {
+  EMAIL
+  PHONE
+  MEETING
+  OTHER
 }
 
 // NG-455 — the notes posted on a pipeline card. Append-only: the one writer is
