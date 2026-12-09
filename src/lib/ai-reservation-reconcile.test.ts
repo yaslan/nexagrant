@@ -27,12 +27,10 @@ vi.mock('@/lib/db', () => ({ withTenant: mockDb.withTenant, prisma: mockDb.prism
 const mockLlm = vi.hoisted(() => ({
   lockTenantCredits: vi.fn(),
   releaseAiReservation: vi.fn(),
-  boundLockWait: vi.fn(),
 }));
 vi.mock('@/lib/llm', () => ({
   lockTenantCredits: mockLlm.lockTenantCredits,
   releaseAiReservation: mockLlm.releaseAiReservation,
-  boundLockWait: mockLlm.boundLockWait,
 }));
 
 const mockAlert = vi.hoisted(() => ({ recordAlert: vi.fn() }));
@@ -331,22 +329,16 @@ describe('the settle and refund lock wait is bounded inside the reconcile tail (
     expect(SETTLE_LOCK_WAIT_MS).toBeLessThan(RECONCILE_TAIL_MS);
   });
 
-  it('the refund transaction bounds the lock wait before it takes the tenant lock', async () => {
-    const order: string[] = [];
-    mockLlm.boundLockWait.mockImplementation(async () => {
-      order.push('bound');
-    });
-    mockLlm.lockTenantCredits.mockImplementation(async () => {
-      order.push('lock');
-    });
+  it('a refund whose tenant-lock wait times out writes no refund (D-B1)', async () => {
+    // lockTenantCredits bounds the wait itself (lock_timeout); when it gives up, the refund must not run.
+    mockLlm.lockTenantCredits.mockRejectedValue(new Error('canceling statement due to lock timeout'));
     mockDb.withTenant.mockImplementation(async (_t: string, cb: (tx: unknown) => Promise<unknown>) => cb(mockTx));
     mockTx.creditLedger.findFirst.mockResolvedValue(null);
-    mockLlm.releaseAiReservation.mockResolvedValue(undefined);
+    mockLlm.releaseAiReservation.mockClear();
 
     await expect(
       refundOrphanReservation({ tenantId: 't1', module: 'M18', refId: M18_REF, createdAt: old }),
-    ).resolves.toBe('refunded');
-    expect(order).toEqual(['bound', 'lock']);
-    expect(mockLlm.boundLockWait).toHaveBeenCalledWith(mockTx);
+    ).rejects.toThrow(/lock timeout/);
+    expect(mockLlm.releaseAiReservation).not.toHaveBeenCalled();
   });
 });

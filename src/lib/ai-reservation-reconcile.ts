@@ -27,7 +27,7 @@
  *     cross-tenant system scope, so an unscoped scan would read 0 rows and report a clean estate.
  */
 import { prisma, withTenant } from '@/lib/db';
-import { boundLockWait, lockTenantCredits, releaseAiReservation } from '@/lib/llm';
+import { lockTenantCredits, releaseAiReservation } from '@/lib/llm';
 import { LLM_CALL_TOTAL_MS, LLM_RETRY_OVERSHOOT_MS } from '@/lib/llm-limits';
 import { recordAlert } from '@/lib/observability/system-alert';
 import { errorMessage } from '@/lib/errors';
@@ -104,7 +104,7 @@ export function assertSinceAllowed(options: { modules: readonly string[]; since:
     if (floor === null) {
       throw new Error(
         GENERIC_MODULES.has(name)
-          ? `module ${name}: no settle-marker floor yet (GENERIC_SETTLE_FLOOR is unset); the generic settle lands with the NG-501 merge, pick the floor after it`
+          ? `module ${name}: no settle-marker floor (GENERIC_SETTLE_FLOOR is unset, i.e. null); set it to the generic settle-marker rollout date before scanning this module`
           : `unknown module ${name}: no settle-marker floor`,
       );
     }
@@ -229,7 +229,6 @@ export type RefundOutcome = 'refunded' | 'settled_meanwhile' | 'already_closed';
  */
 export async function refundOrphanReservation(orphan: OrphanReservation): Promise<RefundOutcome> {
   return withTenant(orphan.tenantId, async (tx) => {
-    await boundLockWait(tx);
     await lockTenantCredits(tx, orphan.tenantId);
     const settled = await tx.creditLedger.findFirst({
       where: { tenantId: orphan.tenantId, refId: orphan.refId, reason: `settle:${orphan.module}` },

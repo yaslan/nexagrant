@@ -26,7 +26,7 @@ const mockEnv = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/env', () => ({ env: mockEnv }));
 
-import { generateCompletion } from './llm';
+import { generateCompletion, lockTenantCredits } from './llm';
 import { LLM_CALL_TOTAL_MS, LLM_RETRY_OVERSHOOT_MS, SETTLE_LOCK_WAIT_MS, callDeadlineAt } from './llm-limits';
 
 /** A fetch that answers 500 after `delayMs`; like the real fetch, it rejects at once when the signal already fired. */
@@ -283,5 +283,22 @@ describe('the settle transaction bounds its lock wait before it takes the tenant
 
   it('the lock-wait limit is 4 min: below the 5 min tail the reconciler leaves for its writes', () => {
     expect(SETTLE_LOCK_WAIT_MS).toBe(4 * 60_000);
+  });
+
+  it('lockTenantCredits itself bounds the wait for every caller (M17/M18 included), ahead of the advisory lock', async () => {
+    const statements: string[] = [];
+    const tx = {
+      $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        statements.push(`${strings.join('?')} :: ${values.map(String).join(',')}`);
+        return 0;
+      },
+    };
+
+    await lockTenantCredits(tx as never, 't1');
+
+    expect(statements).toHaveLength(2);
+    expect(statements[0]).toContain('lock_timeout');
+    expect(statements[0]).toContain(`${SETTLE_LOCK_WAIT_MS}ms`);
+    expect(statements[1]).toContain('pg_advisory_xact_lock');
   });
 });

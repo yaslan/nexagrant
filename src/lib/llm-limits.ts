@@ -28,7 +28,7 @@ export const LLM_RETRY_OVERSHOOT_MS = LLM_RETRY_BASE_MS * (2 ** LLM_MAX_RETRIES 
 
 /**
  * The longest a settle or refund transaction waits for the tenant credit lock (NG-510 Ö-1). Set on the
- * transaction with `set_config('lock_timeout', …, true)` before lockTenantCredits, so the wait is bounded.
+ * transaction by lockTenantCredits (`set_config('lock_timeout', …, true)` before the advisory lock), so the wait is bounded.
  * Below RECONCILE_TAIL_MS (5 min), which is the tail the reconciler's MIN_IN_FLIGHT_MINUTES leaves for these writes.
  */
 export const SETTLE_LOCK_WAIT_MS = 4 * 60_000;
