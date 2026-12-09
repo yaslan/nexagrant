@@ -117,10 +117,10 @@
       "check": "D",
       "file": "src/actions/user/request-deletion.ts",
       "subject": "system-scope:subject-scoped",
-      "count": 4,
+      "count": 6,
       "kind": "system-scope",
       "class": "subject-scoped",
-      "reason": "Three GDPR Art. 17 reads. (1) The subject row WITH its nested `memberships` select — a nested read of the tenant-scoped Membership table obeys RLS exactly like a top-level one, so outside a scope it returns [] and the sole-owner warning below silently stops warning; this shape is invisible to CHECK A, which reads the accessor. (2) The sole-owner count, asked per tenant but for EVERY tenant the subject is in, one scope around the whole loop so N tenants do not mean N transactions. (3) cancelAccountDeletion listing the subject's tenants to revalidate them, where: { userId }. TASK-MULUJ8O4JH1PF: (4) the erasure requested/cancelled AuditEvent for a subject with no tenant. AuditEvent is strict now; the tenant-less row belongs to no tenant and is written only in system scope, where /admin/audit reads it. The per-tenant rows are withTenant."
+      "reason": "Three GDPR Art. 17 reads. (1) The subject row WITH its nested `memberships` select — a nested read of the tenant-scoped Membership table obeys RLS exactly like a top-level one, so outside a scope it returns [] and the sole-owner warning below silently stops warning; this shape is invisible to CHECK A, which reads the accessor. (2) The sole-owner count, asked per tenant but for EVERY tenant the subject is in, one scope around the whole loop so N tenants do not mean N transactions. (3) cancelAccountDeletion listing the subject's tenants to revalidate them, where: { userId }. TASK-MULUJ8O4JH1PF: (4) the erasure requested/cancelled AuditEvent for a subject with no tenant. AuditEvent is strict now; the tenant-less row belongs to no tenant and is written only in system scope, where /admin/audit reads it. The per-tenant rows are withTenant. NG-126: (5) the deletion mark and (6) its cancellation on the subject's own \"User\" row. User is SYSTEM_WIDE (no tenant), and prisma/rls.sql identity_write_guard refuses any User write outside a sealed system scope, so the app role must enter one for the data subject's own row, where: { id: userId }."
     },
     {
       "check": "D",
@@ -144,10 +144,10 @@
       "check": "D",
       "file": "src/lib/jobs/tasks/users-scheduled-deletion.ts",
       "subject": "system-scope:subject-scoped",
-      "count": 3,
+      "count": 4,
       "kind": "system-scope",
       "class": "subject-scoped",
-      "reason": "The erasure sweep. (1) dueUsers, again for its nested `memberships` select: empty under fabrika_app means every erasure audit is written with no tenant attribution — a silently weaker audit trail, not an error. (2) One scope around the eight detach/delete statements, all `where: { userId }` with no tenantId anywhere, so scoping per tenant would mean enumerating tenants from the row set about to change. Under fabrika_app each reports count: 0 and the sweep announces a completed erasure having deleted nothing. One transaction also means a crash halfway cannot leave a half-erased person. The per-tenant erasure audit write is NOT here: it knows its tenant and now uses withTenant. TASK-MULUJ8O4JH1PF: (3) the user.erased AuditEvent for a subject with no tenant — the record that an irreversible purge happened (docs/DATA_MODEL.md §1). Strict AuditEvent refuses a NULL tenantId outside system scope, and before this card every tenant could read it."
+      "reason": "The erasure sweep. (1) dueUsers, again for its nested `memberships` select: empty under fabrika_app means every erasure audit is written with no tenant attribution — a silently weaker audit trail, not an error. (2) One scope around the eight detach/delete statements, all `where: { userId }` with no tenantId anywhere, so scoping per tenant would mean enumerating tenants from the row set about to change. Under fabrika_app each reports count: 0 and the sweep announces a completed erasure having deleted nothing. One transaction also means a crash halfway cannot leave a half-erased person. The per-tenant erasure audit write is NOT here: it knows its tenant and now uses withTenant. TASK-MULUJ8O4JH1PF: (3) the user.erased AuditEvent for a subject with no tenant — the record that an irreversible purge happened (docs/DATA_MODEL.md §1). Strict AuditEvent refuses a NULL tenantId outside system scope, and before this card every tenant could read it. NG-126: (4) the final `user.delete` of the erased subject, where: { id: userId }. identity_write_guard (prisma/rls.sql) refuses any User/Account write outside a sealed system scope; the cascade clears Account, Session and Membership with it."
     },
     {
       "check": "D",
@@ -526,6 +526,42 @@
       "kind": "system-scope",
       "class": "platform-admin",
       "reason": "Platform-admin lead routing console (NG-167): list/set/deactivate the province -> consultancy map (ProvinceLeadRoute, SYSTEM_WIDE, RLS system_scope only: a tenant reads 0 rows) and list the unmatched PublicLead worklist. The tenant table is read only to check the target is an eligible consultancy/agency. Set/deactivate write one tenantId-NULL AuditEvent in the same transaction. Every caller passes requirePlatformAdmin() first (src/app/[locale]/admin/lead-routes/actions.ts). NG-171 adds the 5th site: province-route.tenant-options, a read-only list of non-deleted Tenant id/name/orgType/kind for the route-target picker (filtered in code by isIntakeTenant, the single eligibility rule); caller listIntakeTenantOptionsAction runs requirePlatformAdmin() first. NG-205 (SEC NG-203 D-A2): the set and tenant-options sites also read each candidate tenant's M18 ModuleState row (status only) and filter by isIntakeTarget, so a tenant that cannot open M18 is never a route target."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/auth.ts",
+      "subject": "system-scope:subject-scoped",
+      "count": 2,
+      "kind": "system-scope",
+      "class": "subject-scoped",
+      "reason": "NG-126: inIdentityScope, the one wrapper every Auth.js adapter write to \"User\"/\"Account\" goes through (createUser without a code, linkAccount with the OAuth tokens dropped, updateUser, deleteUser, unlinkAccount). Each touches only the signing-in person's own identity row; User and Account have no tenant, and identity_write_guard (prisma/rls.sql) refuses their writes outside a sealed system scope. Second site: withSystemScopeIn around the credentials registration's `tx.user.create`, inside the bare transaction bound to the new tenant later by bindTransactionToTenant; entered for that statement only, previous settings restored."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/invitations/accept.ts",
+      "subject": "system-scope:subject-scoped",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "subject-scoped",
+      "reason": "NG-126: withSystemScopeIn around the one `tx.user.create` of registerInvitedOAuthUser, inside its withTenantOn transaction so the new user stays atomic with the invitation's membership. The scope is entered for that single statement and the previous scope settings are restored after it, so the membership write still runs under the invitation's tenant. User has no tenant; identity_write_guard (prisma/rls.sql) needs the sealed scope."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/oauth-registration.ts",
+      "subject": "system-scope:subject-scoped",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "subject-scoped",
+      "reason": "NG-126: withSystemScopeIn around the one `tx.user.create` of registerOAuthUserWithInvite, in the same bare transaction as the invite-code redemption and the tenant bootstrap, which binds the tenant later (bindTransactionToTenant). Scope entered for the single statement, previous settings restored. User has no tenant; identity_write_guard (prisma/rls.sql) needs the sealed scope."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/relationships/stale-reminder.ts",
+      "subject": "system-scope:cross-tenant-job",
+      "count": 2,
+      "kind": "system-scope",
+      "class": "cross-tenant-job",
+      "reason": "NG-126: the daily stale-relationship digest claims (claimDigest) and gives back (releaseDigest) one user's day in \"User\".\"staleDigestOn\", where id = the owner. The job runs over every tenant's owners, and User has no tenant; identity_write_guard (prisma/rls.sql) refuses a User write outside a sealed system scope."
     }
   ]
 }

@@ -1,5 +1,5 @@
 import { defineJob } from '../define';
-import { prisma, withTenant } from '@/lib/db';
+import { withTenant } from '@/lib/db';
 import { withSystemScope } from '@/lib/system-scope';
 import { errorCode } from '@/lib/errors';
 import { recordAlert } from '@/lib/observability/system-alert';
@@ -209,7 +209,11 @@ export async function purgeDueUsers(
       // 4. Finally the user row; cascades clear accounts, sessions,
       //    memberships and requested approvals, and null out approver/
       //    evaluation references.
-      await prisma.user.delete({ where: { id: userId } });
+      //    NG-126: "User" is written only in a sealed system scope
+      //    (prisma/rls.sql, identity_write_guard).
+      await withSystemScope('subject-scoped', 'erasure-sweep.deleteUser', (tx) =>
+        tx.user.delete({ where: { id: userId } })
+      );
 
       // 5. Record that the erasure happened. GDPR art.5(2) requires us to be
       //    able to demonstrate compliance, but the record must not re-create

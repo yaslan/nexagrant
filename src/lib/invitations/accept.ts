@@ -36,7 +36,7 @@ import { getPilotState } from '@/lib/billing/pilot';
 import { lockTenantSeats, readSeatUsage } from '@/lib/billing/seat-limit';
 import { writeRegistrationConsent } from '@/lib/legal/registration-consent';
 import { hashSecretToken, secretTokenMatches } from '@/lib/secret-token';
-import { withSystemScope } from '@/lib/system-scope';
+import { withSystemScope, withSystemScopeIn } from '@/lib/system-scope';
 
 import { readParkedInvitation, type InvitationLocale } from './accept-cookie';
 
@@ -350,14 +350,19 @@ export async function registerInvitedOAuthUser(
   if (await isInvitingTenantReadOnly(invitation.tenantId)) throw new InvitationNotAcceptableError('pilot_expired');
 
   return withTenantOn(client, invitation.tenantId, async (tx) => {
-    const user = await tx.user.create({
-      data: {
-        email: input.user.email,
-        name: input.user.name ?? null,
-        image: input.user.image ?? null,
-        emailVerified: input.user.emailVerified ?? null,
-      },
-    });
+    // NG-126: "User" is written only in a sealed system scope (prisma/rls.sql,
+    // identity_write_guard); entered in THIS transaction so the user stays atomic
+    // with what follows it.
+    const user = await withSystemScopeIn(tx, 'subject-scoped', 'invitations.registerInvitedOAuthUser', (stx) =>
+      stx.user.create({
+        data: {
+          email: input.user.email,
+          name: input.user.name ?? null,
+          image: input.user.image ?? null,
+          emailVerified: input.user.emailVerified ?? null,
+        },
+      })
+    );
     const result = await acceptInvitationIn(tx, {
       invitationId: invitation.id,
       tokenHash: hashSecretToken(input.token),

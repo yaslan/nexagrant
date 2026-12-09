@@ -7,7 +7,8 @@ import { decode as decodeSessionJwt } from "next-auth/jwt";
 import { cookies } from "next/headers";
 import type { OrgType, Role } from "@prisma/client";
 import { prisma } from "./db";
-import { withSystemScope } from "./system-scope";
+import { withSystemScope, withSystemScopeIn, type SystemTx } from "./system-scope";
+import { withoutOAuthTokens } from "./oauth-account-tokens";
 import { authSessionSecret, env } from "./env";
 import { errorMessage } from '@/lib/errors';
 import { PRODUCT_NAME } from './brand';
@@ -104,6 +105,21 @@ const DEMO_PROFILES: Record<string, { orgName: string; orgType: OrgType; role: R
 };
 
 const baseAdapter = PrismaAdapter(prisma);
+
+/**
+ * NG-126 — "User" and "Account" refuse any write outside a sealed system scope
+ * (prisma/rls.sql, identity_write_guard). Every adapter write to them goes
+ * through this one call: the signing-in person's own identity row, so
+ * 'subject-scoped'. Kept to the single statement each caller hands it.
+ */
+function inIdentityScope<T>(context: string, write: (tx: SystemTx) => Promise<T>): Promise<T> {
+  return withSystemScope('subject-scoped', context, write);
+}
+
+/** The Prisma adapter's own rule for a partial update: an `undefined` field is left alone. */
+function stripUndefined<T extends Record<string, unknown>>(data: T): Partial<T> {
+  return Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
 
 /**
  * The Prisma adapter with every call wrapped so a database outage degrades to a
@@ -214,7 +230,16 @@ const safeAdapter: Adapter = {
       }
     }
     try {
-      const created = await baseAdapter.createUser!(user);
+      const created = await inIdentityScope('auth.adapter.createUser', (tx) =>
+        tx.user.create({
+          data: {
+            email: user.email,
+            name: user.name ?? null,
+            image: user.image ?? null,
+            emailVerified: user.emailVerified ?? null,
+          },
+        })
+      );
       createdByAdapter.set(created.id, 'pending');
       return created;
     } catch (e) {
@@ -255,13 +280,34 @@ const safeAdapter: Adapter = {
   // The Adapter contract lets these return either the row or nothing; the
   // wrappers normalise the adapter's `void` to `undefined` (the same value at
   // runtime) so one arm of the union covers both the success and the fallback.
+  // NG-126: the provider's refresh/access/id tokens are dropped before the row
+  // is written (src/lib/oauth-account-tokens.ts), and the write runs in the
+  // sealed scope the "Account" guard trigger asks for.
   async linkAccount(account: AdapterAccount): Promise<AdapterAccount | undefined> {
+    const kept = withoutOAuthTokens(account);
     try {
-      return (await baseAdapter.linkAccount!(account)) ?? undefined;
+      await inIdentityScope('auth.adapter.linkAccount', (tx) => tx.account.create({ data: kept }));
+      return kept;
     } catch (e) {
       console.warn(`[AuthAdapter.linkAccount] DB error/fallback: ${errorMessage(e)}`);
-      return account;
+      return kept;
     }
+  },
+  // NG-126: the three remaining identity writes of the Prisma adapter, same
+  // statements as @auth/prisma-adapter, in the sealed scope. Not wrapped in a
+  // fallback: they were not before either.
+  async updateUser({ id, ...data }: Partial<AdapterUser> & Pick<AdapterUser, 'id'>) {
+    return inIdentityScope('auth.adapter.updateUser', (tx) =>
+      tx.user.update({ where: { id }, data: stripUndefined(data) })
+    );
+  },
+  async deleteUser(id: string) {
+    await inIdentityScope('auth.adapter.deleteUser', (tx) => tx.user.delete({ where: { id } }));
+  },
+  async unlinkAccount(providerAccount: Pick<AdapterAccount, 'provider' | 'providerAccountId'>) {
+    await inIdentityScope('auth.adapter.unlinkAccount', (tx) =>
+      tx.account.delete({ where: { provider_providerAccountId: providerAccount } })
+    );
   },
   async createSession(session: { sessionToken: string; userId: string; expires: Date }) {
     try {
@@ -527,18 +573,22 @@ export const authConfig = {
 
             // Auto create user and organization
             user = await prisma.$transaction(async (tx) => {
-              const newUser = await tx.user.create({
-                data: {
-                  email,
-                  name: computedName,
-                  locale: "tr",
-                  // No `isPlatformAdmin` here, ever. A demo seat's admin right
-                  // is the `demoAdmin` claim (jwt callback), which dies with the
-                  // flag. Written to the row it outlived the flag, and with
-                  // `allowDangerousEmailAccountLinking` the Google account on
-                  // that address became a platform admin (TASK-MULU7GVFBTRXX K-2).
-                },
-              });
+              // NG-126: "User" is written only in a sealed scope; entered in THIS
+              // transaction so the user stays atomic with its tenant and consent.
+              const newUser = await withSystemScopeIn(tx, "subject-scoped", "auth.credentials.register", (stx) =>
+                stx.user.create({
+                  data: {
+                    email,
+                    name: computedName,
+                    locale: "tr",
+                    // No `isPlatformAdmin` here, ever. A demo seat's admin right
+                    // is the `demoAdmin` claim (jwt callback), which dies with the
+                    // flag. Written to the row it outlived the flag, and with
+                    // `allowDangerousEmailAccountLinking` the Google account on
+                    // that address became a platform admin (TASK-MULU7GVFBTRXX K-2).
+                  },
+                })
+              );
 
               // FB KAMU B1 — the code is used in THIS transaction, so a
               // registration that fails later gives the use back. Every kind
