@@ -112,6 +112,44 @@ describe('sendFirstMessage (NG-97)', () => {
     expect(audit).toHaveBeenCalledWith(expect.objectContaining({ type: 'outreach.first_message.refused', data: expect.objectContaining({ code: 'smtp:EENVELOPE:550' }) }));
   });
 
+  it('refusal audit failing still returns the refusal, not a thrown error (NG-97 Ö3, claim-red)', async () => {
+    // A failed audit write must not become a 500: the refusal is the answer, the log only the error class.
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const send = vi.fn(async () => ({ messageId: '<never@smtp.test>' }));
+      const audit = vi.fn(async () => {
+        throw new Error('db down');
+      });
+      const { base } = deps({ send, audit, claim: async () => ({ ok: false, reason: 'blocked' }) });
+      const result = await sendFirstMessage(DRAFT, OPTIONS, base);
+
+      expect(result).toEqual({ ok: false, reason: 'blocked' });
+      expect(send).not.toHaveBeenCalled();
+      expect(JSON.stringify(errors.mock.calls)).not.toContain('db down');
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('refusal audit failing after an SMTP refusal still returns smtp-refused with its code (NG-97 Ö3)', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const send = vi.fn(async () => {
+        throw new MailSendError('EENVELOPE', 550);
+      });
+      const audit = vi.fn(async () => {
+        throw new Error('db down');
+      });
+      const { base } = deps({ send, audit });
+      const result = await sendFirstMessage(DRAFT, OPTIONS, base);
+
+      expect(result).toEqual({ ok: false, reason: 'smtp-refused', code: 'smtp:EENVELOPE:550' });
+      expect(JSON.stringify(errors.mock.calls)).not.toContain('db down');
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it('accepted audit patlarsa ok:true, refused yok (NG-97 review B2)', async () => {
     // The SMTP server accepted the message; only the audit write fails afterwards.
     const send = vi.fn(async () => ({ messageId: '<ok-2@smtp.test>' }));

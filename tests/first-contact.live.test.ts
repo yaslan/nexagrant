@@ -45,7 +45,7 @@ const { createDbClient, withTenantOn } = await import('@/lib/db');
 const store = await import('@/lib/email/first-contact-store');
 const { contactSubjectHash } = await import('@/lib/email/first-contact');
 const { withOptOut, emailOptOutHash } = await import('@/lib/email/opt-out');
-const { EMAIL_UNSUBSCRIBED, EMAIL_DECLINED } = await import('@/lib/email/opt-out-store');
+const { EMAIL_UNSUBSCRIBED, EMAIL_DECLINED, recordOptOut } = await import('@/lib/email/opt-out-store');
 const optOut = await import('@/app/api/email/opt-out/route');
 const { NextRequest } = await import('next/server');
 
@@ -64,6 +64,51 @@ const nextEmail = () => {
   return e;
 };
 const hashOf = (email: string) => contactSubjectHash(email, state.key!);
+
+/**
+ * Deterministic lock tests (NG-97 Ö1/Ö2). An in-flight claim is simulated by an admin transaction
+ * that takes the same advisory lock claimFirstContact takes (hashtextextended(subjectHash, 54)),
+ * writes, and only commits when `release` resolves. Instead of hoping two Promise.all calls
+ * interleave, the test waits until the other side is queued on that lock in pg_locks.
+ */
+const LOCK_WAIT_MS = 5_000;
+
+function holdClaimLock(subjectHash: string, tenantId: string | null): { locked: Promise<void>; release: () => void; done: Promise<void> } {
+  let markLocked!: () => void;
+  let release!: () => void;
+  const locked = new Promise<void>((resolve) => (markLocked = resolve));
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const done = admin!.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${subjectHash}, 54))`;
+      if (tenantId) await tx.firstContact.create({ data: { tenantId, subjectHash, sentAt: new Date() } });
+      markLocked();
+      await released;
+    },
+    { timeout: 30_000 }
+  );
+  return { locked, release, done };
+}
+
+/** How many sessions are queued (not granted) on the advisory lock of `subjectHash`. */
+async function queuedOnClaimLock(subjectHash: string): Promise<number> {
+  const rows = await admin!.$queryRaw<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM pg_locks
+    WHERE locktype = 'advisory' AND NOT granted
+      AND classid::text::bigint = ((hashtextextended(${subjectHash}, 54) >> 32) & 4294967295)
+      AND objid::text::bigint = (hashtextextended(${subjectHash}, 54) & 4294967295)`;
+  return rows[0]?.n ?? 0;
+}
+
+/** Polls until a session queues on the lock; throws if none does within LOCK_WAIT_MS. */
+async function waitUntilQueued(subjectHash: string): Promise<void> {
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  while (Date.now() < deadline) {
+    if ((await queuedOnClaimLock(subjectHash)) > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`no session queued on the first-contact advisory lock within ${LOCK_WAIT_MS} ms`);
+}
 
 beforeAll(async () => {
   const rlsUrl = requireRlsTestUrl(RLS_URL, SUITE);
@@ -126,14 +171,28 @@ describe('lawyer Q5: one first message per person per period, across tenants', (
     expect(await admin!.firstContact.count({ where: { subjectHash: hashOf(email), tenantId: tenantA } })).toBe(2);
   });
 
-  test('two tenants claiming the same person at once: exactly one wins', async () => {
+  test('NG-97 Ö1: a second tenant claiming while the first holds the lock queues, then is refused', async () => {
+    // Deterministic, not a Promise.all race: tenant A's claim is in flight (lock held, ledger row
+    // written, not yet committed). Tenant B's claim must queue on the lock, and only after A commits
+    // must it read A's row and answer `wait`. Removing the lock from claimFirstContact makes B
+    // answer `ok` at once, and waitUntilQueued throws: the test is red.
     const email = nextEmail();
-    const results = await Promise.all([
-      store.claimFirstContact({ tenantId: tenantA, email }),
-      store.claimFirstContact({ tenantId: tenantB, email }),
-    ]);
-    expect(results.filter((r) => r.ok)).toHaveLength(1);
-    expect(results.filter((r) => !r.ok)).toEqual([{ ok: false, reason: 'wait' }]);
+    const subjectHash = hashOf(email);
+    const holder = holdClaimLock(subjectHash, tenantA);
+    let claimB: Promise<unknown> | undefined;
+    try {
+      await holder.locked;
+      claimB = store.claimFirstContact({ tenantId: tenantB, email });
+      await waitUntilQueued(subjectHash);
+      holder.release();
+      await holder.done;
+      expect(await claimB).toEqual({ ok: false, reason: 'wait' });
+    } finally {
+      holder.release();
+      await holder.done.catch(() => undefined);
+      await claimB?.catch(() => undefined);
+    }
+    expect(await admin!.firstContact.count({ where: { subjectHash, tenantId: tenantB } })).toBe(0);
   });
 
   test('fail closed without the HMAC key', async () => {
@@ -181,6 +240,32 @@ describe('lawyer Q6: platform-wide block, stored as an HMAC', () => {
     await admin!.auditEvent.create({ data: { tenantId: null, type: EMAIL_UNSUBSCRIBED, target, data: { source: 'test' } } });
     expect(await store.claimFirstContact({ tenantId: tenantB, email })).toEqual({ ok: false, reason: 'blocked' });
     expect(await admin!.contactBlock.count({ where: { subjectHash: hashOf(email) } })).toBe(0);
+  });
+
+  test('NG-97 Ö2: an unsubscribe queues behind an in-flight claim for the same person, and then holds', async () => {
+    // recordOptOut takes the claim's advisory lock. Holding that lock stands in for a claim
+    // between its read and its ledger row: the opt-out must wait for it. Without the lock in
+    // recordOptOut nothing queues, waitUntilQueued throws, and the test is red.
+    const email = nextEmail();
+    const hash = emailOptOutHash(email);
+    const subjectHash = hashOf(email);
+    optOutRows.push(hash);
+    const holder = holdClaimLock(subjectHash, null);
+    let recording: Promise<void> | undefined;
+    try {
+      await holder.locked;
+      recording = recordOptOut({ kind: 'unsubscribe', hash, source: 'invitation', tenantId: tenantA, subject: subjectHash });
+      await waitUntilQueued(subjectHash);
+      holder.release();
+      await holder.done;
+      await recording;
+    } finally {
+      holder.release();
+      await holder.done.catch(() => undefined);
+      await recording?.catch(() => undefined);
+    }
+    expect(await admin!.auditEvent.count({ where: { type: EMAIL_UNSUBSCRIBED, target: hash } })).toBe(1);
+    expect(await store.claimFirstContact({ tenantId: tenantB, email })).toEqual({ ok: false, reason: 'blocked' });
   });
 
   test('an NG-42 decline holds only the tenant it was given to (NG-97 review B5)', async () => {
