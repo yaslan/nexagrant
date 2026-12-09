@@ -251,6 +251,17 @@ describe('lawyer Q5: one first message per person per period, across tenants', (
     expect(await store.checkFirstContact({ tenantId: tenantB, email, now: new Date(first.getTime() + 14 * DAY + 1000) })).toEqual({ ok: true });
   });
 
+  test('exact 14-day boundary on the live ledger: 13 d 23 h 59 min waits, exactly 14 d 0 ms is free', async () => {
+    const email = nextEmail();
+    const first = new Date();
+    expect(await store.claimFirstContact({ tenantId: tenantA, email, now: first })).toEqual({ ok: true });
+    expect(await store.checkFirstContact({ tenantId: tenantB, email, now: new Date(first.getTime() + 14 * DAY - 60_000) })).toEqual({
+      ok: false,
+      reason: 'wait',
+    });
+    expect(await store.checkFirstContact({ tenantId: tenantB, email, now: new Date(first.getTime() + 14 * DAY) })).toEqual({ ok: true });
+  });
+
   test('NG-97 Ö1: a second tenant claiming while the first holds the lock queues, then is refused', async () => {
     // Deterministic, not a Promise.all race: tenant A's claim is in flight (lock held, ledger row
     // written, not yet committed). Tenant B's claim must queue on the lock, and only after A commits
