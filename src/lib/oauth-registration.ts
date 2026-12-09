@@ -39,6 +39,11 @@ export const OAUTH_SIGNIN_ERROR = {
   emailMismatch: 'email_mismatch',
   /** TASK-MUN2793A57Z9I — the inviting tenant's free pilot has ended; joining it is a write. */
   pilotExpired: 'pilot_expired',
+  /**
+   * NG-515 — someone is signed in on this browser and the provider account has
+   * another address: it would be linked to the signed-in user. Sign out first.
+   */
+  signedInAsOther: 'signed_in_as_other',
 } as const;
 
 export type OAuthSignInError = (typeof OAUTH_SIGNIN_ERROR)[keyof typeof OAUTH_SIGNIN_ERROR];
@@ -100,6 +105,13 @@ export interface OAuthSignInDeps {
    * caller without one behaves as before.
    */
   readInvitation?(): Promise<InvitationSignInView>;
+  /**
+   * NG-515 — the user this browser's session cookie names, read the way
+   * Auth.js reads it before linking (`handleLoginOrRegister`: a new OAuth
+   * account is linked to the session's user). Null when nobody is signed in or
+   * the cookie does not decode. Optional so a caller without one behaves as before.
+   */
+  readSignedInUser?(): Promise<{ id: string; email: string | null } | null>;
 }
 
 /**
@@ -160,6 +172,25 @@ export async function decideOAuthSignIn(
   }
 
   const email = input.email?.trim().toLowerCase() || null;
+
+  // NG-515 — with a session on this browser Auth.js does not look the address
+  // up at all: it links the new provider account to the signed-in user. On
+  // 08.12 that put a second person's Google account on someone else's user,
+  // and that Google account opened the other person's workspace from then on.
+  // Only the signed-in user's own address may be added this way, and it then
+  // goes through the ADR-0006 check below like any e-mail link. Missing
+  // addresses on either side fail closed. A provider account that is already
+  // linked is not decided here: Auth.js refuses one owned by another user
+  // (OAuthAccountNotLinked) before anything is written.
+  const signedIn = deps.readSignedInUser ? await deps.readSignedInUser() : null;
+  if (signedIn) {
+    const signedInEmail = signedIn.email?.trim().toLowerCase() || null;
+    if (!email || !signedInEmail || email !== signedInEmail) {
+      await deps.clearInvite();
+      return refuse(locale, 'giris', OAUTH_SIGNIN_ERROR.signedInAsOther);
+    }
+  }
+
   if (email && (await deps.userExistsByEmail(email))) {
     if (!providerVerifiedEmail(input.provider, input.profile, email)) {
       await deps.clearInvite();
