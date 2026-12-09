@@ -131,7 +131,7 @@ describe('Ö-4: FirstContact rows older than the 365-day window are purged', () 
       })
     ).rejects.toThrow(/cross-tenant-job/);
     expect(await admin!.firstContact.count({ where: { id: forgedId } })).toBe(1);
-    await admin!.firstContact.deleteMany({ where: { id: forgedId } });
+    await admin!.firstContact.deleteMany({ where: { id: requireId(forgedId, 'forgedId') } });
   });
 
   test('NG-502 F-1: an open cross-tenant-job scope WITHOUT the seal is refused (42501) and deletes nothing', async () => {
@@ -158,7 +158,7 @@ describe('Ö-4: FirstContact rows older than the 365-day window are purged', () 
     expect(text).toMatch(/42501/);
     expect(text).toMatch(/needs an open, sealed cross-tenant-job system scope/);
     expect(await admin!.firstContact.count({ where: { id: unsealedId } })).toBe(1);
-    await admin!.firstContact.deleteMany({ where: { id: unsealedId } });
+    await admin!.firstContact.deleteMany({ where: { id: requireId(unsealedId, 'unsealedId') } });
   });
 
   test('the function refuses any scope but cross-tenant-job', async () => {
