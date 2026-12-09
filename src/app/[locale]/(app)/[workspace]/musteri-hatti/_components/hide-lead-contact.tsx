@@ -37,7 +37,10 @@ export function HideLeadContactButton({ leadContactId, purgeDays }: { leadContac
       </Button>
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={() => {
+          // While the action runs, X and Esc must not close the dialog: the error would have nowhere to show.
+          if (!pending) setOpen(false);
+        }}
         title={t('hideContactTitle')}
         closeLabel={t('hideContactClose')}
         footer={
