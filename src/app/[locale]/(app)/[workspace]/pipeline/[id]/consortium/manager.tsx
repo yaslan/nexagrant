@@ -14,7 +14,8 @@ import type { BudgetShareView } from '@/lib/gates/readiness-records';
 import { isBackupFor, seatNamesMember, type G1ConsortiumInputs } from '@/lib/gates/g1-consortium';
 import { partnerOrgKey, seatStage, SEAT_STEP_COUNT, type SeatStage } from './seat-view';
 import type { SeatDraftView } from './seat-drafts';
-import { FirstMessageSender } from './first-message-sender';
+import { FirstMessageDelivery } from '@/modules/m1/ui/FirstMessageDelivery';
+import { firstMessageDeliveryMode } from '@/modules/m1/outreach';
 import type { FirstMessageField, FirstMessageFields } from '@/lib/email/first-contact';
 
 // Local types matching prisma/schema.prisma — the generated client is not
@@ -865,8 +866,8 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                 </div>
               </dl>
 
-              {/* NG-422 (K2-3): the follow-up drafts of this seat. NG-97: an approved draft is sent
-                  from the app (FirstMessageSender), only when the switch is on. */}
+              {/* NG-422 (K2-3): the follow-up drafts of this seat. NG-97/NG-512: switch on → an
+                  approved draft is sent from the app; off → a mailto link (FirstMessageDelivery). */}
               {(drafts[seat.id] ?? []).length > 0 && (
                 <section
                   aria-labelledby={`${seat.id}-drafts`}
@@ -876,7 +877,9 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                   <h3 id={`${seat.id}-drafts`} className="text-muted font-semibold mb-1">
                     {t('outreach.title')}
                   </h3>
-                  <p className="text-muted mb-2">{t('outreach.note')}</p>
+                  <p className="text-muted mb-2">
+                    {firstMessageDeliveryMode(firstMessage) === 'send' ? t('outreach.note') : t('outreach.noteMailto')}
+                  </p>
                   <ul className="space-y-2">
                     {(drafts[seat.id] ?? []).map((draft) => (
                       <li
@@ -896,16 +899,9 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                             {t('outreach.subjectLabel')}: {draft.subject}
                           </div>
                         </div>
-                        {firstMessage?.enabled && (
-                          <div className="w-full sm:w-auto" data-testid="seat-outreach-send">
-                            <FirstMessageSender
-                              subject={draft.subject}
-                              body={draft.body}
-                              fields={firstMessage.fields}
-                              missing={firstMessage.missing}
-                            />
-                          </div>
-                        )}
+                        <div className="w-full sm:w-auto" data-testid="seat-outreach-send">
+                          <FirstMessageDelivery subject={draft.subject} body={draft.body} control={firstMessage} />
+                        </div>
                       </li>
                     ))}
                   </ul>
