@@ -1,0 +1,176 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+/**
+ * NG-510 — the total limit of one generateCompletion call. Every reserved call is cut at LLM_CALL_TOTAL_MS from
+ * its start, across all attempts, backoffs and the body read. A call cut by the limit gives its reservation back
+ * (refund), and writes no settle marker and no usage row, so the reconciler and the tenant agree.
+ *
+ * Harness: the same mocks as llm.refund.test.ts. The provider is a fetch double; the slow one honours the request
+ * signal the way fetch does, so the body read is aborted too.
+ */
+
+const mockPrisma = vi.hoisted(() => ({
+  aiUsageLog: { create: vi.fn() },
+  creditLedger: { aggregate: vi.fn(), create: vi.fn(), findFirst: vi.fn() },
+  withTenant: vi.fn(),
+}));
+vi.mock('@/lib/billing/nexagrant/usage', () => ({ assertNgAiQuota: async () => undefined }));
+vi.mock('@/lib/db', () => ({ withTenant: mockPrisma.withTenant }));
+
+const mockAlert = vi.hoisted(() => ({ recordAlert: vi.fn() }));
+vi.mock('@/lib/observability/system-alert', () => ({ recordAlert: mockAlert.recordAlert }));
+
+const mockEnv = vi.hoisted(() => ({
+  ANTHROPIC_API_KEY: 'sk-ant-test' as string | undefined,
+  OPENAI_API_KEY: 'sk-openai-test' as string | undefined,
+}));
+vi.mock('@/lib/env', () => ({ env: mockEnv }));
+
+import { generateCompletion } from './llm';
+import { LLM_CALL_TOTAL_MS, callDeadlineAt } from './llm-limits';
+
+const baseOptions = {
+  tenantId: 'tenant_1',
+  userId: 'user_1',
+  module: 'M2',
+  purpose: 'concept_note_draft',
+  prompt: 'Draft the impact section.',
+  system: 'You are an expert EU Horizon Europe proposal writer.',
+};
+
+function ledgerWrites(prefix: string) {
+  return mockPrisma.creditLedger.create.mock.calls
+    .map((c) => c[0]?.data as { reason: string; refId: string; delta: number })
+    .filter((d) => String(d?.reason).startsWith(prefix));
+}
+
+function stubCompleteAnswer() {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        stop_reason: 'end_turn',
+        content: [{ type: 'text', text: 'answer' }],
+        usage: { input_tokens: 10, output_tokens: 5 },
+      }),
+    }),
+  );
+}
+
+/**
+ * A provider whose answer never finishes: one byte every `everyMs`, the body never closes. Like fetch, it fails
+ * the body read with the signal's reason once the signal fires, so a limit that reaches the body is observed.
+ */
+function trickleFetch(everyMs: number) {
+  return vi.fn(async (_url: string, init: RequestInit) => {
+    const signal = init.signal as AbortSignal;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        if (signal.aborted) {
+          controller.error(signal.reason);
+          return;
+        }
+        signal.addEventListener('abort', () => {
+          clearTimeout(timer);
+          controller.error(signal.reason);
+        });
+        const drip = () => {
+          controller.enqueue(new TextEncoder().encode(' '));
+          timer = setTimeout(drip, everyMs);
+        };
+        drip();
+      },
+      cancel() {
+        clearTimeout(timer);
+      },
+    });
+    return new Response(body, { status: 200 });
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockEnv.ANTHROPIC_API_KEY = 'sk-ant-test';
+  mockPrisma.creditLedger.aggregate.mockResolvedValue({ _sum: { delta: 500 } });
+  mockPrisma.aiUsageLog.create.mockResolvedValue({ id: 'log_1' });
+  mockPrisma.creditLedger.create.mockResolvedValue({ id: 'ledger_1' });
+  mockPrisma.creditLedger.findFirst.mockImplementation(async (args: { where: { delta?: unknown } }) =>
+    args.where.delta ? { delta: -1 } : null,
+  );
+  mockPrisma.withTenant.mockImplementation(async (_t: string, cb: (tx: unknown) => Promise<unknown>) =>
+    cb({ aiUsageLog: mockPrisma.aiUsageLog, creditLedger: mockPrisma.creditLedger, $executeRaw: async () => 0 }),
+  );
+  mockAlert.recordAlert.mockResolvedValue({ status: 'recorded', id: 'alert_1' });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('callDeadlineAt (NG-510, pure)', () => {
+  const start = 1_000_000;
+
+  it('with no caller deadline, the call is limited to LLM_CALL_TOTAL_MS from its start', () => {
+    expect(callDeadlineAt(undefined, start)).toBe(start + LLM_CALL_TOTAL_MS);
+  });
+
+  it('a caller deadline earlier than the limit shortens it (M17 run deadline stays as it was)', () => {
+    expect(callDeadlineAt(start + 5_000, start)).toBe(start + 5_000);
+  });
+
+  it('a caller deadline later than the limit cannot lengthen it', () => {
+    expect(callDeadlineAt(start + 3 * LLM_CALL_TOTAL_MS, start)).toBe(start + LLM_CALL_TOTAL_MS);
+  });
+});
+
+describe('the total limit is armed on every reserved call (NG-510)', () => {
+  it('a generic call with no caller deadline builds its request signal from LLM_CALL_TOTAL_MS', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    stubCompleteAnswer();
+
+    const result = await generateCompletion(baseOptions);
+
+    expect(result.text).toBe('answer');
+    const limits = timeout.mock.calls.map((c) => c[0] as number);
+    // The limit is counted from the call's start, so the armed value is at most the full limit and only a few
+    // milliseconds below it.
+    expect(limits.some((ms) => ms <= LLM_CALL_TOTAL_MS && ms > LLM_CALL_TOTAL_MS - 5_000)).toBe(true);
+  });
+
+  it('a caller that reserved already (creditsReserved, M18 style) is limited the same way', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    stubCompleteAnswer();
+
+    await generateCompletion({ ...baseOptions, creditsReserved: true, reservationRefId: 'M2:concept_note_draft:ref-1' });
+
+    const limits = timeout.mock.calls.map((c) => c[0] as number);
+    expect(limits.some((ms) => ms <= LLM_CALL_TOTAL_MS && ms > LLM_CALL_TOTAL_MS - 5_000)).toBe(true);
+  });
+});
+
+describe('a slow answer is cut at the limit and its reservation is given back (NG-510)', () => {
+  it('a trickling body is aborted at the deadline: one refund of the same reservation, no settle, no usage row', async () => {
+    vi.stubGlobal('fetch', trickleFetch(20));
+    const started = Date.now();
+
+    const error = await generateCompletion({ ...baseOptions, deadlineAt: Date.now() + 400 }).catch((e: unknown) => e);
+    const elapsedMs = Date.now() - started;
+
+    expect(error).toBeInstanceOf(Error);
+    // Cut at about the deadline, not after the provider finished (which never happens here).
+    expect(elapsedMs).toBeLessThan(3000);
+
+    const debits = ledgerWrites('usage:');
+    const refunds = ledgerWrites('refund:');
+    const settles = ledgerWrites('settle:');
+    expect(debits).toHaveLength(1);
+    expect(refunds).toHaveLength(1);
+    expect(refunds[0]!.refId).toBe(debits[0]!.refId);
+    expect(settles).toHaveLength(0);
+    expect(mockPrisma.aiUsageLog.create).not.toHaveBeenCalled();
+    expect(mockAlert.recordAlert).not.toHaveBeenCalled();
+  });
+});

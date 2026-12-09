@@ -23,6 +23,7 @@ import type { TenantTx } from '@/lib/db';
 import { declaredNodeEnv, env } from '@/lib/env';
 import { errorStatus } from '@/lib/errors';
 import { LLM_REFUSED_DIGEST, LLM_TRUNCATED_DIGEST } from '@/lib/llm-outcome';
+import { LLM_MAX_RETRIES, LLM_RETRY_BASE_MS, callDeadlineAt } from '@/lib/llm-limits';
 import { DEFAULT_EMBEDDING_MODEL, EMBEDDING_MODEL_PREFIX, isEmbeddingModel } from '@/lib/llm-embedding-model';
 
 export type LlmProvider = 'anthropic' | 'openai';
@@ -206,7 +207,10 @@ export type LlmGenerateOptions = {
   model?: string;
   provider?: LlmProvider;
   maxTokens?: number;
-  /** Epoch ms after which the provider request is abandoned and not retried. Unset: no limit. */
+  /**
+   * Epoch ms after which the provider request is abandoned and not retried. Unset: the total limit
+   * LLM_CALL_TOTAL_MS (NG-510) applies to every call. A value can only shorten that limit (M17 passes its run deadline).
+   */
   deadlineAt?: number;
   /**
    * The caller reserved this run's price before the first call (`reserveAiAction`, FO-274), so
@@ -243,8 +247,8 @@ export class LlmProviderError extends Error {
  */
 async function withRetry<T>(
   operation: () => Promise<T>,
-  maxRetries: number = 3,
-  baseDelay: number = 1000,
+  maxRetries: number = LLM_MAX_RETRIES,
+  baseDelay: number = LLM_RETRY_BASE_MS,
   deadlineAt?: number,
   signal?: AbortSignal
 ): Promise<T> {
@@ -301,8 +305,9 @@ function textFromAnthropicContent(content: unknown): string {
 }
 
 /**
- * The abort signal for one provider request. No deadline, no signal: callers that
- * set none keep the unbounded request they always had.
+ * The abort signal for one provider request. Every call now has a deadline (NG-510: the total limit), so
+ * a signal is always set in production; `undefined` is kept for a caller that passes none.
+ * The same signal aborts the body read too: fetch rejects `res.json()` once it fires.
  */
 function signalUntil(deadlineAt: number | undefined): AbortSignal | undefined {
   if (deadlineAt === undefined) return undefined;
@@ -895,6 +900,8 @@ async function refundOrAlert(options: LlmGenerateOptions, refId: string): Promis
  * as an `llm-refund` SystemAlert, and the error thrown is still the one described above (FO-319).
  */
 export async function generateCompletion(options: LlmGenerateOptions): Promise<LlmCompletion> {
+  // NG-510: the clock starts before the reservation, so the reservation's own wait counts against the limit.
+  const startedAt = Date.now();
   const provider = options.provider || DEFAULT_PROVIDER;
   const maxTokens = maxTokensFor(options.module, options.purpose, options.maxTokens);
   const messages = toMessages(options);
@@ -932,8 +939,10 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
     ? await reserveCallCredits(options, price, reservation)
     : await assertNgAiQuotaLocked(options.tenantId);
 
-  // One signal for the whole request: every attempt gives up at the same instant.
-  const signal = signalUntil(options.deadlineAt);
+  // One deadline and one signal for the whole call: every attempt, every backoff and the body read stop at
+  // the same instant (NG-510: the total limit, or the caller's earlier deadline).
+  const deadlineAt = callDeadlineAt(options.deadlineAt, startedAt);
+  const signal = signalUntil(deadlineAt);
   const { outcome, refusalCategory, ...result } = await withRetry(
     // NG-209: the e2e fake provider replaces the request and nothing else.
     async () => {
@@ -942,9 +951,9 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
         ? fakeProviderAnswer(fakeAnswer, options.module, options.purpose, messages)
         : callProvider(messages, { provider, model, maxTokens, signal });
     },
-    3,
-    1000,
-    options.deadlineAt,
+    LLM_MAX_RETRIES,
+    LLM_RETRY_BASE_MS,
+    deadlineAt,
     signal
   ).catch(async (e: unknown) => {
     // No answer came back, so nothing was delivered: give the reservation back before rethrowing.

@@ -37,15 +37,20 @@ const mockAlert = vi.hoisted(() => ({ recordAlert: vi.fn() }));
 vi.mock('@/lib/observability/system-alert', () => ({ recordAlert: mockAlert.recordAlert }));
 
 import {
+  GENERIC_SETTLE_FLOOR,
+  MIN_IN_FLIGHT_MINUTES,
+  RECONCILE_TAIL_MS,
   assertReconcilable,
   assertSinceAllowed,
   findOrphanReservations,
+  reconcileAiReservations,
   refundOrphanReservation,
   RESERVATION_REF_PATTERNS,
   SETTLE_MARKER_FLOOR,
   settleFloor,
   type ReservationDebit,
 } from './ai-reservation-reconcile';
+import { LLM_CALL_TOTAL_MS, LLM_RETRY_OVERSHOOT_MS } from './llm-limits';
 
 const debit = (over: Partial<ReservationDebit> & Pick<ReservationDebit, 'refId' | 'module'>): ReservationDebit => ({
   tenantId: 't1',
@@ -221,7 +226,13 @@ describe('settle-marker floor per module (NG-501 B-1)', () => {
   const after = new Date('2026-12-08T12:00:00Z');
 
   it('refuses M2 with since = the M17/M18 marker while the generic floor is unset (fail-closed)', () => {
-    expect(() => assertSinceAllowed({ modules: ['M2'], since: MARKER })).toThrow(/GENERIC_SETTLE_FLOOR is unset/);
+    expect(() => assertSinceAllowed({ modules: ['M2'], since: MARKER }, null)).toThrow(/GENERIC_SETTLE_FLOOR is unset/);
+  });
+
+  it('the production generic floor is the NG-501 merge time (NG-510): a since before it is refused for M2', () => {
+    expect(GENERIC_SETTLE_FLOOR).toEqual(new Date('2026-12-09T07:44:14Z'));
+    expect(() => assertSinceAllowed({ modules: ['M2'], since: MARKER })).toThrow(/before the settle marker of M2/);
+    expect(() => assertSinceAllowed({ modules: ['M2'], since: GENERIC_SETTLE_FLOOR as Date })).not.toThrow();
   });
 
   it('accepts M18 with the same since (its floor is the M17/M18 marker)', () => {
@@ -249,5 +260,37 @@ describe('settle-marker floor per module (NG-501 B-1)', () => {
 
   it('an unknown module has no floor and is refused', () => {
     expect(() => assertSinceAllowed({ modules: ['K1'], since: after })).toThrow(/unknown module K1/);
+  });
+});
+
+describe('the reconcile run refuses an unfloored generic since before any scan (NG-510 Ö-2)', () => {
+  const MARKER = new Date('2026-12-08T10:07:31Z');
+  const reconcileBefore = new Date('2026-12-08T09:30:00Z');
+
+  it('M2 with a since before the generic floor is refused by reconcileAiReservations, before the tenant scan', async () => {
+    mockDb.prisma.tenant.findMany.mockClear();
+    await expect(
+      reconcileAiReservations({ modules: ['M2'], since: MARKER, before: reconcileBefore, apply: false }),
+    ).rejects.toThrow(/before the settle marker of M2/);
+    expect(mockDb.prisma.tenant.findMany).not.toHaveBeenCalled();
+  });
+
+  it('M2 with the generic floor unset (fail-closed) is refused the same way, with no scan', async () => {
+    mockDb.prisma.tenant.findMany.mockClear();
+    await expect(
+      reconcileAiReservations({ modules: ['M2'], since: MARKER, before: reconcileBefore, apply: false, genericSettleFloor: null }),
+    ).rejects.toThrow(/GENERIC_SETTLE_FLOOR is unset/);
+    expect(mockDb.prisma.tenant.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('MIN_IN_FLIGHT_MINUTES is derived from the call limit (NG-510)', () => {
+  it('covers the total call limit, the retry overshoot and the settle tail, rounded up to whole minutes', () => {
+    expect(MIN_IN_FLIGHT_MINUTES).toBe(Math.ceil((LLM_CALL_TOTAL_MS + LLM_RETRY_OVERSHOOT_MS + RECONCILE_TAIL_MS) / 60_000));
+    expect(MIN_IN_FLIGHT_MINUTES * 60_000).toBeGreaterThanOrEqual(LLM_CALL_TOTAL_MS + LLM_RETRY_OVERSHOOT_MS + RECONCILE_TAIL_MS);
+  });
+
+  it('is longer than the M17 run it must cover (MAX_RUN 5 min + 1 min stale claim)', () => {
+    expect(MIN_IN_FLIGHT_MINUTES * 60_000).toBeGreaterThan((5 + 1) * 60_000);
   });
 });

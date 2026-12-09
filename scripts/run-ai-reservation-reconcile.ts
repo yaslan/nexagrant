@@ -9,7 +9,8 @@
  *                   Per module: must not be earlier than that module's settle-marker floor (settleFloor in
  *                   src/lib/ai-reservation-reconcile.ts). The generic modules (M2/M6/M7/M9/M10) have no floor
  *                   yet and are refused until GENERIC_SETTLE_FLOOR is set after the NG-501 merge.
- * --before-minutes  Debits younger than this may still be in flight and are skipped (default and minimum 30).
+ * --before-minutes  Debits younger than this may still be in flight and are skipped (default and minimum
+ *                   MIN_IN_FLIGHT_MINUTES = the total call limit + retry overshoot + tail, NG-510).
  * --modules         Comma list of reserving modules (default M18). An unknown module is an error, never a
  *                   silent empty scan. M17 is recovered by its own sweeper (m17-stale-runs, FO-317); include
  *                   it here only after checking the candidates.

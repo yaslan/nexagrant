@@ -76,7 +76,7 @@ describe('generateCompletion — provider deadline', () => {
     expect(state.fetches[0]!.signal!.aborted).toBe(true);
   });
 
-  test('a request without a deadline is sent with no signal, as before', async () => {
+  test('a request without a caller deadline is still bounded by the total limit (NG-510: every call has a signal)', async () => {
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
       state.fetches.push({ url, signal: init.signal ?? undefined });
       return new Response(
@@ -89,6 +89,8 @@ describe('generateCompletion — provider deadline', () => {
 
     expect(result.text).toBe('ok');
     expect(state.fetches).toHaveLength(1);
-    expect(state.fetches[0]!.signal).toBeUndefined();
+    // The old contract (no signal without a deadline) is what NG-510 removes: the total limit always applies.
+    expect(state.fetches[0]!.signal).toBeDefined();
+    expect(state.fetches[0]!.signal!.aborted).toBe(false);
   });
 });
