@@ -12,7 +12,7 @@ import { asRole, can } from '@/lib/rbac';
  * NG-97 — what the consortium page needs to show the app's own first-message send.
  *
  * - `enabled`: the switch `first_message_send_enabled` (read on the server, default OFF).
- *   When it is off, nothing else is read and the page shows no send control.
+ *   When it is off, the page shows no send control (the mailto draft is used instead; NG-525).
  * - `fields`: lawyer Q7 parts from `Tenant.settings.firstContact` (a JSON object of the five
  *   sendable parts). There is no settings screen for them yet, so a tenant without them gets
  *   `missing` and a closed send button that names what is missing.
@@ -50,18 +50,21 @@ export function firstContactFieldsFromSettings(settings: unknown): FirstMessageF
   return out;
 }
 
+/**
+ * NG-525: the Q7 parts are read whatever the switch says. The mailto draft (switch off) needs them
+ * too: a missing part closes its link (FirstMessageDelivery), so `missing` must be known in both modes.
+ */
 export async function loadFirstMessageControl(
   tenantId: string,
   role: string | null | undefined,
 ): Promise<FirstMessageControl> {
   const canSend = canSendFirstMessage(role);
   const enabled = await readFirstMessageSendEnabled();
-  if (!enabled) return { enabled: false, canSend, fields: null, missing: [] };
 
   const row = await withTenant(tenantId, (tx) =>
     tx.tenant.findUnique({ where: { id: tenantId }, select: { settings: true } })
   );
   const fields = firstContactFieldsFromSettings(row?.settings);
   const missing = missingFirstMessageFields(fields ?? {}).filter((name) => name !== 'optOutUrl');
-  return { enabled: true, canSend, fields, missing };
+  return { enabled, canSend, fields, missing };
 }

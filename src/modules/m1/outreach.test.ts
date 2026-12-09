@@ -10,9 +10,32 @@ import {
   buildPartnerSearchLinks,
   fillTemplate,
   firstMessageDeliveryMode,
+  mailtoDraftBody,
   mailtoFits,
+  q7FooterText,
+  q7FooterValues,
   sanitizeQueryText,
+  type Q7FooterLabels,
 } from './outreach';
+
+/** A realistic filled Q7 block (NG-525): Turkish letters, a long purpose, an https privacy link. */
+const Q7_SAMPLE = {
+  senderOrganization: 'Örnek Danışmanlık Ltd. Şti.',
+  senderPerson: 'Ayşe Yılmaz, Proje Koordinatörü',
+  dataSource: 'Kurumların kamuya açık web sitelerindeki iletişim bilgileri',
+  purpose: 'Ortaklık ve proje konsorsiyumu daveti',
+  privacyPolicyUrl: 'https://ornek.example/gizlilik',
+};
+/** The same Q7 block in ASCII: each Turkish letter costs 6 characters once encoded in a mailto link. */
+const Q7_SAMPLE_ASCII = {
+  senderOrganization: 'Ornek Danismanlik Ltd.',
+  senderPerson: 'Ayse Yilmaz, Proje Koordinatoru',
+  dataSource: 'Kurumlarin kamuya acik web sitelerindeki iletisim bilgileri',
+  purpose: 'Ortaklik ve proje konsorsiyumu daveti',
+  privacyPolicyUrl: 'https://ornek.example/gizlilik',
+};
+const Q7_LABELS_TR = trMessages.FirstContact.fields as Q7FooterLabels;
+const REFUSE_TR = trMessages.OutreachDelivery.refuseLine;
 
 /**
  * NG-524 (Ö-2): the consortium drafts, measured as the mailto link the screen would build.
@@ -31,6 +54,20 @@ const UPPER_BOUND_ASCII = {
   projectTitle: 'T'.repeat(200),
 };
 
+/** The mailto each template draft produces (NG-525): template text + Q7 footer + refusal line. */
+function mailtoLengths(
+  catalog: { PartnerOutreach: { templates: Record<string, { subject: string; body: string }> } },
+  values: typeof UPPER_BOUND_ASCII,
+  q7: typeof Q7_SAMPLE,
+): number[] {
+  return Object.values(catalog.PartnerOutreach.templates).map((tpl) =>
+    buildMailto(
+      fillTemplate(tpl.subject, values),
+      mailtoDraftBody(fillTemplate(tpl.body, values), q7FooterValues(q7), Q7_LABELS_TR, REFUSE_TR),
+    ).length,
+  );
+}
+
 describe('mailto length limit (NG-524 Ö-2)', () => {
   it('the limit is 2000 characters, and a link of exactly that length still fits', () => {
     expect(MAILTO_MAX_LENGTH).toBe(2000);
@@ -39,9 +76,19 @@ describe('mailto length limit (NG-524 Ö-2)', () => {
     expect(mailtoFits('S', 'a'.repeat(MAILTO_MAX_LENGTH - base + 1))).toBe(false);
   });
 
-  // NG-524 fix1 (Ö-2, lider kararı = c): no claim that every template fits. Measured sizes differ per
-  // template and language; a draft above the limit takes the copy branch (FirstMessageDelivery), so
-  // the test asserts that the fit decision follows the measured length exactly.
+  // NG-525: the Q7 footer and the refusal line add about 540-580 characters per draft (measured, ASCII Q7).
+  // Realistic inputs (institution 60, call code 30, title 100) with that footer fit for every template.
+  it('realistic drafts with the ASCII Q7 footer and the refusal line fit the limit (EN and TR)', () => {
+    const realistic = { institution: 'X'.repeat(60), callCode: 'C'.repeat(30), projectTitle: 'T'.repeat(100) };
+    for (const catalog of [trMessages, enMessages]) {
+      for (const length of mailtoLengths(catalog, realistic, Q7_SAMPLE_ASCII)) {
+        expect(length).toBeLessThanOrEqual(MAILTO_MAX_LENGTH);
+      }
+    }
+  });
+
+  // NG-524 fix1 (Ö-2, lider kararı = c): no claim that every template fits without Q7. Measured sizes differ
+  // per template and language; the fit decision must follow the measured length exactly.
   it('every template, EN and TR, at upper-bound ASCII inputs: fits exactly when the length is within the limit', () => {
     for (const catalog of [trMessages, enMessages]) {
       const values = UPPER_BOUND_ASCII;
@@ -52,6 +99,22 @@ describe('mailto length limit (NG-524 Ö-2)', () => {
         expect(mailtoFits(subject, body), id).toBe(length <= MAILTO_MAX_LENGTH);
       }
     }
+  });
+
+  // NG-525 decision: at the NG-524 upper bound the Q7 footer pushes the TR invite to 2135 characters, so
+  // the link is not built and the copy hint is shown (no silent truncation). Measured: TR invite 2135,
+  // TR info 1757, TR follow-up 1878, EN invite 1894 (fits).
+  it('upper-bound drafts with the Q7 footer: over the limit → no link (the copy hint); the limit still holds', () => {
+    const trInvite = trMessages.PartnerOutreach.templates.invite;
+    const draft = mailtoDraftBody(
+      fillTemplate(trInvite.body, UPPER_BOUND_ASCII),
+      q7FooterValues(Q7_SAMPLE_ASCII),
+      Q7_LABELS_TR,
+      REFUSE_TR,
+    );
+    const subject = fillTemplate(trInvite.subject, UPPER_BOUND_ASCII);
+    expect(buildMailto(subject, draft).length).toBeGreaterThan(MAILTO_MAX_LENGTH);
+    expect(mailtoFits(subject, draft)).toBe(false);
   });
 
   it('upper-bound Turkish drafts exceed the limit: the link is not built, the copy hint is shown instead', () => {
@@ -196,6 +259,38 @@ describe('buildMailto', () => {
     // No raw "+", "&" or newline survives in the parts (they would split or corrupt the fields).
     expect(url.split('&')).toHaveLength(2);
     expect(url).not.toMatch(/[\r\n+]/);
+  });
+});
+
+describe('mailto draft with the Q7 footer (NG-525, K-1 = B)', () => {
+  const labels = Q7_LABELS_TR;
+  const body = 'Sayın İzmir Üniversitesi ekibi,\n\nÇağrı: HORIZON-CL5';
+
+  it('the Q7 footer is the text the app send writes: "Label: value" per line, values trimmed', () => {
+    const values = q7FooterValues({ ...Q7_SAMPLE, purpose: '  Ortaklık daveti  ' });
+    expect(values.purpose).toBe('Ortaklık daveti');
+    expect(q7FooterText(values, labels).split('\n')).toEqual([
+      `${labels.senderOrganization}: Örnek Danışmanlık Ltd. Şti.`,
+      `${labels.senderPerson}: Ayşe Yılmaz, Proje Koordinatörü`,
+      `${labels.dataSource}: Kurumların kamuya açık web sitelerindeki iletişim bilgileri`,
+      `${labels.purpose}: Ortaklık daveti`,
+      `${labels.privacyPolicyUrl}: https://ornek.example/gizlilik`,
+    ]);
+  });
+
+  it('the draft carries the template, the Q7 block with the privacy link, and the refusal line last', () => {
+    const draft = mailtoDraftBody(body, q7FooterValues(Q7_SAMPLE), labels, REFUSE_TR);
+    expect(draft.startsWith(body)).toBe(true);
+    expect(draft).toContain(`${labels.privacyPolicyUrl}: https://ornek.example/gizlilik`);
+    expect(draft.endsWith(REFUSE_TR)).toBe(true);
+  });
+
+  it('round trip: the mailto href decodes back to the exact draft (Turkish letters, CRLF)', () => {
+    const draft = mailtoDraftBody(body, q7FooterValues(Q7_SAMPLE), labels, REFUSE_TR);
+    const href = buildMailto('Ortaklık daveti — Şebeke esnekliği', draft);
+    const encodedBody = href.split('&body=')[1]!;
+    expect(decodeURIComponent(encodedBody)).toBe(draft.replace(/\r?\n/g, '\r\n'));
+    expect(href).toContain(encodeURIComponent('https://ornek.example/gizlilik'));
   });
 });
 

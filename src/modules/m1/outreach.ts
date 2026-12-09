@@ -187,6 +187,47 @@ export function mailtoFits(subject: string, body: string): boolean {
   return buildMailto(subject, body).length <= MAILTO_MAX_LENGTH;
 }
 
+// ── Lawyer Q7 footer (NG-525, K-1 = B) ───────────────────────────────────────────────
+
+/** The five Q7 parts a recipient reads under the draft. `optOutUrl` is not here: the send adds it (withOptOut). */
+export const Q7_FOOTER_FIELDS = [
+  'senderOrganization',
+  'senderPerson',
+  'dataSource',
+  'purpose',
+  'privacyPolicyUrl',
+] as const;
+export type Q7FooterField = (typeof Q7_FOOTER_FIELDS)[number];
+export type Q7FooterValues = Record<Q7FooterField, string>;
+export type Q7FooterLabels = Record<Q7FooterField, string>;
+
+/** The five parts, trimmed; a missing part is ''. */
+export function q7FooterValues(
+  fields: Partial<Record<Q7FooterField, string | null | undefined>> | null | undefined,
+): Q7FooterValues {
+  const out = {} as Q7FooterValues;
+  for (const name of Q7_FOOTER_FIELDS) out[name] = fields?.[name]?.trim() ?? '';
+  return out;
+}
+
+/** `Label: value` per line. The app's own send and the mailto draft both write the footer with this. */
+export function q7FooterText(values: Q7FooterValues, labels: Q7FooterLabels): string {
+  return Q7_FOOTER_FIELDS.map((name) => `${labels[name]}: ${values[name]}`).join('\n');
+}
+
+/**
+ * The mailto draft body: the template text, the Q7 footer, and the refusal line. The refusal line
+ * exists only here: a mailto has no recipient address, so no one-click opt-out link can be signed.
+ */
+export function mailtoDraftBody(
+  body: string,
+  values: Q7FooterValues,
+  labels: Q7FooterLabels,
+  refuseLine: string,
+): string {
+  return `${body}\n\n---\n${q7FooterText(values, labels)}\n\n${refuseLine}`;
+}
+
 // ── First-message delivery (NG-512, decision K-591294 = A) ──────────────────────────
 
 /**

@@ -4378,7 +4378,9 @@
     "openMail": "E-posta programında aç",
     "mailtoHint": "Uygulamadan gönderim kapalı. Taslak e-posta programınızda açılır; alıcıyı orada yazarsınız.",
     "noPermission": "Yetkiniz yok: ilk mesajı uygulamadan yalnız kiracı sahibi ve yöneticisi gönderebilir.",
-    "mailtoTooLong": "Taslak e-posta bağlantısına sığmayacak kadar uzun. Metni kopyala düğmesiyle kopyalayıp e-posta programınıza yapıştırın."
+    "mailtoTooLong": "Taslak e-posta bağlantısına sığmayacak kadar uzun. Metni kopyala düğmesiyle kopyalayıp e-posta programınıza yapıştırın.",
+    "refuseLine": "Bu iletiyi almak istemiyorsanız bu e-postayı yanıtlayarak bildirin.",
+    "q7SettingsLink": "Gönderen bilgilerini ayarlarda tamamlayın"
   },
   "PartnerOutreach": {
     "title": "Dış kaynaklarda ortak ara",
