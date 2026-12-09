@@ -268,12 +268,14 @@ describe('hide one outside person (NG-516, K-591271 = A)', () => {
     // so the test moves the system clock itself. The row keeps the deletedAt the real hide action wrote.
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
+      // Scoped to this file's tenant: the moved clock makes the cutoff about tomorrow, so an
+      // unscoped run would also delete hidden rows that other live files keep on purpose.
       vi.setSystemTime(new Date(hiddenAt + 179 * DAY_MS));
-      await purgeHiddenLeadContacts({ retentionDays: 180 });
+      await purgeHiddenLeadContacts({ retentionDays: 180, tenantIds: [a.tenantId] });
       expect(await admin!.leadContact.findUnique({ where: { id: personHidden } })).not.toBeNull();
 
       vi.setSystemTime(new Date(hiddenAt + 181 * DAY_MS));
-      await purgeHiddenLeadContacts({ retentionDays: 180 });
+      await purgeHiddenLeadContacts({ retentionDays: 180, tenantIds: [a.tenantId] });
       expect(await admin!.leadContact.findUnique({ where: { id: personHidden } })).toBeNull();
     } finally {
       vi.useRealTimers();

@@ -95,13 +95,20 @@ export interface LeadContactPurgeResult {
  * Idempotent: a second run the same day finds nothing.
  */
 export async function purgeHiddenLeadContacts(
-  options: { now?: Date; retentionDays?: number } = {},
+  options: { now?: Date; retentionDays?: number; tenantIds?: readonly string[] } = {},
 ): Promise<LeadContactPurgeResult> {
   const retentionDays = options.retentionDays ?? leadContactRetentionDays();
   const cutoff = leadContactPurgeCutoff(purgeClock(options.now), retentionDays);
   const due = purgeableLeadContactWhere(cutoff);
 
-  const tenants = await prisma.tenant.findMany({ select: { id: true }, orderBy: { id: 'asc' } });
+  // `tenantIds` narrows the run to those tenants (the live tests use it so one test file never
+  // purges another file's hidden rows). The cron passes nothing and purges every tenant. An empty
+  // list matches no tenant, so it deletes nothing.
+  const tenants = await prisma.tenant.findMany({
+    select: { id: true },
+    orderBy: { id: 'asc' },
+    ...(options.tenantIds ? { where: { id: { in: [...options.tenantIds] } } } : {}),
+  });
 
   let deletedCount = 0;
   let contactLogCount = 0;
