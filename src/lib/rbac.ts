@@ -49,7 +49,13 @@ export type Action =
    * NG-440: the agency panel `/ajans` (funnel, region reports and their download, invite-code list).
    * Read = MEMBER+. A guest partner (and an expert, when it lands) does not see the agency's internal data.
    */
-  | "agency_read";
+  | "agency_read"
+  /**
+   * NG-97 (review B1): send the first message to a candidate partner from the app
+   * (POST /api/outreach/first-message). Owner and admin only: a member may not mail a third
+   * party in NexaGrant's name. The Role enum has no coordinator role, so none is added here.
+   */
+  | "send_first_message";
 
 const rolePermissions: Record<Role, Action[]> = {
   TENANT_OWNER: [
@@ -71,6 +77,7 @@ const rolePermissions: Record<Role, Action[]> = {
     "view_tenant_branding",
     "agency_read",
     "search_calls",
+    "send_first_message",
   ],
   TENANT_ADMIN: [
     "manage_users",
@@ -89,6 +96,7 @@ const rolePermissions: Record<Role, Action[]> = {
     "view_tenant_branding",
     "agency_read",
     "search_calls",
+    "send_first_message",
   ],
   PIPELINE_MANAGER: [
     "manage_workspaces",

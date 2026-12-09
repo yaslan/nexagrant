@@ -215,6 +215,9 @@ const PAGE_DOORS: Record<string, Action> = {
   // NG-61 (Uzman): the assigned-call list and one assigned call; both are role-gated by view_assigned.
   'uzman/atamalar/page.tsx': 'view_assigned',
   'uzman/cagri/[id]/page.tsx': 'view_assigned',
+  // NG-511 fix2: the door already exists in the page (no authz decision here);
+  // the table mirrors it so the per-page gate test covers this page too.
+  'settings/first-message/page.tsx': 'send_first_message',
 };
 
 describe('each gated page names its door', () => {

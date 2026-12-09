@@ -27,7 +27,8 @@
     "homeLink": "Ana Sayfa",
     "planAndTrial": "Plan ve deneme",
     "expertAssignments": "Atamalarım",
-    "experts": "Uzmanlar"
+    "experts": "Uzmanlar",
+    "firstMessage": "İlk mesaj"
   },
   "Common": {
     "loading": "Yükleniyor...",
@@ -810,7 +811,25 @@
   "Consortium": {
     "outreach": {
       "title": "Takip e-postası taslakları",
-      "note": "Taslaklar kendiliğinden gönderilmez. Bağlantıya tıklayınca e-posta kendi e-posta istemcinizde açılır; göndermeyi siz yaparsınız.",
+      "note": "Kendiliğinden hiçbir şey gönderilmez. Metni okuyup alıcı adresini girersiniz, her mesajı siz onaylarsınız; uygulama gönderir.",
+      "send": {
+        "button": "Onayla ve gönder",
+        "sending": "Gönderiliyor…",
+        "previewLabel": "Gönderilecek metin",
+        "recipientLabel": "Alıcı e-posta adresi",
+        "recipientHint": "Adres yalnızca bu tek gönderim için kullanılır, kaydedilmez.",
+        "missing": "Henüz gönderilemez. Eksik bilgiler: {fields}",
+        "sent": "E-posta sunucu tarafından kabul edildi. Teslim ve açılma buradan ölçülemez.",
+        "error": {
+          "disabled": "İlk mesaj gönderimi kapalı.",
+          "blocked": "Bu kişi platformdaki kuruluşlardan e-posta almamayı seçti.",
+          "wait": "Bu kişiye şu an ilk mesaj gönderilemez. Daha sonra yeniden deneyin.",
+          "incomplete": "Mesajın zorunlu bir parçası eksik. Gönderen bilgilerini ayarlardan kontrol edin.",
+          "notConfigured": "İlk mesaj kuralları yapılandırılmamış; gönderim kapalı.",
+          "smtpRefused": "E-posta sunucusu mesajı reddetti. Gönderildi olarak kaydedilmedi.",
+          "generic": "Mesaj gönderilemedi. Daha sonra yeniden deneyin."
+        }
+      },
       "kind": {
         "INVITE": "Davet (1. gün)",
         "REMINDER": "Hatırlatma"
@@ -819,8 +838,7 @@
       "dueLabel": "Vade",
       "yourTime": "sizin saatiniz",
       "brusselsTime": "Brüksel saati",
-      "subjectLabel": "Konu",
-      "openMail": "E-postayla aç"
+      "subjectLabel": "Konu"
     },
     "title": "Konsorsiyum Oluşturucu",
     "findCandidates": "Aday Bul",
@@ -1593,6 +1611,22 @@
           "INTERNAL_ERROR": "Sunucu hatası nedeniyle davet gönderilemedi. Lütfen biraz sonra tekrar deneyin."
         }
       }
+    },
+    "firstMessage": {
+      "title": "İlk mesaj bilgileri",
+      "intro": "Platform üzerinden gönderdiğiniz her ilk iletişim e-postası alıcıya bu beş bilgiyi açıkça gösterir. Bilgileri bir kez girin. Bir ortak adayında eksik bilgi varsa gönderim düğmesi kapalı kalır.",
+      "breadcrumbLabel": "Gezinti",
+      "breadcrumbMembers": "Üyeler",
+      "form": {
+        "title": "Gönderen ve amaç bilgileri"
+      },
+      "missing": "Eksik bilgiler: {fields}. Bunlar girilmeden ilk mesaj gönderilemez.",
+      "complete": "Beş bilgi de girilmiş. İlk mesaj gönderimi bu bilgileri kullanır.",
+      "save": "Kaydet",
+      "saving": "Kaydediliyor…",
+      "saved": "Bilgiler kaydedildi.",
+      "invalid": "Bilgilerde hata var. Alanları kontrol edin; bağlantılar https:// ile başlamalıdır.",
+      "optOutNote": "Tek tıkla ret bağlantısı sunucu tarafından her mesaja eklenir; burada girmeniz gerekmez."
     },
     "experts": {
       "title": "Uzman atamaları",

@@ -1,4 +1,4 @@
-import { withSystemScope } from '@/lib/system-scope';
+import { withSystemScope, type SystemTx } from '@/lib/system-scope';
 import { insertContactBlock } from './contact-block';
 import { emailOptOutHash, type OptOutPayload } from './opt-out';
 
@@ -44,19 +44,25 @@ export async function recordOptOut(payload: OptOutPayload): Promise<void> {
   }
 }
 
+/**
+ * The opt-out lookup on a transaction the caller already holds (inside its system scope). Lets
+ * the NG-54 claim read the opt-out under its advisory lock (NG-97 review B5).
+ */
+export async function optedOutIn(tx: SystemTx, email: string, tenantId: string): Promise<boolean> {
+  const target = emailOptOutHash(email);
+  const row = await tx.auditEvent.findFirst({
+    where: {
+      OR: [
+        { tenantId: null, type: EMAIL_UNSUBSCRIBED, target },
+        { tenantId, type: EMAIL_DECLINED, target },
+      ],
+    },
+    select: { id: true },
+  });
+  return row !== null;
+}
+
 /** Whether a first message to `email` on behalf of `tenantId` must not be sent. */
 export async function isEmailOptedOut(email: string, tenantId: string): Promise<boolean> {
-  const target = emailOptOutHash(email);
-  const row = await withSystemScope('subject-scoped', 'email.opt-out.check', (tx) =>
-    tx.auditEvent.findFirst({
-      where: {
-        OR: [
-          { tenantId: null, type: EMAIL_UNSUBSCRIBED, target },
-          { tenantId, type: EMAIL_DECLINED, target },
-        ],
-      },
-      select: { id: true },
-    })
-  );
-  return row !== null;
+  return withSystemScope('subject-scoped', 'email.opt-out.check', (tx) => optedOutIn(tx, email, tenantId));
 }

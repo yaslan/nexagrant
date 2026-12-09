@@ -44,7 +44,8 @@ vi.mock('@/lib/env', async (importOriginal) => {
 const { createDbClient, withTenantOn } = await import('@/lib/db');
 const store = await import('@/lib/email/first-contact-store');
 const { contactSubjectHash } = await import('@/lib/email/first-contact');
-const { withOptOut } = await import('@/lib/email/opt-out');
+const { withOptOut, emailOptOutHash } = await import('@/lib/email/opt-out');
+const { EMAIL_UNSUBSCRIBED, EMAIL_DECLINED } = await import('@/lib/email/opt-out-store');
 const optOut = await import('@/app/api/email/opt-out/route');
 const { NextRequest } = await import('next/server');
 
@@ -55,6 +56,8 @@ let tenantA = '';
 let tenantB = '';
 let seq = 0;
 const used: string[] = [];
+/** The opt-out hashes this run wrote as AuditEvent rows (their tenant may be NULL, so no cascade). */
+const optOutRows: string[] = [];
 const nextEmail = () => {
   const e = `${RUN}-${++seq}@example.invalid`;
   used.push(e);
@@ -93,6 +96,7 @@ afterAll(async () => {
   if (admin && tenantA) {
     const key = 'live-test-contact-subject-key-32-chars-min';
     await admin.contactBlock.deleteMany({ where: { subjectHash: { in: presentIds(used.map((e) => contactSubjectHash(e, key))) } } });
+    await admin.auditEvent.deleteMany({ where: { target: { in: presentIds(optOutRows) } } });
     // FirstContact rows go with the tenants (ON DELETE CASCADE).
     await admin.tenant.deleteMany({ where: { id: { in: [requireId(tenantA, 'tenantA'), requireId(tenantB, 'tenantB')] } } });
   }
@@ -180,6 +184,24 @@ describe('lawyer Q6: platform-wide block, stored as an HMAC', () => {
     const row = await admin!.contactBlock.findUniqueOrThrow({ where: { subjectHash: hashOf(email) } });
     expect(row.source).toBe('opt-out-link');
     expect(await store.claimFirstContact({ tenantId: tenantB, email })).toEqual({ ok: false, reason: 'blocked' });
+  });
+
+  test('an NG-42 unsubscribe with no block row still stops the claim (NG-97 review B5)', async () => {
+    const email = nextEmail();
+    const target = emailOptOutHash(email);
+    optOutRows.push(target);
+    await admin!.auditEvent.create({ data: { tenantId: null, type: EMAIL_UNSUBSCRIBED, target, data: { source: 'test' } } });
+    expect(await store.claimFirstContact({ tenantId: tenantB, email })).toEqual({ ok: false, reason: 'blocked' });
+    expect(await admin!.contactBlock.count({ where: { subjectHash: hashOf(email) } })).toBe(0);
+  });
+
+  test('an NG-42 decline holds only the tenant it was given to (NG-97 review B5)', async () => {
+    const email = nextEmail();
+    const target = emailOptOutHash(email);
+    optOutRows.push(target);
+    await admin!.auditEvent.create({ data: { tenantId: tenantA, type: EMAIL_DECLINED, target, data: { source: 'test' } } });
+    expect(await store.claimFirstContact({ tenantId: tenantA, email })).toEqual({ ok: false, reason: 'blocked' });
+    expect(await store.claimFirstContact({ tenantId: tenantB, email })).toEqual({ ok: true });
   });
 
   test('neither table holds the address', async () => {
