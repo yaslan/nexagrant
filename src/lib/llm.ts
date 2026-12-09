@@ -886,6 +886,11 @@ async function refundOrAlert(options: LlmGenerateOptions, refId: string): Promis
  * the provider is owed for it. Any other throw from this function means nothing
  * was spent (TASK-MTVBM0C2QWPCL).
  *
+ * On this path the reservation's debit is NOT refunded here (NG-501 Ö-2): the usage transaction rolled
+ * back, so its `settle:<module>` row went with it. The debit stands until the reconciler
+ * (ai-reservation-reconcile.ts) finds the open reservation and refunds it, after its in-flight age
+ * (MIN_IN_FLIGHT_MINUTES). The refund is delayed, not skipped; no duplicate charge arises.
+ *
  * A reservation that cannot be refunded changes none of this: the refund is retried, then recorded
  * as an `llm-refund` SystemAlert, and the error thrown is still the one described above (FO-319).
  */

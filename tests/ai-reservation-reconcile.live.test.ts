@@ -100,6 +100,12 @@ const WINDOW = () => ({
   since: new Date(Date.now() - 2 * 60 * MIN),
   before: new Date(Date.now() - 30 * MIN),
 });
+/**
+ * The generic modules have no production settle floor yet (GENERIC_SETTLE_FLOOR = null, NG-501 B-1: the CLI
+ * refuses them). The live test exercises the real settle write and the reconciler's M2 coverage, so it
+ * injects a floor older than every fixture. Production still refuses the generic modules.
+ */
+const TEST_GENERIC_FLOOR = new Date('2026-01-01T00:00:00Z');
 
 beforeAll(async () => {
   const rlsUrl = requireRlsTestUrl(RLS_URL, SUITE);
@@ -255,7 +261,7 @@ describe('generic generateCompletion reservations (NG-501)', () => {
     ]);
 
     await backdate(tenantId, refId!);
-    const run = await reconcileAiReservations({ ...WINDOW(), modules: ['M2'], apply: true });
+    const run = await reconcileAiReservations({ ...WINDOW(), modules: ['M2'], apply: true, genericSettleFloor: TEST_GENERIC_FLOOR });
     expect(run.orphans.map((o) => o.refId)).not.toContain(refId);
     expect(await balance(tenantId)).toBe(10 - price);
   });
@@ -273,7 +279,7 @@ describe('generic generateCompletion reservations (NG-501)', () => {
     await backdate(tenantId, refId);
     expect(await balance(tenantId)).toBe(10 - price);
 
-    const first = await reconcileAiReservations({ ...WINDOW(), modules: ['M2'], apply: true });
+    const first = await reconcileAiReservations({ ...WINDOW(), modules: ['M2'], apply: true, genericSettleFloor: TEST_GENERIC_FLOOR });
     expect(first.orphans.map((o) => o.refId)).toContain(refId);
     expect(first.failed).toBe(0);
     expect(await balance(tenantId)).toBe(10);
@@ -282,7 +288,7 @@ describe('generic generateCompletion reservations (NG-501)', () => {
       expect.objectContaining({ reason: 'refund:M2', delta: price, refId }),
     ]);
 
-    const second = await reconcileAiReservations({ ...WINDOW(), modules: ['M2'], apply: true });
+    const second = await reconcileAiReservations({ ...WINDOW(), modules: ['M2'], apply: true, genericSettleFloor: TEST_GENERIC_FLOOR });
     expect(second.orphans.map((o) => o.refId)).not.toContain(refId);
     expect(await balance(tenantId)).toBe(10);
     expect((await moves(tenantId)).length).toBe(2);

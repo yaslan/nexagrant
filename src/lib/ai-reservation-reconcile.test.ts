@@ -36,7 +36,16 @@ vi.mock('@/lib/llm', () => ({
 const mockAlert = vi.hoisted(() => ({ recordAlert: vi.fn() }));
 vi.mock('@/lib/observability/system-alert', () => ({ recordAlert: mockAlert.recordAlert }));
 
-import { findOrphanReservations, refundOrphanReservation, RESERVATION_REF_PATTERNS, type ReservationDebit } from './ai-reservation-reconcile';
+import {
+  assertReconcilable,
+  assertSinceAllowed,
+  findOrphanReservations,
+  refundOrphanReservation,
+  RESERVATION_REF_PATTERNS,
+  SETTLE_MARKER_FLOOR,
+  settleFloor,
+  type ReservationDebit,
+} from './ai-reservation-reconcile';
 
 const debit = (over: Partial<ReservationDebit> & Pick<ReservationDebit, 'refId' | 'module'>): ReservationDebit => ({
   tenantId: 't1',
@@ -201,8 +210,44 @@ describe('generic generateCompletion reservations (NG-501)', () => {
     expect(orphans).toEqual([]);
   });
 
-  it('a module outside the generic set is still refused by the guard (no silent skip)', () => {
+  it('a module outside the generic set is refused by the guard, not silently skipped (NG-501 Ö-3)', () => {
     expect(RESERVATION_REF_PATTERNS['K1']).toBeUndefined();
-    expect(RESERVATION_REF_PATTERNS['M10']).toBeDefined();
+    expect(() => assertReconcilable({ modules: ['K1'], before })).toThrow(/unknown module/);
+  });
+});
+
+describe('settle-marker floor per module (NG-501 B-1)', () => {
+  const MARKER = new Date('2026-12-08T10:07:31Z');
+  const after = new Date('2026-12-08T12:00:00Z');
+
+  it('refuses M2 with since = the M17/M18 marker while the generic floor is unset (fail-closed)', () => {
+    expect(() => assertSinceAllowed({ modules: ['M2'], since: MARKER })).toThrow(/GENERIC_SETTLE_FLOOR is unset/);
+  });
+
+  it('accepts M18 with the same since (its floor is the M17/M18 marker)', () => {
+    expect(() => assertSinceAllowed({ modules: ['M18'], since: MARKER })).not.toThrow();
+  });
+
+  it('refuses M18 with a since before the M17/M18 marker', () => {
+    expect(() => assertSinceAllowed({ modules: ['M18'], since: new Date('2026-12-08T10:00:00Z') })).toThrow(/before the settle marker of M18/);
+  });
+
+  it('a mixed list is refused as soon as one generic module has no floor', () => {
+    expect(() => assertSinceAllowed({ modules: ['M18', 'M10'], since: after })).toThrow(/M10/);
+  });
+
+  it('with a generic floor set (after the NG-501 merge), M2 is refused before it and accepted after it', () => {
+    const generic = new Date('2026-12-10T08:00:00Z');
+    expect(() => assertSinceAllowed({ modules: ['M2'], since: MARKER }, generic)).toThrow(/before the settle marker of M2/);
+    expect(() => assertSinceAllowed({ modules: ['M2'], since: new Date('2026-12-11T00:00:00Z') }, generic)).not.toThrow();
+  });
+
+  it('the generic floor does not leak to the M17/M18 floor', () => {
+    expect(settleFloor('M18', new Date('2026-12-20T00:00:00Z'))).toEqual(SETTLE_MARKER_FLOOR);
+    expect(SETTLE_MARKER_FLOOR).toEqual(MARKER);
+  });
+
+  it('an unknown module has no floor and is refused', () => {
+    expect(() => assertSinceAllowed({ modules: ['K1'], since: after })).toThrow(/unknown module K1/);
   });
 });

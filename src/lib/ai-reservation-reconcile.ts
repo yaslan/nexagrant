@@ -14,8 +14,12 @@
  *   • Only reservation-shaped refIds of the modules named in `patterns` are candidates. An unreserved
  *     debit (llm.ts writes `usage:<module>` with refId = proposalId) is not a reservation and is skipped.
  *   • Only debits created inside [since, before) are candidates. `since` is the rollout of the settle
- *     marker: a delivered result from before it has no marker, and must not be refunded. `before` keeps
- *     an in-flight run out.
+ *     marker of EACH module (see `settleFloor`): a delivered result from before it has no marker, and must
+ *     not be refunded. `before` is a safety margin, not a guarantee: a M17/M18 run is bounded by its own
+ *     timeouts, but a generic `generateCompletion` call has no deadline of its own (`deadlineAt` is
+ *     optional), so a slow call can still be in flight past `before`. If such a call delivers after the
+ *     refund, the result is delivered for free and `settleAiReservation` raises an `llm-settle` error alert.
+ *     That is the accepted residual risk of the generic path; it is not prevented by `before`.
  *   • The refund re-checks, under the tenant lock, that no settle or refund row has appeared since the
  *     scan; a result delivered in between keeps its charge.
  *   • Idempotent: once refunded, the reservation has a refund row and is no longer a candidate.
@@ -49,11 +53,60 @@ function genericReservationRef(module: string): RegExp {
 }
 
 /**
- * The shortest `before` age a reconcile run accepts (NG-498 B-2). A reservation younger than a live run's
- * longest possible life (MAX_RUN 5 min + 1 min stale claim, M17; the M18 call) may still be delivered, so
- * refunding it can refund a result that is about to be kept. 30 minutes is well above both.
+ * The shortest `before` age a reconcile run accepts (NG-498 B-2). It covers the bounded M17 and M18 runs
+ * (MAX_RUN 5 min + 1 min stale claim, M17; the M18 call). It does NOT bound a generic `generateCompletion`
+ * call, which has no deadline unless its caller passes `deadlineAt` (see the header, NG-501 Ö-1).
  */
 export const MIN_IN_FLIGHT_MINUTES = 30;
+
+/**
+ * The settle-marker rollout for M17 and M18 (NG-498 Ö-4): the commit that introduced `settleAiReservation`
+ * (fe3df18a, 2026-12-08 10:07:31 UTC). No settle row exists before it, so a `since` earlier than this would
+ * refund delivered history. The real deploy time is later; use that when running the reconcile.
+ */
+export const SETTLE_MARKER_FLOOR = new Date('2026-12-08T10:07:31Z');
+
+/**
+ * The settle-marker rollout for the generic `generateCompletion` modules (M2, M6, M7, M9, M10), NG-501.
+ * `null` = NOT YET KNOWN: the settle write for the generic path lands on dev only with the NG-501 merge.
+ * While it is `null`, `--modules` containing a generic module is refused (fail-closed): a `since` the
+ * operator picks without a real floor would refund delivered history. After the merge, set this to the
+ * merge (deploy) time in a separate small PR.
+ */
+export const GENERIC_SETTLE_FLOOR: Date | null = null;
+
+const GENERIC_MODULES: ReadonlySet<string> = new Set(['M2', 'M6', 'M7', 'M9', 'M10']);
+
+/** The settle-marker rollout of one module, or `null` when it is not known yet. */
+export function settleFloor(module: string, generic: Date | null = GENERIC_SETTLE_FLOOR): Date | null {
+  if (module === 'M17' || module === 'M18') return SETTLE_MARKER_FLOOR;
+  if (GENERIC_MODULES.has(module)) return generic;
+  return null;
+}
+
+/**
+ * Refuses a `since` earlier than the settle-marker rollout of any listed module (NG-501 B-1). The floor is
+ * per module: an M18 window may start at the M17/M18 rollout, a generic-module window needs its own floor.
+ * `generic` is injectable for tests; production uses GENERIC_SETTLE_FLOOR.
+ */
+export function assertSinceAllowed(
+  options: { modules: readonly string[]; since: Date },
+  generic: Date | null = GENERIC_SETTLE_FLOOR,
+): void {
+  for (const name of options.modules) {
+    const floor = settleFloor(name, generic);
+    if (floor === null) {
+      throw new Error(
+        GENERIC_MODULES.has(name)
+          ? `module ${name}: no settle-marker floor yet (GENERIC_SETTLE_FLOOR is unset); the generic settle lands with the NG-501 merge, pick the floor after it`
+          : `unknown module ${name}: no settle-marker floor`,
+      );
+    }
+    if (options.since < floor) {
+      throw new Error(`since ${options.since.toISOString()} is before the settle marker of ${name} (${floor.toISOString()}); use that module's deploy time`);
+    }
+  }
+}
 
 export interface ReservationDebit {
   tenantId: string;
@@ -209,6 +262,11 @@ export interface ReconcileOptions extends ReconcileWindow {
   modules: readonly string[];
   /** false (default): report only, write nothing. */
   apply: boolean;
+  /**
+   * Test seam only: overrides GENERIC_SETTLE_FLOOR. The CLI does not expose it, so an operator cannot
+   * lower the generic floor; production runs use the constant.
+   */
+  genericSettleFloor?: Date | null;
 }
 
 export interface ReconcileResult {
@@ -229,6 +287,7 @@ export interface ReconcileResult {
  */
 export async function reconcileAiReservations(options: ReconcileOptions): Promise<ReconcileResult> {
   assertReconcilable(options);
+  assertSinceAllowed(options, options.genericSettleFloor ?? GENERIC_SETTLE_FLOOR);
   const orphans = await scanOrphanReservations(options.modules, options);
   const result: ReconcileResult = {
     apply: options.apply,
