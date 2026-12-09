@@ -22,7 +22,8 @@ import { createHmac } from 'node:crypto';
 const KEY_LABEL = 'fonbridge:contact-subject:v1';
 const DAY_MS = 86_400_000;
 /** Upper bound for the configured cooldown: a typo of 1400 must not silence a person for years. */
-const MAX_COOLDOWN_DAYS = 365;
+/** The longest cooldown the setting accepts. Also the age past which a FirstContact row is purged (NG-502 Ö-4). */
+export const MAX_COOLDOWN_DAYS = 365;
 
 /**
  * The address of a recipient, trimmed and lower-cased. Takes a bare address or a

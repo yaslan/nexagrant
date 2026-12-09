@@ -37,7 +37,25 @@ export function isRealUtcTimestamp(value: string): boolean {
   );
 }
 
-const envSchema = z.object({
+/**
+ * NG-502 Ö-3: in production the opt-out key must be set on its own. Falling back to AUTH_SECRET
+ * means a session-key rotation silently makes every opt-out already recorded or mailed unreachable,
+ * so the fallback exists for development and tests only. `next build` (NEXT_PHASE set to
+ * phase-production-build) collects page data with NODE_ENV=production before any runtime secret is
+ * present; the check runs when the server or worker starts, which is where a missing key must stop.
+ */
+export function emailOptOutSecretMissing(source: {
+  NODE_ENV?: string;
+  EMAIL_OPTOUT_SECRET?: string;
+  NEXT_PHASE?: string;
+}): boolean {
+  if (source.NODE_ENV !== 'production') return false;
+  if (source.NEXT_PHASE === 'phase-production-build') return false;
+  return !source.EMAIL_OPTOUT_SECRET?.trim();
+}
+
+// Exported for tests/env.opt-out-secret.test.ts (NG-502 F-2): the schema itself is what must refuse.
+export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL: optionalUrl,
   /**
@@ -507,6 +525,14 @@ const envSchema = z.object({
    */
   FB_BUILD_COMMIT: blankToUndefined(z.string().optional()),
   FB_BUILD_AT: blankToUndefined(z.string().optional()),
+}).superRefine((value, ctx) => {
+  if (emailOptOutSecretMissing({ NODE_ENV: value.NODE_ENV, EMAIL_OPTOUT_SECRET: value.EMAIL_OPTOUT_SECRET, NEXT_PHASE: process.env.NEXT_PHASE })) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['EMAIL_OPTOUT_SECRET'],
+      message: 'required when NODE_ENV=production (32+ random characters, not AUTH_SECRET; it must never rotate)',
+    });
+  }
 });
 
 // The two FB_BUILD_* lines name the variables explicitly: next.config.ts `env` inlines
@@ -582,9 +608,15 @@ export function authSessionSecret(): string | string[] | null {
   return env.AUTH_SECRET_PREVIOUS ? [current, env.AUTH_SECRET_PREVIOUS] : current;
 }
 
-/** The key of the opt-out links: its own when set, otherwise the session key. */
+/**
+ * The key of the opt-out links and of the opt-out target hash. Its own when set. The session key
+ * is a fallback for development and tests only (NG-502 Ö-3): in production the schema refuses to
+ * start without EMAIL_OPTOUT_SECRET, and this returns `null` (fail closed) rather than AUTH_SECRET.
+ */
 export function emailOptOutSecret(): string | null {
-  return env.EMAIL_OPTOUT_SECRET ?? authSecret();
+  if (env.EMAIL_OPTOUT_SECRET) return env.EMAIL_OPTOUT_SECRET;
+  if (env.NODE_ENV === 'production') return null;
+  return authSecret();
 }
 
 /** NG-54: the key of the recipient HMAC, or `null` when unset (fail closed, no fallback). */

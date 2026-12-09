@@ -61,7 +61,8 @@ const { createDbClient } = await import('@/lib/db');
 const invitations = await import('@/app/api/invitations/route');
 const optOut = await import('@/app/api/email/opt-out/route');
 const { emailOptOutHash, signOptOutToken } = await import('@/lib/email/opt-out');
-const { EMAIL_UNSUBSCRIBED, EMAIL_DECLINED } = await import('@/lib/email/opt-out-store');
+const { EMAIL_UNSUBSCRIBED, EMAIL_DECLINED, isEmailOptedOut, recordOptOut } = await import('@/lib/email/opt-out-store');
+const { legacyEmailOptOutHash } = await import('@/lib/email/opt-out');
 const { INVITATION_MAIL_ACCEPTED, INVITATION_MAIL_FAILED } = await import('@/lib/email/invitation-mail-policy');
 const { MailSendError } = await import('@/lib/email/mailer');
 const { NextRequest } = await import('next/server');
@@ -86,7 +87,7 @@ async function invite(email: string): Promise<{ status: number; body: { emailSen
 }
 
 function token(email: string, kind: 'unsubscribe' | 'decline', tenant: string = tenantId) {
-  return signOptOutToken({ kind, hash: emailOptOutHash(email), source: 'invitation', tenantId: tenant }, SECRET);
+  return signOptOutToken({ kind, hash: emailOptOutHash(email, SECRET), source: 'invitation', tenantId: tenant }, SECRET);
 }
 
 const req = (t: string, init?: { method?: string; body?: string; lang?: string }) =>
@@ -97,7 +98,7 @@ const req = (t: string, init?: { method?: string; body?: string; lang?: string }
 const oneClick = (t: string) => optOut.POST(req(t, { method: 'POST', body: 'List-Unsubscribe=One-Click' }));
 const confirm = (t: string) => optOut.POST(req(t, { method: 'POST', body: 'confirm=1' }));
 
-const rows = (type: string, email: string) => admin!.auditEvent.count({ where: { type, target: emailOptOutHash(email) } });
+const rows = (type: string, email: string) => admin!.auditEvent.count({ where: { type, target: emailOptOutHash(email, SECRET) } });
 
 beforeAll(async () => {
   const rlsUrl = requireRlsTestUrl(RLS_URL, SUITE);
@@ -135,11 +136,46 @@ beforeEach(async (ctx) => {
 
 afterAll(async () => {
   if (admin && tenantId) {
-    await admin.auditEvent.deleteMany({ where: { tenantId: null, type: requireId(EMAIL_UNSUBSCRIBED, 'type'), target: { in: presentIds(Array.from({ length: seq }, (_, i) => emailOptOutHash(`${RUN}-${i + 1}@example.invalid`))) } } });
+    await admin.auditEvent.deleteMany({ where: { tenantId: null, type: requireId(EMAIL_UNSUBSCRIBED, 'type'), target: { in: presentIds(Array.from({ length: seq }, (_, i) => emailOptOutHash(`${RUN}-${i + 1}@example.invalid`, SECRET))) } } });
     await admin.tenant.deleteMany({ where: { id: { in: [requireId(tenantId, 'tenantId'), requireId(otherTenantId, 'otherTenantId')] } } });
   }
   await state.rls?.$disconnect();
   await admin?.$disconnect();
+});
+
+describe('NG-502 Ö-3: the HMAC target and the NG-42 SHA-256 target both suppress', () => {
+  const LEGACY = `${RUN}-legacy@example.invalid`;
+  const HMAC = `${RUN}-hmac@example.invalid`;
+  const CLEAN = `${RUN}-clean@example.invalid`;
+
+  afterAll(async () => {
+    if (!admin) return;
+    await admin.auditEvent.deleteMany({
+      where: { target: { in: [legacyEmailOptOutHash(LEGACY), emailOptOutHash(HMAC, SECRET)] } },
+    });
+  });
+
+  test('an opt-out recorded under the NG-42 SHA-256 still blocks, for every tenant', async () => {
+    await admin!.auditEvent.create({
+      data: { tenantId: null, type: EMAIL_UNSUBSCRIBED, target: legacyEmailOptOutHash(LEGACY), data: { source: 'invitation' } },
+    });
+    expect(await isEmailOptedOut(LEGACY, tenantId)).toBe(true);
+    expect(await isEmailOptedOut(LEGACY, otherTenantId)).toBe(true);
+  });
+
+  test('an opt-out recorded under the HMAC blocks, and is stored as the HMAC, not the plain hash', async () => {
+    await recordOptOut({ kind: 'unsubscribe', hash: emailOptOutHash(HMAC, SECRET), source: 'invitation', tenantId });
+    expect(await isEmailOptedOut(HMAC, otherTenantId)).toBe(true);
+    const row = await admin!.auditEvent.findFirstOrThrow({
+      where: { type: EMAIL_UNSUBSCRIBED, target: emailOptOutHash(HMAC, SECRET) },
+      select: { target: true },
+    });
+    expect(row.target).not.toBe(legacyEmailOptOutHash(HMAC));
+  });
+
+  test('an address with no record of either kind is not blocked', async () => {
+    expect(await isEmailOptedOut(CLEAN, tenantId)).toBe(false);
+  });
 });
 
 describe('opt-out link', () => {
@@ -157,7 +193,7 @@ describe('opt-out link', () => {
     expect((await oneClick(token(email, 'unsubscribe'))).status).toBe(200);
     expect((await oneClick(token(email, 'unsubscribe'))).status).toBe(200);
     expect(await rows(EMAIL_UNSUBSCRIBED, email)).toBe(1);
-    const row = await admin!.auditEvent.findFirstOrThrow({ where: { type: EMAIL_UNSUBSCRIBED, target: emailOptOutHash(email) } });
+    const row = await admin!.auditEvent.findFirstOrThrow({ where: { type: EMAIL_UNSUBSCRIBED, target: emailOptOutHash(email, SECRET) } });
     expect(row.tenantId).toBeNull();
     expect(JSON.stringify(row)).not.toContain('@');
   });
@@ -179,7 +215,7 @@ describe('opt-out link', () => {
 
   test('a forged token records nothing', async () => {
     const email = nextEmail();
-    const forged = signOptOutToken({ kind: 'unsubscribe', hash: emailOptOutHash(email), source: 'invitation', tenantId }, 'another-secret-another-secret-another');
+    const forged = signOptOutToken({ kind: 'unsubscribe', hash: emailOptOutHash(email, SECRET), source: 'invitation', tenantId }, 'another-secret-another-secret-another');
     expect((await oneClick(forged)).status).toBe(400);
     expect(await rows(EMAIL_UNSUBSCRIBED, email)).toBe(0);
   });

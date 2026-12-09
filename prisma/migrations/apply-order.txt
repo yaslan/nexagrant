@@ -125,3 +125,4 @@ add-evidence-org-type.sql
 add-cordis-project-search-vector.sql
 add-contact-log.sql
 add-first-contact-rules.sql
+add-first-contact-purge.sql

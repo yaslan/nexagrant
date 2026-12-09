@@ -1,6 +1,7 @@
 import { withSystemScope, type SystemTx } from '@/lib/system-scope';
 import { insertContactBlock } from './contact-block';
-import { emailOptOutHash, type OptOutPayload } from './opt-out';
+import { emailOptOutHash, legacyEmailOptOutHash, type OptOutPayload } from './opt-out';
+import { emailOptOutSecret } from '@/lib/env';
 
 /**
  * The record of who opted out (NG-42), in `AuditEvent`, with
@@ -52,14 +53,21 @@ export async function recordOptOut(payload: OptOutPayload): Promise<void> {
 /**
  * The opt-out lookup on a transaction the caller already holds (inside its system scope). Lets
  * the NG-54 claim read the opt-out under its advisory lock (NG-97 review B5).
+ *
+ * Reads both targets (NG-502 Ö-3): the HMAC an opt-out gets now, and the NG-42
+ * SHA-256 of opt-outs recorded before it. Without the secret the HMAC cannot be
+ * computed, so the answer is "opted out" (fail closed): a mail that cannot be
+ * checked is not sent. A failed read throws, and the caller sends nothing.
  */
 export async function optedOutIn(tx: SystemTx, email: string, tenantId: string): Promise<boolean> {
-  const target = emailOptOutHash(email);
+  const secret = emailOptOutSecret();
+  if (!secret) return true;
+  const targets = [emailOptOutHash(email, secret), legacyEmailOptOutHash(email)];
   const row = await tx.auditEvent.findFirst({
     where: {
       OR: [
-        { tenantId: null, type: EMAIL_UNSUBSCRIBED, target },
-        { tenantId, type: EMAIL_DECLINED, target },
+        { tenantId: null, type: EMAIL_UNSUBSCRIBED, target: { in: targets } },
+        { tenantId, type: EMAIL_DECLINED, target: { in: targets } },
       ],
     },
     select: { id: true },
@@ -67,7 +75,12 @@ export async function optedOutIn(tx: SystemTx, email: string, tenantId: string):
   return row !== null;
 }
 
-/** Whether a first message to `email` on behalf of `tenantId` must not be sent. */
+/**
+ * Whether a first message to `email` on behalf of `tenantId` must not be sent (see {@link optedOutIn}).
+ * Without the secret it answers before opening a transaction: unconfigured is "opted out" even
+ * when the database is unreachable.
+ */
 export async function isEmailOptedOut(email: string, tenantId: string): Promise<boolean> {
+  if (!emailOptOutSecret()) return true;
   return withSystemScope('subject-scoped', 'email.opt-out.check', (tx) => optedOutIn(tx, email, tenantId));
 }

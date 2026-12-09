@@ -15,6 +15,7 @@ import { publicLeadCleanupTask } from './public-lead-cleanup';
 import { cookieConsentCleanupTask } from './cookie-consent-cleanup';
 import { publicLeadStuckTask } from './public-lead-stuck';
 import { expertPreRegCleanupTask } from './expert-prereg-cleanup';
+import { firstContactCleanupTask } from './first-contact-cleanup';
 import { leadContactPurgeTask } from './lead-contact-purge';
 import { k1TopicMatchTask } from './k1-topic-match';
 import { k1EmbeddingsTask } from './k1-embeddings';
@@ -56,6 +57,7 @@ export const taskList: Record<JobId, Task> = {
   'cookie-consent-cleanup': cookieConsentCleanupTask,
   'public-lead-stuck': publicLeadStuckTask,
   'expert-prereg-cleanup': expertPreRegCleanupTask,
+  'first-contact-cleanup': firstContactCleanupTask,
   'lead-contact-purge': leadContactPurgeTask,
   'k1-topic-match': k1TopicMatchTask,
   'k1-embeddings': k1EmbeddingsTask,
