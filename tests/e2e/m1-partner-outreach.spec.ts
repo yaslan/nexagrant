@@ -75,12 +75,32 @@ const EXPECTED_HOSTS: Record<string, string> = {
   greenet: 'greenet-partner-search-tool.b2match.io',
 };
 
+// NG-525: the mailto draft needs the five Q7 parts on the tenant (a missing part closes the link).
+// The demo tenant's settings are remembered in beforeAll and put back in afterAll.
+const Q7_SETTINGS = {
+  senderOrganization: 'K4 Gönderen Kurum',
+  senderPerson: 'K4 Koordinatör',
+  dataSource: 'Kurumların kamuya açık iletişim bilgileri',
+  purpose: 'Ortaklık ve proje konsorsiyumu daveti',
+  privacyPolicyUrl: 'https://example.com/gizlilik',
+} as const;
+let tenantSettingsBefore: unknown = null;
+
 test.describe('M1 partner card — K4 outreach', () => {
   test.beforeAll(async () => {
     await seedIdentity({ ...MEMBER, workspaceIds: [] });
     await seed();
+    const tenant = await prisma.tenant.findUnique({ where: { id: MEMBER.tenantId }, select: { settings: true } });
+    tenantSettingsBefore = tenant?.settings ?? null;
+    await prisma.tenant.update({
+      where: { id: MEMBER.tenantId },
+      data: {
+        settings: { ...((tenantSettingsBefore ?? {}) as Record<string, unknown>), firstContact: Q7_SETTINGS } as never,
+      },
+    });
   });
   test.afterAll(async () => {
+    await prisma.tenant.update({ where: { id: MEMBER.tenantId }, data: { settings: (tenantSettingsBefore ?? {}) as never } });
     await rollback();
     await cleanupIdentity([MEMBER.userId]);
     await prisma.$disconnect();
