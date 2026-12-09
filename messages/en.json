@@ -4376,7 +4376,9 @@
   },
   "OutreachDelivery": {
     "openMail": "Open in e-mail program",
-    "mailtoHint": "The app's own sending is off. The draft opens in your e-mail program; you add the recipient there."
+    "mailtoHint": "The app's own sending is off. The draft opens in your e-mail program; you add the recipient there.",
+    "noPermission": "No permission: only the tenant owner and an admin can send the first message from the app.",
+    "mailtoTooLong": "The draft is too long for an e-mail link. Use the Copy button above to copy the text and paste it into your e-mail program."
   },
   "PartnerOutreach": {
     "title": "Search for partners on external sites",

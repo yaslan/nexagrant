@@ -1,14 +1,70 @@
 import { describe, expect, it } from 'vitest';
 
+import trMessages from '../../../messages/tr.json';
+import enMessages from '../../../messages/en.json';
 import {
+  MAILTO_MAX_LENGTH,
   PARTNER_SEARCH_BASE_URLS,
   PARTNER_SEARCH_SOURCES,
   buildMailto,
   buildPartnerSearchLinks,
   fillTemplate,
   firstMessageDeliveryMode,
+  mailtoFits,
   sanitizeQueryText,
 } from './outreach';
+
+/**
+ * NG-524 (Ö-2): the consortium drafts, measured as the mailto link the screen would build.
+ * "Upper bound" inputs: institution 120, call code 40, opportunity title 200 characters.
+ * Turkish letters cost 6 characters each once encoded (%C5%9E), so the same text is much longer in
+ * Turkish than in ASCII; both are measured.
+ */
+const UPPER_BOUND_TURKISH = {
+  institution: 'Ş'.repeat(120),
+  callCode: 'HORIZON-CL5-2024-D3-01-05'.padEnd(40, 'X'),
+  projectTitle: 'Ü'.repeat(200),
+};
+const UPPER_BOUND_ASCII = {
+  institution: 'X'.repeat(120),
+  callCode: 'C'.repeat(40),
+  projectTitle: 'T'.repeat(200),
+};
+
+function mailtoLengths(
+  catalog: { PartnerOutreach: { templates: Record<string, { subject: string; body: string }> } },
+  values: typeof UPPER_BOUND_ASCII,
+): number[] {
+  return Object.values(catalog.PartnerOutreach.templates).map((tpl) =>
+    buildMailto(fillTemplate(tpl.subject, values), fillTemplate(tpl.body, values)).length,
+  );
+}
+
+describe('mailto length limit (NG-524 Ö-2)', () => {
+  it('the limit is 2000 characters, and a link of exactly that length still fits', () => {
+    expect(MAILTO_MAX_LENGTH).toBe(2000);
+    const base = buildMailto('S', '').length;
+    expect(mailtoFits('S', 'a'.repeat(MAILTO_MAX_LENGTH - base))).toBe(true);
+    expect(mailtoFits('S', 'a'.repeat(MAILTO_MAX_LENGTH - base + 1))).toBe(false);
+  });
+
+  it('upper-bound ASCII drafts of every template fit the limit (EN and TR)', () => {
+    for (const catalog of [trMessages, enMessages]) {
+      for (const length of mailtoLengths(catalog, UPPER_BOUND_ASCII)) {
+        expect(length).toBeLessThanOrEqual(MAILTO_MAX_LENGTH);
+      }
+    }
+  });
+
+  it('upper-bound Turkish drafts exceed the limit: the link is not built, the copy hint is shown instead', () => {
+    // Measured: TR invite 4759, TR follow-up 3902, EN invite 4556 characters with these inputs.
+    const invite = trMessages.PartnerOutreach.templates.invite;
+    const subject = fillTemplate(invite.subject, UPPER_BOUND_TURKISH);
+    const body = fillTemplate(invite.body, UPPER_BOUND_TURKISH);
+    expect(buildMailto(subject, body).length).toBeGreaterThan(MAILTO_MAX_LENGTH);
+    expect(mailtoFits(subject, body)).toBe(false);
+  });
+});
 
 const byId = (links: ReturnType<typeof buildPartnerSearchLinks>) =>
   Object.fromEntries(links.map((l) => [l.id, l]));

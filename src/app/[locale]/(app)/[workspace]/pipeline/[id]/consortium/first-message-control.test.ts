@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { missingFirstMessageFields } from '@/lib/email/first-contact';
-import { firstContactFieldsFromSettings } from './first-message-control';
+import { canSendFirstMessage, firstContactFieldsFromSettings } from './first-message-control';
+
+describe('canSendFirstMessage (NG-524 Ö-1, the send_first_message door)', () => {
+  it('owner and admin may send; every other role and an unknown role may not', () => {
+    expect(canSendFirstMessage('TENANT_OWNER')).toBe(true);
+    expect(canSendFirstMessage('TENANT_ADMIN')).toBe(true);
+    for (const role of ['MEMBER', 'WRITER', 'VIEWER', 'NOT_A_ROLE', '', null, undefined]) {
+      expect(canSendFirstMessage(role), String(role)).toBe(false);
+    }
+  });
+});
 
 describe('firstContactFieldsFromSettings (NG-97 Q7 source)', () => {
   it('reads the five sendable parts from Tenant.settings.firstContact and nothing else', () => {

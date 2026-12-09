@@ -75,7 +75,7 @@ interface Props {
    * is on (the page reads it on the server); `fields`/`missing` = lawyer Q7 from the tenant
    * settings. Left out or `enabled: false` = no send control is shown.
    */
-  firstMessage?: { enabled: boolean; fields: FirstMessageFields | null; missing: FirstMessageField[] };
+  firstMessage?: { enabled: boolean; canSend: boolean; fields: FirstMessageFields | null; missing: FirstMessageField[] };
   /**
    * NG-457: the viewer is a platform admin, decided on the server. Only they can open
    * /admin/cordis, so only they get the link when "Aday Bul" finds no CORDIS data.

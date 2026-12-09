@@ -3,7 +3,7 @@
 import { useTranslations } from 'next-intl';
 
 import type { FirstMessageField, FirstMessageFields } from '@/lib/email/first-contact';
-import { buildMailto, firstMessageDeliveryMode } from '@/modules/m1/outreach';
+import { buildMailto, firstMessageDeliveryMode, mailtoFits } from '@/modules/m1/outreach';
 import { FirstMessageSender } from './FirstMessageSender';
 
 /**
@@ -16,10 +16,16 @@ import { FirstMessageSender } from './FirstMessageSender';
  *
  * The branch is `firstMessageDeliveryMode`; /partners/[pic] (PartnerOutreach) and the consortium
  * candidate drafts both render this component and copy neither the branch nor the mailto string.
+ *
+ * NG-524: in the send branch, `canSend` (the server's `can(role, 'send_first_message')`) decides whether
+ * the form is shown; without it the user gets a "no permission" line. A mailto draft longer than
+ * MAILTO_MAX_LENGTH gets a hint instead of a link: the copy button above the text carries the draft.
  */
 
 export interface FirstMessageDeliveryControl {
   enabled: boolean;
+  /** NG-524: the role may send a first message (`send_first_message`). Computed on the server. */
+  canSend: boolean;
   fields: FirstMessageFields | null;
   missing: FirstMessageField[];
 }
@@ -38,8 +44,23 @@ export function FirstMessageDelivery({ subject, body, control }: FirstMessageDel
   const t = useTranslations('OutreachDelivery');
 
   if (firstMessageDeliveryMode(control) === 'send' && control) {
+    if (!control.canSend) {
+      return (
+        <p className="text-xs text-amber-700" data-testid="first-message-no-permission">
+          {t('noPermission')}
+        </p>
+      );
+    }
     return (
       <FirstMessageSender subject={subject} body={body} fields={control.fields} missing={control.missing} />
+    );
+  }
+
+  if (!mailtoFits(subject, body)) {
+    return (
+      <p className="text-xs text-amber-700" data-testid="outreach-mailto-too-long">
+        {t('mailtoTooLong')}
+      </p>
     );
   }
 
