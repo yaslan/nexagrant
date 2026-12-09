@@ -6,13 +6,14 @@ import type { FirstMessageField, FirstMessageFields } from '@/lib/email/first-co
 
 /**
  * NG-97 — "Onayla ve gönder": the coordinator's approval of ONE exact draft, sent from the app
- * through POST /api/outreach/first-message. Replaces the old `mailto:` link.
+ * through POST /api/outreach/first-message. Shown only in the `send` mode of FirstMessageDelivery
+ * (NG-512); with the switch off the same draft gets a mailto link instead.
  *
  * - The recipient address is typed for each send and is NOT saved: it leaves the state on success
  *   and is never written to the URL, storage or logs. The server keeps only its HMAC.
  * - `missing` is computed on the server (lawyer Q7, src/lib/email/first-contact.ts imports node:crypto,
  *   so it cannot run here). A non-empty list disables the button and names the missing parts.
- * - The page renders this component only when the switch `first_message_send_enabled` is on.
+ * - Rendered only through FirstMessageDelivery, when the switch `first_message_send_enabled` is on.
  */
 
 export interface FirstMessageSenderProps {

@@ -8,8 +8,9 @@ import { shotsDir } from './fixtures/shots';
 import { signInAs } from './fixtures/session';
 
 /**
- * NG-422 (K2-3): a DRAFTED follow-up step is visible on the invited seat, and its mailto link opens the
- * user's own mail client with the right organisation and project in it. Nothing is sent.
+ * NG-422 (K2-3): a DRAFTED follow-up step is visible on the invited seat. NG-512: with the send switch
+ * off its mailto link opens the user's own mail client with the right organisation and project in it;
+ * with the switch on the app's own send replaces it. Nothing is sent here.
  *
  * The draft is written by the real writer (`runOutreachSteps`, the m8-outreach-steps job), not by a
  * fixture: the day-1 step is due, the job drafts it, and the consortium page shows it.
@@ -98,7 +99,7 @@ test.afterAll(async () => {
   await prisma.$disconnect();
 });
 
-test('NG-422 K2-3: the drafted invitation is on the seat; with the switch off there is no mail link and no send control', async ({ page }) => {
+test('NG-422 K2-3 / NG-512: the drafted invitation is on the seat; with the switch off it has a mailto link and no send control', async ({ page }) => {
   test.setTimeout(180_000);
   await signInAs(page, { id: USER, email: EMAIL, role: 'TENANT_OWNER', tenantId: TENANT });
   await page.goto(`/tr/${SLUG}/pipeline/${OPP}/consortium`);
@@ -114,14 +115,28 @@ test('NG-422 K2-3: the drafted invitation is on the seat; with the switch off th
   // Due time is shown in Europe/Brussels, labelled as such.
   await expect(drafts.getByTestId('outreach-due')).toContainText('Brüksel saati');
 
-  // NG-97 replaced the mailto link with the app's own send (seat-outreach-send). The switch is OFF here
-  // (no PlatformSetting row, so the page renders no send control): the draft is shown, and there is no
-  // mailto link and no send control at all.
+  // NG-512 (K-591294 = A): with the switch OFF the draft gets a mailto link to the user's own mail
+  // program, built from the same subject and body; the app's send form is not on the screen.
   await setSwitch(false);
   await page.reload();
   await expect(drafts.getByTestId('seat-outreach-draft')).toHaveCount(1);
-  await expect(drafts.getByTestId('seat-outreach-mailto')).toHaveCount(0);
-  await expect(drafts.getByTestId('seat-outreach-send')).toHaveCount(0);
+  const mailto = drafts.getByTestId('outreach-mailto');
+  await expect(mailto).toHaveCount(1);
+  await expect(mailto).toBeVisible();
+  await expect(mailto).toHaveText('E-posta programında aç');
+  await expect(drafts.getByTestId('first-message-sender')).toHaveCount(0);
+  await expect(drafts.getByTestId('first-message-send')).toHaveCount(0);
+  const href = (await mailto.getAttribute('href')) ?? '';
+  expect(href.startsWith('mailto:?subject=')).toBe(true);
+  const [subjectPart = '', bodyPart = ''] = href.slice('mailto:?subject='.length).split('&body=');
+  const subject = decodeURIComponent(subjectPart);
+  const body = decodeURIComponent(bodyPart);
+  // Same draft as on screen: the subject line shown on the card, the TR invite body with the org name.
+  await expect(drafts.getByTestId('seat-outreach-draft')).toContainText(subject);
+  expect(subject).toContain(PROJECT_TITLE);
+  expect(body).toContain(`Sayın ${ORG_NAME} ekibi,`);
+  expect(body).toContain('\r\n'); // RFC 6068 line ends
+  expect(href).not.toContain('@'); // empty recipient, no address in the link
 
   await page.screenshot({ path: `${SHOTS}/NG-422-taslak-tr.png`, fullPage: false });
 
@@ -150,7 +165,8 @@ test('NG-97 (NG-422 follow-up): with the switch on, the draft shows the app send
   await expect(send).toBeVisible();
   await expect(send.getByTestId('first-message-missing')).toBeVisible();
   await expect(send.getByTestId('first-message-send')).toBeDisabled();
-  await expect(drafts.getByTestId('seat-outreach-mailto')).toHaveCount(0);
+  await expect(drafts.getByTestId('outreach-mailto')).toHaveCount(0);
+  await expect(drafts.locator('a[href^="mailto:"]')).toHaveCount(0);
   // The preview is the TR invite template filled with the organisation name (the page is tr).
   await expect(send.getByTestId('first-message-sender')).toContainText(`Sayın ${ORG_NAME} ekibi,`);
 
@@ -179,7 +195,7 @@ test('NG-97 (NG-422 follow-up): with the switch on, the draft shows the app send
   await recipient.focus();
   await expect(recipient).toBeFocused();
   await expect(send.getByTestId('first-message-send')).toBeDisabled();
-  await expect(drafts.getByTestId('seat-outreach-mailto')).toHaveCount(0);
+  await expect(drafts.getByTestId('outreach-mailto')).toHaveCount(0);
 
   await setSwitch(false);
 });
