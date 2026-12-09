@@ -19,7 +19,7 @@ import {
   type PublicLeadResult,
 } from './public-lead-policy';
 import { transferRecipientFor } from './transfer-org';
-import { leadTransferConsentEnabled } from '@/lib/env';
+import { authSecret, leadTransferConsentEnabled } from '@/lib/env';
 
 export * from './public-lead-policy';
 
@@ -183,11 +183,6 @@ export function hashClientIp(ip: string | null, secret: string | null | undefine
   if (!ip || !secret) return null;
   const key = createHmac('sha256', secret).update(IP_KEY_LABEL).digest();
   return createHmac('sha256', key).update(ipBucket(ip)).digest('hex');
-}
-
-function authSecret(): string | null {
-  // Same source NextAuth signs sessions with (src/lib/agency/registration-invite-cookie.ts).
-  return process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || null;
 }
 
 export interface SubmitPublicLeadOptions {
