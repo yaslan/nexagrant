@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
@@ -182,6 +182,11 @@ afterAll(async () => {
 describe('M18 AI actions through the real llm.ts (NG-136)', () => {
   beforeAll(() => {
     if (!ready) skipOrFailInCi(SUITE, skipReason || 'live database not ready');
+  });
+
+  beforeEach(() => {
+    // NG-520: a fault flag left open by an earlier test would silently change every later one.
+    expect(state.failSettle, 'state.failSettle sızdı: önceki bir test fault bayrağını açık bıraktı').toBe(false);
   });
 
   test('enrichment: one AiUsageLog row, the catalogue price debited, nothing written to the record', async () => {
@@ -408,9 +413,13 @@ describe('M18 AI actions through the real llm.ts (NG-136)', () => {
     const subject = await withTenant(owner.tenantId, (tx) => eligibility.loadEligibilitySubject(tx, owner.tenantId, owner.organizationId, callId));
     // A call id that does not exist: the INSERT into LeadEligibilityReport violates its FK inside the real transaction.
     const missingCall = { ...subject!, call: { ...subject!.call, id: `${RUN}-no-such-call` } };
-    await expect(
-      eligibility.createEligibilityReport({ tenantId: owner.tenantId, userId: owner.userId, subject: missingCall, locale: 'tr' }),
-    ).rejects.toThrow(/LeadEligibilityReport_callId_fkey|Foreign key constraint/i);
+    const err = await eligibility
+      .createEligibilityReport({ tenantId: owner.tenantId, userId: owner.userId, subject: missingCall, locale: 'tr' })
+      .then(() => null, (e: unknown) => e);
+    // NG-520: the Prisma error code is the primary check (P2003 = foreign key constraint failed);
+    // the message regex is secondary, so a renamed FK fails here only if the code also changes.
+    expect(err).toMatchObject({ code: 'P2003' });
+    expect(String(err)).toMatch(/LeadEligibilityReport_callId_fkey|Foreign key constraint/i);
     expect(state.requests).toBe(1);
     expect(await balance(owner.tenantId)).toBe(10);
     expectRefundedPair(await moves(owner.tenantId), price);

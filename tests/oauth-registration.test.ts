@@ -298,9 +298,46 @@ describe('decideOAuthSignIn with someone already signed in (NG-515)', () => {
     ).toEqual({ allow: false, redirect: '/tr/giris?error=email_unverified' });
   });
 
-  test('a returning login of an already-linked account is not decided here (Auth.js checks the owner)', async () => {
-    const deps = fakeDeps({ readSignedInUser: signedInAs('a@example.com'), accountExists: vi.fn(async () => true) });
+  // NG-517 — the already-linked account is decided by its owner, by user id.
+  test('NG-517: signed in as A, an account linked to ANOTHER user → signed_in_as_other, nothing written', async () => {
+    const deps = fakeDeps({
+      readSignedInUser: signedInAs('a@example.com'),
+      accountExists: vi.fn(async () => true),
+      accountOwnerId: vi.fn(async () => 'user-b'),
+    });
+    expect(await decideOAuthSignIn(googleB, deps)).toEqual({
+      allow: false,
+      redirect: '/tr/giris?error=signed_in_as_other',
+    });
+    expect(deps.clearInvite).toHaveBeenCalled();
+    expect(deps.userExistsByEmail).not.toHaveBeenCalled();
+  });
+
+  test('NG-517: signed in as A, an account linked to A itself → allowed (returning login)', async () => {
+    const deps = fakeDeps({
+      readSignedInUser: signedInAs('a@example.com'),
+      accountExists: vi.fn(async () => true),
+      accountOwnerId: vi.fn(async () => 'user-a'),
+    });
     expect(await decideOAuthSignIn(googleB, deps)).toEqual({ allow: true });
+  });
+
+  test('NG-517: nobody signed in, an account linked to any user → allowed (returning login, unchanged)', async () => {
+    const deps = fakeDeps({
+      readSignedInUser: vi.fn(async () => null),
+      accountExists: vi.fn(async () => true),
+      accountOwnerId: vi.fn(async () => 'user-b'),
+    });
+    expect(await decideOAuthSignIn(googleB, deps)).toEqual({ allow: true });
+    expect(deps.accountOwnerId).not.toHaveBeenCalled();
+  });
+
+  test('NG-517: signed in, owner unknown (no lookup wired) → refused, fail closed', async () => {
+    const deps = fakeDeps({ readSignedInUser: signedInAs('a@example.com'), accountExists: vi.fn(async () => true) });
+    expect(await decideOAuthSignIn(googleB, deps)).toEqual({
+      allow: false,
+      redirect: '/tr/giris?error=signed_in_as_other',
+    });
   });
 
   test('nobody signed in: unchanged', async () => {
