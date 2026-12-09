@@ -10,7 +10,8 @@ import {
   parseCooldownDays,
   type FirstContactCheck,
 } from './first-contact';
-import { optedOutIn } from './opt-out-store';
+import { emailOptOutHash, legacyEmailOptOutHash } from './opt-out';
+import { lockOptOutTarget, optedOutIn } from './opt-out-store';
 
 /**
  * NG-54 — the database side of the first-message rules (src/lib/email/first-contact.ts).
@@ -54,13 +55,21 @@ async function decide(input: FirstContactInput, record: boolean): Promise<FirstC
   const days = await readFirstContactCooldownDays();
   // NG-502 Ö-6: without the opt-out key the suppression check cannot answer, so this is
   // `not-configured` (the setup is missing), not `blocked` (the recipient opted out).
-  if (!key || days === null || emailOptOutSecret() === null) return { ok: false, reason: 'not-configured' };
+  const secret = emailOptOutSecret();
+  if (!key || days === null || secret === null) return { ok: false, reason: 'not-configured' };
 
   const subjectHash = contactSubjectHash(email, key);
+  // NG-522: the two targets an opt-out of this address can carry (the HMAC, and the NG-42 SHA-256
+  // of a link issued before NG-502). Both are locked below, in this order, after the subject lock.
+  const optOutTargets = [emailOptOutHash(email, secret), legacyEmailOptOutHash(email)];
   const windowStart = new Date(now.getTime() - days * 86_400_000);
   return withSystemScope('subject-scoped', record ? 'first-contact.claim' : 'first-contact.check', async (tx) => {
     // Two tenants claiming the same person at the same moment queue here, so only one wins.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${subjectHash}, 54))`;
+    // NG-522: an opt-out written during this claim's read (a decline, which has no subject lock)
+    // queues on the target lock; it commits before or after this claim, never between its read
+    // and its ledger row.
+    for (const target of optOutTargets) await lockOptOutTarget(tx, target);
     const block = await tx.contactBlock.findUnique({ where: { subjectHash }, select: { subjectHash: true } });
     if (block) return { ok: false, reason: 'blocked' } as const;
     // NG-42 records: an unsubscribe (every tenant) or a decline of this tenant, made before

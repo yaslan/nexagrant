@@ -19,6 +19,21 @@ import { emailOptOutSecret } from '@/lib/env';
 export const EMAIL_UNSUBSCRIBED = 'email.unsubscribed';
 export const EMAIL_DECLINED = 'email.declined';
 
+/**
+ * NG-522: the advisory lock on an opt-out TARGET (the address HMAC, or the NG-42 SHA-256 of a
+ * link issued before NG-502). claimFirstContact takes it for both targets of the recipient,
+ * after its subject lock. Every opt-out write takes it too, so a decline (which carries no
+ * subject) can no longer commit between a claim's read and its ledger row.
+ *
+ * Lock order, the same everywhere: subject lock (namespace 54), then target locks (namespace 55).
+ * A writer that holds only a target lock never waits for a subject lock, so no cycle can form.
+ */
+export const OPT_OUT_TARGET_LOCK_NAMESPACE = 55;
+
+export async function lockOptOutTarget(tx: SystemTx, target: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${target}, 55))`;
+}
+
 /** Records the choice once. A second click, or the mail client's retry, adds nothing. */
 export async function recordOptOut(payload: OptOutPayload): Promise<void> {
   const unsubscribe = payload.kind === 'unsubscribe';
@@ -31,6 +46,8 @@ export async function recordOptOut(payload: OptOutPayload): Promise<void> {
       // between its read and its ledger row would otherwise be missed by that claim. Only an
       // unsubscribe carries the subject HMAC (OptOutPayload.subject); a decline has no key here.
       if (payload.subject) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${payload.subject}, 54))`;
+      // NG-522: the target lock covers the decline too (and an unsubscribe without a subject).
+      await lockOptOutTarget(tx, payload.hash);
       const existing = await tx.auditEvent.findFirst({
         where: { tenantId, type, target: payload.hash },
         select: { id: true },
