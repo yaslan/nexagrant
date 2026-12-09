@@ -115,10 +115,10 @@ async function makePerson(tenantId: string, organizationId: string, key: string)
   return p.id;
 }
 
-function signIn(f: Fixture, role: 'TENANT_OWNER' | 'MEMBER' | 'PIPELINE_MANAGER') {
+function signIn(f: Fixture, role: 'TENANT_OWNER' | 'TENANT_ADMIN' | 'MEMBER' | 'PIPELINE_MANAGER') {
   session.tenantId = f.tenantId;
   session.role = role;
-  session.userId = role === 'TENANT_OWNER' ? f.ownerId : role === 'MEMBER' ? f.memberId : f.managerId;
+  session.userId = role === 'TENANT_OWNER' || role === 'TENANT_ADMIN' ? f.ownerId : role === 'MEMBER' ? f.memberId : f.managerId;
 }
 
 function scopeOf(f: Fixture) {
@@ -194,6 +194,15 @@ describe('hide one outside person (NG-516, K-591271 = A)', () => {
     expect(audit[0]!.actorId).toBe(a.ownerId);
     expect(audit[0]!.data).toEqual({ reason: 'admin_hidden' });
     expect(JSON.stringify(audit[0]!.data)).not.toContain(RUN);
+  });
+
+  test('a TENANT_ADMIN may hide a person too (client_pipeline_admin)', async () => {
+    const pid = await makePerson(a.tenantId, orgId, 'tenant-admin');
+    signIn(a, 'TENANT_ADMIN');
+    const result = await hideLeadContactAction({ leadContactId: pid });
+    expect(result).toEqual({ ok: true, data: { status: 'hidden' } });
+    const row = await admin!.leadContact.findUnique({ where: { id: pid }, select: { deletedAt: true } });
+    expect(row?.deletedAt).toBeInstanceOf(Date);
   });
 
   test('a second hide answers already_hidden and writes no second audit row', async () => {
