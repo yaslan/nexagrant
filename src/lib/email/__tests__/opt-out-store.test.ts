@@ -15,7 +15,7 @@ vi.mock('@/lib/system-scope', () => ({ withSystemScope }));
 vi.mock('@/lib/env', () => ({ emailOptOutSecret: () => state.secret }));
 vi.mock('@/lib/email/contact-block', () => ({ insertContactBlock: vi.fn() }));
 
-const { isEmailOptedOut } = await import('../opt-out-store');
+const { isEmailOptedOut, optedOutIn } = await import('../opt-out-store');
 const { emailOptOutHash, legacyEmailOptOutHash } = await import('../opt-out');
 
 beforeEach(() => {
@@ -53,5 +53,36 @@ describe('isEmailOptedOut (NG-502 Ö-3)', () => {
     expect(await isEmailOptedOut('a.person@example.invalid', 'tenant-1')).toBe(true);
     expect(withSystemScope).not.toHaveBeenCalled();
     expect(findFirst).not.toHaveBeenCalled();
+  });
+});
+
+describe('optedOutIn (NG-54 claim under its lock, NG-502 Ö-3 targets)', () => {
+  const tx = { auditEvent: { findFirst } } as unknown as Parameters<typeof optedOutIn>[0];
+
+  it('reads both targets on the transaction it is given, without opening its own scope', async () => {
+    findFirst.mockResolvedValueOnce({ id: 'a1' });
+    expect(await optedOutIn(tx, 'a.person@example.invalid', 'tenant-1')).toBe(true);
+    const targets = [emailOptOutHash('a.person@example.invalid', SECRET), legacyEmailOptOutHash('a.person@example.invalid')];
+    expect(findFirst).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { tenantId: null, type: 'email.unsubscribed', target: { in: targets } },
+          { tenantId: 'tenant-1', type: 'email.declined', target: { in: targets } },
+        ],
+      },
+      select: { id: true },
+    });
+    expect(withSystemScope).not.toHaveBeenCalled();
+  });
+
+  it('fails closed without the secret: blocked, and reads nothing', async () => {
+    state.secret = null;
+    expect(await optedOutIn(tx, 'a.person@example.invalid', 'tenant-1')).toBe(true);
+    expect(findFirst).not.toHaveBeenCalled();
+  });
+
+  it('a failed read throws rather than answering "not opted out"', async () => {
+    findFirst.mockRejectedValueOnce(new Error('connection lost'));
+    await expect(optedOutIn(tx, 'a.person@example.invalid', 'tenant-1')).rejects.toThrow('connection lost');
   });
 });

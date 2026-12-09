@@ -4,7 +4,6 @@ import { test, expect } from '@playwright/test';
 
 import { prisma } from '../../src/lib/db';
 import { runOutreachSteps } from '../../src/lib/jobs/tasks/m8-outreach-steps';
-import { expectHydrated } from './fixtures/hydration';
 import { shotsDir } from './fixtures/shots';
 import { signInAs } from './fixtures/session';
 
@@ -31,6 +30,13 @@ const PROJECT_TITLE = `NG422 Şebeke Esnekliği ${RUN}`;
 
 const SHOTS = shotsDir('NG-422-screenshots');
 
+// NG-97: the send switch is a shared PlatformSetting row. Remember it, set it per test, put it back.
+const SWITCH = 'first_message_send_enabled';
+let switchBefore: { existed: boolean; value: boolean } = { existed: false, value: false };
+async function setSwitch(on: boolean) {
+  await prisma.platformSetting.upsert({ where: { key: SWITCH }, create: { key: SWITCH, value: on }, update: { value: on } });
+}
+
 async function rollback() {
   await prisma.outreachStep.deleteMany({ where: { tenantId: TENANT } });
   await prisma.consortiumSeat.deleteMany({ where: { tenantId: TENANT } });
@@ -48,6 +54,8 @@ test.describe.configure({ mode: 'serial' });
 test.use({ viewport: { width: 1440, height: 2000 } });
 
 test.beforeAll(async () => {
+  const row = await prisma.platformSetting.findUnique({ where: { key: SWITCH }, select: { value: true } });
+  switchBefore = { existed: row !== null, value: row?.value === true };
   await rollback();
   await prisma.tenant.create({ data: { id: TENANT, name: SLUG, slug: SLUG, country: 'TR', orgType: 'SME', kind: 'ORGANIZATION' } });
   await prisma.workspace.create({ data: { id: WORKSPACE, tenantId: TENANT, name: SLUG, slug: SLUG } });
@@ -85,10 +93,12 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await rollback();
+  if (switchBefore.existed) await setSwitch(switchBefore.value);
+  else await prisma.platformSetting.deleteMany({ where: { key: SWITCH } });
   await prisma.$disconnect();
 });
 
-test('NG-422 K2-3: the drafted invitation is on the seat, and its mail link carries the organisation and project', async ({ page }) => {
+test('NG-422 K2-3: the drafted invitation is on the seat; with the switch off there is no mail link and no send control', async ({ page }) => {
   test.setTimeout(180_000);
   await signInAs(page, { id: USER, email: EMAIL, role: 'TENANT_OWNER', tenantId: TENANT });
   await page.goto(`/tr/${SLUG}/pipeline/${OPP}/consortium`);
@@ -99,24 +109,19 @@ test('NG-422 K2-3: the drafted invitation is on the seat, and its mail link carr
   await expect(drafts.getByTestId('seat-outreach-draft')).toHaveCount(1);
   await expect(drafts).toContainText('Davet (1. gün)');
   await expect(drafts).toContainText('Taslak');
+  // The draft carries the project title (the subject of the invite).
+  await expect(drafts.getByTestId('seat-outreach-draft')).toContainText(PROJECT_TITLE);
   // Due time is shown in Europe/Brussels, labelled as such.
   await expect(drafts.getByTestId('outreach-due')).toContainText('Brüksel saati');
 
-  const link = drafts.getByTestId('seat-outreach-mailto');
-  await expectHydrated(link);
-  const href = await link.getAttribute('href');
-  expect(href).not.toBeNull();
-  // Empty recipient: the user picks the address in their own mail client.
-  expect(href!.startsWith('mailto:?subject=')).toBe(true);
-  const mail = new URL(href!);
-  expect(mail.pathname).toBe('');
-  expect(mail.searchParams.get('subject')).toContain(PROJECT_TITLE);
-  // The page is tr: the body is the Turkish invite template, filled with the organisation name.
-  expect(mail.searchParams.get('body')).toContain(`Sayın ${ORG_NAME} ekibi,`);
-
-  // Keyboard reaches the link and it can be focused.
-  await link.focus();
-  await expect(link).toBeFocused();
+  // NG-97 replaced the mailto link with the app's own send (seat-outreach-send). The switch is OFF here
+  // (no PlatformSetting row, so the page renders no send control): the draft is shown, and there is no
+  // mailto link and no send control at all.
+  await setSwitch(false);
+  await page.reload();
+  await expect(drafts.getByTestId('seat-outreach-draft')).toHaveCount(1);
+  await expect(drafts.getByTestId('seat-outreach-mailto')).toHaveCount(0);
+  await expect(drafts.getByTestId('seat-outreach-send')).toHaveCount(0);
 
   await page.screenshot({ path: `${SHOTS}/NG-422-taslak-tr.png`, fullPage: false });
 
@@ -128,4 +133,53 @@ test('NG-422 K2-3: the drafted invitation is on the seat, and its mail link carr
     [10, 'PENDING'],
     [14, 'PENDING'],
   ]);
+});
+
+test('NG-97 (NG-422 follow-up): with the switch on, the draft shows the app send; the Q7 warning clears once the parts are saved', async ({ page }) => {
+  test.setTimeout(180_000);
+  await signInAs(page, { id: USER, email: EMAIL, role: 'TENANT_OWNER', tenantId: TENANT });
+  await setSwitch(true);
+  await page.goto(`/tr/${SLUG}/pipeline/${OPP}/consortium`);
+
+  const card = page.getByTestId('m8-builder-seat-research');
+  const drafts = card.getByTestId('seat-outreach-drafts');
+  await expect(drafts.getByTestId('seat-outreach-draft')).toHaveCount(1, { timeout: 30_000 });
+
+  // No Q7 parts yet: the send control is there, closed, and names what is missing.
+  const send = drafts.getByTestId('seat-outreach-send');
+  await expect(send).toBeVisible();
+  await expect(send.getByTestId('first-message-missing')).toBeVisible();
+  await expect(send.getByTestId('first-message-send')).toBeDisabled();
+  await expect(drafts.getByTestId('seat-outreach-mailto')).toHaveCount(0);
+  // The preview is the TR invite template filled with the organisation name (the page is tr).
+  await expect(send.getByTestId('first-message-sender')).toContainText(`Sayın ${ORG_NAME} ekibi,`);
+
+  // The five parts are saved (the settings page does this through saveFirstContactAction; the e2e of
+  // that page is ng511-first-message-settings.spec.ts). Here the same shape is written directly.
+  await prisma.tenant.update({
+    where: { id: TENANT },
+    data: {
+      settings: {
+        firstContact: {
+          senderOrganization: 'NG422 Gönderen Kurum',
+          senderPerson: 'NG422 Koordinatör',
+          dataSource: 'Kurumların kamuya açık iletişim bilgileri',
+          purpose: 'Konsorsiyum daveti',
+          privacyPolicyUrl: 'https://example.com/gizlilik',
+        },
+      },
+    },
+  });
+  await page.reload();
+  await expect(send.getByTestId('first-message-missing')).toHaveCount(0, { timeout: 30_000 });
+  // The recipient box is there and the send button is still closed until an address is typed.
+  const recipient = send.getByTestId('first-message-recipient');
+  await expect(recipient).toBeVisible();
+  // Keyboard reaches the recipient box and it can be focused (the replacement of the old mailto focus check).
+  await recipient.focus();
+  await expect(recipient).toBeFocused();
+  await expect(send.getByTestId('first-message-send')).toBeDisabled();
+  await expect(drafts.getByTestId('seat-outreach-mailto')).toHaveCount(0);
+
+  await setSwitch(false);
 });

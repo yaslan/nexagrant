@@ -10,7 +10,7 @@ import {
   parseCooldownDays,
   type FirstContactCheck,
 } from './first-contact';
-import { isEmailOptedOut } from './opt-out-store';
+import { optedOutIn } from './opt-out-store';
 
 /**
  * NG-54 — the database side of the first-message rules (src/lib/email/first-contact.ts).
@@ -56,10 +56,6 @@ async function decide(input: FirstContactInput, record: boolean): Promise<FirstC
   // `not-configured` (the setup is missing), not `blocked` (the recipient opted out).
   if (!key || days === null || emailOptOutSecret() === null) return { ok: false, reason: 'not-configured' };
 
-  // NG-42 records: an unsubscribe (every tenant) or a decline of this tenant, made before
-  // ContactBlock existed or through a link that carried no HMAC.
-  if (await isEmailOptedOut(email, tenantId)) return { ok: false, reason: 'blocked' };
-
   const subjectHash = contactSubjectHash(email, key);
   const windowStart = new Date(now.getTime() - days * 86_400_000);
   return withSystemScope('subject-scoped', record ? 'first-contact.claim' : 'first-contact.check', async (tx) => {
@@ -67,6 +63,12 @@ async function decide(input: FirstContactInput, record: boolean): Promise<FirstC
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${subjectHash}, 54))`;
     const block = await tx.contactBlock.findUnique({ where: { subjectHash }, select: { subjectHash: true } });
     if (block) return { ok: false, reason: 'blocked' } as const;
+    // NG-42 records: an unsubscribe (every tenant) or a decline of this tenant, made before
+    // ContactBlock existed or through a link that carried no HMAC. Read in the same locked
+    // transaction as the block and the cooldown, so the check and the ledger row are one decision
+    // (NG-97 review B5). The lock serialises claims only; an opt-out written without the lock is
+    // still a race with a send that began earlier, as before.
+    if (await optedOutIn(tx, email, tenantId)) return { ok: false, reason: 'blocked' } as const;
     const recent = await tx.firstContact.findMany({
       where: { subjectHash, sentAt: { gte: windowStart } },
       select: { tenantId: true, sentAt: true },
