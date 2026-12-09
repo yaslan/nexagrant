@@ -8,7 +8,7 @@ import { cookies } from "next/headers";
 import type { OrgType, Role } from "@prisma/client";
 import { prisma } from "./db";
 import { withSystemScope } from "./system-scope";
-import { authSecret, env } from "./env";
+import { authSessionSecret, env } from "./env";
 import { errorMessage } from '@/lib/errors';
 import { PRODUCT_NAME } from './brand';
 import { acknowledgementMatchesCurrent } from './legal/consent-documents';
@@ -367,8 +367,9 @@ function readSessionCookie(jar: CookieJar, name: string): string | null {
  * cases where Auth.js links nothing either. A user that cannot be read comes
  * back with no address, which decideOAuthSignIn refuses (fail closed).
  */
-async function readSignedInUser(): Promise<{ id: string; email: string | null } | null> {
-  const secret = authSecret();
+export async function readSignedInUser(): Promise<{ id: string; email: string | null } | null> {
+  // NG-518: the same list authConfig.secret gets; a rotation must not split the two (see authSessionSecret).
+  const secret = authSessionSecret();
   if (!secret) return null;
   let jar: CookieJar;
   try {
@@ -410,7 +411,9 @@ export const authConfig = {
   // No fallback: a literal here was a signing key anyone with the repository
   // could use to mint a session for any user, and it silenced Auth.js's own
   // MissingSecret check. Startup refuses to run without it (src/instrumentation.ts).
-  secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET,
+  // NG-518: the same source as readSignedInUser (src/lib/env.ts authSessionSecret). `undefined`
+  // with no key keeps Auth.js's MissingSecret check.
+  secret: authSessionSecret() ?? undefined,
   basePath: "/api/auth",
   pages: {
     // İNCELEME-12 Ö-1 (TASK-MUM74FUB1DRCM) — ADR-0006: an OAuth sign-in starts
@@ -435,6 +438,10 @@ export const authConfig = {
       // in src/lib/oauth-registration.ts). Google is the only OAuth provider
       // (ADR-0006, owner decision 29.09: Microsoft Entra removed).
       allowDangerousEmailAccountLinking: true,
+      // NG-514 / TASK-MXEUPVUYJTJVK — without this Google reuses the browser's
+      // open Google session, so after a sign-out a different person silently
+      // gets the previous account. select_account forces the chooser each time.
+      authorization: { params: { prompt: "select_account" } },
     }),
     // TASK-MULSCEK4JHK8X — this provider checks no password, so it is only
     // registered when demo sign-in is on. Off, `/api/auth/callback/credentials`
@@ -689,6 +696,14 @@ export const authConfig = {
               where: { provider_providerAccountId: { provider, providerAccountId } },
               select: { userId: true },
             })) !== null,
+          // NG-517 — who a linked provider account belongs to (by id, for the session check).
+          accountOwnerId: async (provider, providerAccountId) =>
+            (
+              await prisma.account.findUnique({
+                where: { provider_providerAccountId: { provider, providerAccountId } },
+                select: { userId: true },
+              })
+            )?.userId ?? null,
           userExistsByEmail: async (email) =>
             (await prisma.user.findUnique({ where: { email }, select: { id: true } })) !== null,
           readInvite: readRegistrationInvite,

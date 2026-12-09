@@ -91,6 +91,14 @@ export interface OAuthSignInInput {
 
 export interface OAuthSignInDeps {
   accountExists(provider: string, providerAccountId: string): Promise<boolean>;
+  /**
+   * NG-517 — the user id that owns this provider account, or null when there is
+   * none. Compared by id, never by address: a signed-in browser may only
+   * sign in through an account its own user owns. Optional so a caller without
+   * a session check behaves as before; with a session and no answer, the sign-in
+   * is refused (fail closed).
+   */
+  accountOwnerId?(provider: string, providerAccountId: string): Promise<string | null>;
   userExistsByEmail(email: string): Promise<boolean>;
   readInvite(): Promise<RegistrationInviteRead>;
   /** The plain (no-code) acknowledgement cookie is present and current. */
@@ -166,7 +174,25 @@ export async function decideOAuthSignIn(
   const invite = await deps.readInvite();
   const locale = invite.status === 'ok' ? invite.invite.locale : 'tr';
 
+  // NG-515 / NG-517 — read once; both branches below need it.
+  const signedIn = deps.readSignedInUser ? await deps.readSignedInUser() : null;
+
   if (await deps.accountExists(input.provider, input.providerAccountId)) {
+    // NG-517 — a provider account that is already linked is a returning login
+    // for its owner. With a session on this browser it is one only when the
+    // session user owns it; another user's account gets signed_in_as_other,
+    // not Auth.js's OAuthAccountNotLinked ("another sign-in method"), which
+    // is the wrong explanation. Compared by user id, so an address does not
+    // decide it. No session: unchanged, the returning login goes through.
+    if (signedIn) {
+      const ownerId = deps.accountOwnerId
+        ? await deps.accountOwnerId(input.provider, input.providerAccountId)
+        : null;
+      if (ownerId !== signedIn.id) {
+        await deps.clearInvite();
+        return refuse(locale, 'giris', OAUTH_SIGNIN_ERROR.signedInAsOther);
+      }
+    }
     await deps.clearInvite();
     return { allow: true };
   }
@@ -179,10 +205,8 @@ export async function decideOAuthSignIn(
   // and that Google account opened the other person's workspace from then on.
   // Only the signed-in user's own address may be added this way, and it then
   // goes through the ADR-0006 check below like any e-mail link. Missing
-  // addresses on either side fail closed. A provider account that is already
-  // linked is not decided here: Auth.js refuses one owned by another user
-  // (OAuthAccountNotLinked) before anything is written.
-  const signedIn = deps.readSignedInUser ? await deps.readSignedInUser() : null;
+  // addresses on either side fail closed. (A provider account that is already
+  // linked is decided above, by its owner.)
   if (signedIn) {
     const signedInEmail = signedIn.email?.trim().toLowerCase() || null;
     if (!email || !signedInEmail || email !== signedInEmail) {
