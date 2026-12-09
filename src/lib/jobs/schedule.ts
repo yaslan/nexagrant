@@ -29,8 +29,10 @@ export const JOB_IDS = [
   'agency-monthly-report',
   'invitation-cleanup',
   'public-lead-cleanup',
+  'cookie-consent-cleanup',
   'public-lead-stuck',
   'expert-prereg-cleanup',
+  'lead-contact-purge',
   'k1-topic-match',
   'k1-embeddings',
   'm4-stale-relationships',
@@ -42,12 +44,17 @@ export const JOB_IDS = [
   'partner-search-retention',
   'm17-text-retention',
   'm17-stale-runs',
+  'ai-reservation-orphans',
   'notification-email-instant',
   'notification-email-weekly',
   // FO-384 B2: queued by a PIC change, never on a cron. Not in SCHEDULE (no tick, no missed-tick check).
   'g0-rescore-tenant',
   // FO-396: queued by a PIC lookup that failed to reach the EU register, never on a cron.
   'pic-registry-retry',
+  // NG-239: queued by an evidence upload (and by a failed scan, and by the sweep), never on a cron.
+  'evidence-scan',
+  'evidence-scan-sweep',
+  'm8-outreach-steps',
 ] as const;
 
 export type JobId = (typeof JOB_IDS)[number];
@@ -83,8 +90,11 @@ export const SCHEDULE: readonly ScheduledJob[] = [
   },
   { id: 'invitation-cleanup', cron: '30 3 * * *', maxAttempts: 5, fill: '6h', missedTickAlert: true },
   { id: 'public-lead-cleanup', cron: '45 3 * * *', maxAttempts: 5, fill: '6h', missedTickAlert: true },
+  // NG-366 (NG-363 B-1): CookieConsentRecord rows older than COOKIE_CONSENT_RETENTION_DAYS (1095).
+  { id: 'cookie-consent-cleanup', cron: '40 3 * * *', maxAttempts: 5, fill: '6h', missedTickAlert: true },
   // FO-50: pre-registrations older than EXPERT_PREREG_RETENTION_DAYS (365).
   { id: 'expert-prereg-cleanup', cron: '55 3 * * *', maxAttempts: 5, fill: '6h', missedTickAlert: true },
+  { id: 'lead-contact-purge', cron: '5 4 * * *', maxAttempts: 5, fill: '6h', missedTickAlert: true },
   // ADR-0011 §3.4: notifications older than 90 days.
   { id: 'notifications-retention', cron: '50 3 * * *', maxAttempts: 5, fill: '6h', missedTickAlert: true },
   // FO-195: M17 document text, 30 days from each slot's own upload (ADR-0010 §M17).
@@ -164,6 +174,17 @@ export const SCHEDULE: readonly ScheduledJob[] = [
     queue: 'm17-stale-runs',
     missedTickAlert: false,
   },
+  // NG-387: every 15 minutes, gives back an M18 credit reservation whose action died before it
+  // either delivered (AiUsageLog.refId) or refunded, after RESERVATION_ORPHAN_MINUTES
+  // (src/lib/ai/reservation-orphans.ts). Own queue, so a job added by hand waits for the cron's
+  // run. No missed-tick alert and no backfill: the next tick refunds every orphan still standing.
+  {
+    id: 'ai-reservation-orphans',
+    cron: '*/15 * * * *',
+    maxAttempts: 3,
+    queue: 'ai-reservation-orphans',
+    missedTickAlert: false,
+  },
   // NG-182: every 15 minutes, one SystemAlert per routed PublicLead that has no copy in its tenant
   // after PUBLIC_LEAD_STUCK_AFTER_MINUTES (src/lib/leads/stuck-leads.ts). Read-only on the leads. Own
   // queue, so a job added by hand waits for the cron's run. No missed-tick alert and no backfill: the
@@ -185,6 +206,27 @@ export const SCHEDULE: readonly ScheduledJob[] = [
     cron: '*/5 * * * *',
     maxAttempts: 3,
     queue: 'notification-email',
+    missedTickAlert: false,
+  },
+  // NG-239: every 15 minutes, queues a virus scan for every stored evidence file that has none in
+  // flight (src/lib/evidence-scan.ts sweepUnscannedEvidence). Own queue. No missed-tick alert and no
+  // backfill: the next tick finds every file still unscanned, so a missed tick loses nothing (and
+  // the files stay undownloadable meanwhile: fail closed).
+  {
+    id: 'evidence-scan-sweep',
+    cron: '*/15 * * * *',
+    maxAttempts: 3,
+    queue: 'evidence-scan-sweep',
+    missedTickAlert: false,
+  },
+  // NG-53 (spec §6): hourly at :25, the due steps of seat-invitation follow-up calendars become
+  // drafts (src/modules/m8/server/outreach-schedule.ts). Own queue. No missed-tick alert and no
+  // backfill: the next tick works every step still due, so a missed tick loses nothing.
+  {
+    id: 'm8-outreach-steps',
+    cron: '25 * * * *',
+    maxAttempts: 3,
+    queue: 'm8-outreach-steps',
     missedTickAlert: false,
   },
   {

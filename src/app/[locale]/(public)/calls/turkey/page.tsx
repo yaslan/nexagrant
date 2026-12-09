@@ -110,7 +110,8 @@ function deadlineTimezone(deadlines: unknown, nextDeadlineAt: Date | null): stri
  * `Call.currency` (TRY for TR agencies), unset meaning the EUR default.
  */
 function formatBudget(cents: bigint | null, currency: string | null, locale: string): string | null {
-  if (cents === null) return null;
+  // 0 means "no budget published", not "0 EUR" (NG-45); the caller shows its not-recorded label.
+  if (cents === null || cents <= 0n) return null;
   const limit = BigInt(Number.MAX_SAFE_INTEGER);
   if (cents > limit || cents < -limit) return null;
   return formatMinorWhole(cents, currency?.trim() || 'EUR', locale === 'tr' ? 'tr-TR' : 'en-GB');

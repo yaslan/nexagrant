@@ -1,11 +1,11 @@
-# Fabrika — İş Modeli ve Gelir Modeli
+# NexaGrant — İş Modeli ve Gelir Modeli
 
 > Sürüm 1.0 · 2 Eylül 2026 · Para birimi EUR (TL gösterimi isteğe bağlı)
-> Ürün kod adı **Fabrika** (çalışma adı; marka kararı ayrıca verilecek). Türkçe ve İngilizce arayüz.
+> Ürün adı **NexaGrant** (31.10.2026, FO-275; önceki çalışma adları Fabrika ve FonBridge). Türkçe ve İngilizce arayüz.
 
 ## 1. Tek cümlelik konum
 
-Fabrika, KOBİ'lerin, üniversite proje ofislerinin ve danışmanlık firmalarının Avrupa fonlarına (Ufuk Avrupa, Eurostars, CETP/DUT, Erasmus+, Digital Europe, EIT) **sürekli** başvurmasını sağlayan; çağrı tarama, ortak istihbaratı, konsorsiyum eşleştirme, teklif üretimi ve sahte değerlendirmeyi tek bir modüler platformda birleştiren, kanıta dayalı bir "proje fabrikası" SaaS'ıdır.
+NexaGrant, KOBİ'lerin, üniversite proje ofislerinin ve danışmanlık firmalarının Avrupa fonlarına (Ufuk Avrupa, Eurostars, CETP/DUT, Erasmus+, Digital Europe, EIT) **sürekli** başvurmasını sağlayan; çağrı tarama, ortak istihbaratı, konsorsiyum eşleştirme, teklif üretimi ve sahte değerlendirmeyi tek bir modüler platformda birleştiren, kanıta dayalı bir "proje fabrikası" SaaS'ıdır.
 
 ## 2. Neden şimdi (pazar tezi)
 

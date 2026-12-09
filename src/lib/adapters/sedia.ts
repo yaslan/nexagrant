@@ -1,4 +1,5 @@
 import { logger } from '../logger';
+import { dedupeDeadlineStages } from '../call-deadline-stages';
 import { createAdapterAlert, reportSchemaDrift } from './alerts';
 import {
   type AdapterResult,
@@ -61,6 +62,12 @@ export interface SediaSearchOptions {
   /** First SEDIA page to read; the pages run from here for `maxPages`. Defaults to 1. */
   startPage?: number;
   statuses?: string[];
+  /**
+   * Exact topic identifiers (`terms` on `identifier`; case-sensitive on SEDIA's side). A code sent as
+   * free `text` is split into tokens and matches unrelated topics (NG-454), so a lookup by code goes
+   * through here, via {@link SediaAdapter.findTopicByIdentifier}.
+   */
+  identifiers?: string[];
   frameworkProgrammes?: string[];
   types?: string[];
   languages?: string[];
@@ -80,6 +87,39 @@ export interface SediaSearchOptions {
    * flight is abandoned and no further page is asked for.
    */
   signal?: AbortSignal;
+}
+
+/**
+ * Outcome of {@link SediaAdapter.findTopicByIdentifier}. `unavailable` (SEDIA did not answer) is kept
+ * apart from `not_found` (SEDIA answered, no such topic), so a caller never tells a user that a call
+ * does not exist because the portal was down.
+ */
+export type SediaExactLookup =
+  | { status: 'found'; topic: SediaTopic }
+  | { status: 'not_found' }
+  | { status: 'unavailable'; reason: string };
+
+/**
+ * How long an exact-code answer (`found` or `not_found`) is reused. A call page is opened many times
+ * a day and every visit used to send SEDIA the same request (NG-454 bulgu 2). `unavailable` is never
+ * kept: the next visit must be able to get the answer.
+ */
+export const SEDIA_EXACT_CACHE_TTL_MS = 10 * 60_000;
+
+/** Upper bound on remembered codes; the oldest entry goes first. */
+const SEDIA_EXACT_CACHE_MAX = 500;
+
+interface CachedExactLookup {
+  expiresAt: number;
+  answer: Promise<SediaExactLookup>;
+}
+
+/** Keyed by the upper-case code: SEDIA's answer does not depend on the case the caller typed. */
+const exactLookupCache = new Map<string, CachedExactLookup>();
+
+/** Forgets every remembered exact-code answer. Tests use it to start from an empty cache. */
+export function resetSediaExactLookupCache(): void {
+  exactLookupCache.clear();
 }
 
 export interface SediaSearchResult {
@@ -176,9 +216,10 @@ export class SediaAdapter {
       'Untitled Topic';
 
     const status = mapSediaStatus(firstOf(meta.status));
-    const typeOfAction = firstOf(meta.typesOfAction) ?? 'Grant';
+    // A field the payload does not publish stays null: the screen says "unknown", never a default (K1-2).
+    const typeOfAction = firstOf(meta.typesOfAction) ?? null;
     const frameworkProgramme =
-      firstOf(meta.frameworkProgramme) ?? firstOf(meta.programmeDivision) ?? 'EU Funding';
+      firstOf(meta.frameworkProgramme) ?? firstOf(meta.programmeDivision) ?? null;
     const callIdentifier =
       firstOf(meta.callIdentifier) ?? identifier.split('-').slice(0, 3).join('-');
     const callTitle = firstOf(meta.callTitle) ?? '';
@@ -229,12 +270,10 @@ export class SediaAdapter {
       }
     }
 
-    deadlines.sort((a, b) => a.at.localeCompare(b.at));
-    deadlines.forEach((d, idx) => {
-      d.stage = idx + 1;
-    });
-    const nextDeadlineAt = deadlines.length > 0 ? deadlines[0]!.at : null;
-    if (deadlines.length > 1) isTwoStage = true;
+    // SEDIA repeats the same date once per budget action; one date is one stage row.
+    // The two-stage flag comes only from the deadline model, never from the number of rows.
+    const stages = dedupeDeadlineStages(deadlines);
+    const nextDeadlineAt = stages.length > 0 ? stages[0]!.at : null;
 
     // The search payload already ships the topic description and the eligibility
     // conditions as HTML — no per-topic round-trip needed.
@@ -247,7 +286,7 @@ export class SediaAdapter {
     const isLumpSum = detectLumpSum(title, typeOfAction, firstOf(meta.typeOfMGAs), conditions);
 
     const eligibility: Eligibility = {
-      ...(inferEligibilityFromText(`${title} ${typeOfAction} ${conditions} ${description ?? ''}`) ??
+      ...(inferEligibilityFromText(`${title} ${typeOfAction ?? ''} ${conditions} ${description ?? ''}`) ??
         OPEN_ELIGIBILITY),
       // NG-52: the call's minimum consortium, read from the conditions text only.
       ...parseMinimumConsortium(conditions),
@@ -264,7 +303,7 @@ export class SediaAdapter {
       isLumpSum,
       isTwoStage,
       budgetPerProjectCents,
-      deadlines,
+      deadlines: stages,
       nextDeadlineAt,
       plannedOpeningDate,
       ageInDays: computeAgeInDays(plannedOpeningDate, now),
@@ -286,6 +325,7 @@ export class SediaAdapter {
       maxPages = 10,
       startPage = 1,
       statuses = [SEDIA_STATUS_CODES.FORTHCOMING, SEDIA_STATUS_CODES.OPEN],
+      identifiers = [],
       frameworkProgrammes = [],
       types = ['1'],
       languages = ['en'],
@@ -300,6 +340,7 @@ export class SediaAdapter {
 
     if (types.length > 0) mustConditions.push({ terms: { type: types } });
     if (statuses.length > 0) mustConditions.push({ terms: { status: statuses } });
+    if (identifiers.length > 0) mustConditions.push({ terms: { identifier: identifiers } });
     if (frameworkProgrammes.length > 0) {
       mustConditions.push({ terms: { frameworkProgramme: frameworkProgrammes } });
     }
@@ -439,6 +480,73 @@ export class SediaAdapter {
     );
 
     return { totalResults, pageNumber: startPage, pageSize, topics, schemaDrift, errors };
+  }
+
+  /**
+   * One topic by its portal code, exact match (NG-454).
+   *
+   * The call detail page used to send the code as free text with `pageSize: 5`. SEDIA tokenises it,
+   * and with the stable `identifier ASC` sort the first five of 892 hits were CREA-* topics, so the
+   * topic itself was never among them (measured live 2026-12-06 for HORIZON-CL2-2027-01-HERITAGE-03;
+   * a `terms.identifier` query returned exactly that one topic). No status filter: a closed call
+   * still resolves. SEDIA's terms match is case-sensitive, so the portal's upper-case spelling is
+   * sent alongside the code as given. Never throws.
+   */
+  async findTopicByIdentifier(
+    identifier: string,
+    options: Pick<SediaSearchOptions, 'timeoutMs' | 'signal'> = {}
+  ): Promise<SediaExactLookup> {
+    const code = identifier.trim();
+    if (!code) return { status: 'not_found' };
+    // A caller that brings its own signal may abort its lookup; that abort must not reach other
+    // visits through a shared answer, so such a lookup is never cached or shared.
+    if (options.signal) return this.lookupExactIdentifier(code, options);
+
+    const key = code.toUpperCase();
+    const now = Date.now();
+    const remembered = exactLookupCache.get(key);
+    if (remembered && remembered.expiresAt > now) return remembered.answer;
+
+    // Set before the first await, so visits that arrive while SEDIA is still answering share it.
+    const answer = this.lookupExactIdentifier(code, options);
+    if (!remembered && exactLookupCache.size >= SEDIA_EXACT_CACHE_MAX) {
+      const oldest = exactLookupCache.keys().next().value;
+      if (oldest !== undefined) exactLookupCache.delete(oldest);
+    }
+    exactLookupCache.set(key, { expiresAt: now + SEDIA_EXACT_CACHE_TTL_MS, answer });
+    void answer.then((outcome) => {
+      if (outcome.status === 'unavailable' && exactLookupCache.get(key)?.answer === answer) {
+        exactLookupCache.delete(key);
+      }
+    });
+    return answer;
+  }
+
+  private async lookupExactIdentifier(
+    code: string,
+    options: Pick<SediaSearchOptions, 'timeoutMs' | 'signal'>
+  ): Promise<SediaExactLookup> {
+    const spellings = [...new Set([code, code.toUpperCase()])];
+    try {
+      const result = await this.searchSedia({
+        ...options,
+        text: `"${code}"`,
+        identifiers: spellings,
+        statuses: [],
+        pageSize: 5,
+        maxPages: 1,
+      });
+      await reportSchemaDrift(SEDIA_SOURCE, result.schemaDrift);
+      const wanted = code.toUpperCase();
+      const topic = result.topics.find((t) => t.identifier.toUpperCase() === wanted);
+      if (topic) return { status: 'found', topic };
+      if (result.errors.length > 0) {
+        return { status: 'unavailable', reason: result.errors[0] ?? 'SEDIA error' };
+      }
+      return { status: 'not_found' };
+    } catch (e) {
+      return { status: 'unavailable', reason: errorMessage(e) };
+    }
   }
 
   /** Back-compatible plain list. Never throws; an empty array means "nothing usable". */

@@ -50,6 +50,7 @@ export const WORKSPACE_ROUTE_CATALOG = [
   'pipeline',
   'pipeline/[id]',
   'pipeline/[id]/consortium',
+  'pipeline/[id]/gates/[gate]',
   'proje-fikri',
   'relationships',
   'relationships/[id]',
@@ -58,6 +59,7 @@ export const WORKSPACE_ROUTE_CATALOG = [
   'settings/api-keys',
   'settings/billing',
   'settings/calendar',
+  'settings/experts',
   'settings/gates',
   'settings/members',
   'settings/modules',
@@ -65,6 +67,8 @@ export const WORKSPACE_ROUTE_CATALOG = [
   'settings/privacy',
   'settings/profile',
   'tto',
+  'uzman/atamalar',
+  'uzman/cagri/[id]',
 ] as const;
 
 export type WorkspaceRoutePath = (typeof WORKSPACE_ROUTE_CATALOG)[number];
@@ -73,6 +77,7 @@ export type WorkspaceRoutePath = (typeof WORKSPACE_ROUTE_CATALOG)[number];
 export const WORKSPACE_ROUTE_ALIASES: Record<string, WorkspaceRoutePath> = {
   ayarlar: 'settings',
   'ayarlar/faturalama': 'settings/billing',
+  'ayarlar/uzmanlar': 'settings/experts',
   'ayarlar/gizlilik': 'settings/privacy',
   'ayarlar/kapilar': 'settings/gates',
   'ayarlar/moduller': 'settings/modules',

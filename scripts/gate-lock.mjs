@@ -22,6 +22,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { cleanTree, docsOnly, lockHash, readPass, treeHash, writePass } from './gate-cache.mjs'
+import { formatReport, realPreflight } from './gate-preflight.mjs'
 
 const LOCK_DIR = process.env.FONBRIDGE_GATE_LOCK_DIR || path.join(os.homedir(), '.cache', 'fonbridge-gate.lock')
 const OWNER_FILE = path.join(LOCK_DIR, 'owner.json')
@@ -181,8 +182,12 @@ function estimateMs() {
       .readFileSync(HISTORY_FILE, 'utf8')
       .split('\n')
       .filter(Boolean)
+      .slice(-40)
+      .map((l) => JSON.parse(l))
+      // NG-477 (B): adım kayıtları (kind:"step") ETA'ya girmez; yalnız tam koşu kayıtları (kind yok) sayılır.
+      .filter((r) => r.kind !== 'step')
       .slice(-20)
-      .map((l) => JSON.parse(l).ms)
+      .map((r) => r.ms)
       .filter((n) => Number.isFinite(n) && n > 0)
   } catch {
     runs = []
@@ -331,7 +336,8 @@ function runSteps(steps) {
   for (const step of steps) {
     console.log(`→ ${step.join(' ')}`)
     const res = spawnSync(step[0], step.slice(1), { stdio: 'inherit', shell: process.platform === 'win32' })
-    if (res.status !== 0) return res.status ?? 1
+    // NG-331 (O2): sinyalle ölen adım da kabuk konvansiyonuyla 128+n döner (tam gate yolundakiyle aynı).
+    if (res.status !== 0) return res.status ?? 128 + (os.constants.signals[res.signal] ?? 1)
   }
   return 0
 }
@@ -360,6 +366,17 @@ async function main() {
   let e2ePort
   // FO-397: sembolik bağlı node_modules ile tam gate kuyruğa girmeden açık hatayla durur (15-60 dk kayıp olmasın).
   if (isGate) assertRealNodeModules()
+  // NG-477 (A): ön koşul kontrolü kilidi almadan ve kuyruğa girmeden önce; eksik ortam 35 dk'lık koşudan
+  // sonra değil şimdi görünsün. Önbellek kısa yolu bu noktadan önce döner; tam gate'te çalışır.
+  // FONBRIDGE_GATE_PREFLIGHT=0 yalnız test koşucuları içindir (sahte kök, git deposu değil); gerçek push'ta ayarlanmaz.
+  if (isGate && !nested && process.env.FONBRIDGE_GATE_PREFLIGHT !== '0') {
+    const report = realPreflight(process.cwd())
+    console.log(`push ön koşul kontrolü:\n${formatReport(report)}`)
+    if (!report.ok) {
+      console.error('✖ Ön koşul tutmadı; gate kilidi alınmadı, kapı koşmadı.')
+      process.exit(1)
+    }
+  }
   if (!nested) {
     await acquire()
     process.on('exit', release)
@@ -391,16 +408,25 @@ async function main() {
     }
   }
 
+  // NG-350: FONBRIDGE_GATE_RUN=1 tells the live suites they are inside the gate, where a missing
+  // migration/function/seed row fails the file instead of skipping it (tests/helpers/require-db-object.ts).
   const child = spawn(argv[0], argv.slice(1), {
     stdio: 'inherit',
-    env: { ...process.env, FONBRIDGE_GATE_LOCK_HELD: '1', ...(e2ePort !== undefined ? { E2E_PORT: String(e2ePort) } : {}) },
+    env: {
+      ...process.env,
+      FONBRIDGE_GATE_LOCK_HELD: '1',
+      ...(IS_GATE ? { FONBRIDGE_GATE_RUN: '1' } : {}),
+      ...(e2ePort !== undefined ? { E2E_PORT: String(e2ePort) } : {}),
+    },
     shell: process.platform === 'win32',
   })
   for (const sig of ['SIGINT', 'SIGTERM']) {
     process.on(sig, () => child.kill(sig))
   }
   child.on('exit', (code, signal) => {
-    const exitCode = signal ? 1 : (code ?? 1)
+    // NG-331: alt sürecin GERÇEK çıkış kodu yayılır. Sinyalle ölümde kabuk konvansiyonu 128+n (SIGKILL → 137).
+    // Eskiden her sinyal 1'e indirilirdi; kod hiçbir zaman sabit 0 olmaz, ama sinyal kanıtı kaybolurdu.
+    const exitCode = signal ? 128 + (os.constants.signals[signal] ?? 1) : (code ?? 1)
     if (!nested) recordRun(Date.now() - runStart, exitCode === 0)
     // Yalnız temiz ve koşu boyunca değişmemiş tree'nin yeşili kayda girer.
     if (isGate && exitCode === 0 && tree0 && cleanTree() && treeHash() === tree0) {

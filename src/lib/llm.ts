@@ -1,5 +1,5 @@
 /**
- * LLM adapter — the ONE entry point every FonBridge LLM call goes through
+ * LLM adapter — the ONE entry point every NexaGrant LLM call goes through
  * (CLAUDE.md rule 5).
  *
  * Until TASK-MTSXGXBCJ007W there were two: this file and `src/lib/ai/llm.ts`.
@@ -15,6 +15,7 @@
 
 import { aiCreditEntry } from '@/lib/billing/catalog';
 import { withTenant } from '@/lib/db';
+import { assertNgAiQuota, releaseNgAiHold } from '@/lib/billing/nexagrant/usage';
 import { recordAlert } from '@/lib/observability/system-alert';
 import crypto from 'crypto';
 import type { Prisma } from '@prisma/client';
@@ -22,6 +23,7 @@ import type { TenantTx } from '@/lib/db';
 import { declaredNodeEnv, env } from '@/lib/env';
 import { errorStatus } from '@/lib/errors';
 import { LLM_REFUSED_DIGEST, LLM_TRUNCATED_DIGEST } from '@/lib/llm-outcome';
+import { DEFAULT_EMBEDDING_MODEL, EMBEDDING_MODEL_PREFIX, isEmbeddingModel } from '@/lib/llm-embedding-model';
 
 export type LlmProvider = 'anthropic' | 'openai';
 
@@ -212,6 +214,12 @@ export type LlmGenerateOptions = {
    * the price itself, under the tenant credit lock, before the provider is called (FO-288).
    */
   creditsReserved?: boolean;
+  /**
+   * NG-387: the refId of the reservation a `creditsReserved` caller holds (M18:
+   * `withM18Reservation`). Written to `AiUsageLog.refId` when the answer is complete, the delivery
+   * marker the ai-reservation-orphans job reads. A call that reserves itself marks its own refId.
+   */
+  reservationRefId?: string;
 } & (
   | { prompt: string; system?: string; messages?: never }
   | { messages: LlmMessage[]; prompt?: never; system?: never }
@@ -401,10 +409,29 @@ const FAKE_ANSWERS: Readonly<Record<string, string>> = {
   }),
   'M18:eligibility-pre-report-attempt':
     '### Özet / Summary\nE2E_FAKE_AI: sahte sağlayıcı yanıtı, hiçbir modele gidilmedi. / Fake provider answer; no model was called.',
+  // NG-456: the three sections of the platform `generic` concept-note template (prisma/seed.ts),
+  // so the M2 e2e can draft, save and find the note without a provider key.
+  'M2:Drafting section: summary': 'E2E_FAKE_AI yönetici özeti / executive summary — hiçbir modele gidilmedi.',
+  'M2:Drafting section: objectives': 'E2E_FAKE_AI hedefler / objectives — hiçbir modele gidilmedi.',
+  'M2:Drafting section: impact': 'E2E_FAKE_AI beklenen etki / expected impact — hiçbir modele gidilmedi.',
 };
 /** The canned answer for this call, or undefined: the fake answers only what {@link FAKE_ANSWERS} lists. */
 function fakeAnswerFor(module: string, purpose: string): string | undefined {
   return Object.hasOwn(FAKE_ANSWERS, `${module}:${purpose}`) ? FAKE_ANSWERS[`${module}:${purpose}`] : undefined;
+}
+
+/**
+ * NG-479: one scripted M2 section failure, so the partial-draft notice (NG-466 Ö1) can be clicked
+ * through in e2e. Only the section key `e2e-failing-section` is listed, and only the e2e test
+ * creates a template with it. The error is thrown where the provider's would be: the section guard
+ * in actions.ts catches it, and the reservation is refunded as for any failed call.
+ */
+const FAKE_FAILURES: Readonly<Record<string, string>> = {
+  'M2:Drafting section: e2e-failing-section': 'E2E_FAKE_AI: scripted section failure; no model was called.',
+};
+/** The scripted failure for this call, or undefined. Same flag and environment gate as {@link fakeAnswerFor}. */
+function fakeFailureFor(module: string, purpose: string): string | undefined {
+  return Object.hasOwn(FAKE_FAILURES, `${module}:${purpose}`) ? FAKE_FAILURES[`${module}:${purpose}`] : undefined;
 }
 
 /** The fake provider: a complete answer, at once, with no request made. */
@@ -648,6 +675,52 @@ export async function releaseAiReservation(
 }
 
 /**
+ * Marks a reservation as DELIVERED (the run produced its result, so the debit stands as the charge).
+ * A zero-delta `settle:<module>` row with the same `refId`: the balance is unchanged, but the
+ * reconciler (src/lib/ai-reservation-reconcile.ts) can tell a successful run from a crashed one that
+ * never refunded. Idempotent. Writes nothing (no-op) when no debit exists for `refId`, and when the
+ * reservation was ALREADY refunded: then the result is delivered for free, so an `llm-settle` SystemAlert
+ * is written instead of a silent no-op (NG-498 B-2). Call with the tenant lock held, in the same
+ * transaction as the delivered result where the module allows it.
+ */
+export async function settleAiReservation(
+  tx: Prisma.TransactionClient,
+  params: { tenantId: string; module: string; refId: string },
+): Promise<void> {
+  const debit = await tx.creditLedger.findFirst({
+    where: { tenantId: params.tenantId, refId: params.refId, reason: `usage:${params.module}`, delta: { lt: 0 } },
+    select: { id: true },
+  });
+  if (!debit) return;
+  const settled = await tx.creditLedger.findFirst({
+    where: { tenantId: params.tenantId, refId: params.refId, reason: `settle:${params.module}` },
+    select: { id: true },
+  });
+  if (settled) return;
+  const refunded = await tx.creditLedger.findFirst({
+    where: { tenantId: params.tenantId, refId: params.refId, reason: `refund:${params.module}` },
+    select: { id: true },
+  });
+  if (refunded) {
+    try {
+      await recordAlert({
+        level: 'error',
+        source: 'llm-settle',
+        message: 'AI result was delivered after its credit reservation had been refunded; the result was not charged',
+        meta: { module: params.module, reservation: params.refId },
+        dedupeKey: `llm-settle-after-refund:${params.refId}`,
+      });
+    } catch {
+      // Best-effort: the alert must not turn the delivered result into a failure.
+    }
+    return;
+  }
+  await tx.creditLedger.create({
+    data: { tenantId: params.tenantId, delta: 0, reason: `settle:${params.module}`, refId: params.refId },
+  });
+}
+
+/**
  * `promptHash` for an `AiUsageLog` row: sha256, full 64 hex digits, over every
  * message including the system prompt.
  *
@@ -698,16 +771,48 @@ export async function getCreditBalance(tenantId: string): Promise<number> {
  * an unpriced call keeps the old rule and is refused only on an empty balance. Two concurrent calls
  * therefore cannot both pass on the same credits.
  */
-async function reserveCallCredits(options: LlmGenerateOptions, price: number, refId: string): Promise<void> {
-  const refused = await withTenant(options.tenantId, async (tx) => {
+async function reserveCallCredits(options: LlmGenerateOptions, price: number, refId: string): Promise<string | undefined> {
+  const { refused, hold } = await withTenant(options.tenantId, async (tx) => {
     await lockTenantCredits(tx, options.tenantId);
-    if (price > 0) {
-      const reserved = await reserveAiAction(tx, { tenantId: options.tenantId, module: options.module, purpose: options.purpose, refId });
-      return !reserved;
-    }
-    return (await creditBalanceIn(tx, options.tenantId)) <= 0;
+    // NG-250: the NexaGrant plan's monthly AI allowance, under the same lock, before any credit
+    // moves. Throws NgPlanLimitError (digest NG_PLAN_LIMIT_REACHED); a tenant without a
+    // NexaGrant row is not counted (K-584603 = A). NG-271: a passing check holds one place of
+    // the allowance for this call (`hold`) until its usage row is written.
+    const hold = await assertNgAiQuota(tx, options.tenantId);
+    const refused = price > 0
+      ? !(await reserveAiAction(tx, { tenantId: options.tenantId, module: options.module, purpose: options.purpose, refId }))
+      : (await creditBalanceIn(tx, options.tenantId)) <= 0;
+    // A call refused for credit does not run: its place goes back in the same transaction.
+    if (refused && hold) await releaseNgAiHold(tx, options.tenantId, hold);
+    return { refused, hold };
   });
   if (refused) throw new Error('Insufficient AI credits. Please purchase more credits or upgrade your plan.');
+  return hold;
+}
+
+/** NG-250: the monthly AI allowance for a caller that reserved its credits itself (M17, M18). Returns the NG-271 hold. */
+async function assertNgAiQuotaLocked(tenantId: string): Promise<string | undefined> {
+  return withTenant(tenantId, async (tx) => {
+    await lockTenantCredits(tx, tenantId);
+    return assertNgAiQuota(tx, tenantId);
+  });
+}
+
+/**
+ * NG-271: gives the allowance place of a call that delivered nothing back. Never throws: the
+ * caller's own outcome is what it reports. A hold that cannot be removed expires by itself
+ * (NG_AI_HOLD_TTL_MS), so the worst case is one place held for minutes, not a lost allowance.
+ */
+async function releaseHoldQuietly(options: LlmGenerateOptions, hold: string | undefined): Promise<void> {
+  if (!hold) return;
+  try {
+    await withTenant(options.tenantId, (tx) => releaseNgAiHold(tx, options.tenantId, hold));
+  } catch (e) {
+    console.warn('[generateCompletion] NexaGrant AI quota hold not released; it expires by itself', {
+      module: options.module,
+      purpose: options.purpose,
+    }, e);
+  }
 }
 
 /** Gives back a reservation whose call delivered nothing (FO-288). Idempotent, see {@link releaseAiReservation}. */
@@ -807,23 +912,31 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
   // NG-209 sec F4: the e2e fake answers only the M18 calls it has a canned answer for; every
   // other call goes the real way below, flag or not (no key → the usual hard failure).
   const fakeAnswer = fakeAiEnabled() ? fakeAnswerFor(options.module, options.purpose) : undefined;
-  if (fakeAnswer === undefined) requireApiKey(provider);
+  const fakeFailure = fakeAiEnabled() ? fakeFailureFor(options.module, options.purpose) : undefined;
+  if (fakeAnswer === undefined && fakeFailure === undefined) requireApiKey(provider);
 
   // FO-288 — the price is reserved BEFORE the provider is called, under the tenant's credit lock,
   // the same model M17 uses (FO-274). The old check read the balance outside any lock and only then
   // called the model, so two concurrent calls could both pass it and drive the balance below zero.
   // A caller that reserved already (M17) passes `creditsReserved` and is not reserved twice.
   const reservation = options.creditsReserved ? undefined : `${options.module}:${options.purpose}:${crypto.randomUUID()}`;
-  if (reservation) await reserveCallCredits(options, price, reservation);
+  // NG-271: `hold` is this call's place in the NexaGrant monthly AI allowance (undefined when the
+  // tenant is not counted). It is removed with the usage row below, or given back on every path
+  // that writes none.
+  const hold = reservation
+    ? await reserveCallCredits(options, price, reservation)
+    : await assertNgAiQuotaLocked(options.tenantId);
 
   // One signal for the whole request: every attempt gives up at the same instant.
   const signal = signalUntil(options.deadlineAt);
   const { outcome, refusalCategory, ...result } = await withRetry(
     // NG-209: the e2e fake provider replaces the request and nothing else.
-    async () =>
-      fakeAnswer !== undefined
+    async () => {
+      if (fakeFailure !== undefined) throw new Error(fakeFailure);
+      return fakeAnswer !== undefined
         ? fakeProviderAnswer(fakeAnswer, options.module, options.purpose, messages)
-        : callProvider(messages, { provider, model, maxTokens, signal }),
+        : callProvider(messages, { provider, model, maxTokens, signal });
+    },
     3,
     1000,
     options.deadlineAt,
@@ -832,6 +945,7 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
     // No answer came back, so nothing was delivered: give the reservation back before rethrowing.
     // The rethrown error is the provider's, whatever happens to the refund (FO-319 Ö-3).
     if (reservation) await refundOrAlert(options, reservation);
+    await releaseHoldQuietly(options, hold);
     throw e;
   });
 
@@ -874,8 +988,14 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
           credits,
           proposalId: options.proposalId,
           section: options.section,
+          // NG-387: the delivery marker. Only a complete answer delivered the reservation; a
+          // cut-off or refused one is refunded below and must not look delivered.
+          refId: outcome === 'complete' ? (options.reservationRefId ?? reservation ?? null) : null,
         },
       });
+      // NG-271: the usage row now counts this call; its hold goes in the same transaction, so the
+      // call is never counted twice nor not at all.
+      if (hold) await releaseNgAiHold(tx, options.tenantId, hold);
       // A reserved call's price is already debited; a delivered answer keeps it. An unreserved caller
       // (M17, `creditsReserved`) is deducted here as before.
       if (!reservation && credits > 0) {
@@ -891,6 +1011,9 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
     });
   } catch (e) {
     writeFailures.push(e);
+    // The row (and the hold's removal with it) rolled back: the call is not counted by a row, so
+    // its hold goes too rather than holding a place until it expires.
+    await releaseHoldQuietly(options, hold);
   }
   // FO-319 Y-3: the refund is not a usage-log write. When the row above was written and only the
   // refund failed, the usage row exists — so it must not be reported as "could not be written".
@@ -947,8 +1070,6 @@ export async function generateText(options: LlmGenerateOptions): Promise<string>
 // call that actually reaches the provider.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Default embedding model. 1536 dimensions is what `Chunk.embedding` is declared as. */
-const DEFAULT_EMBEDDING_MODEL = 'text-embedding-3-large';
 const EMBEDDING_DIMENSIONS = 1536;
 
 /**
@@ -1004,6 +1125,16 @@ function hashPrompt(text: string): string {
 }
 
 /**
+ * Whether {@link embedText} has a provider key to call. For callers that use
+ * embeddings as optional background context (M2 concept-note drafting, NG-456)
+ * and should go on without it instead of failing on the throw below. Callers
+ * whose whole job is embedding keep relying on the throw.
+ */
+export function embeddingConfigured(): boolean {
+  return Boolean(env.OPENAI_API_KEY);
+}
+
+/**
  * Embed one string via OpenAI and record the call in `AiUsageLog`.
  *
  * Throws if `OPENAI_API_KEY` is unset or the provider rejects the request, so
@@ -1021,10 +1152,14 @@ export async function embedText(
   attribution: AiCallAttribution,
   opts?: { model?: string; dimensions?: number }
 ): Promise<number[]> {
+  const model = opts?.model || DEFAULT_EMBEDDING_MODEL;
+  // The model name is how the NexaGrant AI writing quota tells this row from a generation's
+  // (src/lib/llm-embedding-model.ts). Refused before the provider: nothing sent, nothing logged.
+  if (!isEmbeddingModel(model)) throw new Error(`embedText: not an embedding model name (${EMBEDDING_MODEL_PREFIX}*): ${model}`);
+
   const apiKey = env.OPENAI_API_KEY;
   if (!apiKey) throw new Error('OPENAI_API_KEY not set');
 
-  const model = opts?.model || DEFAULT_EMBEDDING_MODEL;
   const dimensions = opts?.dimensions ?? EMBEDDING_DIMENSIONS;
 
   const res = await fetch('https://api.openai.com/v1/embeddings', {

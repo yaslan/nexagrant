@@ -245,6 +245,31 @@ describe.skipIf(!HAS_DB)('M17 text retention (live, fabrika_app)', () => {
     expect(await load(id)).toEqual(after); // updatedAt included: nothing was written
   });
 
+  // NG-430. Current contract, locked on purpose: Prisma's @updatedAt is bumped by the purge's own
+  // updateMany on every analysis whose call or project slot it empties (retention.ts, the two updateMany
+  // calls), and by no analysis it leaves alone. The evaluation claim (evaluate.ts, stale-runs.ts) and the
+  // reservation ref (runRef) both read updatedAt, so a silent change here would move them.
+  test('updatedAt: the purge bumps it on every analysis whose call OR project slot it empties, and on no other', async () => {
+    const t = await makeTenant('bump');
+    const text = 'b'.repeat(300);
+    const callEmptied = await analysis(t, 'READY', { text, expiresInDays: -1 }, { text, expiresInDays: 20 });
+    const projectEmptied = await analysis(t, 'READY', { text, expiresInDays: 20 }, { text, expiresInDays: -1 });
+    const untouched = await analysis(t, 'READY', { text, expiresInDays: 5 }, { text, expiresInDays: 6 });
+    const before = {
+      callEmptied: (await load(callEmptied)).updatedAt.getTime(),
+      projectEmptied: (await load(projectEmptied)).updatedAt.getTime(),
+      untouched: (await load(untouched)).updatedAt.getTime(),
+    };
+    // Millisecond-precision column: make sure a bump, if any, is visibly later than the fixture write.
+    await new Promise((r) => setTimeout(r, 25));
+
+    await purgeExpiredInterregText(NOW);
+
+    expect((await load(callEmptied)).updatedAt.getTime(), 'call slot emptied').toBeGreaterThan(before.callEmptied);
+    expect((await load(projectEmptied)).updatedAt.getTime(), 'project slot emptied').toBeGreaterThan(before.projectEmptied);
+    expect((await load(untouched)).updatedAt.getTime(), 'nothing due').toBe(before.untouched);
+  });
+
   test('an expiry exactly at the tick is purged; one millisecond later is kept', async () => {
     const t = await makeTenant('edge');
     const text = 'z'.repeat(300);

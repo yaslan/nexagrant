@@ -19,7 +19,10 @@ import {
   UserCheck,
   Globe,
   Network,
-  Route
+  Route,
+  Users,
+  BarChart3,
+  Database
 } from 'lucide-react';
 import type { ModuleCounts } from '@/lib/modules/registry';
 
@@ -55,6 +58,22 @@ export default function AdminSidebarNav({ locale, moduleCounts }: AdminSidebarNa
       desc: t('tenantsDesc'),
       icon: Building2,
       badge: 'Tenant',
+    },
+    {
+      key: 'users',
+      href: `/${locale}/admin/users`,
+      label: t('usersLabel'),
+      desc: t('usersDesc'),
+      icon: Users,
+      badge: 'User',
+    },
+    {
+      key: 'metrics',
+      href: `/${locale}/admin/metrics`,
+      label: t('metricsLabel'),
+      desc: t('metricsDesc'),
+      icon: BarChart3,
+      badge: 'BE-18',
     },
     {
       key: 'billing',
@@ -111,6 +130,15 @@ export default function AdminSidebarNav({ locale, moduleCounts }: AdminSidebarNa
       desc: tPartnerSearch('navDesc'),
       icon: Network,
       badge: 'PS',
+    },
+    {
+      // NG-457: the import console the consortium "Aday Bul" message sends a platform admin to.
+      key: 'cordis',
+      href: `/${locale}/admin/cordis`,
+      label: t('cordisLabel'),
+      desc: t('cordisDesc'),
+      icon: Database,
+      badge: 'K2',
     },
     {
       key: 'leads',

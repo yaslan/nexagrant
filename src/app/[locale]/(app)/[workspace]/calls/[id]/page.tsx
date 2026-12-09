@@ -2,15 +2,32 @@ import React from 'react';
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
-import { prisma } from '@/lib/db';
-import { SediaAdapter } from '@/lib/adapters/sedia';
+import { prisma, withTenant } from '@/lib/db';
+import type { SediaTopic } from '@/lib/adapters/sedia';
+import { resolveTopicByCode } from '@/lib/calls/resolve-topic';
 import { formatMinorWhole } from '@/lib/money';
 import { requireTenantPage } from '@/lib/tenant';
 import { normalizeWorkspaceSlug, resolveScopedWorkspace } from '@/lib/workspaces';
 import { getWorkspaceRoute, publicCallDetailHref } from '@/lib/routes';
+import { Tabs } from '@/components/ui/Tabs';
+import {
+  AiSummaryBox,
+  CallDocumentsList,
+  ChangeHistory,
+  PrepWarning,
+  type CallChangeEntry,
+} from '@/components/calls/CallDetailSections';
+import { ZonedDateTime } from '@/components/calls/ZonedDateTime';
 import AddToPipelineButton from './add-button';
 import { PartnerSignalBox } from '@/modules/m1/ui/partner-search/PartnerSignalBox';
+import { SimilarProjectsBox } from '@/modules/m1/ui/similar-projects/SimilarProjectsBox';
 import { createRelationship } from '../../relationships/actions';
+import { presentCallChanges } from '@/lib/calls/call-changes';
+import { listCallDocuments } from '@/lib/calls/call-documents';
+import { getCallSummary, type CallSummarySource } from '@/lib/calls/call-summary';
+import { computePrepWarning, prepWarningMessage } from '@/lib/calls/prep-warning';
+import type { PromptLocale } from '@/lib/ai/prompts';
+import type { CallAiSummaryView, CallDocumentView, CallPrepWarning } from '@/core/contracts/call-detail';
 
 export default async function CallDetailsPage({
   params,
@@ -38,73 +55,113 @@ export default async function CallDetailsPage({
   if (scoped.slug !== workspace) {
     redirect(getWorkspaceRoute('callDetail', locale, scoped.slug, encodeURIComponent(id)));
   }
-  const isTr = locale === 'tr';
   const t = await getTranslations('callDetails');
 
   let call: {
     id: string;
     title: string;
-    programme: string;
+    /** null when the source does not name a programme: the screen says "unknown", never a default. */
+    programme: string | null;
     status: string;
-    typeOfAction: string;
-    budgetPerProjectCents: number;
+    /** null when the source does not publish an action type: the screen says "unknown", never a default. */
+    typeOfAction: string | null;
+    /** null when the source does not publish a budget: the screen says "unknown", never a guess. */
+    budgetPerProjectCents: number | null;
     /** ISO-4217 of `budgetPerProjectCents` (Call.currency for a stored topic; SEDIA is always EUR). */
     currency: string;
-    numProjects: number;
-    deadlines: Array<{ stage: number; at: string }>;
-    description: string;
+    /** null when the source does not publish a count. */
+    numProjects: number | null;
+    /** `tz` is the zone the record names for the deadline (null when it has none: shown in UTC). */
+    deadlines: Array<{ stage: number; at: string; tz: string | null }>;
+    /** null when the topic has no recorded description; the screen says so. */
+    description: string | null;
     keywords: string[];
   } | null = null;
+  // Only a stored topic has a change log; a live SEDIA hit has none recorded yet.
+  let changeHistory: CallChangeEntry[] = [];
+  // Only a stored topic has an archive and a tenant AI summary (both keyed on its row).
+  let summarySource: CallSummarySource | null = null;
+  // The preparation-time warning is decided by the server (BE-06), from the stored or the live deadlines.
+  let prepWarning: CallPrepWarning | null = null;
+  const now = new Date();
 
   try {
-    const dbTopic = await prisma.topic.findFirst({
+    const include = { call: { include: { programme: true } } } as const;
+    let dbTopic = await prisma.topic.findFirst({
       where: { OR: [{ id }, { identifier: id }] },
-      include: { call: { include: { programme: true } } },
+      include,
     });
+    // NG-454: a topic the nightly K1 run has not stored is looked up on SEDIA by **exact** code and
+    // stored (idempotent upsert). This used to be a free-text search with pageSize 5, which returned
+    // unrelated CREA-* topics for a code, so the page answered 404.
+    let liveTopic: SediaTopic | null = null;
+    if (!dbTopic) {
+      const resolved = await resolveTopicByCode(id);
+      if (resolved.kind === 'stored') {
+        dbTopic = await prisma.topic.findFirst({ where: { identifier: resolved.identifier }, include });
+      } else if (resolved.kind === 'live') {
+        liveTopic = resolved.topic;
+      }
+    }
 
     if (dbTopic) {
       call = {
         id: dbTopic.identifier,
         title: dbTopic.title,
-        programme: dbTopic.call?.programme?.name || 'Horizon Europe',
+        programme: dbTopic.call?.programme?.name?.trim() || null,
         status: dbTopic.status,
-        typeOfAction: dbTopic.typeOfAction || 'RIA (Research & Innovation Action)',
-        // The stored amount when the topic has one (TR agency topics are in TRY); the old placeholder
-        // only stands in for a topic that publishes none, and is euro.
+        typeOfAction: dbTopic.typeOfAction?.trim() || null,
+        // The stored amount (TR agency topics are in TRY). A topic that publishes none shows "unknown".
         budgetPerProjectCents:
           dbTopic.budgetPerProjectCents !== null &&
           dbTopic.budgetPerProjectCents <= BigInt(Number.MAX_SAFE_INTEGER)
             ? Number(dbTopic.budgetPerProjectCents)
-            : 500000000,
+            : null,
         currency:
           dbTopic.budgetPerProjectCents !== null ? dbTopic.call?.currency?.trim() || 'EUR' : 'EUR',
-        numProjects: 3,
-        deadlines: (dbTopic.deadlines as Array<{ stage: number; at: string }>) || [],
-        description: t('mockDescription'),
-        keywords: t('mockKeywords').split(',').map((kw) => kw.trim()),
+        numProjects: dbTopic.numProjects,
+        deadlines: (
+          (dbTopic.deadlines as Array<{ stage: number; at: string; tz?: string | null }>) || []
+        ).map((d) => ({ stage: d.stage, at: d.at, tz: d.tz ?? null })),
+        description: dbTopic.description?.trim() ? dbTopic.description : null,
+        keywords: dbTopic.keywords,
       };
+      changeHistory = presentCallChanges(dbTopic.changeLog, {
+        field: (f) => t(`historyField.${f}`),
+        syncActor: (source) => t('historyActorSync', { source }),
+        join: (labels) => labels.join(', '),
+      });
+      summarySource = {
+        id: dbTopic.id,
+        identifier: dbTopic.identifier,
+        title: dbTopic.title,
+        description: dbTopic.description,
+        sourceUrl: dbTopic.sourceUrl,
+      };
+      prepWarning = computePrepWarning({
+        deadlines: dbTopic.deadlines,
+        nextDeadlineAt: dbTopic.nextDeadlineAt,
+        now,
+      });
     } else {
-      // Try live SEDIA fetch for valid topic identifier
-      const adapter = new SediaAdapter();
-      const result = await adapter.searchSedia({ text: id, pageSize: 5 });
-      const matched = result.topics.find(
-        (top) => top.identifier.toLowerCase() === id.toLowerCase()
-      );
+      // SEDIA has it but the store failed: shown from the live record.
+      const matched = liveTopic;
 
       if (matched) {
         call = {
           id: matched.identifier,
           title: matched.title,
-          programme: matched.frameworkProgramme || 'Horizon Europe',
+          programme: matched.frameworkProgramme?.trim() || null,
           status: matched.status,
-          typeOfAction: matched.typeOfAction || 'RIA (Research & Innovation Action)',
-          budgetPerProjectCents: matched.budgetPerProjectCents || 500000000,
+          typeOfAction: matched.typeOfAction?.trim() || null,
+          budgetPerProjectCents: matched.budgetPerProjectCents ?? null,
           currency: 'EUR',
-          numProjects: matched.numProjects || 3,
-          deadlines: matched.deadlines?.map((d) => ({ stage: d.stage, at: d.at })) || [],
-          description: matched.description || t('mockDescription'),
-          keywords: matched.keywords || t('mockKeywords').split(',').map((kw) => kw.trim()),
+          numProjects: matched.numProjects ?? null,
+          deadlines: matched.deadlines?.map((d) => ({ stage: d.stage, at: d.at, tz: d.tz })) || [],
+          description: matched.description?.trim() ? matched.description : null,
+          keywords: matched.keywords ?? [],
         };
+        prepWarning = computePrepWarning({ deadlines: matched.deadlines, nextDeadlineAt: null, now });
       }
     }
   } catch (e) {
@@ -114,6 +171,113 @@ export default async function CallDetailsPage({
   if (!call) {
     notFound();
   }
+
+  // Outside the try: a failed archive or summary read must fail the page, not show "no documents".
+  let documents: CallDocumentView[] = [];
+  let aiSummary: CallAiSummaryView | null = null;
+  if (summarySource) {
+    const topic = summarySource;
+    const tenantId = scope.tenantId;
+    const promptLocale: PromptLocale = locale === 'en' ? 'en' : 'tr';
+    documents = await listCallDocuments(prisma, topic.id);
+    aiSummary = await withTenant(tenantId, (tx) =>
+      getCallSummary(tx, { tenantId, topic, documents, locale: promptLocale }),
+    );
+  }
+  const tPrep = await getTranslations('callPrep');
+  const prepMessage = prepWarningMessage(prepWarning, (key, values) => tPrep(key, values));
+
+  const tabs = [
+    {
+      id: 'summary',
+      label: t('tabSummary'),
+      content: (
+        <div className="space-y-8">
+          <div>
+            <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
+              {t('deadlinesTitle')}
+            </h3>
+            <ul className="space-y-3 text-xs sm:text-sm text-ink-2">
+              {call.deadlines.map((d) => (
+                <li key={d.stage}>
+                  <strong className="text-ink">{t('stageLabel', { stage: d.stage })}</strong>{' '}
+                  <ZonedDateTime iso={d.at} zone={d.tz} locale={locale} />
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <h2 className="text-lg sm:text-xl font-bold text-ink mb-4 font-heading">
+              {t('topicDescriptionTitle')}
+            </h2>
+            {call.description ? (
+              <div className="prose max-w-none text-ink-2 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">
+                {call.description}
+              </div>
+            ) : (
+              <p className="text-sm text-muted">{t('descriptionEmpty')}</p>
+            )}
+          </div>
+          <div>
+            <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
+              {t('keywordsTitle')}
+            </h3>
+            {call.keywords.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {call.keywords.map((kw) => (
+                  <span key={kw} className="bg-ground border border-border text-ink-2 px-3 py-1 rounded-full text-xs font-medium">
+                    {kw}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-muted">{t('keywordsEmpty')}</p>
+            )}
+          </div>
+          <PartnerSignalBox
+            topicIdentifier={call.id}
+            upgradeHref={getWorkspaceRoute('settingsBilling', locale, workspace)}
+            links={{
+              partnerHref: getWorkspaceRoute('partnerDetail', locale, workspace, ':pic'),
+              addToRelationships: createRelationship,
+            }}
+          />
+          <SimilarProjectsBox
+            topicIdentifier={call.id}
+            upgradeHref={getWorkspaceRoute('settingsBilling', locale, workspace)}
+          />
+        </div>
+      ),
+    },
+    {
+      id: 'rules',
+      label: t('tabRules'),
+      content: (
+        <ul className="space-y-2 text-xs sm:text-sm text-ink-2">
+          <li>
+            <strong className="text-ink">{t('budgetPerProject')}</strong>{' '}
+            {call.budgetPerProjectCents === null
+              ? t('unknownValue')
+              : formatMinorWhole(call.budgetPerProjectCents, call.currency, locale)}
+          </li>
+          <li>
+            <strong className="text-ink">{t('expectedProjects')}</strong>{' '}
+            {call.numProjects ?? t('unknownValue')}
+          </li>
+        </ul>
+      ),
+    },
+    {
+      id: 'documents',
+      label: t('tabDocuments'),
+      content: <CallDocumentsList documents={documents} locale={locale} />,
+    },
+    {
+      id: 'history',
+      label: t('tabHistory'),
+      content: <ChangeHistory entries={changeHistory} locale={locale} />,
+    },
+  ];
 
   return (
     <div className="max-w-4xl mx-auto py-4 sm:px-4 md:p-8">
@@ -131,13 +295,13 @@ export default async function CallDetailsPage({
           <div>
             <div className="flex flex-wrap items-center gap-2 mb-2">
               <span className="text-xs font-semibold bg-accent/15 text-accent-ink border border-accent/20 px-2.5 py-0.5 rounded-full uppercase tracking-wider">
-                {call.programme}
+                {call.programme ?? t('unknownValue')}
               </span>
-              <span className="text-xs font-semibold bg-ok/15 text-ok border border-ok/20 px-2.5 py-0.5 rounded-full uppercase tracking-wider">
+              <span className="text-xs font-semibold bg-ok/15 text-ok-ink border border-ok/20 px-2.5 py-0.5 rounded-full uppercase tracking-wider">
                 {call.status}
               </span>
               <span className="text-xs font-semibold bg-ground text-ink-2 border border-border px-2.5 py-0.5 rounded-full uppercase tracking-wider">
-                {call.typeOfAction}
+                {call.typeOfAction ?? t('unknownValue')}
               </span>
             </div>
             <h1 className="text-2xl md:text-3xl font-bold font-heading text-ink mb-2">{call.title}</h1>
@@ -155,65 +319,10 @@ export default async function CallDetailsPage({
           />
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mb-8 border-t border-b border-border py-6">
-          <div>
-            <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
-              {t('keyMetrics')}
-            </h3>
-            <ul className="space-y-2 text-xs sm:text-sm text-ink-2">
-              <li>
-                <strong className="text-ink">{t('budgetPerProject')}</strong> {formatMinorWhole(call.budgetPerProjectCents, call.currency, locale)}
-              </li>
-              <li>
-                <strong className="text-ink">{t('expectedProjects')}</strong> {call.numProjects}
-              </li>
-            </ul>
-          </div>
-          <div>
-            <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
-              {t('deadlinesTitle')}
-            </h3>
-            <ul className="space-y-2 text-xs sm:text-sm text-ink-2 font-mono">
-              {call.deadlines.map((d) => (
-                <li key={d.stage}>
-                  <strong className="text-ink font-sans">{t('stageLabel', { stage: d.stage })}</strong>{' '}
-                  {new Date(d.at).toLocaleDateString(isTr ? 'tr-TR' : 'en-US')}
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
+        <PrepWarning message={prepMessage} />
+        <AiSummaryBox summary={aiSummary} locale={locale} />
 
-        <div>
-          <h2 className="text-lg sm:text-xl font-bold text-ink mb-4 font-heading">
-            {t('topicDescriptionTitle')}
-          </h2>
-          <div className="prose max-w-none text-ink-2 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">
-            {call.description}
-          </div>
-        </div>
-
-        <div className="mt-8 pt-6 border-t border-border">
-          <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
-            {t('keywordsTitle')}
-          </h3>
-          <div className="flex flex-wrap gap-2">
-            {call.keywords.map((kw) => (
-              <span key={kw} className="bg-ground border border-border text-ink-2 px-3 py-1 rounded-full text-xs font-medium">
-                {kw}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        <PartnerSignalBox
-          topicIdentifier={call.id}
-          upgradeHref={getWorkspaceRoute('settingsBilling', locale, workspace)}
-          links={{
-            partnerHref: getWorkspaceRoute('partnerDetail', locale, workspace, ':pic'),
-            addToRelationships: createRelationship,
-          }}
-        />
+        <Tabs label={t('tabsLabel')} items={tabs} fit />
       </div>
     </div>
   );

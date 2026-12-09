@@ -34,6 +34,7 @@ import {
   releaseAiReservation,
   reserveAiAction,
   resolveCredits,
+  settleAiReservation,
   type LlmMessage,
 } from '@/lib/llm';
 import { requireActionId } from '@/lib/required-id';
@@ -401,6 +402,9 @@ async function evaluateClaimed(owner: Owner, analysisId: string, row: Claimed, l
       data: { status: 'DONE' },
     });
     if (done.count !== 1) throw new Error('analysis claim was taken over, or a document expired, before the result was written');
+    // The delivered result keeps its charge: the settle marker is written in this same transaction, so
+    // the reconciler (src/lib/ai-reservation-reconcile.ts) never sees a DONE run as an orphan (NG-498).
+    await settleAiReservation(tx, { tenantId, module: EVALUATE_MODULE, refId: runRef(id, row.claimedAt) });
   });
 
   return {

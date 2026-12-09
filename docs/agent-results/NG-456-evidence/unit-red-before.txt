@@ -1,0 +1,59 @@
+       × fetches the opportunity without `include: { topic: true }` and looks up the topic separately 8ms
+       × skips the topic lookup and still drafts when the opportunity has no topicId 2ms
+       × answers NOT_FOUND when the opportunity does not exist, without ever calling Prisma with a phantom include 1ms
+       × refuses missing before any model call or credit 1ms
+       × refuses null before any model call or credit 0ms
+       × refuses empty text before any model call or credit 0ms
+       × refuses zero before any model call or credit 0ms
+       × refuses negative before any model call or credit 0ms
+       × refuses too large before any model call or credit 0ms
+       × refuses text before any model call or credit 0ms
+       × refuses hex before any model call or credit 0ms
+       × refuses boolean before any model call or credit 0ms
+       × refuses array before any model call or credit 0ms
+       × a bad section after a good one still costs nothing 0ms
+       × a word limit stored as digits keeps working 1ms
+       × fills all three sections on success 1ms
+       × an embedding key rejected as unset answers its code and saves no note 0ms
+       × an embedding outage answers its code and saves no note 0ms
+       × an unset generation key answers its code and saves no note 0ms
+       × a refused credit reservation answers its code and saves no note 0ms
+       × anything else answers its code and saves no note 0ms
+       × drafts all three sections without background search when no embedding key is set 0ms
+       × a template this tenant cannot use answers NOT_FOUND before any model call 0ms
+       × creates the note when there is none yet, keeping only template sections 0ms
+       × updates an existing note within the tenant 0ms
+       × another tenant's note id, or an opportunity outside the tenant, is NOT_FOUND 0ms
+       × a malformed payload is INVALID 0ms
+       ✓ fetches the note without `include: { opportunity: true }` and looks up the opportunity separately 28ms
+       ✓ throws a clear error when the note references an opportunity that no longer resolves 1ms
+       ✓ throws when the note does not exist 0ms
+⎯⎯⎯⎯⎯⎯ Failed Tests 27 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft > fetches the opportunity without `include: { topic: true }` and looks up the topic separately
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft > skips the topic lookup and still drafts when the opportunity has no topicId
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft > answers NOT_FOUND when the opportunity does not exist, without ever calling Prisma with a phantom include
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — a section without a usable word limit > refuses missing before any model call or credit
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — a section without a usable word limit > refuses null before any model call or credit
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — a section without a usable word limit > refuses empty text before any model call or credit
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — a section without a usable word limit > refuses zero before any model call or credit
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — a section without a usable word limit > refuses negative before any model call or credit
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — a section without a usable word limit > refuses too large before any model call or credit
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — a section without a usable word limit > refuses text before any model call or credit
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — a section without a usable word limit > refuses hex before any model call or credit
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — a section without a usable word limit > refuses boolean before any model call or credit
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — a section without a usable word limit > refuses array before any model call or credit
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — a section without a usable word limit > a bad section after a good one still costs nothing
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — a section without a usable word limit > a word limit stored as digits keeps working
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — typed failure instead of a throw > fills all three sections on success
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — typed failure instead of a throw > an embedding key rejected as unset answers its code and saves no note
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — typed failure instead of a throw > an embedding outage answers its code and saves no note
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — typed failure instead of a throw > an unset generation key answers its code and saves no note
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — typed failure instead of a throw > a refused credit reservation answers its code and saves no note
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — typed failure instead of a throw > anything else answers its code and saves no note
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — typed failure instead of a throw > drafts all three sections without background search when no embedding key is set
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > generateConceptNoteDraft — typed failure instead of a throw > a template this tenant cannot use answers NOT_FOUND before any model call
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > saveConceptNote — Save works with or without a note > creates the note when there is none yet, keeping only template sections
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > saveConceptNote — Save works with or without a note > updates an existing note within the tenant
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > saveConceptNote — Save works with or without a note > another tenant's note id, or an opportunity outside the tenant, is NOT_FOUND
+ FAIL  src/modules/m2/server/actions.test.ts > m2 actions — phantom relation regression > saveConceptNote — Save works with or without a note > a malformed payload is INVALID
+      Tests  27 failed | 3 passed (30)

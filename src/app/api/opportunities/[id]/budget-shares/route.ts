@@ -2,15 +2,22 @@ import { NextResponse } from 'next/server';
 
 import { internalError } from '@/lib/api-error';
 import { gateRecords, readJson, refuse } from '@/lib/gates/records-api';
-import { BudgetShareInputSchema, listBudgetShares, saveBudgetShare } from '@/lib/gates/readiness-records';
+import {
+  BudgetShareInputSchema,
+  BudgetShareMemberChangedError,
+  listBudgetShares,
+  saveBudgetShare,
+} from '@/lib/gates/readiness-records';
 import { isPresentId } from '@/lib/required-id';
 
 /**
  * The budget share range of each seat of one opportunity (NG-34, spec §12 G1).
  *
  *   GET → 200 `{ shares }`
- *   PUT → body `{ seatId, minCents, maxCents, currency?, agreed }`, one seat
+ *   PUT → body `{ seatId, minCents, maxCents, currency?, agreed, expectedOrganizationId }`, one seat
  *         200 `{ share }` | 400 `invalid_body` (also min above max) | 404 `not_found`
+ *         | 409 `seat_member_changed` (NG-391: the seat's organisation is not `expectedOrganizationId`,
+ *         the member the screen showed; nothing is written)
  *
  * Writing takes `manage_workspaces`, as a seat does; reading `view_proposal`. A seat of another
  * opportunity or tenant is `not_found`.
@@ -43,6 +50,7 @@ export async function PUT(req: Request, { params }: Params) {
     if (!saved) return refuse('not_found', 404);
     return NextResponse.json({ share: saved });
   } catch (error) {
+    if (error instanceof BudgetShareMemberChangedError) return refuse(error.code, 409);
     console.error('[budget-shares][PUT]', error);
     return internalError();
   }

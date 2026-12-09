@@ -64,7 +64,6 @@ vi.mock('@/lib/k5-pipeline/pipelineStore', () => ({
   addInMemoryOpportunity: vi.fn(reached),
   updateInMemoryOpportunityStage: vi.fn(reached),
   updateInMemoryOpportunityOwner: vi.fn(reached),
-  addInMemoryOpportunityNote: vi.fn(reached),
 }));
 // The approvals actions write through src/lib/approval-requests.ts (AKTAR-MURBCJ0A-1).
 vi.mock('@/lib/approval-requests', async (importOriginal) => {
@@ -77,6 +76,7 @@ import { isForbiddenRole, FORBIDDEN_ROLE_DIGEST } from '@/lib/forbidden-role';
 
 import * as pipeline from '@/app/[locale]/(app)/[workspace]/pipeline/actions';
 import * as consortium from '@/app/[locale]/(app)/[workspace]/pipeline/[id]/consortium/actions';
+import * as oppTasks from '@/app/[locale]/(app)/[workspace]/pipeline/[id]/task-actions';
 import * as evidence from '@/app/[locale]/(app)/[workspace]/evidence/actions';
 import * as conceptNotes from '@/app/[locale]/(app)/[workspace]/concept-notes/actions';
 import * as approvals from '@/app/[locale]/(app)/[workspace]/approvals/actions';
@@ -113,14 +113,19 @@ const ACTIONS: [string, Action, () => Promise<unknown>][] = [
   ['pipeline.assignOpportunityOwner', 'manage_workspaces', () => pipeline.assignOpportunityOwner({ opportunityId: 'opp-1', ownerId: 'u', ownerName: 'n' })],
   ['pipeline.moveOpportunityStage', 'manage_workspaces', () => pipeline.moveOpportunityStage('opp-1', 'G1')],
   ['pipeline.evaluateOpportunityGate', 'evaluate_gates', () => pipeline.evaluateOpportunityGate({ opportunityId: 'opp-1', gate: 'G1' })],
-  ['pipeline.addOpportunityNote', 'edit_proposal', () => pipeline.addOpportunityNote({ opportunityId: 'opp-1', text: 't', authorName: 'a', authorAvatar: 'a' })],
+  ['pipeline.addOpportunityNote', 'edit_proposal', () => pipeline.addOpportunityNote({ opportunityId: 'opp-1', text: 't' })],
   ['pipeline.logEffort', 'edit_proposal', () => pipeline.logEffort({ opportunityId: 'opp-1', date: '2026-09-30', hours: 2 })],
+  // NG-464: opportunity tasks
+  ['oppTasks.createOpportunityTaskAction', 'edit_proposal', () => oppTasks.createOpportunityTaskAction({ opportunityId: 'opp-1', title: 't', assigneeUserId: null, dueAt: null, dueTz: null })],
+  ['oppTasks.updateOpportunityTaskAction', 'edit_proposal', () => oppTasks.updateOpportunityTaskAction({ taskId: 'task-1', status: 'DONE' })],
   // consortium seats
   ['consortium.addSeat', 'manage_workspaces', () => consortium.addSeat('opp-1', 'coordinator')],
   ['consortium.findCandidates', 'manage_workspaces', () => consortium.findCandidates('seat-1')],
   ['consortium.assignSeat', 'manage_workspaces', () => consortium.assignSeat('seat-1', 'org-1')],
   ['consortium.confirmSeat', 'manage_approvals', () => consortium.confirmSeat('seat-1', 'opp-1', 'org-1')],
   ['m8.confirmSeatAssignment', 'manage_approvals', () => m8.confirmSeatAssignment('seat-1', 'opp-1')],
+  ['consortium.declineSeat', 'manage_approvals', () => consortium.declineSeat('seat-1', 'opp-1', 'org-1')],
+  ['m8.declineSeatInvitation', 'manage_approvals', () => m8.declineSeatInvitation({ seatId: 'seat-1', opportunityId: 'opp-1' })],
   ['m8.computeSeatCandidates', 'manage_workspaces', () => m8.computeSeatCandidates('opp-1', 'seat-1')],
   ['m8.inviteCandidateToSeat', 'manage_workspaces', () => m8.inviteCandidateToSeat('seat-1', 'org-1', 'opp-1')],
   // evidence
@@ -206,8 +211,8 @@ beforeEach(() => {
 });
 
 describe('every mapped write action follows rbac.ts for all six roles', () => {
-  test('the table covers all 60 mapped actions (Y-3 appendix A minus the portal and two reads, plus 8 the inventory mis-marked, plus updateRelationship, plus the 2 seat confirmations)', () => {
-    expect(ACTIONS).toHaveLength(60);
+  test('the table covers all 64 mapped actions (NG-464 adds the two task writes; NG-420 adds the decline pair; Y-3 appendix A minus the portal and two reads, plus 8 the inventory mis-marked, plus updateRelationship, plus the 2 seat confirmations)', () => {
+    expect(ACTIONS).toHaveLength(64);
   });
 
   for (const [name, permission, call] of ACTIONS) {

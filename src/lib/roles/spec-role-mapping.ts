@@ -6,8 +6,8 @@ import { Role } from '@prisma/client';
  * `src/lib/rbac.ts`; this file only records which code role stands for which
  * specification role, and where the two differ.
  *
- * Denetçi and Uzman have no code role. Their lists stay empty on purpose: a
- * caller must not treat MEMBER or GUEST_PARTNER as a stand-in for them.
+ * Denetçi has no code role; its list stays empty on purpose: a caller must not
+ * treat MEMBER or GUEST_PARTNER as a stand-in for it. Uzman maps to EXPERT (NG-61).
  */
 
 export const SPEC_ROLES = ['ADMIN', 'KOORDINATOR', 'ORTAK', 'UZMAN', 'DENETCI'] as const;
@@ -49,12 +49,13 @@ export const SPEC_ROLE_MAPPING: Record<SpecRole, SpecRoleMapping> = {
     ],
   },
   UZMAN: {
-    codeRoles: [],
-    status: 'none',
+    codeRoles: [Role.EXPERT],
+    status: 'partial',
     gaps: [
-      'No code role. ExpertPreRegistration has no account and no Role.',
-      'A Reviewer seat with contribute_assigned covers the internal evaluation only; no role scopes reading to assigned calls.',
-      'The specification gives it approvals (call eligibility, internal evaluation), so it is not read-only.',
+      'An EXPERT reads the whole call catalogue, assigned or not (NG-441, K-590184): list and detail under /uzman, catalogue columns only. The tenant data on a call (eligibility setting and decision), opportunities and panels stay limited to its assignments (ExpertAssignment, isAssigned); an unassigned opportunity is hidden. The narrowing is in the app layer (isAssigned) and, since NG-432 (S2), also in the database: the expert_self RLS policies read app.user_id and keep an EXPERT session to its own ExpertAssignment rows and its assigned opportunities and proposals.',
+      'Call eligibility approval exists only when the tenant switches expertEligibilityApprovalEnabled on (default off).',
+      'The internal evaluation runs through a panel Reviewer seat (contribute_assigned). For an EXPERT the seat is not enough: the panel page and saveEvaluation also require a live opportunity assignment (passesExpertOpportunityGate); a call assignment does not open it.',
+      'ExpertPreRegistration has no account. A User becomes EXPERT only through an invitation; linking a pre-registration to an account is S2.',
     ],
   },
   DENETCI: {

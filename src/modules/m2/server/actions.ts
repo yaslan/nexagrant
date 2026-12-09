@@ -3,14 +3,20 @@
 import { prisma, withTenant } from '@/lib/db';
 import { requireTenantAction } from '@/lib/tenant';
 import { isPresentId } from '@/lib/required-id';
-import { generateText } from '@/lib/llm';
+import { embeddingConfigured, generateText } from '@/lib/llm';
 import { separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
 import { assertModuleAccess } from '@/lib/modules/access';
 import { retrieveChunks } from '@/lib/rag';
 import { Document as DocxDocument, Packer, Paragraph, TextRun } from 'docx';
 import { PRODUCT_NAME } from '@/lib/brand';
-import { findAccessibleTemplate, sectionsWithWordLimit, templateSections } from './templates';
+import { z } from 'zod';
+import { findAccessibleTemplate, firstInvalidSectionKey, sectionsWithWordLimit, templateSections } from './templates';
+import { classifyDraftError, type DraftStage } from './draft-error';
+import { hasDraftText, missingSectionKeys } from './draft-text';
+import { needsFigureReview } from './ungrounded-figures';
+import { CONCEPT_SECTION_CONCURRENCY, mapWithConcurrency } from './bounded-concurrency';
+import type { ConceptDraftFailure, ConceptDraftResult, ConceptNoteContent, ConceptSaveResult } from '../types';
 
 /**
  * M2 concept notes.
@@ -26,9 +32,6 @@ import { findAccessibleTemplate, sectionsWithWordLimit, templateSections } from 
  * client-supplied `templateId` alone therefore read another tenant's template
  * (TASK-MTVTU103F11XJ). Both lookups now go through `findAccessibleTemplate`.
  */
-
-/** `ConceptNote.content`: the drafted markdown, keyed by section. */
-type ConceptNoteContent = Record<string, string>;
 
 /**
  * The Opportunity this module drafts against.
@@ -58,16 +61,66 @@ interface AiUsageLogRow {
   createdAt: Date;
 }
 
+/**
+ * Drafts every template section with the model and saves the note.
+ *
+ * NG-456: answers `{ ok: false, code }` instead of throwing. A thrown action
+ * error reaches a production browser as "Minified React error #441" with its
+ * message withheld, and the editor printed exactly that (6 December live
+ * test). The module gate and the role check still throw: their refusals carry
+ * a digest the browser can read (use-action-error-text.ts), and every gated
+ * action shares that contract (tests/modules/ai-module-gate.test.ts,
+ * tests/server-action-rbac.test.ts). On success the drafted sections come back
+ * with the id, so the editor shows them without a reload.
+ */
+/**
+ * NG-479: the draft action's input, checked before any call. `inputs` is the free-form
+ * answers object the template prompt reads; bounded like the save payload, because
+ * every value is written into a model prompt and a stored note.
+ */
+const generateConceptNoteDraftInput = z.object({
+  opportunityId: z.string().min(1).max(64),
+  templateId: z.string().min(1).max(64),
+  inputs: z
+    .record(z.string().max(64), z.string().max(100_000))
+    .refine((value) => Object.keys(value).length <= 50),
+});
+
 export async function generateConceptNoteDraft(
   opportunityId: string,
   templateId: string,
   inputs: Record<string, string>
-) {
+): Promise<ConceptDraftResult> {
   // Module gate: refuse before any side effect — an LLM call writes AiUsageLog
   // and debits CreditLedger, so a closed module checked later still costs credits.
   await assertModuleAccess('M2');
   const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
 
+  // NG-479: a malformed call is refused before the first lookup or model call.
+  const parsed = generateConceptNoteDraftInput.safeParse({ opportunityId, templateId, inputs });
+  if (!parsed.success) return { ok: false, code: 'INVALID' };
+
+  let stage: DraftStage = 'setup';
+  try {
+    return await draftConceptNote(opportunityId, templateId, inputs, tenantId, userId, (next) => {
+      stage = next;
+    });
+  } catch (error) {
+    // The raw reason (provider body, key name, DB error) stays here; the
+    // browser gets the code only.
+    console.error(`[M2] concept note draft failed at ${stage}`, error);
+    return classifyDraftError(error, stage);
+  }
+}
+
+async function draftConceptNote(
+  opportunityId: string,
+  templateId: string,
+  inputs: Record<string, string>,
+  tenantId: string,
+  userId: string,
+  enter: (stage: DraftStage) => void
+): Promise<ConceptDraftResult> {
   // 1. Get the opportunity — scoped to the session tenant
   const opp = await withTenant<OpportunityWithTopic | null>(tenantId, (tx) =>
     tx.opportunity.findFirst({
@@ -75,7 +128,7 @@ export async function generateConceptNoteDraft(
     })
   );
 
-  if (!opp) throw new Error('Opportunity not found');
+  if (!opp) return { ok: false, code: 'NOT_FOUND' };
 
   // 1b. Topic is shared catalogue data with no Prisma relation to Opportunity
   // (see the OpportunityWithTopic comment) — fetched separately by topicId.
@@ -91,56 +144,153 @@ export async function generateConceptNoteDraft(
   // built from another tenant's template.
   const template = await findAccessibleTemplate(templateId, tenantId);
 
-  if (!template) throw new Error('Template not found');
+  if (!template) return { ok: false, code: 'NOT_FOUND' };
 
   // Every section's word limit is checked before the first RAG or model call.
-  const schema = sectionsWithWordLimit(templateSections(template.schema));
+  // Answered, not thrown (NG-456), and the key is read off the template.
+  const sections = templateSections(template.schema);
+  const invalidSection = firstInvalidSectionKey(sections);
+  if (invalidSection !== null) return { ok: false, code: 'INVALID_SECTION', section: invalidSection };
+  const schema = sectionsWithWordLimit(sections);
 
   // 3. For each section, search RAG for context and generate text
   const locale = await promptLocale();
   const content: Record<string, string> = {};
 
-  for (const section of schema) {
-    // Basic RAG search
-    const searchQuery = `${opp.title} ${topic?.title || ''} ${section.promptKey}`;
-    const ragResults = await retrieveChunks(searchQuery, 3, tenantId, { userId });
-    
-    let contextStr = '';
-    if (ragResults && Array.isArray(ragResults)) {
-      contextStr = ragResults.map(r => r.text).join('\n\n');
-    }
-
-    // `String(...)` keeps what the template literal printed for a missing topic or
-    // promptKey ("undefined"). `section` comes from a template a tenant can own, so
-    // `promptKey` is data like the rest; `maxWords` was checked above.
-    const request = separatedPrompt(
-      'm2/concept-note-section',
-      { maxWords: section.maxWords },
-      {
-        topic_title: String(topic?.title),
-        topic_identifier: String(topic?.identifier),
-        opportunity_title: opp.title,
-        additional_inputs: JSON.stringify(inputs),
-        background_context: contextStr,
-        section_task: String(section.promptKey),
-      },
-      locale
-    );
-
-    const generatedText = await generateText({
-      tenantId,
-      userId,
-      module: 'M2',
-      purpose: `Drafting section: ${section.key}`,
-      proposalId: opportunityId,
-      section: section.key,
-      ...request
-    });
-    
-    content[section.key] = generatedText;
+  // NG-456: the background search needs an embedding key, the draft itself does
+  // not. Production had the generation key and no embedding key (NG-453), and
+  // every draft died in `embedText` before the model was asked. Without the key
+  // the sections are drafted from the opportunity and topic alone; nothing is
+  // invented in place of the missing context (rag.ts, TASK-MTUH5L8MJ6S8E).
+  const useRetrieval = embeddingConfigured();
+  if (!useRetrieval) {
+    console.warn('[M2] embedding key not set; drafting the concept note without background search');
   }
 
+  // NG-456 B1/Bulgu 2: per section, not per draft. `groundedSections` says which
+  // sections had background text; `needsReview` marks the ones that had none and
+  // still came back with a figure, so the editor can point at them.
+  const groundedSections: Record<string, boolean> = {};
+  const needsReview: Record<string, boolean> = {};
+
+  type SectionOutcome =
+    | { ok: true; key: string; text: string; grounded: boolean; needsReview: boolean }
+    | { ok: false; key: string; failure: ConceptDraftFailure };
+
+  // Where each section is now (NG-474 Ö4): read by the log lines below, so a section
+  // failure names its own stage, not the draft's outer stage.
+  const stageBySection = new Map<string, DraftStage>();
+
+  // One section, errors caught and returned as a value (never thrown), so one failed
+  // section cannot cancel the others in `mapWithConcurrency`.
+  const draftOneSection = async (section: (typeof schema)[number]): Promise<SectionOutcome> => {
+    stageBySection.set(section.key, 'retrieval');
+    try {
+      let contextStr = '';
+      if (useRetrieval) {
+        const searchQuery = `${opp.title} ${topic?.title || ''} ${section.promptKey}`;
+        const ragResults = await retrieveChunks(searchQuery, 3, tenantId, { userId });
+        if (ragResults && Array.isArray(ragResults)) {
+          contextStr = ragResults.map(r => r.text).join('\n\n');
+        }
+      }
+      const sectionGrounded = contextStr.trim() !== '';
+
+      // `String(...)` keeps what the template literal printed for a missing topic or
+      // promptKey ("undefined"). `section` comes from a template a tenant can own, so
+      // `promptKey` is data like the rest; `maxWords` was checked above.
+      const request = separatedPrompt(
+        'm2/concept-note-section',
+        { maxWords: section.maxWords },
+        {
+          topic_title: String(topic?.title),
+          topic_identifier: String(topic?.identifier),
+          opportunity_title: opp.title,
+          additional_inputs: JSON.stringify(inputs),
+          background_context: contextStr,
+          section_task: String(section.promptKey),
+        },
+        locale
+      );
+
+      stageBySection.set(section.key, 'generation');
+      const generatedText = await generateText({
+        tenantId,
+        userId,
+        module: 'M2',
+        purpose: `Drafting section: ${section.key}`,
+        proposalId: opportunityId,
+        section: section.key,
+        ...request
+      });
+      // NG-479 (NG-474 Ö2): the figure scan runs inside this section's guard. Outside it, a
+      // throw would lose the other sections and the credits already spent on them.
+      // Scanned before the note is saved: the prompt's "write no figures" rule is not
+      // enforced by the model, so the output is checked here (B1).
+      const needsReview = needsFigureReview(generatedText, sectionGrounded);
+      return { ok: true, key: section.key, text: generatedText, grounded: sectionGrounded, needsReview };
+    } catch (error) {
+      // The raw reason stays in the server log; the answer carries the code only.
+      const sectionStage = stageBySection.get(section.key) ?? 'retrieval';
+      console.error(`[M2] concept note section ${section.key} failed at ${sectionStage}`, error);
+      return { ok: false, key: section.key, failure: classifyDraftError(error, sectionStage) };
+    }
+  };
+
+  // NG-474: sections are drafted in parallel, at most CONCEPT_SECTION_CONCURRENCY in
+  // flight. Results come back in template order, so the saved note keeps the template's
+  // section order whatever order the model calls finished in.
+  //
+  // NG-466 partial-draft contract kept: a section that fails is left blank and named in
+  // `missingSections`; the sections that succeeded are saved. The first failure in
+  // template order becomes `partialReason`. Every section is attempted (a failure no
+  // longer stops the rest), because each one is its own call with its own debit.
+  enter('generation');
+  // A section whose own catch threw (NG-474 Ö1) is kept blank like any failed one, and
+  // the others' text is not lost. The raw reason only reaches the server log, and the
+  // code it becomes is recorded here; `failed` reads that code back, so no caught value
+  // is returned from this action.
+  const rejectedFailure = new Map<number, ConceptDraftFailure>();
+  const outcomes = await mapWithConcurrency(
+    schema,
+    CONCEPT_SECTION_CONCURRENCY,
+    draftOneSection,
+    (index) => (reason) => {
+      const key = schema[index]?.key ?? `#${index}`;
+      const sectionStage = stageBySection.get(key) ?? 'retrieval';
+      console.error(`[M2] concept note section ${key} failed outside its guard at ${sectionStage}`, reason);
+      rejectedFailure.set(index, classifyDraftError(reason, sectionStage));
+    },
+    (section, index): SectionOutcome => ({
+      ok: false,
+      key: section.key,
+      failure: rejectedFailure.get(index) ?? { ok: false, code: 'UNKNOWN' },
+    })
+  );
+
+  let failure: ConceptDraftFailure | null = null;
+  for (const outcome of outcomes) {
+    if (outcome.ok) {
+      // Plain writes, computed inside the section's guard above: a section that
+      // succeeded is kept, and a section that failed has no key here at all.
+      groundedSections[outcome.key] = outcome.grounded;
+      content[outcome.key] = outcome.text;
+      needsReview[outcome.key] = outcome.needsReview;
+    } else if (!failure) {
+      failure = outcome.failure;
+    }
+  }
+
+  // NG-466 Ö3: nothing drafted means nothing to save. A failure is returned with
+  // its code; a clean run whose model returned only blank text is EMPTY_DRAFT.
+  if (!hasDraftText(content)) return failure ?? { ok: false, code: 'EMPTY_DRAFT' };
+  // A partial draft keeps every template key (blank where not written), as a full one does.
+  const missingSections = missingSectionKeys(schema, content);
+  for (const key of missingSections) content[key] = '';
+  const grounded = Object.values(groundedSections).some(Boolean);
+
   // 4. Save to db
+  enter('setup');
   const note = await withTenant(tenantId, (tx) =>
     tx.conceptNote.create({
       data: {
@@ -155,7 +305,116 @@ export async function generateConceptNoteDraft(
     })
   );
 
-  return note.id;
+  // `grounded: false` means no section had background documents: its numbers and
+  // names are not from the tenant's sources (B1). `groundedSections` gives the
+  // per-section picture, and `needsReview` marks the figures to check.
+  // NG-466: when `failure` is set this is a partial draft; `missingSections` names
+  // the sections it does not have and `partialReason` says why generation stopped.
+  return {
+    ok: true,
+    noteId: note.id,
+    content,
+    grounded,
+    groundedSections,
+    needsReview,
+    missingSections,
+    partialReason: failure?.code,
+  };
+}
+
+/**
+ * The note content restricted to the template's section keys (missing ones start
+ * empty). Shared by the create and update paths so a client cannot store keys the
+ * template does not have.
+ */
+function sectionContentFor(schema: unknown, content: Record<string, string>): ConceptNoteContent {
+  const sectionContent: ConceptNoteContent = {};
+  for (const section of templateSections(schema)) {
+    sectionContent[section.key] = content[section.key] ?? '';
+  }
+  return sectionContent;
+}
+
+const saveConceptNoteInput = z.object({
+  noteId: z.string().min(1).max(64).optional(),
+  opportunityId: z.string().min(1).max(64),
+  templateId: z.string().min(1).max(64),
+  // Bounded in both directions: a template has a handful of sections, so a payload
+  // with hundreds of keys is not an editor's.
+  content: z
+    .record(z.string().max(64), z.string().max(100_000))
+    .refine((value) => Object.keys(value).length <= 50),
+});
+
+/**
+ * NG-456: the editor's Save. Updates the note when there is one and creates it
+ * when there is none, so Save is there from the first keystroke — it used to
+ * appear only after a successful AI draft, and with the draft failing nobody
+ * could save at all and /konsept-notlar stayed empty.
+ *
+ * A new note keeps only the template's section keys (missing ones start
+ * empty), and both the opportunity and the template must be the session
+ * tenant's: `opportunityId` and `templateId` are client-supplied.
+ */
+export async function saveConceptNote(input: unknown): Promise<ConceptSaveResult> {
+  await assertModuleAccess('M2');
+  const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
+
+  const parsed = saveConceptNoteInput.safeParse(input);
+  if (!parsed.success) return { ok: false, code: 'INVALID' };
+  const { noteId, opportunityId, templateId, content } = parsed.data;
+
+  try {
+    if (noteId !== undefined) {
+      // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18).
+      if (!isPresentId(noteId)) return { ok: false, code: 'INVALID' };
+      // The note's own template decides which keys it keeps, same as the create path.
+      const existing = await withTenant(tenantId, (tx) =>
+        tx.conceptNote.findFirst({ where: { id: noteId, tenantId }, select: { templateId: true } })
+      );
+      if (!existing) return { ok: false, code: 'NOT_FOUND' };
+      const template = await findAccessibleTemplate(existing.templateId, tenantId);
+      // Still NOT_FOUND, with a reason, so the editor can say the template is the
+      // problem and that nothing was saved (NG-456 O2).
+      if (!template) return { ok: false, code: 'NOT_FOUND', reason: 'TEMPLATE' };
+      // `updateMany` keeps tenantId in the WHERE clause (see saveConceptNoteDraft).
+      const updated = await withTenant(tenantId, (tx) =>
+        tx.conceptNote.updateMany({
+          where: { id: noteId, tenantId },
+          data: { content: sectionContentFor(template.schema, content), updatedAt: new Date() },
+        })
+      );
+      return updated.count > 0 ? { ok: true, noteId } : { ok: false, code: 'NOT_FOUND' };
+    }
+
+    const opportunity = await withTenant(tenantId, (tx) =>
+      tx.opportunity.findFirst({ where: { id: opportunityId, tenantId }, select: { id: true } })
+    );
+    const template = await findAccessibleTemplate(templateId, tenantId);
+    if (!opportunity || !template) return { ok: false, code: 'NOT_FOUND' };
+
+    const sectionContent = sectionContentFor(template.schema, content);
+    // NG-466 Ö3: Save with no note yet must not create an empty concept note.
+    if (!hasDraftText(sectionContent)) return { ok: false, code: 'EMPTY' };
+
+    const note = await withTenant(tenantId, (tx) =>
+      tx.conceptNote.create({
+        data: {
+          tenantId,
+          opportunityId,
+          templateId,
+          content: sectionContent,
+          status: 'draft',
+          version: 1,
+          createdBy: userId,
+        },
+      })
+    );
+    return { ok: true, noteId: note.id };
+  } catch (error) {
+    console.error('[M2] concept note save failed', error);
+    return { ok: false, code: 'UNKNOWN' };
+  }
 }
 
 export async function saveConceptNoteDraft(noteId: string, content: ConceptNoteContent) {

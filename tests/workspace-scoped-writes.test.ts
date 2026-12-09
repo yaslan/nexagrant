@@ -34,6 +34,11 @@ function matches(row: Row, where: Record<string, unknown>): boolean {
 }
 
 const tx = vi.hoisted(() => ({
+  // NG-417 K3-4: createOpportunity stores the topic's own spelling; no topic is synced here.
+  topic: {
+    findUnique: vi.fn(async () => null),
+    findFirst: vi.fn(async () => null),
+  },
   workspace: {
     findFirst: vi.fn(
       async ({ where, orderBy }: { where: Record<string, unknown>; orderBy?: Array<Record<string, 'asc'>> }) => {
@@ -52,6 +57,16 @@ const tx = vi.hoisted(() => ({
       db.created.push(row);
       return row;
     }),
+  },
+  // NG-455: the form's first note is an `OpportunityNote` row written in the same transaction.
+  opportunityNote: {
+    create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+      id: 'note-1',
+      text: data.text,
+      authorUserId: data.authorUserId ?? null,
+      createdAt: new Date(),
+      author: null,
+    })),
   },
 }));
 
@@ -242,6 +257,9 @@ describe('createOpportunity refuses what is not a workspace slug, before the dat
     const res = await call({ workspaceSlug: 'ws-b', title: 'Fırsat', notes: 'satır 1\nsatır 2\t.' });
     expect(res.success).toBe(true);
     expect(db.created).toEqual([expect.objectContaining({ workspaceId: 'ws-b', stage: 'G0', notes: 'satır 1\nsatır 2\t.' })]);
+    expect(tx.opportunityNote.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ opportunityId: 'opp-1', text: 'satır 1\nsatır 2\t.' }) })
+    );
   });
 
   // NG-26: a stage records a gate already passed, so nothing starts past G0. A caller naming a

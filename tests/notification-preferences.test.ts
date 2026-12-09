@@ -8,6 +8,7 @@ import {
   PreferenceInputSchema,
   deliveryForType,
   resolveDelivery,
+  setPreferenceFor,
   type PreferenceRow,
 } from '@/lib/notifications/preferences';
 import { renderDigestMail, renderInstantMail, sendNotificationEmails, type OutboxItem } from '@/lib/notifications/email-outbox';
@@ -43,6 +44,7 @@ describe('§13 event list', () => {
   test('every stored type maps onto a §13 event or is explicitly outside it', () => {
     expect(NOTIFICATION_TYPE_EVENT).toEqual({
       SAVED_SEARCH_MATCH: 'NEW_MATCHING_CALL',
+      CALL_CHANGED: 'CALL_CHANGED',
       CREDIT_GRANTED: null,
       CREDIT_EXHAUSTED: null,
       EVIDENCE_EXPIRING: 'OBLIGATION_REMINDER',
@@ -150,6 +152,45 @@ describe('weekly digest mail', () => {
   });
 });
 
+// K-584554 (A): e-mail OFF drops the user's still-queued mails for that event.
+describe('e-mail OFF drops the queued mails of that event (K-584554 A)', () => {
+  const event = NOTIFICATION_EVENTS[0]!;
+  const typesOf = (ev: (typeof NOTIFICATION_EVENTS)[number]) =>
+    (Object.keys(NOTIFICATION_TYPE_EVENT) as (keyof typeof NOTIFICATION_TYPE_EVENT)[]).filter(
+      (t) => NOTIFICATION_TYPE_EVENT[t] === ev
+    );
+  const mockTx = () => {
+    const deleteMany = vi.fn(async () => ({ count: 2 }));
+    const upsert = vi.fn(async () => ({}));
+    const tx = { notificationPreference: { upsert }, notificationEmailItem: { deleteMany } } as unknown as TenantTx;
+    return { tx, deleteMany };
+  };
+
+  test('EMAIL OFF deletes only unsent rows of that user, that event, that tenant', async () => {
+    const { tx, deleteMany } = mockTx();
+    await setPreferenceFor(tx, 't1', 'u1', { event, channel: 'EMAIL', frequency: 'OFF' });
+    expect(typesOf(event).length).toBeGreaterThan(0);
+    expect(deleteMany).toHaveBeenCalledTimes(1);
+    expect(deleteMany).toHaveBeenCalledWith({
+      where: { tenantId: 't1', userId: 'u1', sentAt: null, type: { in: typesOf(event) } },
+    });
+  });
+
+  test('EMAIL WEEKLY or INSTANT keeps the queue (switching weekly ↔ instant deletes nothing)', async () => {
+    for (const frequency of ['WEEKLY', 'INSTANT'] as const) {
+      const { tx, deleteMany } = mockTx();
+      await setPreferenceFor(tx, 't1', 'u1', { event, channel: 'EMAIL', frequency });
+      expect(deleteMany).not.toHaveBeenCalled();
+    }
+  });
+
+  test('PANEL OFF does not touch the e-mail queue', async () => {
+    const { tx, deleteMany } = mockTx();
+    await setPreferenceFor(tx, 't1', 'u1', { event, channel: 'PANEL', frequency: 'OFF' });
+    expect(deleteMany).not.toHaveBeenCalled();
+  });
+});
+
 // NG-43 review Ö-2: the mail went but marking it sent failed. Counted in
 // `failures`, not thrown: the next recipient still gets their mail.
 describe('a failed mark after an accepted send', () => {
@@ -173,6 +214,10 @@ describe('a failed mark after an accepted send', () => {
     const marked: string[] = [];
     const tenantTx = (tenantId: string) =>
       ({
+        // NG-330: the item is sent only while the user's e-mail choice is not OFF.
+        notificationPreference: {
+          findMany: async () => [{ event: 'NEW_MATCHING_CALL', channel: 'EMAIL', frequency: 'INSTANT' }],
+        },
         notificationEmailItem: {
           findMany: async () => [item(tenantId === 't1' ? 'i1' : 'i2')],
           updateMany: async (args: {
@@ -211,5 +256,54 @@ describe('a failed mark after an accepted send', () => {
     expect(sent).toEqual(['t1@example.com', 't2@example.com']);
     expect(marked).toEqual(['i2']);
     expect(result).toMatchObject({ recipients: 2, mailsSent: 2, itemsSent: 2, failures: 1 });
+  });
+});
+
+/**
+ * NG-330 (B-1), pure half: the claim is made and renewed, then the user's e-mail
+ * choice is OFF. The batch must not reach the mailer; its claimed items are dropped.
+ */
+describe('e-mail switched OFF after the claim (NG-330 B-1)', () => {
+  test('the mailer is not called and the claimed item is deleted', async () => {
+    const system = {
+      notificationEmailItem: { findMany: async () => [{ tenantId: 't1', userId: 'u1' }] },
+      tenant: { findMany: async () => [{ id: 't1' }] },
+    } as unknown as SystemTx;
+    const deleted: unknown[] = [];
+    const tenantTx = {
+      notificationEmailItem: {
+        findMany: async () => [
+          {
+            id: 'i1',
+            type: 'SAVED_SEARCH_MATCH',
+            payload: { searchId: 's', searchName: 'X', matchCount: 1 },
+            createdAt: new Date('2026-11-10T09:00:00Z'),
+          },
+        ],
+        // The claim and the lease renewal both match the one item.
+        updateMany: async () => ({ count: 1 }),
+        deleteMany: async (args: unknown) => {
+          deleted.push(args);
+          return { count: 1 };
+        },
+      },
+      notificationPreference: {
+        findMany: async () => [{ event: 'NEW_MATCHING_CALL', channel: 'EMAIL', frequency: 'OFF' }],
+      },
+      membership: { findFirst: async () => ({ user: { email: 'u1@example.com', locale: 'tr' } }) },
+    } as unknown as TenantTx;
+    const sent: string[] = [];
+
+    const result = await sendNotificationEmails({
+      mode: 'INSTANT',
+      mailer: async (m) => void sent.push(m.to),
+      translatorFor: () => translator('tr'),
+      systemScope: (cb) => cb(system),
+      runTenant: (_tenantId, cb) => cb(tenantTx),
+    });
+
+    expect(sent).toEqual([]);
+    expect(deleted).toHaveLength(1);
+    expect(result).toMatchObject({ mailsSent: 0, itemsSent: 0, itemsDropped: 1 });
   });
 });

@@ -1,13 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { internalError } from '@/lib/api-error';
-import { SediaAdapter, type SediaSearchOptions } from '@/lib/adapters/sedia';
+import { SediaAdapter, type SediaSearchOptions, type SediaTopic } from '@/lib/adapters/sedia';
+import { parseTopicCode } from '@/lib/calls/resolve-topic';
+import { pinExactFirst } from '@/lib/calls-relevance';
 import { translateTopicsBatch } from '@/lib/translation';
 import { requireTenantApi } from '@/lib/tenant';
+import { ngGateResponse } from '@/lib/billing/nexagrant/route-gate';
 import { logger } from '@/lib/logger';
 import { UserWindowLimiter } from '@/lib/user-rate-limit';
 import { SEDIA_RESULT_WINDOW, clampSearchText } from '@/lib/calls-paging';
 import { cagrilarCache, searchCacheKey, shareInFlight } from '@/lib/cagrilar-cache';
+import type { TopicStatusCode } from '@/lib/call-display';
+import { filterByEffectiveStatus, sediaStatusCodesFor, totalIsUpperBound } from '@/lib/calls-status-filter';
+import { lookupTopicTrl, withTopicTrl } from '@/lib/calls-topic-trl';
 
 /**
  * The largest page this route asks SEDIA for. Every title on the page is
@@ -35,11 +41,21 @@ const PageParamSchema = z
   .pipe(z.number().max(CAGRILAR_MAX_PAGE_NUMBER));
 
 /**
+ * The call with this exact topic code, from SEDIA, or null when SEDIA has no such topic or did not
+ * answer. Read only: it does not store the call (the nightly K1 job writes Topic, and this route
+ * never does).
+ */
+async function exactTopicFor(code: string, signal: AbortSignal): Promise<SediaTopic | null> {
+  const lookup = await new SediaAdapter().findTopicByIdentifier(code, { signal });
+  return lookup.status === 'found' ? lookup.topic : null;
+}
+
+/**
  * Total time one search may take, SEDIA and translation together
  * (TASK-MUS7OVUMOJZP3). SEDIA had no timeout and translation queues behind a
  * process-wide limit, so the calls page could stay on "loading" for good. What
  * is left of the budget after SEDIA goes to translation; once it runs out the
- * topics go back in English with `translated: false`.
+ * topics go back in English with `translated: false` and `translationPartial: true`.
  */
 export const CAGRILAR_BUDGET_MS = 20_000;
 
@@ -71,6 +87,10 @@ export async function GET(request: NextRequest) {
   // anonymous caller could otherwise spend SEDIA and translation quota at will.
   const tenant = await requireTenantApi();
   if (!tenant.ok) return tenant.response;
+
+  // NG-250: the NexaGrant plan gate, before SEDIA or translation is spent.
+  const ngRefused = await ngGateResponse(tenant.scope, 'search_calls', 'call_search');
+  if (ngRefused) return ngRefused;
 
   const retryAfter = limiter.take(tenant.scope.userId);
   if (retryAfter !== null) {
@@ -109,20 +129,22 @@ export async function GET(request: NextRequest) {
     }
     const lang = (searchParams.get('lang') || searchParams.get('locale') || 'tr').toLowerCase();
     
-    // Status filter: 'OPEN', 'FORTHCOMING', 'CLOSED' or numeric codes ('31094501', '31094502', '31094503')
+    // Status filter: 'OPEN', 'FORTHCOMING', 'CLOSED' or numeric codes ('31094501', '31094502', '31094503').
+    // The requested statuses are the effective ones (a passed deadline is CLOSED); SEDIA is asked
+    // for the codes that can produce them, and the rows are filtered below (NG-404 K2-2).
     const statusParam = searchParams.get('status');
-    let statuses: string[] = ['31094501', '31094502']; // Default: Forthcoming and Open
-    
+    let requestedStatuses: TopicStatusCode[] = ['FORTHCOMING', 'OPEN']; // Default: Forthcoming and Open
+
     if (statusParam) {
-      const parts = statusParam.split(',').map(s => s.trim().toUpperCase());
-      const mapped: string[] = [];
-      parts.forEach(p => {
-        if (p === 'FORTHCOMING' || p === '31094501') mapped.push('31094501');
-        if (p === 'OPEN' || p === '31094502') mapped.push('31094502');
-        if (p === 'CLOSED' || p === '31094503') mapped.push('31094503');
-      });
-      if (mapped.length > 0) statuses = mapped;
+      const mapped = new Set<TopicStatusCode>();
+      for (const p of statusParam.split(',').map((s) => s.trim().toUpperCase())) {
+        if (p === 'FORTHCOMING' || p === '31094501') mapped.add('FORTHCOMING');
+        if (p === 'OPEN' || p === '31094502') mapped.add('OPEN');
+        if (p === 'CLOSED' || p === '31094503') mapped.add('CLOSED');
+      }
+      if (mapped.size > 0) requestedStatuses = [...mapped];
     }
+    const statuses = sediaStatusCodesFor(requestedStatuses);
 
     // Framework Programme filter
     const frameworkParam = searchParams.get('framework');
@@ -168,19 +190,44 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    let processedTopics = result.topics;
+    // Keep only the rows whose effective status (a passed deadline reads CLOSED) was asked for,
+    // and send that status on. The total stays SEDIA's count, which is an upper bound whenever
+    // a row can be dropped (totalIsUpperBound).
+    let processedTopics = filterByEffectiveStatus(result.topics, requestedStatuses, new Date());
+
+    // NG-462 K-2: a search that is a full topic code finds that call on page 1 even when SEDIA's
+    // relevance puts it on a later page. The exact lookup is one SEDIA call that is not cached.
+    // A call that is not found or SEDIA not answering leaves the page as it was.
+    if (page === 1) {
+      const code = parseTopicCode(text);
+      if (code) {
+        const exact = await exactTopicFor(code, signal);
+        const exactInStatus = exact ? filterByEffectiveStatus([exact], requestedStatuses, new Date())[0] ?? null : null;
+        processedTopics = pinExactFirst(processedTopics, exactInStatus, CAGRILAR_MAX_PAGE_SIZE);
+      }
+    }
+
+    const totalIsUpper = totalIsUpperBound(requestedStatuses);
     let translated = false;
+    let translationPartial = false;
 
     // If requested language is Turkish, translate titles & descriptions to Turkish,
-    // within what is left of the budget. A partial translation is thrown away so
-    // the list is never half Turkish, half English; the list then stays English
-    // with `translated: false` (MyMemory quota, timeout or error). Texts that were
-    // translated before come from translation.ts's cache, so only new ones are sent.
-    if (lang === 'tr' && processedTopics.length > 0 && !signal.aborted) {
-      const batch = await translateTopicsBatch(processedTopics, 'tr', signal);
-      if (!signal.aborted && batch.untranslated === 0) {
-        processedTopics = batch.items;
-        translated = true;
+    // within what is left of the budget. A text the service could not translate, or
+    // one kept English by a cost cap, stays in its original English; the texts that
+    // did translate are kept (NG-486 B3). `translationPartial` tells the page to show
+    // the "devamı İngilizce" note. A cancelled batch is not applied at all.
+    // Texts that were translated before come from translation.ts's cache.
+    if (lang === 'tr' && processedTopics.length > 0) {
+      // Until a batch answers, the list is not known to be Turkish, so the note is shown.
+      translationPartial = true;
+      if (!signal.aborted) {
+        const batch = await translateTopicsBatch(processedTopics, 'tr', signal);
+        if (!signal.aborted) {
+          const cutByCap = batch.overBudget > 0;
+          processedTopics = batch.items;
+          translated = batch.untranslated === 0 && !cutByCap;
+          translationPartial = !translated;
+        }
       }
     }
 
@@ -190,13 +237,24 @@ export async function GET(request: NextRequest) {
     // nightly k1-daily-calls job's job (src/lib/jobs/tasks/k1-daily-calls.ts,
     // cron 02:00); a live search only reads SEDIA.
 
+    // NG-46: the hand-entered `Topic.trl` beside each SEDIA topic (null = not
+    // known, shown as "unknown" on the calls page). A read, never a write;
+    // bound to the budget (an abort answers "unknown" at once).
+    const trlByIdentifier = await lookupTopicTrl(
+      tenant.scope.tenantId,
+      processedTopics.map((t) => t.identifier),
+      signal
+    );
+
     return NextResponse.json({
       success: true,
       totalResults: result.totalResults,
+      totalIsUpperBound: totalIsUpper,
       pageNumber: result.pageNumber,
       pageSize: result.pageSize,
-      topics: processedTopics,
+      topics: withTopicTrl(processedTopics, trlByIdentifier),
       translated,
+      translationPartial,
     });
   } catch (error) {
     // If the client aborted the request (closed page, cancelled, etc), the signal fires and

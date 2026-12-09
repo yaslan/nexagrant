@@ -43,8 +43,8 @@ test.describe.serial('NG-4 role and module menu', () => {
   test.afterAll(teardownRoleNavTenant);
 
   test('each code role gets the menu of its permissions', async ({ page }) => {
-    expect(await menuOf(page, 'TENANT_OWNER')).toEqual(['dashboard', 'calls', ...MODULE_ENTRIES.slice(0, 6), 'approvals', 'apiKeys', 'members', 'settings']);
-    expect(await menuOf(page, 'TENANT_ADMIN')).toEqual(['dashboard', 'calls', ...MODULE_ENTRIES.slice(0, 6), 'approvals', 'apiKeys', 'members', 'settings']);
+    expect(await menuOf(page, 'TENANT_OWNER')).toEqual(['dashboard', 'calls', ...MODULE_ENTRIES.slice(0, 6), 'approvals', 'apiKeys', 'members', 'experts', 'settings']);
+    expect(await menuOf(page, 'TENANT_ADMIN')).toEqual(['dashboard', 'calls', ...MODULE_ENTRIES.slice(0, 6), 'approvals', 'apiKeys', 'members', 'experts', 'settings']);
     expect(await menuOf(page, 'PIPELINE_MANAGER')).toEqual(['dashboard', 'calls', ...MODULE_ENTRIES, 'settings']);
     expect(await menuOf(page, 'WRITER')).toEqual(['calls', ...MODULE_ENTRIES, 'settings']);
     expect(await menuOf(page, 'MEMBER')).toEqual(['calls', ...MODULE_ENTRIES, 'settings']);

@@ -1,5 +1,5 @@
 {
-  "name": "next-temp",
+  "name": "nexagrant",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -47,12 +47,14 @@
     "m17:calibrate": "tsx scripts/m17-calibrate.ts",
     "jobs:seat-rescore": "tsx scripts/rescore-seat-candidates.ts",
     "jobs:alerts-sweep": "tsx scripts/run-alerts-sweep.ts",
+    "jobs:ai-reserve-reconcile": "tsx scripts/run-ai-reservation-reconcile.ts",
     "jobs:partner-search": "tsx scripts/run-partner-search.ts",
     "db:backfill-plan-version": "tsx scripts/backfill-subscription-plan-version.ts",
     "db:seed-public-sector-plans": "tsx scripts/seed-public-sector-plans.ts",
     "db:seed-blog": "tsx scripts/seed-blog-posts.ts",
     "gate:bytecode": "tsx scripts/verify-deployed-bytecode.ts",
-    "gate:core": "pnpm db:generate && pnpm lint && pnpm typecheck && pnpm test && pnpm i18n:check && pnpm rls:check && pnpm rls:bypass-check && pnpm rls:verify --require-db && pnpm db:rls-role && pnpm test:e2e && pnpm alerts:check",
+    "gate:core": "node scripts/gate-timed.mjs",
+    "gate:steps": "pnpm db:generate && pnpm lint && pnpm typecheck && pnpm test && pnpm i18n:check && pnpm rls:check && pnpm rls:bypass-check && pnpm rls:verify --require-db && pnpm db:rls-role && pnpm test:e2e && pnpm alerts:check",
     "gate": "node scripts/gate-lock.mjs pnpm run gate:core",
     "gate:isolated": "bash scripts/gate-isolated.sh",
     "backup:db": "bash scripts/backup/pg-backup.sh",

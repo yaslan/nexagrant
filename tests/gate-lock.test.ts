@@ -290,7 +290,7 @@ describe('gate-lock (FO-55)', () => {
     const lockDir = path.join(root, 'lock');
     try {
       mkdirSync(path.join(fakeRoot, 'scripts'));
-      for (const f of ['gate-lock.mjs', 'gate-cache.mjs']) {
+      for (const f of ['gate-lock.mjs', 'gate-cache.mjs', 'gate-preflight.mjs']) {
         writeFileSync(path.join(fakeRoot, 'scripts', f), readFileSync(path.join(import.meta.dirname, '..', 'scripts', f)));
       }
       const realModules = path.join(root, 'real-node_modules');
@@ -298,7 +298,7 @@ describe('gate-lock (FO-55)', () => {
       symlinkSync(realModules, path.join(fakeRoot, 'node_modules'));
       const res = spawnSync(process.execPath, [path.join(fakeRoot, 'scripts', 'gate-lock.mjs'), 'pnpm', 'run', 'gate:core'], {
         encoding: 'utf8',
-        env: { ...baseEnv, FONBRIDGE_GATE_LOCK_DIR: lockDir, FONBRIDGE_GATE_NO_CACHE: '1' },
+        env: { ...baseEnv, FONBRIDGE_GATE_LOCK_DIR: lockDir, FONBRIDGE_GATE_NO_CACHE: '1', FONBRIDGE_GATE_PREFLIGHT: '0' },
       });
       expect(res.status).toBe(1);
       expect(res.stderr).toContain('node_modules sembolik bağ');

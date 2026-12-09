@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { logger } from '@/lib/logger';
+import { dbTxMaxWaitMs } from '@/lib/env';
 
 /**
  * The one sanctioned way out of a tenant scope (TASK-MTVTPVTEBCF5Z, slice 6).
@@ -111,8 +112,9 @@ export const SYSTEM_SCOPE_PURPOSES = [
   /**
    * An anonymous visitor's form: no account and no tenant (expert pre-registration, FO-45;
    * readiness contact request, NG-175).
-   * The database opens only ExpertPreRegistration, ExpertFounderCounter, ExpertPreRegAttempt and PublicLead
-   * for it (FO-52, NG-175, prisma/rls.sql system_scope_open); any other table reads 0 rows and refuses writes.
+   * The database opens only ExpertPreRegistration, ExpertFounderCounter, ExpertPreRegAttempt and
+   * PublicLead for it (FO-52, NG-175, prisma/rls.sql system_scope_open); any other table
+   * reads 0 rows and refuses writes.
    * In reverse, ExpertPreRegistration and ExpertPreRegAttempt open only for this purpose,
    * 'platform-admin', 'platform-aggregate' and 'cross-tenant-job' (FO-92); PublicLead only for this
    * purpose, 'platform-admin' and 'cross-tenant-job'; ProvinceLeadRoute only for 'platform-admin' and
@@ -127,6 +129,14 @@ export const SYSTEM_SCOPE_PURPOSES = [
    * (name, e-mail, ORCID, LinkedIn, IP or token hash) is reachable under this purpose.
    */
   'expert-directory',
+  /**
+   * The cookie banner's consent record (NG-9; its own purpose since NG-367 Ö-3, SEC NG-363).
+   * The database opens CookieConsentRecord for it and nothing else: every other table reads 0
+   * rows and refuses writes. In reverse, CookieConsentRecord opens only for this purpose,
+   * 'platform-admin' and 'cross-tenant-job'; 'public-intake' no longer reaches it, and this
+   * purpose does not reach the expert or readiness forms' tables.
+   */
+  'cookie-consent',
 ] as const;
 
 export type SystemScopePurpose = (typeof SYSTEM_SCOPE_PURPOSES)[number];
@@ -183,6 +193,11 @@ export async function withSystemScopeOn<T>(
     // The brand is minted here and nowhere else — beside the statement that
     // makes the claim true.
     return callback(tx as SystemTx);
+  }, {
+    // Same wait as withTenantOn (DB_TX_MAX_WAIT_MS, default 2000). Without this
+    // the Auth.jwt membership lookup kept Prisma's 2 s default (NG-274).
+    // timeout is left at Prisma's default; the scope itself is unchanged.
+    maxWait: dbTxMaxWaitMs,
   });
 }
 

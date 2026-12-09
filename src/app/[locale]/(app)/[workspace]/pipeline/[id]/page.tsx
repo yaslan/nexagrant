@@ -9,9 +9,16 @@ import type { G0Computation } from '@/lib/scoring/g0-compute';
 import { DEFAULT_GATE_RULES } from '@/lib/scoring/defaults';
 import { canArchiveOpportunity } from '@/lib/pipeline/archive';
 import type { SavedG0Decision } from '@/lib/gates/latest-g0-decision';
+import { listDecisions } from '@/lib/k5-pipeline/withdrawal';
 
-import { OpportunityDetailClient, type G0Display, type OpportunityView } from './client';
+import { OpportunityDetailClient, type DecisionEntry, type G0Display, type OpportunityView } from './client';
 import type { EffortEntry } from './effort';
+import {
+  listOpportunityTasks,
+  listTaskAssignees,
+  type TaskAssignee,
+  type TaskEntry,
+} from '@/lib/k5-pipeline/opportunity-tasks';
 import { moduleGate } from '@/lib/modules/guard';
 
 /**
@@ -27,6 +34,8 @@ type OpportunityRow = {
   status: string;
   intendedRole: string | null;
   ownerId: string | null;
+  workspaceId: string;
+  g0ReapprovalRequiredAt: Date | null;
 };
 
 /** One `Effort` row as loaded here, before the user id is resolved to a display name. */
@@ -59,14 +68,16 @@ export default async function OpportunityDetailPage({
   params: Promise<{ locale: string; workspace: string; id: string }>;
 }) {
   const { locale, workspace, id } = await params;
+  const { tenantId, userId, role } = await requireTenantPageRole(locale, 'view_proposal');
   const locked = await moduleGate('M5', locale);
   if (locked) return locked;
-  const { tenantId, userId, role } = await requireTenantPageRole(locale, 'view_proposal');
 
   const loaded = await withTenant<{
     opp: OpportunityRow | null;
     g0: G0Computation | null;
     efforts: EffortEntry[];
+    tasks: TaskEntry[];
+    taskAssignees: TaskAssignee[];
     savedG0: SavedG0Decision | null;
   }>(tenantId, async (tx) => {
     // findFirst + tenantId, never findUnique on a guessable id, and `deletedAt: null` so a
@@ -81,9 +92,11 @@ export default async function OpportunityDetailPage({
         status: true,
         intendedRole: true,
         ownerId: true,
+        workspaceId: true,
+        g0ReapprovalRequiredAt: true,
       },
     });
-    if (!opp) return { opp: null, g0: null, efforts: [], savedG0: null };
+    if (!opp) return { opp: null, g0: null, efforts: [], tasks: [], taskAssignees: [], savedG0: null };
 
     // Past G0 the box shows the saved decision, not the live number (NG-69). Same ordering as
     // gates/evaluate.ts: newest first, erased rows are no decision.
@@ -128,7 +141,11 @@ export default async function OpportunityDetailPage({
 
     // The live score is only computed at G0; past G0 the box shows the saved decision (NG-69).
     const g0 = opp.stage === 'G0' ? await computeG0ForOpportunity(tx, tenantId, id) : null;
-    return { opp, g0, efforts, savedG0 };
+
+    // NG-464: the card's tasks, and who can be assigned one (live members reaching its workspace).
+    const tasks = await listOpportunityTasks(tx, tenantId, id);
+    const taskAssignees = await listTaskAssignees(tx, tenantId, opp.workspaceId);
+    return { opp, g0, efforts, tasks, taskAssignees, savedG0 };
   });
 
   if (!loaded.opp) notFound();
@@ -151,11 +168,23 @@ export default async function OpportunityDetailPage({
     stage: loaded.opp.stage,
     status: loaded.opp.status,
     intendedRole: loaded.opp.intendedRole,
+    g0ReapprovalRequiredAt: loaded.opp.g0ReapprovalRequiredAt?.toISOString() ?? null,
   };
 
   // Whether the archive control is offered at all. The server action re-checks it — hiding a
   // button is not authorisation — but showing a control that always refuses is its own defect.
   const canArchive = canArchiveOpportunity(role, loaded.opp.ownerId, userId);
+
+  // The decision log (NG-15 / NG-38): written by the withdrawal layer, read back here. Null means
+  // the opportunity is not this tenant's, which the `notFound()` above has already caught.
+  const decisionRows = await listDecisions({ tenantId }, id);
+  // Every kind is shown, REACTIVATE included (NG-241 Faz 2: its label is `detail.withdraw.kind.*`).
+  const decisions: DecisionEntry[] = (decisionRows ?? []).map((d) => ({
+    id: d.id,
+    kind: d.kind,
+    reason: d.reason,
+    decidedAt: d.decidedAt.toISOString(),
+  }));
 
   return (
     <OpportunityDetailClient
@@ -163,6 +192,9 @@ export default async function OpportunityDetailPage({
       g0={g0}
       savedG0={loaded.savedG0}
       efforts={loaded.efforts}
+      tasks={loaded.tasks}
+      taskAssignees={loaded.taskAssignees}
+      decisions={decisions}
       canArchive={canArchive}
       backHref={`/${locale}/${workspace}/pipeline`}
       locale={locale}

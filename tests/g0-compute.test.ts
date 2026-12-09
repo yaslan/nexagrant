@@ -93,6 +93,13 @@ function fakeClient(db: FakeDb) {
           : rows.find((t) => t.identifier === where.identifier);
         return hit ?? null;
       }),
+      // NG-417 K3-4: an identifier typed in another case is matched case-insensitively.
+      findFirst: vi.fn(async ({ where }: { where: { identifier?: { equals?: string; mode?: string } } }) => {
+        const want = where.identifier?.equals;
+        if (where.identifier?.mode !== 'insensitive' || typeof want !== 'string') return null;
+        const rows = [...(db.topics ?? [])].sort((a, b) => a.identifier.localeCompare(b.identifier));
+        return rows.find((t) => t.identifier.toLowerCase() === want.toLowerCase()) ?? null;
+      }),
     },
     topicMatch: {
       // The K1 row is looked up with findFirst (`opportunityId: null` cannot go into a
@@ -449,6 +456,19 @@ describe('loadG0Snapshot()', () => {
       seats: [],
     });
     expect(snapshot.topic?.id).toBe('topic-1');
+  });
+
+  // NG-417 K3-4: the pipeline form used to keep the code as typed; a lower-case copy lost the topic.
+  it('resolves a portal identifier typed in another case, with stray spaces', async () => {
+    const { client } = fakeClient({ tenant: { country: 'DE', pic: null }, topics: [topicRow] });
+    const snapshot = await loadG0Snapshot(client, 'tenant-1', {
+      opportunityId: 'opp-1',
+      topicId: ' horizon-cl5-2026-09-d4-01 ',
+      intendedRole: 'coordinator',
+      seats: [],
+    });
+    expect(snapshot.topic?.id).toBe('topic-1');
+    expect(snapshot.topic?.identifier).toBe('HORIZON-CL5-2026-09-D4-01');
   });
 
   it('keeps a euro (or unset) call currency budget and drops a TRY one — no FX, no lira scored as euro (NG-163)', async () => {

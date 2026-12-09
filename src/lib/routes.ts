@@ -1,5 +1,5 @@
 /**
- * Centralized SEO-Friendly Localized Route Resolver for FonBridge
+ * Centralized SEO-Friendly Localized Route Resolver for NexaGrant
  * Generates canonical, language-aware URLs for both public marketing and in-app workspace pages.
  */
 
@@ -14,6 +14,7 @@ export type PublicRouteKey =
   | 'terms'
   | 'privacy'
   | 'dpa'
+  | 'cookies'
   | 'modules'
   | 'blog'
   | 'blogDetail';
@@ -52,6 +53,8 @@ export type WorkspaceRouteKey =
   | 'settingsCalendar'
   | 'settingsGates'
   | 'settingsMembers'
+  | 'settingsExperts'
+  | 'expertAssignments'
   | 'settingsPrivacy';
 
 /**
@@ -76,6 +79,8 @@ export function getPublicRoute(key: PublicRouteKey, locale: string = 'tr', param
       return isTr ? `/${locale}/gizlilik-politikasi` : `/${locale}/privacy`;
     case 'dpa':
       return isTr ? `/${locale}/veri-isleme-sozlesmesi` : `/${locale}/dpa`;
+    case 'cookies':
+      return isTr ? `/${locale}/cerez-politikasi` : `/${locale}/cookies`;
     case 'modules':
       return isTr ? `/${locale}/default/ayarlar/moduller` : `/${locale}/default/settings/modules`;
     case 'blog':
@@ -169,6 +174,11 @@ export function getWorkspaceRoute(
       return isTr ? `/${locale}/${workspace}/ayarlar/uyeler` : `/${locale}/${workspace}/settings/members`;
     case 'settingsPrivacy':
       return isTr ? `/${locale}/${workspace}/ayarlar/gizlilik` : `/${locale}/${workspace}/settings/privacy`;
+    case 'settingsExperts':
+      return isTr ? `/${locale}/${workspace}/ayarlar/uzmanlar` : `/${locale}/${workspace}/settings/experts`;
+    // NG-61/NG-439: the expert's pages have one path in both locales (no alias page).
+    case 'expertAssignments':
+      return `/${locale}/${workspace}/uzman/atamalar`;
     default:
       return `/${locale}/${workspace}/panel`;
   }
@@ -201,6 +211,7 @@ export function switchLocalePath(pathname: string, targetLocale: string): string
     'kullanim-kosullari': 'terms', 'terms': 'terms',
     'gizlilik-politikasi': 'privacy', 'privacy': 'privacy',
     'veri-isleme-sozlesmesi': 'dpa', 'dpa': 'dpa',
+    'cerez-politikasi': 'cookies', 'cookies': 'cookies',
   };
 
   if (workspace in publicRoutes) {
@@ -230,6 +241,8 @@ export function switchLocalePath(pathname: string, targetLocale: string): string
     'bildirimler': 'notifications', 'notifications': 'notifications',
     'ayarlar': 'settingsModules', 'settings': 'settingsModules',
     'musteri-hatti': 'clientPipeline',
+    // NG-439: the expert's pages have one path in both locales; a call page falls back to the list.
+    'uzman': 'expertAssignments',
   };
 
   const thirdSegment = segments[2];
@@ -248,6 +261,7 @@ export function switchLocalePath(pathname: string, targetLocale: string): string
         'takvim': 'settingsCalendar', 'calendar': 'settingsCalendar',
         'kapilar': 'settingsGates', 'gates': 'settingsGates',
         'uyeler': 'settingsMembers', 'members': 'settingsMembers',
+        'uzmanlar': 'settingsExperts', 'experts': 'settingsExperts',
         'gizlilik': 'settingsPrivacy', 'privacy': 'settingsPrivacy',
       };
       const detailRouteKey = detailedRoutes[subRoute];

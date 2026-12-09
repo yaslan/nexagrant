@@ -12,6 +12,8 @@ describe('landingPathFor', () => {
     ['WRITER', '/tr/default/firsatlar'],
     ['MEMBER', '/tr/default/firsatlar'],
     ['GUEST_PARTNER', '/tr/default/bildirimler'],
+    // NG-439: the expert lands on its assigned calls, a page `view_assigned` opens.
+    ['EXPERT', '/tr/default/uzman/atamalar'],
   ] as const)('%s → %s', (role, path) => {
     expect(landingPathFor(role, 'tr')).toBe(path);
   });

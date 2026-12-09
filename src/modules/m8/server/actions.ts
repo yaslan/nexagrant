@@ -6,8 +6,19 @@ import { isPresentId } from '@/lib/required-id';
 import { PILOT_EXPIRED_CODE, isPilotExpired, type PilotExpiredCode } from '@/lib/pilot-expired';
 import { FORBIDDEN_ROLE_CODE, isForbiddenRole, type ForbiddenRoleCode } from '@/lib/forbidden-role';
 import { revalidatePath } from 'next/cache';
+import { z } from 'zod';
 import { generateSeatCandidates } from './matching';
-import { CONFIRM_SEAT_PERMISSION, canConfirmSeat, inviteSeatCandidate } from './seat-transitions';
+import { MEMBER_STAGE_ORDER, setMemberStage, type MemberStageRefusal, type MemberStageValue } from './member-stage';
+import {
+  CONFIRM_SEAT_PERMISSION,
+  canConfirmSeat,
+  canDeclineSeat,
+  declineInvitedSeat,
+  inviteSeatCandidate,
+} from './seat-transitions';
+import { stopOutreachForSeat } from './outreach-schedule';
+import { WITHDRAWAL_REASON_MAX, recordSeatNda, withdrawSeatMember } from './seat-member-records';
+import { recheckG1IfReached } from '@/lib/gates/evaluate';
 import {
   SeatConfirmConflictError,
   SeatNotConfirmableError,
@@ -158,14 +169,213 @@ export async function confirmSeatAssignment(seatId: string, opportunityId: strin
     // re-invite between the read and this write confirms nothing.
     const result = await tx.consortiumSeat.updateMany({
       where: { id: seatId, opportunityId, tenantId, status: 'INVITED', organizationId },
-      data: { status: 'CONFIRMED' }
+      // NG-364: the member stage follows the seat (member-stage.ts). The letter of intent is not
+      // touched: confirming does not invent one, and G1 still asks for it.
+      data: { status: 'CONFIRMED', memberStage: 'CONFIRMED', memberStageAt: new Date() }
     });
+    // NG-53: an accepted invitation stops its follow-up calendar (outreach-schedule.ts).
+    if (result.count > 0) {
+      await stopOutreachForSeat(tx, { tenantId, seatId, outcome: 'ACCEPTED', now: new Date() });
+    }
     return result.count;
   });
 
   if (updated === 0) throw new SeatNotConfirmableError(`Seat ${seatId} has no invited organisation to confirm in this workspace.`);
 
   revalidatePath(MATCHING_PATH, 'page');
+}
+
+const CONSORTIUM_PATH = '/[locale]/(app)/[workspace]/pipeline/[id]/consortium';
+
+/**
+ * NG-420 (NG-53 K2-1): the invited organisation refused. Its seat becomes DECLINED and the seat's
+ * pending follow-up steps stop in the same transaction (`declineInvitedSeat`). Input is validated
+ * here; the rules and the outcome are `declineInvitedSeat`'s. Idempotent: a second refusal of a
+ * DECLINED seat answers `ok` with `changed: false` and writes nothing.
+ */
+const DeclineSeatInput = z.object({
+  seatId: z.string().trim().min(1).max(64),
+  opportunityId: z.string().trim().min(1).max(64),
+  expectedOrganizationId: z.string().trim().min(1).max(64).optional(),
+});
+
+export type DeclineSeatResult =
+  | { ok: true; changed: boolean }
+  | { ok: false; code: 'INVALID_INPUT' | 'SEAT_NOT_FOUND' | 'SEAT_NOT_INVITED' | 'SEAT_CHANGED' };
+
+export async function declineSeatInvitation(input: unknown): Promise<DeclineSeatResult> {
+  const { tenantId, role } = await requireTenantAction();
+  if (!canDeclineSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  const parsed = DeclineSeatInput.safeParse(input);
+  if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
+  const { seatId, opportunityId, expectedOrganizationId } = parsed.data;
+
+  const outcome = await withTenant(tenantId, (tx) =>
+    declineInvitedSeat(tx, {
+      tenantId,
+      seatId,
+      opportunityId,
+      ...(expectedOrganizationId !== undefined ? { expectedOrganizationId } : {}),
+      now: new Date(),
+    }),
+  );
+
+  switch (outcome) {
+    case 'declined':
+      revalidatePath(CONSORTIUM_PATH, 'page');
+      return { ok: true, changed: true };
+    case 'already':
+      return { ok: true, changed: false };
+    case 'not_invited':
+      return { ok: false, code: 'SEAT_NOT_INVITED' };
+    case 'changed':
+      return { ok: false, code: 'SEAT_CHANGED' };
+    case 'not_found':
+      return { ok: false, code: 'SEAT_NOT_FOUND' };
+  }
+}
+
+/**
+ * NG-364 input of `setSeatMemberStage`. The letter's document must be an https link: the screen
+ * renders it as one, so `javascript:` or `data:` must never reach the row. A date-only value is
+ * read as UTC midnight (CLAUDE.md §10: the database is UTC).
+ */
+const MemberStageInput = z.object({
+  seatId: z.string().trim().min(1).max(64),
+  opportunityId: z.string().trim().min(1).max(64),
+  stage: z.enum(MEMBER_STAGE_ORDER),
+  loiReceivedAt: z.union([z.iso.date(), z.iso.datetime({ offset: true })]).optional(),
+  loiDocumentUrl: z.url({ protocol: /^https$/ }).max(2048).optional(),
+});
+
+export type SetSeatMemberStageResult =
+  | {
+      ok: true;
+      memberStage: MemberStageValue;
+      memberStageAt: string;
+      loiReceivedAt: string | null;
+      loiDocumentUrl: string | null;
+    }
+  | { ok: false; code: 'INVALID_INPUT' | 'SEAT_NOT_FOUND' | 'SEAT_CHANGED' | MemberStageRefusal };
+
+/**
+ * NG-364 (K-586296 = B): moves the member stage of a consortium seat (interested → met → letter
+ * of intent → confirmed) and records the letter. The rules are `planMemberStageChange`'s
+ * (member-stage.ts); this action checks the role, validates the input and answers a code the
+ * screen translates. Same permission as the invite: stage CONFIRMED needs a seat the confirmation
+ * (`manage_approvals`) has already moved, so this action cannot confirm anyone.
+ */
+export async function setSeatMemberStage(input: unknown): Promise<SetSeatMemberStageResult> {
+  const { tenantId } = await requireTenantAction({ can: 'manage_workspaces' });
+  const parsed = MemberStageInput.safeParse(input);
+  if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
+  const { seatId, opportunityId, stage, loiReceivedAt, loiDocumentUrl } = parsed.data;
+
+  const result = await withTenant(tenantId, (tx) =>
+    setMemberStage(tx, {
+      tenantId,
+      opportunityId,
+      seatId,
+      request: {
+        to: stage,
+        ...(loiReceivedAt !== undefined ? { loiReceivedAt: new Date(loiReceivedAt) } : {}),
+        ...(loiDocumentUrl !== undefined ? { loiDocumentUrl } : {}),
+      },
+      now: new Date(),
+    }),
+  );
+  if (!result.ok) return result;
+
+  revalidatePath(CONSORTIUM_PATH, 'page');
+  return {
+    ok: true,
+    memberStage: result.data.memberStage,
+    memberStageAt: result.data.memberStageAt.toISOString(),
+    loiReceivedAt: result.data.loiReceivedAt?.toISOString() ?? null,
+    loiDocumentUrl: result.data.loiDocumentUrl,
+  };
+}
+
+/**
+ * NG-390: the NDA and withdrawal inputs. A reason is required for a withdrawal (plain text, the
+ * screen shows it as is); the seat and the opportunity are addressed by id, as in the other actions.
+ */
+const SeatMemberInput = z.object({
+  seatId: z.string().trim().min(1).max(64),
+  opportunityId: z.string().trim().min(1).max(64),
+  expectedOrganizationId: z.string().trim().min(1).max(64).optional(),
+});
+const WithdrawSeatMemberInput = SeatMemberInput.extend({
+  reason: z.string().trim().min(1).max(WITHDRAWAL_REASON_MAX),
+});
+
+export type SeatMemberRecordResult =
+  | { ok: true }
+  | { ok: false; code: 'INVALID_INPUT' | 'SEAT_NOT_FOUND' | 'SEAT_NOT_MEMBER' | 'SEAT_CHANGED' };
+
+/**
+ * NG-390 (K-589950 = A): records that the seated member signed the NDA. The confirm role
+ * (`manage_approvals`), as the withdrawal: the NDA is part of confirming a member; the rule itself is
+ * `recordSeatNda`'s.
+ */
+export async function recordSeatNdaAction(input: unknown): Promise<SeatMemberRecordResult> {
+  const { tenantId, userId, role } = await requireTenantAction();
+  if (!canConfirmSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  const parsed = SeatMemberInput.safeParse(input);
+  if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
+  const { seatId, opportunityId, expectedOrganizationId } = parsed.data;
+
+  const outcome = await withTenant(tenantId, (tx) =>
+    recordSeatNda(tx, {
+      tenantId,
+      seatId,
+      opportunityId,
+      userId,
+      ...(expectedOrganizationId !== undefined ? { expectedOrganizationId } : {}),
+      now: new Date(),
+    }),
+  );
+  if (outcome !== 'recorded') {
+    return { ok: false, code: outcome === 'not_found' ? 'SEAT_NOT_FOUND' : outcome === 'not_member' ? 'SEAT_NOT_MEMBER' : 'SEAT_CHANGED' };
+  }
+
+  revalidatePath(CONSORTIUM_PATH, 'page');
+  return { ok: true };
+}
+
+/**
+ * NG-390 (K-589952 = A): a member withdraws from the consortium. Reverses a confirmation, so it takes
+ * the confirm role (`manage_approvals`). The withdrawal and the re-run of G1 are one transaction
+ * (NG-390 B6): G1 is re-filed on the new facts, so the gate's latest decision reflects the seat that is
+ * open again, and the stage is never moved (`recheckG1IfReached`). A failing re-run rolls the
+ * withdrawal back too, so the seat is never open with a stale decision.
+ */
+export async function withdrawSeatMemberAction(input: unknown): Promise<SeatMemberRecordResult> {
+  const { tenantId, userId, role } = await requireTenantAction();
+  if (!canConfirmSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  const parsed = WithdrawSeatMemberInput.safeParse(input);
+  if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
+  const { seatId, opportunityId, expectedOrganizationId, reason } = parsed.data;
+
+  const outcome = await withTenant(tenantId, async (tx) => {
+    const result = await withdrawSeatMember(tx, {
+      tenantId,
+      seatId,
+      opportunityId,
+      userId,
+      reason,
+      ...(expectedOrganizationId !== undefined ? { expectedOrganizationId } : {}),
+      now: new Date(),
+    });
+    if (result === 'withdrawn') await recheckG1IfReached(tx, opportunityId, tenantId, userId);
+    return result;
+  });
+  if (outcome !== 'withdrawn') {
+    return { ok: false, code: outcome === 'not_found' ? 'SEAT_NOT_FOUND' : outcome === 'not_member' ? 'SEAT_NOT_MEMBER' : 'SEAT_CHANGED' };
+  }
+
+  revalidatePath(CONSORTIUM_PATH, 'page');
+  return { ok: true };
 }
 
 /**

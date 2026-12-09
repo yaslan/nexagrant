@@ -6,6 +6,7 @@ import { withTenant } from '@/lib/db';
 import { requireTenantAction } from '@/lib/tenant';
 import { asRole, can } from '@/lib/rbac';
 import { assertModuleAccess } from '@/lib/modules/access';
+import { passesExpertOpportunityGate } from '@/lib/expert-assignment/server/access';
 import { generateText } from '@/lib/llm';
 import { separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
@@ -263,6 +264,24 @@ export async function saveEvaluation(data: {
       throw new EvaluationNotFoundError('You are not seated as a reviewer on this evaluation.');
     }
 
+    // NG-61 design §2.3: an EXPERT scores only on an opportunity assigned to it; the seat alone
+    // does not do. Other roles pass untouched and cost no extra query.
+    const mayScore = await passesExpertOpportunityGate(tx, {
+      tenantId,
+      userId,
+      role,
+      opportunity: async () =>
+        (
+          await tx.proposal.findFirst({
+            where: { id: input.proposalId, tenantId },
+            select: { opportunityId: true },
+          })
+        )?.opportunityId ?? null,
+    });
+    if (!mayScore) {
+      throw new EvaluationNotFoundError('You are not seated as a reviewer on this evaluation.');
+    }
+
     for (const [name, score] of Object.entries(input.scores)) {
       const criterion = evaluation.criteria.find(
         (c: typeof evaluation.criteria[0]) => c.name === name,
@@ -302,7 +321,8 @@ export async function saveEvaluation(data: {
       select: { avgScore: true },
     });
     return refreshed?.avgScore ?? null;
-  });
+    // NG-432: app.user_id, so the expert_self policies narrow an EXPERT here even without the gate.
+  }, { userId });
 
   revalidateQuietly(PROPOSAL_PATH);
   // NG-64 review 3 E-1 (K-577556): the recomputed average is built from every seated

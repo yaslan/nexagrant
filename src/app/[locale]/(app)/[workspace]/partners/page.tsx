@@ -13,6 +13,7 @@ import { recordAlert } from '@/lib/observability/system-alert';
 import { getEntitlements } from '@/lib/billing';
 import { partnerSearchGrant } from '@/lib/billing/catalog';
 import { requireTenantPageRole } from '@/lib/page-role';
+import { ngPageGate } from '@/lib/billing/nexagrant/page-gate';
 import { AnnouncementBrowser } from '@/modules/m1/ui/partner-search/AnnouncementBrowser';
 import { ActiveAnnouncementsBadge } from '@/modules/m1/ui/partner-search/ActiveAnnouncementsBadge';
 import { createRelationship } from '../relationships/actions';
@@ -74,11 +75,18 @@ export default async function PartnersPage({
   }>;
 }) {
   const { workspace, locale } = await params;
-  const locked = await moduleGate('M1', locale);
-  if (locked) return locked;
   // The role door covers both tabs (NG-64): the live announcements tab reads no
   // tenant row here, but it is the same M1 screen a guest partner may not open.
-  const { tenantId } = await requireTenantPageRole(locale, 'view_partner_search');
+  // It runs before the M1 module gate (NG-257) so an unauthorized role sees the
+  // role refusal, not the module lock state.
+  const { tenantId, role } = await requireTenantPageRole(locale, 'view_partner_search');
+  const locked = await moduleGate('M1', locale);
+  if (locked) return locked;
+  // NG-250 (review B1): the NexaGrant plan gate, after the role and M1 doors and before any
+  // CORDIS or quota read. The same partner_search the /api/cordis/organizations and
+  // /api/partner-search routes are gated by.
+  const ngLocked = await ngPageGate({ tenantId, role }, locale, 'view_partner_search', 'partner_search');
+  if (ngLocked) return ngLocked;
 
   const sParams = await searchParams;
   const tLinks = await getTranslations({ locale, namespace: 'PartnersPage.crossLinks' });
@@ -507,9 +515,14 @@ export default async function PartnersPage({
           {tLinks('personDays')}
         </ModuleLink>
       </nav>
+      {/* NG-458: prefetch off. On a production build the client router answered a click on the
+          rewritten /tr/<ws>/ortaklar?tab=live from its prefetch cache without any request, so the
+          address changed and the CORDIS content stayed (nexagrant.com, 6 Dec 2026). Held by
+          tests/partners-tab-prefetch.test.ts; `next dev` does not prefetch. */}
       <nav aria-label={tSignal('tabs.label')} className="flex gap-1 border-b border-border" data-testid="partners-tabs">
         <Link
           href={partnersHref}
+          prefetch={false}
           aria-current={liveTab ? undefined : 'page'}
           className={`-mb-px inline-flex min-h-10 items-center border-b-2 px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-accent ${liveTab ? 'border-transparent text-ink-2 hover:text-ink' : 'border-accent text-accent'}`}
           data-testid="partners-tab-cordis"
@@ -518,6 +531,7 @@ export default async function PartnersPage({
         </Link>
         <Link
           href={`${partnersHref}?tab=live`}
+          prefetch={false}
           aria-current={liveTab ? 'page' : undefined}
           className={`-mb-px inline-flex min-h-10 items-center border-b-2 px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-accent ${liveTab ? 'border-accent text-accent' : 'border-transparent text-ink-2 hover:text-ink'}`}
           data-testid="partners-tab-live"
@@ -601,7 +615,7 @@ export default async function PartnersPage({
       )}
 
       {/* Results Table */}
-      <div className="bg-surface border border-border rounded-2xl shadow-xs overflow-hidden">
+      <div className="bg-surface border border-border rounded-2xl shadow-xs overflow-hidden" data-testid="partners-cordis-results">
         <div className="px-5 py-3 border-b border-border bg-ground/50 flex justify-between items-center text-xs">
           <span className="font-bold text-ink">
             {isInterregOnly

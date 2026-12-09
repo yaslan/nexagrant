@@ -2,8 +2,14 @@ import { z } from 'zod';
 import { withTenant, type TenantTx } from '@/lib/db';
 import { isPresentId } from '@/lib/required-id';
 import { separatedPrompt } from '@/lib/ai/prompts';
-import { generateCompletion, type LlmCompletion, type LlmGenerateOptions } from '@/lib/llm';
-import { attemptPurpose, withM18Reservation, type M18CreditDeps } from './ai-credits';
+import {
+  generateCompletion,
+  lockTenantCredits,
+  settleAiReservation,
+  type LlmCompletion,
+  type LlmGenerateOptions,
+} from '@/lib/llm';
+import { M18_MODULE, attemptPurpose, withM18Reservation, type M18CreditDeps } from './ai-credits';
 
 /**
  * M18-F5 (NG-136) — eligibility pre-report: one LeadOrganization × one Call.
@@ -136,8 +142,12 @@ export function describeCall(call: EligibilitySubject['call']): string {
 export type EligibilityDeps = {
   generate?: (options: LlmGenerateOptions) => Promise<LlmCompletion>;
   credits?: M18CreditDeps;
-  /** Writes the DRAFT; defaults to `saveEligibilityDraft` in its own tenant transaction. */
-  save?: (input: SaveDraftInput) => Promise<{ id: string }>;
+  /**
+   * Writes the DRAFT and, in the same tenant transaction, its settle marker for `refId` (NG-498 Ö-3).
+   * Default: `saveEligibilityDraft` + `settleAiReservation` under the tenant credit lock. A crash between
+   * the two can no longer leave a saved report unmarked (and so refundable by the reconciler).
+   */
+  save?: (input: SaveDraftInput, refId: string) => Promise<{ id: string }>;
 };
 
 export type EligibilityDraft = { content: string; model: string };
@@ -159,6 +169,7 @@ export class EmptyEligibilityAnswerError extends Error {
 async function draftEligibilityReport(
   input: { tenantId: string; userId: string; subject: EligibilitySubject; locale: string },
   generate: (options: LlmGenerateOptions) => Promise<LlmCompletion>,
+  reservationRefId: string,
 ): Promise<EligibilityDraft> {
   const request = separatedPrompt(
     'm18/eligibility-pre-report',
@@ -173,6 +184,8 @@ async function draftEligibilityReport(
     purpose: attemptPurpose(ELIGIBILITY_PURPOSE),
     // The price was reserved by createEligibilityReport; llm.ts logs this call at 0 credits.
     creditsReserved: true,
+    // NG-387: marks the reservation delivered (AiUsageLog.refId) for the orphan sweep.
+    reservationRefId,
     ...request,
   });
   const content = completion.text.trim().slice(0, MAX_REPORT_CHARS);
@@ -191,13 +204,20 @@ export async function createEligibilityReport(
 ): Promise<{ id: string; credits: number }> {
   const { tenantId, userId, subject, locale } = input;
   const save =
-    deps.save ?? ((data: SaveDraftInput) => withTenant(tenantId, (tx) => saveEligibilityDraft(tx, tenantId, data)));
+    deps.save ??
+    ((data: SaveDraftInput, refId: string) =>
+      withTenant(tenantId, async (tx) => {
+        await lockTenantCredits(tx, tenantId);
+        const row = await saveEligibilityDraft(tx, tenantId, data);
+        await settleAiReservation(tx, { tenantId, module: M18_MODULE, refId });
+        return row;
+      }));
   return withM18Reservation(
     tenantId,
     ELIGIBILITY_PURPOSE,
-    async ({ credits }) => {
-      const draft = await draftEligibilityReport(input, deps.generate ?? generateCompletion);
-      const saved = await save({ organizationId: subject.org.id, callId: subject.call.id, userId, locale, draft });
+    async ({ refId, credits }) => {
+      const draft = await draftEligibilityReport(input, deps.generate ?? generateCompletion, refId);
+      const saved = await save({ organizationId: subject.org.id, callId: subject.call.id, userId, locale, draft }, refId);
       return { keep: true, value: { id: saved.id, credits } };
     },
     deps.credits,

@@ -4,7 +4,8 @@ import { isPresentId } from '../required-id';
 import { DEFAULT_GATE_RULES } from '../scoring/defaults';
 import { clearStoredG0, computeG0ForOpportunity, g0EvidencePayload, persistG0 } from '../scoring/g0-compute';
 import type { GateReason } from './reasons';
-import { visibleSeatCandidates } from '../scoring/seat-candidate-view';
+import { g1ConsortiumFacts, g1SeatsWithoutAgreedShare, g1SeatsWithoutNda, readG1BudgetShares, readG1Candidates, type G1Seat } from './g1-consortium';
+import { resolveG1Rules } from './g1-rules';
 
 export type GateEvaluationResult = {
   passed: boolean;
@@ -13,34 +14,6 @@ export type GateEvaluationResult = {
   /** The same refusals as codes, one per line of `reasons`. Absent when there is nothing to explain. */
   reasonDetails?: GateReason[];
 };
-
-type G1Seat = {
-  id: string;
-  roleKey: string;
-  required: boolean;
-  status: string;
-  organizationId: string | null;
-  partnerOrgId: string | null;
-};
-type SeatCandidateRef = {
-  seatId: string;
-  organizationId: string | null;
-  partnerOrgId: string | null;
-  breakdown: unknown;
-};
-
-/** A CONFIRMED seat with no organisation confirms nobody (src/modules/m8/server/seat-transitions.ts). */
-function isSeatFilled(seat: G1Seat): boolean {
-  return seat.status === 'CONFIRMED' && Boolean(seat.organizationId || seat.partnerOrgId);
-}
-
-/** A backup is someone other than whoever holds the seat; the matcher can list the holder too. */
-function isBackupFor(candidate: SeatCandidateRef, seat: G1Seat): boolean {
-  return (
-    (candidate.organizationId !== null && candidate.organizationId !== seat.organizationId) ||
-    (candidate.partnerOrgId !== null && candidate.partnerOrgId !== seat.partnerOrgId)
-  );
-}
 
 /**
  * The opportunity is not visible to this tenant — it does not exist, or it belongs to someone else.
@@ -88,16 +61,63 @@ export async function evaluateGate(
   tenantId: string,
   decidedBy: string = 'system'
 ): Promise<GateEvaluationResult> {
-  return withTenant(tenantId, (tx) => runGate(tx, opportunityId, gateId, tenantId, decidedBy));
+  return withTenant(tenantId, (tx) => runGate(tx, opportunityId, gateId, tenantId, decidedBy, true, true));
 }
 
-/** The gate itself, on a client that already carries the tenant's RLS context. */
+/**
+ * NG-390 (CRW K1): after a consortium change that can only reopen a seat (a withdrawal), G1 is run
+ * again on the new facts, in the caller's transaction, so the change and its decision commit together.
+ *
+ * The decision is filed, the stage is not moved. A pass here is not the user's approval of G1, so it
+ * must never move an opportunity to G1 (a G2 opportunity would fall back, a G0 one would pass G1
+ * unasked). The stage moves only through `evaluateGate`, which the user triggers.
+ *
+ * Only an opportunity past G0 has a G1 outcome to refresh. At G0 the gate has not been reached and
+ * nobody has asked for it, so nothing is filed and the function returns `null`.
+ */
+export async function recheckG1IfReached(
+  tx: TenantTx,
+  opportunityId: string,
+  tenantId: string,
+  decidedBy: string,
+): Promise<GateEvaluationResult | null> {
+  if (!isPresentId(opportunityId) || !isPresentId(tenantId)) throw new GateOpportunityNotFoundError(String(opportunityId), tenantId);
+  const opp = await tx.opportunity.findFirst({ where: { id: opportunityId, tenantId }, select: { stage: true } });
+  if (!opp) throw new GateOpportunityNotFoundError(opportunityId, tenantId);
+  if (opp.stage === 'G0') return null;
+  return runGate(tx, opportunityId, 'G1', tenantId, decidedBy, true, false);
+}
+
+/**
+ * NG-21: what the gate would answer now, without filing anything.
+ *
+ * The gate screens list what stands between an opportunity and a pass, and keep the approve button
+ * off while anything does. They must not keep their own copy of the rules, so they run these same
+ * rules here with every write left out: no `GateDecision`, no stage move, no stored G0 score and no
+ * re-approval flag cleared. A page view is not a decision. Approving is still `evaluateGate`, which
+ * reads everything again in its own transaction, so a preview that went stale cannot pass a gate.
+ */
+export async function previewGate(
+  opportunityId: string,
+  gateId: 'G0' | 'G1' | 'G2' | 'G3' | 'G4',
+  tenantId: string,
+): Promise<GateEvaluationResult> {
+  return withTenant(tenantId, (tx) => runGate(tx, opportunityId, gateId, tenantId, 'preview', false, true));
+}
+
+/**
+ * The gate itself, on a client that already carries the tenant's RLS context. `persist: false` is
+ * the preview: the same reads and the same rules, and nothing written. `moveStage: false` files the
+ * decision and leaves the stage alone (see `recheckG1IfReached`).
+ */
 async function runGate(
   tx: TenantTx,
   opportunityId: string,
   gateId: 'G0' | 'G1' | 'G2' | 'G3' | 'G4',
   tenantId: string,
-  decidedBy: string
+  decidedBy: string,
+  persist: boolean,
+  moveStage: boolean,
 ): Promise<GateEvaluationResult> {
   // Prisma drops an `undefined` key from `where`: the read below would find the tenant's first
   // opportunity and the stage write would advance all of them (TASK-MUN2KUHP1BP18).
@@ -136,6 +156,19 @@ async function runGate(
     evaluationsCount: opp.evaluations.length,
   };
 
+  // NG-48 (spec §17.3): the linked call changed after G0 was decided. Until G0 is passed again on
+  // the new call, no later gate may pass: its grounds include a G0 decision that no longer holds.
+  // `instanceof`, not `!== null`: a row read without the column must not count as pending.
+  const reapprovalSince = opp.g0ReapprovalRequiredAt instanceof Date ? opp.g0ReapprovalRequiredAt : null;
+  const reapprovalPending = reapprovalSince !== null;
+  if (reapprovalSince !== null) {
+    inputs.g0ReapprovalRequiredAt = reapprovalSince.toISOString();
+    inputs.g0ReapprovalChangeId = opp.g0ReapprovalChangeId;
+    if (gateId !== 'G0') {
+      refuse('G0 must be re-approved: the linked call changed after G0 was decided', { code: 'G0_REAPPROVAL_REQUIRED' });
+    }
+  }
+
   switch (gateId) {
     case 'G0': {
       const rules = DEFAULT_GATE_RULES.G0;
@@ -150,7 +183,7 @@ async function runGate(
       // drawn from the `computation.decision` which was already calculated in the canonical scorer.
       const computation = await computeG0ForOpportunity(tx, tenantId, opportunityId);
 
-      if (computation) {
+      if (computation && persist) {
         inputs.g0Evidence = g0EvidencePayload(computation);
         if (computation.score !== null) {
           await persistG0(tx, computation);
@@ -197,7 +230,11 @@ async function runGate(
       break;
     }
     case 'G1': {
-      const rules = DEFAULT_GATE_RULES.G1;
+      // NG-390: the code defaults with the tenant's own choices on top (g1-rules.ts). The screen reads
+      // the same resolution (`loadG1ConsortiumInputs`), so the two cannot disagree on a rule.
+      const rules = resolveG1Rules(
+        (await tx.tenant.findUnique({ where: { id: tenantId }, select: { settings: true } }))?.settings,
+      );
 
       // A stage says which gate was passed, and an opportunity can stand at G0 before passing it, so
       // only the decision on file can say G0 was passed. The latest one counts: the spec reopens a
@@ -220,7 +257,15 @@ async function runGate(
         inputs.coordinatorRoleCheck = true;
       }
 
-      const criticalSeats = opp.seats.filter((s: G1Seat) => s.required);
+      // The seat rules live in ./g1-consortium.ts, which the consortium screen reads too (NG-364).
+      const seats: G1Seat[] = opp.seats;
+      const facts = g1ConsortiumFacts(
+        seats,
+        rules.requireBackupForCriticalSeats
+          ? await readG1Candidates(tx, tenantId, seats.filter((s) => s.required).map((s) => s.id))
+          : null,
+      );
+      const criticalSeats = facts.criticalSeats;
       inputs.criticalSeatsCount = criticalSeats.length;
       if (criticalSeats.length === 0) {
         // `required` defaults to true, so this is an opportunity nobody has put a consortium on.
@@ -229,8 +274,8 @@ async function runGate(
       }
 
       if (rules.requireCriticalSeatsFilled) {
-        const unfilled = criticalSeats.filter((s: G1Seat) => !isSeatFilled(s));
-        inputs.unfilledCriticalRoles = unfilled.map((s: G1Seat) => s.roleKey);
+        const unfilled = facts.unfilled;
+        inputs.unfilledCriticalRoles = unfilled.map((s) => s.roleKey);
         for (const seat of unfilled) {
           if (seat.status === 'CONFIRMED') {
             refuse(`Critical role ${seat.roleKey} is not filled: the confirmed seat names no organisation`, {
@@ -247,20 +292,45 @@ async function runGate(
       }
 
       if (rules.requireBackupForCriticalSeats) {
-        // NG-100 B-1: a backup is a row the screens show (visibleSeatCandidates), so the
-        // gate and the consortium page cannot disagree about who is a backup.
-        const candidates: SeatCandidateRef[] = visibleSeatCandidates(
-          await tx.seatCandidate.findMany({
-            where: { tenantId, seatId: { in: criticalSeats.map((s: G1Seat) => s.id) } },
-            select: { seatId: true, organizationId: true, partnerOrgId: true, breakdown: true },
-          }),
-        );
-        const withoutBackup = criticalSeats.filter(
-          (s: G1Seat) => !candidates.some((c) => c.seatId === s.id && isBackupFor(c, s)),
-        );
-        inputs.criticalRolesWithoutBackup = withoutBackup.map((s: G1Seat) => s.roleKey);
+        // NG-100 B-1: a backup is a row the screens show (visibleSeatCandidates, applied in
+        // g1ConsortiumFacts), so the gate and the consortium page cannot disagree about who is a backup.
+        const withoutBackup = facts.withoutBackup ?? [];
+        inputs.criticalRolesWithoutBackup = withoutBackup.map((s) => s.roleKey);
         for (const seat of withoutBackup) {
           refuse(`Critical role ${seat.roleKey} has no backup candidate`, { code: 'G1_NO_BACKUP', values: { role: seat.roleKey } });
+        }
+      }
+
+      if (rules.requireLetterOfIntentForCriticalSeats) {
+        // Spec §12 G1 "niyet mektupları toplandı" (NG-20 F11, NG-364). A seat that names nobody is
+        // already refused above as not filled; there is no member to have sent a letter.
+        inputs.criticalRolesWithoutLoi = facts.withoutLetter.map((s) => s.roleKey);
+        for (const seat of facts.withoutLetter) {
+          refuse(`Critical role ${seat.roleKey} has no letter of intent on file`, { code: 'G1_NO_LOI', values: { role: seat.roleKey } });
+        }
+      }
+
+      if (rules.requireAgreedBudgetShareForCriticalSeats) {
+        // NG-33 (spec §12 G1, budget share). Same seats as the LOI rule; the share is read in this
+        // transaction under the tenant, so a share row of another tenant cannot agree a seat here.
+        const shares = await readG1BudgetShares(tx, tenantId, seats.filter((s) => s.required).map((s) => s.id));
+        const withoutShare = g1SeatsWithoutAgreedShare(seats, shares);
+        inputs.criticalRolesWithoutAgreedBudgetShare = withoutShare.map((s) => s.roleKey);
+        for (const seat of withoutShare) {
+          refuse(`Critical role ${seat.roleKey} has no agreed budget share`, {
+            code: 'G1_NO_AGREED_BUDGET_SHARE',
+            values: { role: seat.roleKey },
+          });
+        }
+      }
+
+      if (rules.requireNdaForCriticalSeats) {
+        // NG-390 (K-589950 = A): a seated critical member must have signed the NDA. Same seats as the
+        // other seat rules; `g1SeatsWithoutNda` is the one definition, also read by the screen.
+        const withoutNda = g1SeatsWithoutNda(seats);
+        inputs.criticalRolesWithoutNda = withoutNda.map((s) => s.roleKey);
+        for (const seat of withoutNda) {
+          refuse(`Critical role ${seat.roleKey} has no NDA on file`, { code: 'G1_NO_NDA', values: { role: seat.roleKey } });
         }
       }
       break;
@@ -321,6 +391,9 @@ async function runGate(
     }
   }
 
+  // NG-21: the preview stops here, before the first write.
+  if (!persist) return reasonDetails.length > 0 ? { passed, reasons, reasonDetails } : { passed, reasons };
+
   await tx.gateDecision.create({
     data: {
       tenantId,
@@ -328,7 +401,8 @@ async function runGate(
       gate: gateId,
       passed,
       inputs,
-      ruleVersion: '1.0',
+      // G1 1.1: letters of intent (NG-364). The other gates are unchanged.
+      ruleVersion: gateId === 'G1' ? '1.1' : '1.0',
       decidedBy,
     }
   });
@@ -338,10 +412,25 @@ async function runGate(
     // advance the stage of an opportunity belonging to another tenant if the id ever reached here
     // unchecked. The read above already refuses that id, so this is the second lock on the same
     // door — the write that actually mutates another tenant's row is the one worth double-locking.
-    await tx.opportunity.updateMany({
-      where: { id: opportunityId, tenantId },
-      data: { stage: gateId }
-    });
+    //
+    // NG-48: a G0 pass is also the re-approval. It clears the flag, and on an opportunity already
+    // past G0 it leaves the stage alone: re-approving G0 confirms the later stages, it does not undo
+    // them. The flag is cleared only if it still names the change this run saw, so a call change
+    // that lands during the run stays pending.
+    const reapproved = gateId === 'G0' && reapprovalPending;
+    const keepStage = reapproved && opp.stage !== 'G0';
+    if (reapproved) {
+      await tx.opportunity.updateMany({
+        where: { id: opportunityId, tenantId, g0ReapprovalChangeId: opp.g0ReapprovalChangeId },
+        data: { g0ReapprovalRequiredAt: null, g0ReapprovalChangeId: null },
+      });
+    }
+    if (!keepStage && moveStage) {
+      await tx.opportunity.updateMany({
+        where: { id: opportunityId, tenantId },
+        data: { stage: gateId }
+      });
+    }
   }
 
   return reasonDetails.length > 0 ? { passed, reasons, reasonDetails } : { passed, reasons };

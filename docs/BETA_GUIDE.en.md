@@ -1,4 +1,4 @@
-# Fabrika Beta Program — Design Partner Guide
+# NexaGrant Beta Program — Design Partner Guide
 
 > Version: 1.0 · Date: 2026-09-06 · Language: English (Turkish: [`BETA_GUIDE.md`](./BETA_GUIDE.md))
 > Scope: E11 · Beta (10 design partners, 8 weeks) — see [`ROADMAP.md`](./ROADMAP.md) § E11
@@ -9,7 +9,7 @@
 
 | Item | Value |
 |---|---|
-| Program | Fabrika Beta — Design Partner Program |
+| Program | NexaGrant Beta — Design Partner Program |
 | Duration | 8 weeks · **2026-09-07 → 2026-11-01** |
 | Partners | 10 design partners (SME, university TTO, consultancy, research centre) |
 | Cost | Free during the beta (Team plan entitlements + 500 AI credits) |
@@ -21,7 +21,7 @@
 
 ## 1. What the program is
 
-Fabrika is a **multi-tenant project pipeline platform** for European funding (Horizon Europe, Digital
+NexaGrant is a **multi-tenant project pipeline platform** for European funding (Horizon Europe, Digital
 Europe, Eurostars): call intelligence, a stage-gate model, consortium matching, evidence management and
 proposal production workflows in one place.
 

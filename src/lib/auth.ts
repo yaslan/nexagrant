@@ -3,10 +3,12 @@ import Google from "next-auth/providers/google";
 import Credentials from "next-auth/providers/credentials";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import type { Adapter, AdapterAccount, AdapterSession, AdapterUser } from "next-auth/adapters";
+import { decode as decodeSessionJwt } from "next-auth/jwt";
+import { cookies } from "next/headers";
 import type { OrgType, Role } from "@prisma/client";
 import { prisma } from "./db";
 import { withSystemScope } from "./system-scope";
-import { env } from "./env";
+import { authSecret, env } from "./env";
 import { errorMessage } from '@/lib/errors';
 import { PRODUCT_NAME } from './brand';
 import { acknowledgementMatchesCurrent } from './legal/consent-documents';
@@ -17,6 +19,7 @@ import {
 import { clearRegistrationProvinceCookie, readRegistrationProvince } from './registration-province-cookie';
 import { clearRegistrationReadinessCookie, readRegistrationReadiness } from './registration-readiness-cookie';
 import { readinessSettings, toReadinessCode } from './readiness/account';
+import { withNewTenantGateRules } from './gates/g1-rules';
 import { toTenantProvince } from './province';
 import { recordAlert } from './observability/system-alert';
 import {
@@ -336,6 +339,65 @@ function requestedTenantOf(session: unknown): string | null {
 }
 
 /**
+ * NG-515 — Auth.js's session cookie names: `__Secure-` on https, plain on http
+ * (@auth/core lib/utils/cookie.js). Each is also the JWT's salt.
+ */
+const SESSION_COOKIE_NAMES = ["__Secure-authjs.session-token", "authjs.session-token"] as const;
+
+type CookieJar = { get(name: string): { value: string } | undefined };
+
+/** A session cookie, whole or in the `.0`, `.1`, … chunks Auth.js splits a large one into. */
+function readSessionCookie(jar: CookieJar, name: string): string | null {
+  const whole = jar.get(name)?.value;
+  if (whole) return whole;
+  let joined = "";
+  for (let i = 0; ; i++) {
+    const chunk = jar.get(`${name}.${i}`)?.value;
+    if (!chunk) break;
+    joined += chunk;
+  }
+  return joined || null;
+}
+
+/**
+ * NG-515 — the user Auth.js would link a new OAuth account to: the `sub` of
+ * this browser's session JWT, decoded with the same secret and salt Auth.js
+ * uses (`handleLoginOrRegister` → `jwt.decode` → `getUser(sub)`). Null when
+ * nobody is signed in, the cookie does not decode, or the user is gone — the
+ * cases where Auth.js links nothing either. A user that cannot be read comes
+ * back with no address, which decideOAuthSignIn refuses (fail closed).
+ */
+async function readSignedInUser(): Promise<{ id: string; email: string | null } | null> {
+  const secret = authSecret();
+  if (!secret) return null;
+  let jar: CookieJar;
+  try {
+    jar = await cookies();
+  } catch {
+    return null;
+  }
+  for (const name of SESSION_COOKIE_NAMES) {
+    const value = readSessionCookie(jar, name);
+    if (!value) continue;
+    let sub: unknown;
+    try {
+      sub = (await decodeSessionJwt({ token: value, secret, salt: name }))?.sub;
+    } catch {
+      continue;
+    }
+    if (typeof sub !== "string" || sub === "") continue;
+    try {
+      const user = await prisma.user.findUnique({ where: { id: sub }, select: { id: true, email: true } });
+      if (user) return user;
+    } catch (e) {
+      console.warn(`[Auth.signIn] signed-in user lookup failed, refusing to link: ${errorMessage(e)}`);
+      return { id: sub, email: null };
+    }
+  }
+  return null;
+}
+
+/**
  * The whole configuration, exported so the live test can run the real
  * callbacks, adapter and events behind a fake OAuth provider
  * (tests/oauth-registration.live.test.ts, TASK-MUM676F010E9G). Nothing else
@@ -493,7 +555,8 @@ export const authConfig = {
                   orgType: demoProfile?.orgType || "SME",
                   province,
                   // B6 — the scorecard result, only with the person's tick.
-                  settings: readinessSettings(readiness),
+                  // NG-390 (K-589949 = A): a new tenant starts with the NDA and budget-share G1 rules on.
+                  settings: withNewTenantGateRules(readinessSettings(readiness)),
                   // No plan is written: a tenant without a subscription is on
                   // Discover (FALLBACK_PLAN_ID), which is what a code grants.
                   agencyId,
@@ -638,6 +701,8 @@ export const authConfig = {
           noteRejection: (code) => noteInviteRejection(prisma, code),
           clearInvite: clearRegistrationInviteCookie,
           readInvitation: readInvitationForSignIn,
+          // NG-515 — a signed-in browser must not link another person's account.
+          readSignedInUser,
         }
       );
       // İNCELEME-13 B-1 — the plain acknowledgement belongs to the one

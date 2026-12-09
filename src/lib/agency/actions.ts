@@ -47,6 +47,8 @@ export async function revokeAgencyInviteCodeAction(id: string): Promise<{ revoke
 
 export async function listAgencyInviteCodesAction(): Promise<InviteCodeSummary[]> {
   const scope = await requireTenantAction({ readOnly: true });
+  // NG-440: the code list is the agency panel's data; MEMBER and up (`agency_read`).
+  if (!can(asRole(scope.role), 'agency_read')) throw new AgencyPermissionError();
   return withTenant(scope.tenantId, (tx) => listInviteCodesIn(tx, scope.tenantId));
 }
 

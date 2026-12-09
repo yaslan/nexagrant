@@ -236,6 +236,14 @@ async function seed() {
       { tenantId: ids.tenantA, opportunityId: ids.oppNeighbour, kind: 'WITHDRAW', reason: 'neighbour-reason', decidedById: ids.neighbour },
     ],
   });
+  // NG-467 (NG-455 O-1): one pipeline note by each, both on the subject's own card. Only the
+  // subject's note may come back: the export follows the author, not the card.
+  await db.opportunityNote.createMany({
+    data: [
+      { tenantId: ids.tenantA, opportunityId: ids.oppSubject, authorUserId: ids.subject, text: `subject-note-${RUN}` },
+      { tenantId: ids.tenantA, opportunityId: ids.oppSubject, authorUserId: ids.neighbour, text: `neighbour-note-${RUN}` },
+    ],
+  });
   // M17 (FO-195): one Interreg analysis each, with extracted text and an F2 result. `userId`
   // is an FK with ON DELETE CASCADE, so erasing the user must take texts and result with it.
   const rubric = await db.interregRubric.findFirstOrThrow({ select: { id: true } });
@@ -360,6 +368,11 @@ describe.skipIf(!HAS_DB)('GDPR export — live', () => {
     expect(tables.DecisionLog).toHaveLength(1);
     expect(tables.DecisionLog?.[0]).toMatchObject({ opportunityId: ids.oppSubject, kind: 'WITHDRAW' });
     expect(tables.DecisionLog?.[0]).not.toHaveProperty('reason');
+    // NG-467: the subject's own note, and not the note a colleague left on the same card.
+    expect(tables.OpportunityNote).toEqual([
+      expect.objectContaining({ tenantId: ids.tenantA, opportunityId: ids.oppSubject, text: `subject-note-${RUN}` }),
+    ]);
+    expect(flat).not.toContain(`neighbour-note-${RUN}`);
     expect(result.data!.notice.en).toContain('not a referee report');
     expect(tables.Notification).toHaveLength(1);
     expect(tables.Notification?.[0]).toMatchObject({ tenantId: ids.tenantA, type: 'SAVED_SEARCH_MATCH', payload: { matchCount: 3 } });
@@ -521,20 +534,15 @@ describe.skipIf(!HAS_DB)('GDPR purge — live', () => {
       data: { deletionRequestedAt: longAgo, deletedAt: longAgo, deletionReason: 'subject_request' },
     });
 
-    // Guard: this job scans the whole database. It must never run here while a
-    // row it did not seed is also due, or the test would destroy real data.
-    // "Due" is the purge's own filter (purgeDueUsers(30): requested 30+ days
-    // ago). A fresh request another live file seeds in parallel — e.g.
-    // stale-relationship-reminder's `U.gone`, requested today — is not touched
-    // by this run and must not fail it (İNCELEME-54 Y-2).
-    const dueCutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    const due = await db.user.findMany({
-      where: { deletionRequestedAt: { not: null, lte: dueCutoff } },
-      select: { id: true },
-    });
-    expect(due.map((u: { id: string }) => u.id)).toEqual([ids.subject]);
-
-    const out = await purgeDueUsers(30);
+    // The sweep is scoped to the one subject this test seeded. The job reads
+    // the whole `User` table, and a live file running in parallel can leave its
+    // own account due (requested 30+ days ago) at the same moment. Unscoped,
+    // that row is erased by this run too and the counts go wrong; with a guard
+    // that refuses to run, this test fails on a row it did not create. Either
+    // way it is not ours. Scoped, the job never sees it: it is neither erased
+    // here nor counted, and its own file asserts its fate.
+    const out = await purgeDueUsers(30, { onlyUserIds: [ids.subject] });
+    expect(out.dueCount).toBe(1);
     expect(out.purgedCount).toBe(1);
     expect(out.failedCount).toBe(0);
 

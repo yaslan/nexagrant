@@ -1,4 +1,4 @@
--- Fabrika: RLS-subject application role (fabrika_app).
+-- NexaGrant: RLS-subject application role (fabrika_app).
 --
 -- Why this exists: the local `fabrika` role is SUPERUSER + BYPASSRLS, so the 36
 -- tenant_isolation policies installed by prisma/rls.sql are never evaluated

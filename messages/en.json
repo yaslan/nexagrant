@@ -25,7 +25,9 @@
       "DEV": "Dev"
     },
     "homeLink": "Home",
-    "planAndTrial": "Plan and trial"
+    "planAndTrial": "Plan and trial",
+    "expertAssignments": "My assignments",
+    "experts": "Experts"
   },
   "Common": {
     "loading": "Loading...",
@@ -75,11 +77,37 @@
     "creditExhaustedDesc": "No AI credits left for {module}",
     "evidenceExpiringTitle": "Document expiring soon",
     "evidenceExpiringDesc": "Valid until {validUntil}",
+    "callChangedTitle": "Linked call changed",
+    "callChangedDesc": "Call {topicIdentifier} was updated; the G0 decision needs re-approval.",
     "sourceOther": "another source",
     "genericTitle": "Notification",
     "genericDesc": "You have a new notification.",
     "emailDigestSubject": "Weekly notification summary: {count, plural, one {1 notification} other {# notifications}}",
-    "emailDigestIntro": "You have {count, plural, one {1 notification} other {# notifications}} this week, gathered into one e-mail as your weekly summary setting asks."
+    "emailDigestIntro": "You have {count, plural, one {1 notification} other {# notifications}} this week, gathered into one e-mail as your weekly summary setting asks.",
+    "preferences": {
+      "title": "Notification preferences",
+      "description": "Choose, for each notification type, whether you get it in the panel or by e-mail, and how often.",
+      "eventColumn": "Notification",
+      "channelPanel": "Panel",
+      "channelEmail": "E-mail",
+      "freqInstant": "Instant",
+      "freqWeekly": "Weekly",
+      "freqOff": "Off",
+      "saved": "Preference saved",
+      "saveFailed": "Could not save the preference. Please try again.",
+      "loadFailed": "Could not load preferences.",
+      "events": {
+        "NEW_MATCHING_CALL": "New matching call",
+        "CALL_CHANGED": "Followed call changed",
+        "OUTREACH_REPLY": "Outreach reply",
+        "CONTRIBUTION_OVERDUE": "Contribution overdue",
+        "APPROVAL_OVERDUE": "Approval overdue",
+        "BUDGET_DEVIATION": "Budget deviation",
+        "TASK_COLOR_CHANGED": "Task status changed",
+        "REPORT_DUE": "Report due",
+        "OBLIGATION_REMINDER": "Obligation reminder"
+      }
+    }
   },
   "Dashboard": {
     "title": "Dashboard",
@@ -166,6 +194,9 @@
       "gateFailed": "Gate {gate} did not pass; the opportunity stays at stage {stage}.",
       "evaluateNextGate": "Evaluate gate {gate} and advance",
       "finalStage": "Final stage: {gate}",
+      "g0Reapproval": {
+        "banner": "The linked call changed. The G0 decision needs re-approval; later gates cannot pass until G0 is evaluated again."
+      },
       "g0Score": "G0 Score",
       "g0NotComputed": "Not computed",
       "g0NotComputedHint": "There is no evidence to score this opportunity on yet. The score is computed once a topic match, a success rate or organisation history is on file.",
@@ -183,7 +214,6 @@
       "scoreReasons": "Score Reasons",
       "intendedRole": "Intended Role",
       "roleUnset": "Not set",
-      "tasksTemplateNote": "T-6 plan template. These steps are a template and are not linked to real tasks yet.",
       "archive": {
         "action": "Archive",
         "confirmTitle": "Archive “{title}”?",
@@ -226,15 +256,41 @@
           "EFFORT_SAVE_FAILED": "The effort entry could not be saved. Please try again."
         }
       },
+      "tasksTab": {
+        "field": {
+          "title": "Task",
+          "titlePlaceholder": "e.g. Collect partner letters",
+          "assignee": "Assignee",
+          "due": "Due",
+          "status": "Status"
+        },
+        "unassigned": "Unassigned",
+        "unknownUser": "Unknown",
+        "noDue": "No due date",
+        "saving": "Saving…",
+        "submit": "Add task",
+        "status": {
+          "TODO": "To do",
+          "IN_PROGRESS": "In progress",
+          "DONE": "Done"
+        },
+        "empty": {
+          "title": "No tasks for this opportunity yet.",
+          "hint": "Add the first task with the form above and assign it to a team member."
+        },
+        "error": {
+          "TENANT_SCOPE_REQUIRED": "Your session is not linked to a workspace. Please sign in again.",
+          "TASK_INVALID_INPUT": "The task title cannot be empty, and the due date must be a valid date.",
+          "OPPORTUNITY_NOT_FOUND": "This opportunity was not found in the database; no task can be added.",
+          "TASK_NOT_FOUND": "Task not found. Reload the page and try again.",
+          "ASSIGNEE_NOT_MEMBER": "The selected person is not a member of this workspace; the task cannot be assigned to them.",
+          "TASK_SAVE_FAILED": "The task could not be saved. Please try again."
+        }
+      },
       "tab": {
         "overview": "Overview",
-        "tasks": "T-6 Tasks",
+        "tasks": "Tasks",
         "effort": "Effort Logging"
-      },
-      "taskStep": {
-        "T-6": "Read the work programme",
-        "T-5": "Identify partners",
-        "T-4": "Concept note draft"
       },
       "error": {
         "TENANT_SCOPE_REQUIRED": "Your session is not attached to a workspace. Please sign in again.",
@@ -265,7 +321,54 @@
           "NOT_SUBMITTED": "Mark the application as submitted before recording a result.",
           "ALREADY_DECIDED": "An application with a recorded result cannot be marked as submitted again.",
           "WITHDRAWN": "A withdrawn opportunity cannot take a declaration.",
+          "DECLARE_CONFLICT": "The opportunity changed while the declaration was being saved. Refresh the page and try again.",
           "DECLARE_FAILED": "The declaration could not be saved. Try again."
+        }
+      },
+      "withdraw": {
+        "open": "Withdraw",
+        "reasonLabel": "Reason for withdrawing",
+        "reasonHint": "A reason is required. The record is written to the decision log; the reason stays visible.",
+        "submit": "Withdraw and save the reason",
+        "saving": "Saving…",
+        "cancel": "Cancel",
+        "withdrawnNotice": "This opportunity has been set to passive (withdrawn). Its reason is visible in the decision log.",
+        "logTitle": "Decision log",
+        "kind": {
+          "WITHDRAW": "Withdrawn",
+          "REACTIVATE": "Reactivated",
+          "APPLY": "Applied"
+        },
+        "error": {
+          "TENANT_SCOPE_REQUIRED": "Your session is not linked to a workspace. Sign in again.",
+          "INVALID_INPUT": "Invalid request.",
+          "REASON_TOO_LONG": "The reason can be at most 2000 characters.",
+          "REASON_REQUIRED": "You must write a reason to withdraw.",
+          "OPPORTUNITY_NOT_FOUND": "This opportunity was not found or has been archived.",
+          "WITHDRAW_FORBIDDEN": "Only pipeline managers or the opportunity owner can do this.",
+          "ALREADY_WITHDRAWN": "This opportunity is already withdrawn.",
+          "ALREADY_DECIDED": "An opportunity with a result cannot be withdrawn.",
+          "WITHDRAW_CONFLICT": "The opportunity changed while the withdrawal was being saved. Refresh the page and try again.",
+          "WITHDRAW_FAILED": "The withdrawal could not be saved. Try again."
+        }
+      },
+      "reactivate": {
+        "open": "Reactivate",
+        "reasonLabel": "Reason for reactivating",
+        "reasonHint": "A reason is required. The opportunity returns to the status it had before the withdrawal; the record is written to the decision log and the reason stays visible.",
+        "submit": "Reactivate and save the reason",
+        "saving": "Saving…",
+        "cancel": "Cancel",
+        "error": {
+          "TENANT_SCOPE_REQUIRED": "Your session is not linked to a workspace. Sign in again.",
+          "INVALID_INPUT": "Invalid request.",
+          "REASON_TOO_LONG": "The reason can be at most 2000 characters.",
+          "REASON_REQUIRED": "You must write a reason to reactivate.",
+          "OPPORTUNITY_NOT_FOUND": "This opportunity was not found or has been archived.",
+          "REACTIVATE_FORBIDDEN": "Only pipeline managers or the opportunity owner can do this.",
+          "NOT_WITHDRAWN": "This opportunity is no longer withdrawn. Its status may have changed; refresh the page.",
+          "REACTIVATE_CONFLICT": "The opportunity changed while the reactivation was being saved. Refresh the page and try again.",
+          "REACTIVATE_FAILED": "The reactivation could not be saved. Try again."
         }
       },
       "modules": {
@@ -278,7 +381,8 @@
         "documents": "Follow-up documents",
         "application": "Application (Part A & B)"
       },
-      "personDaysReport": "Person-days report"
+      "personDaysReport": "Person-days report",
+      "gateScreens": "Gate screens (G0 · G1)"
     }
   },
   "pipeline": {
@@ -303,6 +407,15 @@
       "STAGE_MOVE_FAILED": "The stage could not be changed. The opportunity stayed where it was; please try again."
     },
     "board": {
+      "fromCall": {
+        "heading": "Filled from the call",
+        "code": "Call code",
+        "deadline": "Deadline",
+        "budget": "Budget per project",
+        "unknown": "Not published",
+        "notFound": "No call found with code {code}. You can still create the opportunity with this code.",
+        "unavailable": "The details of call {code} could not be loaded right now (the Funding & Tenders portal did not answer). You can create the opportunity with this code and see the details later."
+      },
       "gateSubtitle": {
         "G0": "Strategic Fit & Filter",
         "G1": "Concept Note & Architecture",
@@ -314,7 +427,8 @@
       "assignFailed": "Could not assign the opportunity.",
       "membersNotLoaded": "The user list has not loaded yet. Please try again.",
       "noteAdded": "Note added for {author}.",
-      "noteFailed": "Could not add the note.",
+      "noteFailed": "The note was not saved. Reload the page and try again.",
+      "noteUnknownAuthor": "Unknown author",
       "createdToast": "Opportunity \"{title}\" created and assigned to {owner}.",
       "createFailed": "Could not create the opportunity.",
       "unassigned": "Unassigned",
@@ -383,6 +497,7 @@
       "noTopic": "No associated call topic",
       "notesTitle": "Notes & Updates",
       "notesCount": "{count} Notes",
+      "notesLimited": "Showing the latest {limit} notes. Search covers only the notes shown.",
       "noNotes": "No notes have been added to this task yet.",
       "noteAuthor": "Author",
       "notePlaceholder": "Write a note or update...",
@@ -424,12 +539,16 @@
     "G0_BASE_RATE_BELOW": "Base success rate is {value}%; the minimum is {min}%.",
     "G0_COUNTRY_NOT_ELIGIBLE": "The country is not eligible for this call.",
     "G0_NO_HISTORY_NO_FILLED_SEAT": "A partner with no history needs at least one filled seat (candidate, invited or confirmed).",
+    "G0_REAPPROVAL_REQUIRED": "The linked call changed after the G0 decision: G0 must be re-approved first.",
     "G1_G0_NOT_DECIDED": "G0 has not been passed: no G0 decision is on file for this opportunity.",
     "G1_G0_LAST_FAILED": "G0 does not count as passed: its latest decision is a refusal. Run the G0 gate again.",
     "G1_NO_CRITICAL_SEAT": "Consortium check failed: no critical role is defined for this opportunity.",
     "G1_SEAT_NO_ORGANISATION": "Critical role not filled ({role}): the confirmed seat names no organisation.",
     "G1_SEAT_NOT_FILLED": "Critical role not filled ({role}): seat status is {status}.",
     "G1_NO_BACKUP": "Critical role has no backup candidate ({role}).",
+    "G1_NO_LOI": "No letter of intent is on file for the critical role ({role}).",
+    "G1_NO_AGREED_BUDGET_SHARE": "No agreed budget share is on file for the critical role ({role}).",
+    "G1_NO_NDA": "No NDA is on file for the critical role ({role}).",
     "G2_OPEN_SEATS": "Consortium lock failed: {count, plural, one {# seat is} other {# seats are}} still open.",
     "G3_CRITERION_BELOW": "Criterion score is {score}; at least {min} is required.",
     "G3_TOTAL_BELOW": "Total evaluation score is {score}; at least {min} is required.",
@@ -439,6 +558,27 @@
     }
   },
   "Evidence": {
+    "orgType": {
+      "label": "Organisation type:",
+      "notStated": "Not stated",
+      "saveFailed": "The organisation type could not be saved. Nothing was changed; try again.",
+      "source": {
+        "CORDIS": "From CORDIS",
+        "USER": "Chosen by a user",
+        "NONE": "No source"
+      },
+      "options": {
+        "SME": "SME",
+        "LARGE": "Large enterprise",
+        "UNIVERSITY": "University",
+        "RESEARCH": "Research organisation",
+        "PUBLIC": "Public body",
+        "NGO": "Non-governmental organisation",
+        "CONSULTANCY": "Consultancy",
+        "CLUSTER": "Cluster",
+        "MUNICIPALITY": "Municipality"
+      }
+    },
     "title": "Evidence Pack",
     "addEvidence": "Add Evidence",
     "expired": "Expired",
@@ -529,6 +669,14 @@
       "uploadingOcr": "Uploading & AI OCR Processing...",
       "validDoc": "Valid Docs",
       "validUntilLabel": "Valid Until:"
+    },
+    "scan": {
+      "scan_pending": "Scanning",
+      "scan_infected": "Malware found, download blocked",
+      "scan_infected_removed": "Malware found, removed",
+      "scan_error": "Could not be scanned, will retry",
+      "scan_clean": "Scanned, clean",
+      "announce": "{title}: {status}"
     }
   },
   "ConceptNote": {
@@ -547,14 +695,36 @@
       "saving": "Saving...",
       "export": "Export DOCX",
       "exporting": "Exporting...",
-      "generated": "Draft generated. Refresh the page to see the generated text.",
+      "generated": "Draft generated and saved. You can edit the sections and save again.",
+      "generatedUngrounded": "Draft generated, but there were no background documents: check its figures, partner names and amounts against your sources before you save.",
+      "generatedPartlyUngrounded": "Draft generated, but some sections had no background documents: check the sections marked below against your sources before you save.",
+      "sectionNeedsReview": "Written without background documents and contains figures, amounts or percentages: check them against your sources.",
       "saved": "Draft saved.",
       "failed": "Action failed: {message}",
       "sectionLabel": "{label} (max {max} words)",
       "placeholder": "Write the {label} section...",
       "words": "Words: {count} / {max}",
       "noTemplate": "No concept note template found in the system. Run the seed.",
-      "invalidSection": "The draft could not be generated: section \"{section}\" of the template has an invalid word limit. Fix the template and try again. No credits were used."
+      "invalidSection": "The draft could not be generated: section \"{section}\" of the template has an invalid word limit. Fix the template and try again. No credits were used.",
+      "partialDraft": "The draft was saved in part. These sections were not written: {sections}. Write them by hand. The sections that were written have already used their credits.",
+      "backToOpportunity": "← Back to opportunity",
+      "draftErrors": {
+        "AI_NOT_CONFIGURED": "The draft could not be generated: the AI service is not configured in this environment. Tell your administrator. No credits were used.",
+        "INSUFFICIENT_CREDITS": "The draft could not be generated: not enough AI credits. Add credits or upgrade your plan.",
+        "PLAN_LIMIT": "The draft could not be generated: your plan's AI allowance for this month is used up.",
+        "RETRIEVAL_FAILED": "The draft could not be generated: background information cannot be retrieved right now. Try again in a few minutes.",
+        "NOT_FOUND": "The draft could not be generated: the opportunity or template was not found. Refresh the page and try again.",
+        "EMPTY_DRAFT": "The draft could not be generated: the model returned no text for any section. Nothing was saved. Try again.",
+        "INVALID": "The draft could not be generated: the request is not valid. Refresh the page and try again. No credits were used.",
+        "UNKNOWN": "The draft could not be generated. Please try again; if it keeps failing, tell your administrator."
+      },
+      "saveErrors": {
+        "NOT_FOUND": "Could not save: the note, opportunity or template was not found. Refresh the page and try again.",
+        "templateUnavailable": "Could not save: this note's template is no longer available to you. Your changes were not saved; copy the text and tell your administrator.",
+        "INVALID": "Could not save: the content sent is not valid.",
+        "EMPTY": "Could not save: write at least one section before saving a new concept note.",
+        "UNKNOWN": "Could not save. Please try again."
+      }
     },
     "status": {
       "draft": "Draft",
@@ -638,12 +808,46 @@
     }
   },
   "Consortium": {
+    "outreach": {
+      "title": "Follow-up e-mail drafts",
+      "note": "Drafts are never sent automatically. The link opens the e-mail in your own mail client; you send it yourself.",
+      "kind": {
+        "INVITE": "Invitation (day 1)",
+        "REMINDER": "Reminder"
+      },
+      "statusDrafted": "Draft",
+      "dueLabel": "Due",
+      "yourTime": "your time",
+      "brusselsTime": "Brussels time",
+      "subjectLabel": "Subject",
+      "openMail": "Open in e-mail"
+    },
     "title": "Consortium Builder",
     "findCandidates": "Find Candidates",
     "invite": "Invite",
+    "declineInvitation": "Marked as declined",
     "confirmParticipation": "Organisation confirmed participation",
     "seatConfirmConflict": "This organisation is already confirmed on another active opportunity on the same call, so it cannot be confirmed for this seat. The seat stays invited.",
+    "seatNotDeclinable": "The status of this seat has changed, so nothing was declined. Refresh the page to see its current state.",
     "seatNotConfirmable": "The status of this seat has changed, so nothing was confirmed. Refresh the page to see its current state.",
+    "nda": {
+      "label": "NDA",
+      "signedOn": "NDA signed {date}",
+      "missing": "No NDA on file",
+      "record": "Record NDA signed",
+      "recorded": "NDA recorded for this member.",
+      "ruleOn": "The gate requires an NDA for every seated critical member.",
+      "ruleOff": "The gate does not require an NDA yet."
+    },
+    "withdraw": {
+      "action": "Mark as withdrawn",
+      "reasonLabel": "Reason for withdrawal",
+      "reasonRequired": "Enter a reason for the withdrawal.",
+      "done": "The member has withdrawn. The seat is open again and G1 was re-checked.",
+      "seatNotWithdrawable": "This seat has no member to withdraw, so nothing changed. Refresh the page to see its current state.",
+      "cancel": "Cancel"
+    },
+    "actionFailed": "The change could not be saved. Refresh the page and try again.",
     "queryFailed": "Consortium data could not be read. The failure has been recorded; please try again shortly.",
     "conflict": "Conflict Warning",
     "addRoleToConsortium": "ADD ROLE TO CONSORTIUM",
@@ -657,6 +861,7 @@
       "INVITED": "INVITED",
       "CONFIRMED": "CONFIRMED",
       "DECLINED": "DECLINED",
+      "WITHDRAWN": "WITHDRAWN",
       "unknown": "UNKNOWN",
       "label": "Status"
     },
@@ -684,6 +889,13 @@
     "seatNotFound": "This seat or opportunity was not found in this workspace. Refresh the page and try again.",
     "noCandidatesYet": "No candidates computed for this seat yet. Press \"Find Candidates\".",
     "partnerDataMissing": "The CORDIS partner database has not been imported yet, so no candidate can be produced. Ask your administrator to run the K2 import.",
+    "emptyState": {
+      "noCordisDataAdmin": "The CORDIS partner database has not been imported yet, so no candidate can be produced. You can queue the import from the CORDIS page of the Admin Console.",
+      "openCordisAdmin": "Open the CORDIS import page",
+      "noTopic": "This opportunity's call/topic code was not recognised, so no candidate can be searched in CORDIS. Check the opportunity's topic code.",
+      "openOpportunity": "Open the opportunity page",
+      "noMatch": "No organisation in the CORDIS data fits this seat. Check the opportunity's topic code and the seat's role."
+    },
     "dimension": {
       "topicExperience": "Topic experience",
       "geographicBalance": "Geographic balance",
@@ -712,6 +924,65 @@
       "roles": "Roles",
       "none": "No expert matches this seat.",
       "unavailable": "The expert pool could not be read right now."
+    },
+    "noCountry": "No country",
+    "tag": {
+      "critical": "CRITICAL",
+      "optional": "OPTIONAL"
+    },
+    "stage": {
+      "label": "Stage",
+      "open": "Open",
+      "candidate": "Candidate",
+      "invited": "Invited",
+      "confirmed": "Confirmed",
+      "declined": "Declined",
+      "unknown": "Unknown stage",
+      "openHint": "no candidates yet",
+      "candidateHint": "{count, plural, one {# candidate listed} other {# candidates listed}}",
+      "invitedHint": "waiting for the organisation to confirm",
+      "aria": "Stage: {label}, step {step} of {total}"
+    },
+    "backup": {
+      "label": "Backup candidate",
+      "none": "No backup",
+      "notListed": "No backup candidate listed",
+      "noHolder": "No organisation holds this seat yet"
+    },
+    "budget": {
+      "label": "Budget share",
+      "agreed": "Agreed",
+      "proposed": "Proposed",
+      "missing": "Not entered",
+      "readFailed": "Budget shares could not be read",
+      "unagreedBlocker": "Share not agreed: blocks G1",
+      "unagreedInfo": "Share not agreed (info)",
+      "memberChanged": "This seat has a new member, so the budget share was not saved. Refresh the page to see the current member."
+    },
+    "g1": {
+      "heading": "G1 pre-check: consortium",
+      "unfilledTitle": "{count, plural, one {# critical role is not confirmed yet} other {# critical roles are not confirmed yet}}",
+      "noBackupTitle": "{count, plural, one {# critical role has no backup candidate} other {# critical roles have no backup candidate}}",
+      "loiBlockerTitle": "{count, plural, one {# critical member has no letter of intent} other {# critical members have no letter of intent}}",
+      "loiBlockerNote": "G1 requires a letter of intent from every critical member; it will not pass until the letters are recorded.",
+      "loiInfoTitle": "{count, plural, one {For information: # critical member has no letter of intent on file yet} other {For information: # critical members have no letter of intent on file yet}}",
+      "loiInfoNote": "G1 does not require letters of intent at the moment; this is not a blocker.",
+      "source": "Worked out from the seats as they are now, with the G1 rules. This screen does not record a G1 decision.",
+      "unavailable": "The G1 consortium conditions of this opportunity could not be read.",
+      "noCriticalSeats": "This opportunity has no critical roles; there is no seat for the G1 consortium conditions to check.",
+      "clear": "Every critical role is confirmed and has a backup candidate.",
+      "shareBlockerTitle": "{count} critical members have no agreed budget share",
+      "shareBlockerNote": "G1 asks every critical member for an agreed budget share range; a share that is only proposed does not count.",
+      "shareInfoTitle": "Info: {count} critical members have no agreed budget share yet",
+      "shareInfoNote": "G1 does not require an agreed budget share at the moment; this is not a blocker.",
+      "shareUnreadTitle": "Budget shares could not be read",
+      "shareUnreadNote": "The G1 budget share condition is not confirmed on this page. Reload to try again.",
+      "shareSeatOrg": "Seat: {org}",
+      "shareSeatNumber": "Seat {number}"
+    },
+    "loi": {
+      "missingBlocker": "No letter: blocks G1",
+      "missingInfo": "No letter (info)"
     }
   },
   "Auth": {
@@ -743,6 +1014,7 @@
       "disclosure_required": "To open a new account, first confirm on the Sign up tab that you have read the privacy notice.",
       "email_unverified": "An account with this email already exists, but the provider you signed in with did not report the address as verified. Sign in with the method you first used.",
       "OAuthAccountNotLinked": "An account with this email was opened with a different sign-in method. Sign in with the method you first used (email and password, or the other provider).",
+      "signed_in_as_other": "Another account is signed in on this browser. Sign out first, then sign in with the other account.",
       "generic": "Sign-in could not be completed. Please try again; if the problem continues, use another sign-in method."
     }
   },
@@ -799,7 +1071,8 @@
       "PIPELINE_MANAGER": "pipeline manager",
       "WRITER": "writer",
       "MEMBER": "member",
-      "GUEST_PARTNER": "guest partner"
+      "GUEST_PARTNER": "guest partner",
+      "EXPERT": "expert"
     }
   },
   "GDPR": {
@@ -972,7 +1245,8 @@
       "contact": "Contact",
       "residencyBadge": "● GDPR Compliant",
       "dataResidency": "🇹🇷 Database hosted in Türkiye",
-      "moduleCatalog": "Module Catalog"
+      "moduleCatalog": "Module Catalog",
+      "cookiePolicy": "Cookie Policy"
     },
     "metaTitle": "{brand} — AI-Powered EU Funding Platform for Horizon Europe & Eurostars",
     "metaDescription": "{brand}: End-to-end platform for EU research proposals. Consortium matching, AI evaluator simulation, CORDIS network intelligence. From concept to funding.",
@@ -1216,6 +1490,7 @@
       "g1Recorded": "Recorded with the decision; does not block the gate",
       "g1CriticalSeats": "Every critical role filled",
       "g1BackupCandidates": "A backup candidate for every critical role",
+      "g1LettersOfIntent": "A letter of intent from every critical role member",
       "off": "Off",
       "g2Heading": "G2 · Consortium lock",
       "g2Seats": "Every consortium seat filled",
@@ -1277,7 +1552,8 @@
           "PIPELINE_MANAGER": "Pipeline Manager",
           "WRITER": "Writer",
           "MEMBER": "Member",
-          "GUEST_PARTNER": "Guest Partner"
+          "GUEST_PARTNER": "Guest Partner",
+          "EXPERT": "Expert"
         },
         "actionErrors": {
           "FORBIDDEN_ROLE": "You do not have permission for this.",
@@ -1316,6 +1592,60 @@
           "SEAT_LIMIT_REACHED_NO_COUNT": "Your plan's seat limit is reached. Add seats or upgrade your plan to send a new invitation.",
           "INTERNAL_ERROR": "The invitation could not be sent because of a server error. Please try again in a moment."
         }
+      }
+    },
+    "experts": {
+      "title": "Expert assignments",
+      "intro": "Assign a member with the Expert role to a call or an opportunity. An expert sees only what is assigned to them; removing the assignment closes their access at once.",
+      "breadcrumbLabel": "Breadcrumb",
+      "breadcrumbMembers": "Members",
+      "assign": {
+        "title": "New assignment",
+        "expert": "Expert",
+        "expertPlaceholder": "Choose an expert",
+        "noExperts": "This tenant has no member with the Expert role. Invite one with the Expert role from the Members page first.",
+        "targetKind": "Assign to",
+        "kindCall": "Call",
+        "kindOpportunity": "Opportunity",
+        "call": "Call identifier",
+        "callPlaceholder": "e.g. HORIZON-CL5-2026-09",
+        "callHint": "Start typing; calls from the catalogue are suggested. Any call identifier in the catalogue is accepted.",
+        "opportunity": "Opportunity",
+        "opportunityPlaceholder": "Choose an opportunity",
+        "noOpportunities": "This tenant has no opportunity to assign.",
+        "submit": "Assign",
+        "submitting": "Assigning…",
+        "done": "Assignment made.",
+        "errors": {
+          "invalid": "Choose the expert and the target.",
+          "notExpert": "The chosen person does not have the Expert role in this tenant.",
+          "targetNotFound": "That call or opportunity was not found.",
+          "alreadyAssigned": "This expert is already assigned to it."
+        }
+      },
+      "list": {
+        "title": "Current assignments",
+        "empty": "No assignments yet.",
+        "kindCall": "Call",
+        "kindOpportunity": "Opportunity",
+        "assignedAt": "Assigned: {date}",
+        "decision": {
+          "APPROVED": "Eligibility: eligible (internal pre-assessment)",
+          "REJECTED": "Eligibility: not eligible (internal pre-assessment)"
+        },
+        "revoke": "Remove assignment",
+        "revokeLabel": "Remove assignment: {expert}, {target}",
+        "inactive": "Inactive: this person is no longer an expert member; withdraw this assignment"
+      },
+      "eligibility": {
+        "title": "Call eligibility approval",
+        "intro": "When on, an expert can record an \"eligible / not eligible\" decision on a call assigned to them. The decision is an internal pre-assessment, not an official score or a reviewer decision.",
+        "current": "Status:",
+        "on": "On",
+        "off": "Off",
+        "turnOn": "Turn on",
+        "turnOff": "Turn off",
+        "noProfile": "This setting is stored with the organisation profile. Fill in the <link>organisation profile</link> first."
       }
     }
   },
@@ -1682,13 +2012,49 @@
     },
     "cookieConsent": {
       "title": "Cookie Preferences",
-      "description": "We use cookies and browser storage the site needs to work: your session, your language and theme preference, and your cart. If you click 'Accept All', we also use analytics cookies (PostHog) to improve the product. We do not use third-party tracking cookies. For details, see our ",
+      "description": "We use cookies and browser storage the site needs to work: your session, your language and theme preference, and your cart. Analytics and marketing cookies stay off unless you turn them on; use \"Manage preferences\" to choose one by one. We do not use third-party tracking cookies. For details, see our ",
       "privacyLink": "Privacy Policy",
       "acceptAll": "Accept All",
       "essentialOnly": "Essential Only",
       "preferencesLink": "Cookie preferences",
-      "currentAll": "Your current choice: all cookies accepted. Choosing \"Essential Only\" withdraws your analytics consent and removes analytics data from this browser.",
-      "currentEssential": "Your current choice: essential cookies only."
+      "currentAll": "Your current choice: all cookies accepted. Choosing \"Essential Only\" withdraws your consent and removes analytics data from this browser.",
+      "currentEssential": "Your current choice: essential cookies only.",
+      "manage": "Manage preferences",
+      "save": "Save my choice",
+      "panelTitle": "Manage cookie preferences",
+      "panelIntro": "Necessary cookies are always on. The others stay off unless you turn them on, and you can change your choice at any time.",
+      "cookiePolicyLink": "Cookie Policy",
+      "alwaysOn": "Always on",
+      "statusOn": "On",
+      "statusOff": "Off",
+      "currentCustom": "Your current choice: a custom choice per category. Use \"Manage preferences\" to change it.",
+      "categories": {
+        "necessary": {
+          "name": "Necessary",
+          "description": "Session, language and theme preference, cart, and the record of this cookie choice. The site does not work without them."
+        },
+        "analytics": {
+          "name": "Analytics",
+          "description": "Anonymous usage measurement to improve the product (PostHog, EU servers). Loaded only if you turn it on."
+        },
+        "marketing": {
+          "name": "Marketing",
+          "description": "Advertising and retargeting pixels. None are in use today; if one is added, it loads only if you turn it on."
+        }
+      }
+    },
+    "draft": {
+      "badge": "Draft — awaiting legal approval",
+      "body": "This text has not been through legal review yet and may change."
+    },
+    "cookies": {
+      "metaTitle": "Cookie Policy — {brand}",
+      "metaDescription": "The cookie categories used on {brand} and how to change your preferences.",
+      "heading": "Cookie Policy",
+      "placeholder": "The cookie policy text is being prepared by our legal team. Until then, this page only lists the cookie categories the site uses.",
+      "categoriesHeading": "Cookie categories",
+      "changeHeading": "Changing your choice",
+      "changeBody": "You can change or withdraw your choice at any time. Every change is kept as a new consent record."
     }
   },
   "feedback": {
@@ -2294,18 +2660,61 @@
     "addButton": "Add to Pipeline",
     "addingButton": "Adding...",
     "addError": "Failed to add the opportunity. Please try again.",
-    "keyMetrics": "Key Metrics",
     "budgetPerProject": "Budget per Project:",
     "expectedProjects": "Expected Projects:",
     "deadlinesTitle": "Deadlines",
     "stageLabel": "Stage {stage}:",
     "topicDescriptionTitle": "Topic Description",
     "keywordsTitle": "Keywords",
-    "mockTitle": "Advanced AI solutions for climate modeling",
-    "mockProgramme": "Horizon Europe",
-    "mockStatus": "OPEN",
-    "mockDescription": "This topic aims to fund advanced AI models that can accurately predict climate change patterns over long periods. Submissions should focus on combining existing weather models with novel neural architectures.\n\nExpected Outcomes:\n- High accuracy 10-year forecasts\n- Open source model architecture\n- Reduced compute footprint for inference.",
-    "mockKeywords": "AI, Climate, Modeling, Earth Science"
+    "tabsLabel": "Call detail sections",
+    "tabSummary": "Summary",
+    "tabRules": "Financial rules",
+    "tabDocuments": "Documents",
+    "tabHistory": "Change history",
+    "aiSummaryTitle": "AI summary",
+    "aiDraftBadge": "Draft",
+    "aiDraftNote": "This summary is an AI-generated draft. It is not a decision text and does not replace an official assessment.",
+    "aiSource": "Source",
+    "aiModelVersion": "Model version",
+    "aiGeneratedAt": "Generated at",
+    "aiEmpty": "No AI summary has been generated for this call yet.",
+    "prepWarningTitle": "Preparation time warning",
+    "documentsEmpty": "No archived documents for this call yet.",
+    "documentKind": {
+      "CALL_TEXT": "Call text",
+      "WORK_PROGRAMME": "Work programme",
+      "FAQ": "FAQ",
+      "TEMPLATE": "Template",
+      "ANNEX": "Annex",
+      "GUIDE": "Guide",
+      "OTHER": "Other"
+    },
+    "documentRetrieved": "Retrieved",
+    "documentSource": "Open source",
+    "documentArchived": "Archived copy",
+    "historyEmpty": "No change has been recorded for this call yet.",
+    "historyWhen": "Date",
+    "historyWho": "Who",
+    "historyWhat": "What changed",
+    "historyActorSync": "Automatic sync ({source})",
+    "historyField": {
+      "title": "Title",
+      "status": "Status",
+      "deadlines": "Deadlines",
+      "budgetPerProjectCents": "Budget per project",
+      "numProjects": "Expected projects",
+      "typeOfAction": "Type of action",
+      "isLumpSum": "Lump sum",
+      "isTwoStage": "Two-stage",
+      "eligibility": "Eligibility"
+    },
+    "timeLocalLabel": "Your time",
+    "timeBrusselsLabel": "Brussels time",
+    "timeIstanbulLabel": "Istanbul time",
+    "timeZoneLabel": "{zone} time",
+    "descriptionEmpty": "No description has been recorded for this topic yet.",
+    "keywordsEmpty": "No keywords are recorded for this topic.",
+    "unknownValue": "Unknown"
   },
   "callsPage": {
     "liveApiActive": "Live SEDIA API Active",
@@ -2339,7 +2748,11 @@
     "closed": "Closed",
     "loadingData": "Fetching live data...",
     "resultsCount": "Found {count} calls (Page {page})",
+    "resultsCountUpTo": "At most {count} calls (Page {page}; calls past their deadline are removed)",
     "windowNote": "Showing the first {count, number} results; narrow your search.",
+    "translationPartial": "Continued in English: because of the translation quota, a length limit or a timeout, some text is shown in its original language.",
+    "sortRelevanceReset": "Back to relevance order",
+    "sortRelevanceScope": "Relevance order applies only to the results on this page.",
     "colStatus": "Status",
     "colTopic": "Topic & Code",
     "colActionType": "Type of Action",
@@ -2353,6 +2766,7 @@
     "detailsButton": "Details",
     "openInSedia": "Open in SEDIA Portal",
     "noResults": "No funding calls found matching your filter parameters.",
+    "noResultsOnPageMoreAhead": "No open calls on this page; calls past their deadline were removed from the list. Check the next pages.",
     "loadErrors": {
       "sediaUnavailable": "The EU funding portal (SEDIA) did not answer in time. The list of calls could not be loaded; please try again in a few minutes.",
       "rateLimited": "You have searched too often in a short time. Please wait {seconds} seconds and try again.",
@@ -2369,14 +2783,20 @@
     "typeOfActionLabel": "Type of Action:",
     "deadlineLabel": "Deadline:",
     "budgetLabel": "Est. Budget:",
+    "topicTrlLabel": "Expected TRL:",
+    "topicTrlValue": "TRL {n}",
+    "topicTrlUnknown": "Unknown",
     "summaryScope": "Summary & Scope",
     "deadlineStages": "Deadline Stages",
     "convertToOpportunity": "Convert to Opportunity →",
     "viewOnEuPortal": "View on EU Portal",
     "notSpecified": "N/A",
     "seeDetails": "See Details",
+    "budgetUnknown": "Budget unknown",
+    "brusselsTime": "Brussels time",
     "lumpSum": "Lump Sum",
-    "stageNumber": "Stage {stage}"
+    "stageNumber": "Stage {stage}",
+    "finalDeadline": "Final deadline"
   },
   "billingPanels": {
     "cart": {
@@ -2861,6 +3281,7 @@
     "subtitle": "Browse available fund calls by country",
     "deadline": "Deadline",
     "budget": "Budget",
+    "budgetUnknown": "Budget unknown",
     "view_details": "View Details",
     "tba": "TBA",
     "country_tr": "🇹🇷 Turkey"
@@ -4036,6 +4457,14 @@
       "importSuccess": "Import and M1 profiles updated successfully!",
       "importSkipped": "ℹ️ Dataset is already up to date (file hash matched, import skipped).",
       "importCounts": "Processed: {projects} projects, {organizations} organizations, {participations} participations. Duration: {durationMs}ms.",
+      "queueTitle": "Queue the full import",
+      "queueBody": "Adds the monthly K2 job (full Horizon Europe dump + M1 partner profiles) to the job queue; the job worker runs the import in the background. When it finishes, the status and counts above change; reload the page.",
+      "queueImport": "Queue the import",
+      "queueImportBusy": "Queueing...",
+      "queued": "The job is queued ({month}). The counts change once the job worker has run it.",
+      "alreadyQueued": "A K2 import is already waiting or running; no new job was added.",
+      "queueFailed": "The job could not be queued. The details are in the server log.",
+      "testImportTitle": "Limited trial import (runs inside the request)",
       "m1DependencyTitle": "M1 Partner Intelligence module dependency",
       "m1DependencyBody": "The M1 \"Joint Search\" screens use the <code>cordis_partner_profile</code> table that the K2 CORDIS layer derives. When K2 data has not been imported, the M1 module shows a \"K2 dependency off\" warning."
     },
@@ -4201,7 +4630,7 @@
   "m7": {
     "tto": {
       "matchingStatLabel": "Call matching",
-      "matchingStatValue": "Library loading",
+      "matchingStatValue": "No matches yet",
       "emptyPortfolio": "No technologies in the portfolio yet.",
       "emptyPortfolioHint": "Start by adding a new technology with the form above.",
       "matchCalls": "Match EU calls",
@@ -5034,6 +5463,8 @@
       "results": "{count, plural, =0 {No announcements} one {# announcement} other {# announcements}}",
       "resultsThisWeek": "Published this week: {count, plural, =0 {none} one {# announcement} other {# announcements}}",
       "empty": "No announcements match these filters. Try widening them.",
+      "ingestionOffTitle": "Live announcement ingestion is currently off",
+      "ingestionOffBody": "New partner announcements are not being collected from the Funding & Tenders Portal right now, so this list may be empty. They will appear here once ingestion is switched on. Meanwhile you can browse them on the portal.",
       "loading": "Loading…",
       "loadMore": "Show more",
       "error": "Announcements could not be loaded. Please try again shortly.",
@@ -5552,10 +5983,16 @@
     "footerVersionLabel": "v1.1.0"
   },
   "adminNav": {
+    "cordisLabel": "CORDIS Partner Data",
+    "cordisDesc": "K2 import status and queueing",
     "modulesLabel": "Module State Manager",
     "modulesDesc": "OFF, DEV, PILOT, ON transitions",
     "tenantsLabel": "Tenant Accounts",
     "tenantsDesc": "Organisation and member management",
+    "usersLabel": "Users",
+    "usersDesc": "Platform-wide accounts (read-only)",
+    "metricsLabel": "Success Metrics",
+    "metricsDesc": "System success panel (waiting for BE-18)",
     "billingLabel": "Billing & Subscriptions",
     "billingDesc": "Stripe packages & limits",
     "feedbackLabel": "Feedback Triage",
@@ -5603,6 +6040,41 @@
     "cascadeLead": "Disabling <strong>{module}</strong> will automatically disable the following dependent modules:",
     "cancel": "Cancel",
     "disableDependents": "Disable All Dependent Modules"
+  },
+  "adminUsers": {
+    "title": "Users",
+    "subtitle": "Platform-wide accounts. This screen is read-only and changes no user.",
+    "loadError": "The user list could not be read (database unreachable).",
+    "empty": "No users yet.",
+    "userCount": "{count} users",
+    "tableCaption": "Platform user list",
+    "colName": "Name",
+    "colEmail": "Email",
+    "colRole": "Role",
+    "colMemberships": "Memberships",
+    "colStatus": "Status",
+    "colCreatedAt": "Created",
+    "noName": "No name",
+    "roleAdmin": "Platform admin",
+    "roleUser": "User",
+    "statusActive": "Active",
+    "statusDeleted": "Deleted"
+  },
+  "adminMetrics": {
+    "title": "Success Metrics",
+    "subtitle": "System success panel (spec §14). Values come from the BE-18 calculation.",
+    "badge": "Waiting for BE-18",
+    "waitingTitle": "Waiting for BE-18",
+    "waitingBody": "This panel shows no real data until the BE-18 (NG-44) calculations are connected. Values stay blank here until they are tied to a measured source.",
+    "waitingValueLabel": "No value yet: waiting for BE-18",
+    "tableCaption": "Success metric figures",
+    "colMetric": "Metric",
+    "colValue": "Value",
+    "metrics": {
+      "applications": "Application count",
+      "acceptanceRate": "Acceptance rate",
+      "jointResponseRate": "Joint response rate"
+    }
   },
   "adminSettingsPage": {
     "title": "System & Global Configuration",
@@ -5660,7 +6132,31 @@
     "uploading": "Uploading...",
     "save": "Save Evidence",
     "pageTitle": "Evidence Pack",
-    "pageDescription": "Centralize your organization's core capabilities, certificates, and past results. Upload valid documents (Cloudflare R2) and use them directly when generating proposals."
+    "pageDescription": "Centralize your organization's core capabilities, certificates, and past results. Upload valid documents (Cloudflare R2) and use them directly when generating proposals.",
+    "topicStat": {
+      "title": "Success rates by topic",
+      "description": "Topic-level statistics imported from the Horizon Dashboard. These rates are not your evidence; they are for comparison by organisation type.",
+      "highlightNote": "The highlighted type comes from your organisation type on your profile; you can change it with the filter.",
+      "filterLabel": "Organisation type",
+      "filterAll": "All",
+      "highlightBadge": "Your organisation type",
+      "unspecified": "Organisation type not specified",
+      "unknownGroup": "Other / unrecognised code: {code}",
+      "truncated": "Only the newest {limit} records are shown; older records are not included on this screen.",
+      "allCountries": "All countries",
+      "rateLabel": "Success rate",
+      "proposalsFunded": "Funded {funded} / proposals {proposals}",
+      "sourceLabel": "Source: {source}",
+      "recordLabel": "Record: {id}",
+      "empty": "No topic record with a rate for this filter.",
+      "org": {
+        "HES": "Higher education / training institution",
+        "REC": "Research organisation",
+        "PRC": "Private sector (incl. SMEs)",
+        "PUB": "Public body",
+        "OTH": "Other (NGO, cluster etc.)"
+      }
+    }
   },
   "pipelineBoard": {
     "unassigned": "Unassigned"
@@ -6015,5 +6511,175 @@
       "unknownTitle": "This section could not be loaded",
       "unknownBody": "Something went wrong. Refresh the page and try again."
     }
+  },
+  "ngGate": {
+    "NG_FEATURE_NOT_IN_PLAN": "This feature is not in your current plan. Upgrade your plan to use it.",
+    "NG_ROLE_FORBIDDEN": "Your role does not allow this feature. Ask your organisation's administrator.",
+    "NG_MODULE_CLOSED": "The module behind this feature is switched off for your organisation. Your administrator can switch it on.",
+    "NG_PLAN_LIMIT_REACHED": "Your plan's usage limit for this period is reached. Upgrade your plan to raise it.",
+    "pageTitle": "This feature is not available"
+  },
+  "callPrep": {
+    "shortPreparation": "Short preparation time: {days, plural, =0 {the stage {stage} deadline is today} one {# day left to the stage {stage} deadline} other {# days left to the stage {stage} deadline}}. The platform's preparation threshold is {threshold} days.",
+    "summaryLabel": "Draft / internal pre-assessment",
+    "summaryStale": "This summary was generated before the call text or its document list changed."
+  },
+  "GateScreen": {
+    "back": "Back to the opportunity",
+    "internalLabel": "Internal pre-assessment — not an official decision",
+    "title": "{gate} gate",
+    "tab": "{gate} gate",
+    "tabsLabel": "Gate screens",
+    "stageNow": "Current stage: {stage}",
+    "latestPassed": "Latest decision: passed ({date})",
+    "latestFailed": "Latest decision: not passed ({date})",
+    "latestNone": "No decision on file for this gate",
+    "missingHeading": "Missing",
+    "missingNone": "The gate engine found nothing missing for this gate.",
+    "infoHeading": "Records that do not hold the gate yet",
+    "rulePending": "rule pending",
+    "ruleOff": "rule switched off — owner decision",
+    "checklistHeading": "Gate conditions",
+    "stateOk": "Done",
+    "stateMissing": "Missing",
+    "none": "none",
+    "complete": "Done",
+    "approve": "Approve the {gate} gate",
+    "approving": "Approving…",
+    "approveDisabledHint": "The gate cannot be approved while something is missing.",
+    "resultPassed": "The {gate} gate was approved and the decision recorded.",
+    "resultFailed": "The {gate} gate was not passed; the decision was recorded.",
+    "answer": {
+      "yes": "Ready",
+      "no": "Not ready",
+      "unknown": "Unknown"
+    },
+    "pic": {
+      "present": "On file",
+      "missing": "Not on file"
+    },
+    "risk": {
+      "reapproval": "Risky start: the linked call changed after G0 was decided and the opportunity is already past G0. Work on the later stages rests on a decision that no longer holds until G0 is approved again.",
+      "work_before_pass": "Risky start: work for the next stage began before the {gate} gate was passed (a partner seat is confirmed)."
+    },
+    "g0": {
+      "score": "G0 score",
+      "scoreValue": "{score} / 100 (threshold {min})",
+      "scoreNone": "Could not be calculated (threshold {min})",
+      "pic": "PIC",
+      "euLogin": "EU Login",
+      "lear": "LEAR",
+      "participation": "Participation decision",
+      "participationYes": "Taken ({date})",
+      "participationNo": "Not taken",
+      "scoreHint": "The score is derived from topic match and institutional history. Without that data, no score is produced.",
+      "topicStatsLink": "Manage topic success rates (admin)",
+      "picLink": "Edit the PIC in profile settings"
+    },
+    "input": {
+      "saveFailed": "Could not save; try again.",
+      "saving": "Saving…",
+      "save": "Save",
+      "saved": "Saved",
+      "participationForm": "Participation decision",
+      "participationApproved": "Participation approved",
+      "decisionAt": "Decision date",
+      "decisionRef": "Decision reference"
+    },
+    "g1": {
+      "partners": "Number of partners",
+      "partnersValue": "{filled} / {total} seats filled",
+      "critical": "Critical roles",
+      "criticalNone": "No critical role defined",
+      "criticalValue": "{count} critical roles; unfilled: {unfilled}",
+      "backup": "Backup candidates",
+      "loi": "Letters of intent",
+      "budgetShare": "Budget share (agreed)",
+      "missingFor": "Missing: {roles}"
+    },
+    "pendingRule": {
+      "nda": "NDA status",
+      "budgetThreshold": "Budget threshold",
+      "partnerWithdrawal": "Partner withdrawal"
+    },
+    "error": {
+      "TENANT_SCOPE_REQUIRED": "No session found; please sign in again.",
+      "OPPORTUNITY_NOT_FOUND": "Opportunity not found.",
+      "GATE_OUT_OF_ORDER": "This gate cannot be run at the opportunity's current stage.",
+      "GATE_EVALUATION_FAILED": "The gate could not be evaluated; please try again later."
+    }
+  },
+  "Expert": {
+    "assignments": {
+      "title": "Expert calls",
+      "intro": "The calls assigned to you. The eligibility decision is given only on these. Being assigned to a call does not open its opportunities.",
+      "empty": "No call is assigned to you.",
+      "assignedTitle": "Calls assigned to me"
+    },
+    "call": {
+      "internal": "Internal pre-assessment. This decision is not an official score or a reviewer decision.",
+      "eligibilityTitle": "Eligibility approval",
+      "current": "Current decision",
+      "none": "No decision yet",
+      "approve": "Eligible",
+      "reject": "Not eligible",
+      "disabled": "Eligibility approval is off for this tenant.",
+      "APPROVED": "Eligible",
+      "REJECTED": "Not eligible",
+      "notAssigned": "You are not assigned to this call. The eligibility decision is given only on calls assigned to you."
+    },
+    "catalog": {
+      "title": "Call catalogue",
+      "intro": "Every call, assigned or not. On a call you are not assigned to, the tenant’s evaluation data is not shown.",
+      "empty": "The catalogue has no calls.",
+      "pages": "Catalogue pages",
+      "previous": "Previous page",
+      "next": "Next page"
+    }
+  },
+  "ContactLog": {
+    "summaryRule": "Do not write a person's name in the contact note; write only the organisation and role (e.g. \"Organisation A — procurement lead\"). Use the person record for who was contacted.",
+    "refusal": {
+      "notFound": "Opportunity not found.",
+      "notApplied": "A contact note linked to a person can be written only after the APPLY decision.",
+      "personNotFound": "Person record not found.",
+      "contactDetailsInSummary": "The note contains an e-mail address or phone number. Remove the contact details; use the person record instead.",
+      "invalidInput": "Invalid contact log entry."
+    }
+  },
+  "SimilarProjects": {
+    "title": "Similar funded projects",
+    "subtitle": "Funded projects in CORDIS close to this topic; programme, consortium and budget from the CORDIS record.",
+    "loading": "Looking for similar projects…",
+    "error": "Similar projects could not be loaded right now.",
+    "locked": "Upgrade your plan to see similar funded projects.",
+    "upgradeCta": "Upgrade plan",
+    "noData": "Data is being prepared: CORDIS project records have not been imported yet; similar projects will appear here once they are ready.",
+    "noMatch": "No similar funded project was found in CORDIS for this topic.",
+    "insufficient": "Only {count, plural, one {# similar project} other {# similar projects}} found (target at least {minimum, number}). Read the results with care.",
+    "count": "{count, plural, one {# similar funded project} other {# similar funded projects}}",
+    "attribution": "Source: CORDIS, European Commission (CC BY 4.0)",
+    "attributionScoped": "Source: CORDIS ({frameworks}), European Commission (CC BY 4.0). Searched programmes: {frameworks}.",
+    "unknown": "unknown",
+    "totalCost": "Total cost:",
+    "ecContribution": "EU contribution:",
+    "consortium": "Consortium:",
+    "consortiumSummary": "{size, plural, one {# partner} other {# partners}}, {countries, plural, one {# country} other {# countries}}",
+    "coordinator": "Coordinator:",
+    "duration": "Duration:",
+    "durationMonths": "{count, plural, other {# month(s)}}",
+    "outputs": "Outputs:",
+    "outputsPreparing": "data being prepared",
+    "matchedByLabel": "Why it is listed",
+    "signal": {
+      "same_topic": "Same topic code",
+      "same_topic_other_year": "Same topic, other year",
+      "same_cluster": "Same cluster",
+      "keyword": "Keyword overlap"
+    },
+    "showMembers": "Show consortium ({count, plural, one {# partner} other {# partners}})",
+    "roleCoordinator": "coordinator",
+    "roleParticipant": "partner",
+    "evidence": "Record: CORDIS project {id}"
   }
 }

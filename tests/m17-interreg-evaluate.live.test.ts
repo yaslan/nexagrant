@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vit
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
+import { skipOrFailOnMissingDbObject } from './helpers/require-db-object';
 import { presentIds } from './helpers/teardown-guard';
 import type { TenantTx } from '@/lib/db';
 import type { LlmCompletion, LlmGenerateOptions } from '@/lib/llm';
@@ -168,6 +169,14 @@ async function ledgerFor(id: string): Promise<number[]> {
   return rows.map((r) => r.delta).sort((a, b) => a - b);
 }
 
+/**
+ * The `settle:M17` markers of an analysis (NG-498): one zero-delta row per DELIVERED run, written in the
+ * DONE transaction. A run that did not deliver has none.
+ */
+async function settleRowsOf(id: string): Promise<number> {
+  return admin!.creditLedger.count({ where: { refId: { startsWith: id }, reason: 'settle:M17' } });
+}
+
 /** The tenant's whole balance, as the ledger sums it. */
 const balanceOf = async (tenantId: string) =>
   (await admin!.creditLedger.aggregate({ where: { tenantId }, _sum: { delta: true } }))._sum.delta ?? 0;
@@ -195,7 +204,7 @@ beforeAll(async () => {
   const rubric = await admin.interregRubric.findUnique({ where: { id: SEEDED_RUBRIC }, select: { programChecks: true, criteria: { select: { criterionKey: true } } } });
   if (!rubric) {
     skipReason = `rubric ${SEEDED_RUBRIC} is not seeded. Run \`pnpm db:seed\`.`;
-    skipOrFailInCi(SUITE, skipReason);
+    skipOrFailOnMissingDbObject(SUITE, skipReason);
     return;
   }
   criterionKeys = rubric.criteria.map((c) => c.criterionKey);
@@ -232,7 +241,8 @@ describe('runEvaluation — the run on a real database (FO-188 B2)', () => {
     expect(await statusOf(id)).toBe('DONE');
     expect(await marksOf(id)).toBe(14);
     expect(await resultsOf(id)).toBe(1);
-    expect(await ledgerFor(id)).toEqual([-3]);
+    // One debit, and the settle marker of the delivered run (NG-498): zero delta, no refund.
+    expect(await ledgerFor(id)).toEqual([-3, 0]);
     expect(state.calls.map((c) => c.purpose)).toEqual([EVALUATE_ATTEMPT_PURPOSE]);
   });
 
@@ -258,7 +268,7 @@ describe('runEvaluation — the run on a real database (FO-188 B2)', () => {
 
     expect(run).toMatchObject({ ok: true, result: { credits: 3 } });
     expect(await statusOf(id)).toBe('DONE');
-    expect(await ledgerFor(id)).toEqual([-3]);
+    expect(await ledgerFor(id)).toEqual([-3, 0]);
     expect(state.calls.map((c) => c.purpose)).toEqual([EVALUATE_ATTEMPT_PURPOSE, EVALUATE_RETRY_PURPOSE]);
   });
 
@@ -289,7 +299,7 @@ describe('runEvaluation — the run on a real database (FO-188 B2)', () => {
 
     expect(run).toMatchObject({ ok: true });
     expect(await statusOf(id)).toBe('DONE');
-    expect(await ledgerFor(id)).toEqual([-3]);
+    expect(await ledgerFor(id)).toEqual([-3, 0]);
   });
 
   test('a dead run keeps its reservation until the takeover: the takeover releases it, then reserves its own (FO-274)', async () => {
@@ -303,7 +313,8 @@ describe('runEvaluation — the run on a real database (FO-188 B2)', () => {
     const run = await runEvaluation(alice, id, { locale: 'en' });
 
     expect(run).toMatchObject({ ok: true });
-    expect(await ledgerFor(id)).toEqual([-3, -3, 3]);
+    // The dead run's debit, the takeover's refund, the new run's debit, and its settle marker (NG-498).
+    expect(await ledgerFor(id)).toEqual([-3, -3, 0, 3]);
   });
 
   test('a fresh ANALYZING claim gives analysis_busy, and the other run is left alone', async () => {
@@ -364,6 +375,8 @@ describe('runEvaluation — the run on a real database (FO-188 B2)', () => {
     expect(await marksOf(id)).toBe(0);
     expect(await resultsOf(id)).toBe(0);
     expect(await ledgerFor(id)).toEqual([-3, 3]);
+    // Not delivered: no settle marker (NG-498 Ö-5). A settle row here would make a refund look like a charge.
+    expect(await settleRowsOf(id)).toBe(0);
   });
 
   test('FO-291 B1: deleting the analysis of a dead run gives its reservation back, before the row goes', async () => {
@@ -423,7 +436,8 @@ describe('runEvaluation — the run on a real database (FO-188 B2)', () => {
 
     expect(await deleteAnalysis(bob, id)).toBe(true);
 
-    expect(await ledgerFor(id)).toEqual([-3]);
+    // The settle marker survives the delete: the delivered run is still not refundable (NG-498).
+    expect(await ledgerFor(id)).toEqual([-3, 0]);
   });
 
   test('FO-291 M4: giving a reservation back is idempotent: a second release of the same run refunds nothing more', async () => {
@@ -452,6 +466,6 @@ describe('runEvaluation — the run on a real database (FO-188 B2)', () => {
     expect(run).toMatchObject({ ok: true });
     expect(await statusOf(id)).toBe('DONE');
     expect(await balanceOf(dan.tenantId)).toBe(0);
-    expect(await ledgerFor(id)).toEqual([-3]);
+    expect(await ledgerFor(id)).toEqual([-3, 0]);
   });
 });

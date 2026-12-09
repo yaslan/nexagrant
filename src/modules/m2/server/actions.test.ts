@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { ConceptNote, ConceptTemplate, Opportunity, Topic } from '@prisma/client';
 import { partialRow } from '../../../../tests/helpers/partial-row';
 
@@ -45,6 +45,7 @@ vi.mock('@/lib/tenant', () => ({
 
 vi.mock('@/lib/llm', () => ({
   generateText: vi.fn().mockResolvedValue('generated section text'),
+  embeddingConfigured: vi.fn().mockReturnValue(true),
 }));
 
 vi.mock('@/lib/modules/access', async () => {
@@ -56,10 +57,37 @@ vi.mock('@/lib/rag', () => ({
   retrieveChunks: vi.fn().mockResolvedValue([]),
 }));
 
-import { generateConceptNoteDraft, exportToDocx } from './actions';
+// NG-479: pass-through wrappers with a switch, so a test can make the error classifier or
+// the figure scan throw without depending on the order concurrent sections finish in.
+const seams = vi.hoisted(() => ({ classifyThrowsOnce: false, figureScanFailsOn: undefined as string | undefined }));
+vi.mock('./draft-error', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./draft-error')>();
+  return {
+    ...actual,
+    classifyDraftError: (error: unknown, stage: import('./draft-error').DraftStage) => {
+      if (seams.classifyThrowsOnce) {
+        seams.classifyThrowsOnce = false;
+        throw new Error('classifier broke');
+      }
+      return actual.classifyDraftError(error, stage);
+    },
+  };
+});
+vi.mock('./ungrounded-figures', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./ungrounded-figures')>();
+  return {
+    ...actual,
+    needsFigureReview: (text: string, grounded: boolean) => {
+      if (seams.figureScanFailsOn !== undefined && text === seams.figureScanFailsOn) throw new Error('figure scan broke');
+      return actual.needsFigureReview(text, grounded);
+    },
+  };
+});
+
+import { generateConceptNoteDraft, saveConceptNote, exportToDocx } from './actions';
 import { prisma } from '@/lib/db';
 import { retrieveChunks } from '@/lib/rag';
-import { generateText } from '@/lib/llm';
+import { embeddingConfigured, generateText } from '@/lib/llm';
 
 describe('m2 actions — phantom relation regression', () => {
   beforeEach(() => {
@@ -93,9 +121,19 @@ describe('m2 actions — phantom relation regression', () => {
         partialRow<ConceptNote>({ id: 'note_1' })
       );
 
-      const noteId = await generateConceptNoteDraft('opp_1', 'tpl_1', {});
+      const result = await generateConceptNoteDraft('opp_1', 'tpl_1', {});
 
-      expect(noteId).toBe('note_1');
+      // NG-456: the drafted sections come back with the id, so the editor can fill them.
+      // retrieveChunks is mocked to [], so the draft has no background documents.
+      expect(result).toEqual({
+        ok: true,
+        noteId: 'note_1',
+        content: { summary: 'generated section text' },
+        grounded: false,
+        groundedSections: { summary: false },
+        needsReview: { summary: false },
+        missingSections: [],
+      });
 
       const findFirstArgs = vi.mocked(prisma.opportunity.findFirst).mock.calls[0]?.[0];
       expect(findFirstArgs).not.toHaveProperty('include');
@@ -132,16 +170,17 @@ describe('m2 actions — phantom relation regression', () => {
         partialRow<ConceptNote>({ id: 'note_2' })
       );
 
-      const noteId = await generateConceptNoteDraft('opp_2', 'tpl_1', {});
+      const result = await generateConceptNoteDraft('opp_2', 'tpl_1', {});
 
-      expect(noteId).toBe('note_2');
+      expect(result).toMatchObject({ ok: true, noteId: 'note_2' });
       expect(prisma.topic.findUnique).not.toHaveBeenCalled();
     });
 
-    it('throws when the opportunity does not exist, without ever calling Prisma with a phantom include', async () => {
+    it('answers NOT_FOUND when the opportunity does not exist, without ever calling Prisma with a phantom include', async () => {
       vi.mocked(prisma.opportunity.findFirst).mockResolvedValue(null);
 
-      await expect(generateConceptNoteDraft('missing', 'tpl_1', {})).rejects.toThrow('Opportunity not found');
+      await expect(generateConceptNoteDraft('missing', 'tpl_1', {})).resolves.toEqual({ ok: false, code: 'NOT_FOUND' });
+      expect(generateText).not.toHaveBeenCalled();
     });
   });
 
@@ -172,11 +211,10 @@ describe('m2 actions — phantom relation regression', () => {
     ])('refuses %s before any model call or credit', async (_label, maxWords) => {
       useSchema([{ key: 'summary', labelKey: 'Summary', promptKey: 'p', maxWords }]);
 
-      const error = await generateConceptNoteDraft('opp_1', 'tpl_1', {}).catch((e: unknown) => e);
+      const result = await generateConceptNoteDraft('opp_1', 'tpl_1', {});
 
-      expect(error).toBeInstanceOf(Error);
-      expect((error as Error).message).toContain('"summary"');
-      expect((error as Error & { digest?: string }).digest).toBe('INVALID_TEMPLATE_SECTION:summary');
+      // NG-456: answered, not thrown — the section key still reaches the editor.
+      expect(result).toEqual({ ok: false, code: 'INVALID_SECTION', section: 'summary' });
       expect(generateText).not.toHaveBeenCalled();
       expect(retrieveChunks).not.toHaveBeenCalled();
       expect(prisma.conceptNote.create).not.toHaveBeenCalled();
@@ -188,7 +226,11 @@ describe('m2 actions — phantom relation regression', () => {
         { key: 'second', labelKey: 'S', promptKey: 'p' },
       ]);
 
-      await expect(generateConceptNoteDraft('opp_1', 'tpl_1', {})).rejects.toThrow('"second"');
+      await expect(generateConceptNoteDraft('opp_1', 'tpl_1', {})).resolves.toEqual({
+        ok: false,
+        code: 'INVALID_SECTION',
+        section: 'second',
+      });
       expect(generateText).not.toHaveBeenCalled();
       expect(retrieveChunks).not.toHaveBeenCalled();
     });
@@ -196,8 +238,442 @@ describe('m2 actions — phantom relation regression', () => {
     it('a word limit stored as digits keeps working', async () => {
       useSchema([{ key: 'summary', labelKey: 'S', promptKey: 'p', maxWords: '250' }]);
 
-      await expect(generateConceptNoteDraft('opp_1', 'tpl_1', {})).resolves.toBe('note_1');
+      await expect(generateConceptNoteDraft('opp_1', 'tpl_1', {})).resolves.toMatchObject({ ok: true, noteId: 'note_1' });
       expect(vi.mocked(generateText).mock.calls[0]?.[0].system).toContain('250');
+    });
+  });
+
+  // NG-456: a failed draft is an answer the editor can put into words, never a thrown
+  // error (which a production build shows as "Minified React error #441").
+  describe('generateConceptNoteDraft — typed failure instead of a throw', () => {
+    const TEMPLATE_SCHEMA = [
+      { key: 'summary', labelKey: 'Executive Summary', maxWords: 100, promptKey: 'p' },
+      { key: 'objectives', labelKey: 'Objectives', maxWords: 100, promptKey: 'p' },
+      { key: 'impact', labelKey: 'Expected Impact', maxWords: 100, promptKey: 'p' },
+    ];
+
+    beforeEach(() => {
+      vi.mocked(prisma.opportunity.findFirst).mockResolvedValue(
+        partialRow<Opportunity>({ id: 'opp_1', title: 'T', topicId: null })
+      );
+      vi.mocked(prisma.conceptTemplate.findFirst).mockResolvedValue(
+        partialRow<ConceptTemplate>({
+          id: 'tpl_1',
+          schema: TEMPLATE_SCHEMA,
+        })
+      );
+      vi.mocked(prisma.conceptNote.create).mockResolvedValue(partialRow<ConceptNote>({ id: 'note_1' }));
+    });
+
+    it('fills all three sections on success', async () => {
+      vi.mocked(generateText)
+        .mockResolvedValueOnce('S text')
+        .mockResolvedValueOnce('O text')
+        .mockResolvedValueOnce('I text');
+
+      await expect(generateConceptNoteDraft('opp_1', 'tpl_1', {})).resolves.toEqual({
+        ok: true,
+        noteId: 'note_1',
+        content: { summary: 'S text', objectives: 'O text', impact: 'I text' },
+        grounded: false,
+        groundedSections: { summary: false, objectives: false, impact: false },
+        needsReview: { summary: false, objectives: false, impact: false },
+        missingSections: [],
+      });
+    });
+
+    it('flags only the ungrounded section that came back with a figure (B1, Bulgu 2)', async () => {
+      vi.mocked(prisma.opportunity.findFirst).mockResolvedValue(
+        partialRow<Opportunity>({ id: 'opp_1', title: 'T', topicId: null })
+      );
+      vi.mocked(prisma.conceptTemplate.findFirst).mockResolvedValue(
+        partialRow<ConceptTemplate>({
+          id: 'tpl_1',
+          schema: [
+            { key: 'summary', labelKey: 'Summary', maxWords: 100, promptKey: 'p' },
+            { key: 'objectives', labelKey: 'Objectives', maxWords: 100, promptKey: 'p' },
+            { key: 'impact', labelKey: 'Impact', maxWords: 100, promptKey: 'p' },
+          ],
+        })
+      );
+      vi.mocked(prisma.conceptNote.create).mockResolvedValue(partialRow<ConceptNote>({ id: 'note_p' }));
+      // Only the summary had a document; objectives and impact had none.
+      vi.mocked(retrieveChunks)
+        .mockResolvedValueOnce([{ text: 'Pilot on 40 farms.' }] as never)
+        .mockResolvedValueOnce([] as never)
+        .mockResolvedValueOnce([] as never);
+      vi.mocked(generateText)
+        .mockResolvedValueOnce('Pilot on 40 farms in two regions.')
+        .mockResolvedValueOnce('Three partners will deliver 35% of the work.')
+        .mockResolvedValueOnce('The impact is described in general terms.');
+
+      const result = await generateConceptNoteDraft('opp_1', 'tpl_1', {});
+
+      expect(result).toMatchObject({
+        ok: true,
+        grounded: true,
+        groundedSections: { summary: true, objectives: false, impact: false },
+        needsReview: { summary: false, objectives: true, impact: false },
+      });
+    });
+
+    it('marks the draft grounded when background search finds a document (B1)', async () => {
+      vi.mocked(prisma.opportunity.findFirst).mockResolvedValue(
+        partialRow<Opportunity>({ id: 'opp_1', title: 'T', topicId: null })
+      );
+      vi.mocked(prisma.conceptTemplate.findFirst).mockResolvedValue(
+        partialRow<ConceptTemplate>({
+          id: 'tpl_1',
+          schema: [{ key: 'summary', labelKey: 'Summary', maxWords: 100, promptKey: 'Write a summary' }],
+        })
+      );
+      vi.mocked(prisma.conceptNote.create).mockResolvedValue(partialRow<ConceptNote>({ id: 'note_g' }));
+      vi.mocked(retrieveChunks).mockResolvedValueOnce([{ text: 'Pilot on 40 farms.' }] as never);
+
+      const result = await generateConceptNoteDraft('opp_1', 'tpl_1', {});
+
+      expect(result).toMatchObject({
+        ok: true,
+        noteId: 'note_g',
+        grounded: true,
+        groundedSections: { summary: true },
+        needsReview: { summary: false },
+      });
+    });
+
+    it.each([
+      // a key that vanished mid-run still answers a code rather than a throw
+      ['an embedding key rejected as unset', 'retrieval', new Error('OPENAI_API_KEY not set'), 'AI_NOT_CONFIGURED'],
+      ['an embedding outage', 'retrieval', new Error('OpenAI embeddings error 503: down'), 'RETRIEVAL_FAILED'],
+      ['an unset generation key', 'generation', new Error('ANTHROPIC_API_KEY not set'), 'AI_NOT_CONFIGURED'],
+      [
+        'a refused credit reservation',
+        'generation',
+        new Error('Insufficient AI credits. Please purchase more credits or upgrade your plan.'),
+        'INSUFFICIENT_CREDITS',
+      ],
+      ['anything else', 'generation', new Error('socket hang up'), 'UNKNOWN'],
+    ] as const)('%s answers its code and saves no note', async (_label, stage, error, code) => {
+      // NG-474: sections run in parallel and a failed one no longer stops the others, so
+      // "no note" needs every section of the template to fail the same way.
+      for (let i = 0; i < TEMPLATE_SCHEMA.length; i++) {
+        if (stage === 'retrieval') vi.mocked(retrieveChunks).mockRejectedValueOnce(error);
+        else vi.mocked(generateText).mockRejectedValueOnce(error);
+      }
+      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const result = await generateConceptNoteDraft('opp_1', 'tpl_1', {});
+
+      expect(result).toEqual({ ok: false, code });
+      expect(JSON.stringify(result)).not.toContain(error.message);
+      expect(prisma.conceptNote.create).not.toHaveBeenCalled();
+      // the raw reason stays in the server log
+      expect(log).toHaveBeenCalled();
+      log.mockRestore();
+    });
+
+    // NG-456: production has a generation key but no embedding key (NG-453). The
+    // background search is supplementary, so a missing embedding key drafts
+    // without it instead of refusing the whole draft.
+    it('drafts all three sections without background search when no embedding key is set', async () => {
+      vi.mocked(embeddingConfigured).mockReturnValueOnce(false);
+      vi.mocked(generateText)
+        .mockResolvedValueOnce('S text')
+        .mockResolvedValueOnce('O text')
+        .mockResolvedValueOnce('I text');
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      const result = await generateConceptNoteDraft('opp_1', 'tpl_1', {});
+
+      expect(result).toEqual({
+        ok: true,
+        noteId: 'note_1',
+        content: { summary: 'S text', objectives: 'O text', impact: 'I text' },
+        grounded: false,
+        groundedSections: { summary: false, objectives: false, impact: false },
+        needsReview: { summary: false, objectives: false, impact: false },
+        missingSections: [],
+      });
+      expect(retrieveChunks).not.toHaveBeenCalled();
+      expect(generateText).toHaveBeenCalledTimes(3);
+      expect(warn).toHaveBeenCalledTimes(1);
+      warn.mockRestore();
+    });
+
+    it('a template this tenant cannot use answers NOT_FOUND before any model call', async () => {
+      vi.mocked(prisma.conceptTemplate.findFirst).mockResolvedValue(null);
+
+      await expect(generateConceptNoteDraft('opp_1', 'tpl_x', {})).resolves.toEqual({ ok: false, code: 'NOT_FOUND' });
+      expect(retrieveChunks).not.toHaveBeenCalled();
+      expect(generateText).not.toHaveBeenCalled();
+    });
+  });
+
+  // NG-479: the partial-draft contract (NG-466 Ö1, NG-474 Ö1/Ö2) and the draft input check.
+  describe('generateConceptNoteDraft — partial draft and input check (NG-479)', () => {
+    // Distinct promptKeys, so each section's RAG query is told apart by its end.
+    const SCHEMA = [
+      { key: 'summary', labelKey: 'Summary', maxWords: 100, promptKey: 'sum' },
+      { key: 'objectives', labelKey: 'Objectives', maxWords: 100, promptKey: 'obj' },
+      { key: 'impact', labelKey: 'Impact', maxWords: 100, promptKey: 'imp' },
+    ];
+
+    beforeEach(() => {
+      vi.mocked(prisma.opportunity.findFirst).mockResolvedValue(
+        partialRow<Opportunity>({ id: 'opp_1', title: 'T', topicId: null })
+      );
+      vi.mocked(prisma.conceptTemplate.findFirst).mockResolvedValue(
+        partialRow<ConceptTemplate>({ id: 'tpl_1', schema: SCHEMA })
+      );
+      vi.mocked(prisma.conceptNote.create).mockResolvedValue(partialRow<ConceptNote>({ id: 'note_1' }));
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      seams.classifyThrowsOnce = false;
+      seams.figureScanFailsOn = undefined;
+      vi.mocked(retrieveChunks).mockReset().mockResolvedValue([]);
+      vi.mocked(generateText).mockReset().mockResolvedValue('generated section text');
+      vi.mocked(console.error).mockRestore();
+    });
+
+    it('a section whose background search fails is blank and named, with partialReason RETRIEVAL_FAILED; the others keep their text and grounding', async () => {
+      vi.mocked(retrieveChunks).mockImplementation(async (query: string) => {
+        if (query.endsWith(' obj')) throw new Error('OpenAI embeddings error 503: down');
+        return [{ text: 'Pilot on 40 farms.' }] as never;
+      });
+      vi.mocked(generateText).mockResolvedValueOnce('S text').mockResolvedValueOnce('I text');
+
+      const result = await generateConceptNoteDraft('opp_1', 'tpl_1', {});
+
+      expect(result).toEqual({
+        ok: true,
+        noteId: 'note_1',
+        content: { summary: 'S text', objectives: '', impact: 'I text' },
+        grounded: true,
+        // the failed section has no key here at all: it was never drafted
+        groundedSections: { summary: true, impact: true },
+        needsReview: { summary: false, impact: false },
+        missingSections: ['objectives'],
+        partialReason: 'RETRIEVAL_FAILED',
+      });
+      // the failed section never reached the model, so it cost nothing
+      expect(generateText).toHaveBeenCalledTimes(2);
+    });
+
+    it('a section the model answered blank is named in missingSections with no partialReason, and the note is still saved', async () => {
+      vi.mocked(generateText)
+        .mockResolvedValueOnce('S text')
+        .mockResolvedValueOnce('   ')
+        .mockResolvedValueOnce('I text');
+
+      const result = await generateConceptNoteDraft('opp_1', 'tpl_1', {});
+
+      expect(result).toEqual({
+        ok: true,
+        noteId: 'note_1',
+        content: { summary: 'S text', objectives: '', impact: 'I text' },
+        grounded: false,
+        groundedSections: { summary: false, objectives: false, impact: false },
+        needsReview: { summary: false, objectives: false, impact: false },
+        missingSections: ['objectives'],
+      });
+      expect(result.ok && result.partialReason).toBeUndefined();
+      expect(prisma.conceptNote.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('a model failure on one section keeps the others, and the failed section has no groundedSections key', async () => {
+      vi.mocked(generateText)
+        .mockResolvedValueOnce('S text')
+        .mockRejectedValueOnce(new Error('socket hang up'))
+        .mockResolvedValueOnce('I text');
+
+      const result = await generateConceptNoteDraft('opp_1', 'tpl_1', {});
+
+      expect(result).toMatchObject({ ok: true, missingSections: ['objectives'], partialReason: 'UNKNOWN' });
+      expect(result.ok && result.groundedSections).toEqual({ summary: false, impact: false });
+    });
+
+    it('rejected branch (NG-474 Ö1): a section whose own guard throws is kept blank and named, the others are saved', async () => {
+      // Only the objectives section fails; the first classifier call is its guard, which throws,
+      // so the section promise rejects and `mapWithConcurrency` hands the reason to the loop.
+      seams.classifyThrowsOnce = true;
+      vi.mocked(generateText)
+        .mockResolvedValueOnce('S text')
+        .mockRejectedValueOnce(new Error('boom'))
+        .mockResolvedValueOnce('I text');
+
+      const result = await generateConceptNoteDraft('opp_1', 'tpl_1', {});
+
+      expect(result).toEqual({
+        ok: true,
+        noteId: 'note_1',
+        content: { summary: 'S text', objectives: '', impact: 'I text' },
+        grounded: false,
+        groundedSections: { summary: false, impact: false },
+        needsReview: { summary: false, impact: false },
+        missingSections: ['objectives'],
+        partialReason: 'UNKNOWN',
+      });
+    });
+
+    it('a throw from the figure scan stays inside its section: the other sections and their text are kept (NG-474 Ö2)', async () => {
+      seams.figureScanFailsOn = 'O text';
+      vi.mocked(generateText)
+        .mockResolvedValueOnce('S text')
+        .mockResolvedValueOnce('O text')
+        .mockResolvedValueOnce('I text');
+
+      const result = await generateConceptNoteDraft('opp_1', 'tpl_1', {});
+
+      expect(result).toEqual({
+        ok: true,
+        noteId: 'note_1',
+        content: { summary: 'S text', objectives: '', impact: 'I text' },
+        grounded: false,
+        groundedSections: { summary: false, impact: false },
+        needsReview: { summary: false, impact: false },
+        missingSections: ['objectives'],
+        partialReason: 'UNKNOWN',
+      });
+      expect(prisma.conceptNote.create).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['an empty opportunity id', { opportunityId: '', templateId: 'tpl_1', inputs: {} }],
+      ['an empty template id', { opportunityId: 'opp_1', templateId: '', inputs: {} }],
+      ['an oversized id', { opportunityId: 'x'.repeat(65), templateId: 'tpl_1', inputs: {} }],
+      ['an input value over the size limit', { opportunityId: 'opp_1', templateId: 'tpl_1', inputs: { note: 'x'.repeat(100_001) } }],
+      [
+        'more input keys than any template takes',
+        { opportunityId: 'opp_1', templateId: 'tpl_1', inputs: Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`k${i}`, 'x'])) },
+      ],
+    ])('%s is INVALID before any lookup or model call', async (_label, args) => {
+      const result = await generateConceptNoteDraft(args.opportunityId, args.templateId, args.inputs);
+
+      expect(result).toEqual({ ok: false, code: 'INVALID' });
+      expect(prisma.opportunity.findFirst).not.toHaveBeenCalled();
+      expect(generateText).not.toHaveBeenCalled();
+      expect(prisma.conceptNote.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('saveConceptNote — Save works with or without a note', () => {
+    const template = partialRow<ConceptTemplate>({
+      id: 'tpl_1',
+      schema: [
+        { key: 'summary', labelKey: 'Executive Summary', maxWords: 100 },
+        { key: 'impact', labelKey: 'Expected Impact', maxWords: 100 },
+      ],
+    });
+
+    it('creates the note when there is none yet, keeping only template sections', async () => {
+      vi.mocked(prisma.opportunity.findFirst).mockResolvedValue(
+        partialRow<Opportunity>({ id: 'opp_1', title: 'T', topicId: null })
+      );
+      vi.mocked(prisma.conceptTemplate.findFirst).mockResolvedValue(template);
+      vi.mocked(prisma.conceptNote.create).mockResolvedValue(partialRow<ConceptNote>({ id: 'note_new' }));
+
+      const result = await saveConceptNote({
+        opportunityId: 'opp_1',
+        templateId: 'tpl_1',
+        content: { summary: 'hand written', ghost: 'dropped' },
+      });
+
+      expect(result).toEqual({ ok: true, noteId: 'note_new' });
+      expect(prisma.opportunity.findFirst).toHaveBeenCalledWith({
+        where: { id: 'opp_1', tenantId: 'tenant_1' },
+        select: { id: true },
+      });
+      expect(vi.mocked(prisma.conceptNote.create).mock.calls[0]?.[0].data).toMatchObject({
+        tenantId: 'tenant_1',
+        opportunityId: 'opp_1',
+        templateId: 'tpl_1',
+        content: { summary: 'hand written', impact: '' },
+        createdBy: 'user_1',
+        status: 'draft',
+      });
+    });
+
+    it('updates an existing note within the tenant', async () => {
+      vi.mocked(prisma.conceptNote.findFirst).mockResolvedValue(partialRow<ConceptNote>({ templateId: 'tpl_1' }));
+      vi.mocked(prisma.conceptTemplate.findFirst).mockResolvedValue(template);
+      vi.mocked(prisma.conceptNote.updateMany).mockResolvedValue({ count: 1 });
+
+      const result = await saveConceptNote({
+        noteId: 'note_1',
+        opportunityId: 'opp_1',
+        templateId: 'tpl_1',
+        content: { summary: 'edited' },
+      });
+
+      expect(result).toEqual({ ok: true, noteId: 'note_1' });
+      expect(vi.mocked(prisma.conceptNote.updateMany).mock.calls[0]?.[0].where).toEqual({
+        id: 'note_1',
+        tenantId: 'tenant_1',
+      });
+      expect(prisma.conceptNote.create).not.toHaveBeenCalled();
+    });
+
+    it('a note whose template this tenant can no longer use is NOT_FOUND with reason TEMPLATE, and nothing is written (O2)', async () => {
+      vi.mocked(prisma.conceptNote.findFirst).mockResolvedValue(partialRow<ConceptNote>({ templateId: 'tpl_1' }));
+      vi.mocked(prisma.conceptTemplate.findFirst).mockResolvedValue(null);
+
+      await expect(
+        saveConceptNote({
+          noteId: 'note_1',
+          opportunityId: 'opp_1',
+          templateId: 'tpl_1',
+          content: { summary: 'edited' },
+        })
+      ).resolves.toEqual({ ok: false, code: 'NOT_FOUND', reason: 'TEMPLATE' });
+      expect(prisma.conceptNote.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('update keeps only the note template sections (ghost keys dropped, missing ones empty)', async () => {
+      vi.mocked(prisma.conceptNote.findFirst).mockResolvedValue(partialRow<ConceptNote>({ templateId: 'tpl_1' }));
+      vi.mocked(prisma.conceptTemplate.findFirst).mockResolvedValue(template);
+      vi.mocked(prisma.conceptNote.updateMany).mockResolvedValue({ count: 1 });
+
+      await saveConceptNote({
+        noteId: 'note_1',
+        opportunityId: 'opp_1',
+        templateId: 'tpl_1',
+        content: { summary: 'edited', ghost: 'injected' },
+      });
+
+      expect(vi.mocked(prisma.conceptNote.updateMany).mock.calls[0]?.[0].data).toMatchObject({
+        content: { summary: 'edited', impact: '' },
+      });
+    });
+
+    it("another tenant's note id, or an opportunity outside the tenant, is NOT_FOUND", async () => {
+      vi.mocked(prisma.conceptNote.updateMany).mockResolvedValue({ count: 0 });
+      await expect(
+        saveConceptNote({ noteId: 'note_b', opportunityId: 'opp_1', templateId: 'tpl_1', content: {} })
+      ).resolves.toEqual({ ok: false, code: 'NOT_FOUND' });
+
+      vi.mocked(prisma.opportunity.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.conceptTemplate.findFirst).mockResolvedValue(template);
+      await expect(
+        saveConceptNote({ opportunityId: 'opp_b', templateId: 'tpl_1', content: {} })
+      ).resolves.toEqual({ ok: false, code: 'NOT_FOUND' });
+      expect(prisma.conceptNote.create).not.toHaveBeenCalled();
+    });
+
+    it('a malformed payload is INVALID', async () => {
+      await expect(
+        saveConceptNote({ opportunityId: '', templateId: 'tpl_1', content: { summary: 3 } })
+      ).resolves.toEqual({ ok: false, code: 'INVALID' });
+      expect(prisma.conceptNote.create).not.toHaveBeenCalled();
+    });
+
+    it('a payload with more keys than any template has is INVALID', async () => {
+      const content = Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`k${i}`, 'x']));
+      await expect(
+        saveConceptNote({ noteId: 'note_1', opportunityId: 'opp_1', templateId: 'tpl_1', content })
+      ).resolves.toEqual({ ok: false, code: 'INVALID' });
+      expect(prisma.conceptNote.updateMany).not.toHaveBeenCalled();
     });
   });
 

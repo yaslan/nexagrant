@@ -98,8 +98,9 @@ export function AdminModulesClient({ tenants, initialTenantId, initialStates }: 
         </div>
 
         <div className="flex items-center space-x-3 w-full md:w-auto">
-          <label className="text-xs font-semibold text-ink whitespace-nowrap">{t('selectTenant')}</label>
+          <label htmlFor="admin-tenant-select" className="text-xs font-semibold text-ink whitespace-nowrap">{t('selectTenant')}</label>
           <select
+            id="admin-tenant-select"
             value={selectedTenantId}
             onChange={(e) => {
               setSelectedTenantId(e.target.value);
@@ -207,6 +208,8 @@ export function AdminModulesClient({ tenants, initialTenantId, initialStates }: 
                   return (
                     <button
                       key={st}
+                      type="button"
+                      aria-pressed={isCurrent}
                       onClick={() => handleStatusChange(mod.id as ModuleId, st)}
                       className={`flex-1 lg:flex-none px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${activeStyle}`}
                     >

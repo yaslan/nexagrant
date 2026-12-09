@@ -8,7 +8,7 @@ import { SYSTEM_SCOPE_PURPOSES, withSystemScopeOn } from '@/lib/system-scope';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { presentIds } from './helpers/teardown-guard';
-import { EXPERT_DIRECTORY_POLICY_LOCK, withTestDbLock } from './helpers/test-db-lock';
+import { COOKIE_CONSENT_RECORD_LOCK, EXPERT_DIRECTORY_POLICY_LOCK, withTestDbLocks } from './helpers/test-db-lock';
 
 /**
  * TASK-MTVTPVTEBCF5Z — the sanctioned cross-tenant path, measured where it is
@@ -371,14 +371,18 @@ describe('public-intake opens only the expert form tables', () => {
   test('the form still reads and writes ExpertPreRegistration', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     const id = `epr-intake-${RUN}`;
-    const seen = await inScope('public-intake', async (c) => {
-      await c.query(
-        `INSERT INTO "ExpertPreRegistration" (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages, "kvkkAcceptedAt", "visibilityConsentAt", locale)
-         VALUES ($1, 'probe', $1 || '@system-scope.test', '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr')`,
-        [id]
-      );
-      return (await c.query<{ id: string }>(`SELECT id FROM "ExpertPreRegistration" WHERE id = $1`, [id])).rows;
-    });
+    // NG-285: a base-table read, so it waits out the policy-set test's committed expert_directory
+    // policy (NG-191 AS RESTRICTIVE closes every SELECT here while it exists). EXPERT_DIRECTORY_POLICY_LOCK.
+    const seen = await withTestDbLocks(ADMIN_URL!, [EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK], () =>
+      inScope('public-intake', async (c) => {
+        await c.query(
+          `INSERT INTO "ExpertPreRegistration" (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages, "kvkkAcceptedAt", "visibilityConsentAt", locale)
+           VALUES ($1, 'probe', $1 || '@system-scope.test', '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr')`,
+          [id]
+        );
+        return (await c.query<{ id: string }>(`SELECT id FROM "ExpertPreRegistration" WHERE id = $1`, [id])).rows;
+      })
+    );
     expect(seen).toEqual([{ id }]);
   });
 });
@@ -400,31 +404,36 @@ describe('expert pre-registrations open only for the purposes that handle them',
     // NG-188: expert-directory opens no row of the base table at all (its read is the
     // ExpertDirectoryEntry view; the fixture row is `pending` besides).
     'expert-directory': 0,
+    // NG-367 Ö-3: the cookie banner's purpose opens CookieConsentRecord only.
+    'cookie-consent': 0,
   };
 
   test('tenant-discovery and subject-scoped read 0, the handling purposes read the row', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     const id = `epr-reverse-${RUN}`;
-    const seen = await asApp(async (c) => {
-      await c.query('BEGIN');
-      try {
-        await c.query(`SELECT enter_system_scope('public-intake')`);
-        await c.query(
-          `INSERT INTO "ExpertPreRegistration" (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages, "kvkkAcceptedAt", "visibilityConsentAt", locale)
-           VALUES ($1, 'probe', $1 || '@system-scope.test', '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr')`,
-          [id]
-        );
-        const out: Record<string, number> = {};
-        for (const purpose of SYSTEM_SCOPE_PURPOSES) {
-          await c.query('SELECT enter_system_scope($1)', [purpose]);
-          const sql = `SELECT count(*)::int AS n FROM "ExpertPreRegistration" WHERE id = $1`;
-          out[purpose] = Number((await c.query<{ n: number }>(sql, [id])).rows[0]?.n ?? -1);
+    // NG-285: base-table reads; same lock as the arm above, for the same reason.
+    const seen = await withTestDbLocks(ADMIN_URL!, [EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK], () =>
+      asApp(async (c) => {
+        await c.query('BEGIN');
+        try {
+          await c.query(`SELECT enter_system_scope('public-intake')`);
+          await c.query(
+            `INSERT INTO "ExpertPreRegistration" (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages, "kvkkAcceptedAt", "visibilityConsentAt", locale)
+             VALUES ($1, 'probe', $1 || '@system-scope.test', '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr')`,
+            [id]
+          );
+          const out: Record<string, number> = {};
+          for (const purpose of SYSTEM_SCOPE_PURPOSES) {
+            await c.query('SELECT enter_system_scope($1)', [purpose]);
+            const sql = `SELECT count(*)::int AS n FROM "ExpertPreRegistration" WHERE id = $1`;
+            out[purpose] = Number((await c.query<{ n: number }>(sql, [id])).rows[0]?.n ?? -1);
+          }
+          return out;
+        } finally {
+          await c.query('ROLLBACK');
         }
-        return out;
-      } finally {
-        await c.query('ROLLBACK');
-      }
-    });
+      })
+    );
     expect(seen).toEqual(EXPECTED);
   });
 
@@ -475,7 +484,7 @@ describe('expert-directory reads the card of verified experts from the view and 
     const verified = `epr-dir-verified-${RUN}`;
     const pending = `epr-dir-pending-${RUN}`;
     // rls-verify-system-scope-policy-set.live swaps the view out under this lock.
-    const seen = await withTestDbLock(ADMIN_URL!, EXPERT_DIRECTORY_POLICY_LOCK, () =>
+    const seen = await withTestDbLocks(ADMIN_URL!, [EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK], () =>
       asApp(async (c) => {
         await c.query('BEGIN');
         try {
@@ -518,7 +527,7 @@ describe('expert-directory reads the card of verified experts from the view and 
   test('outside the scope, with a forged purpose and under another sealed purpose the view is empty', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     const verified = `epr-dir-closed-${RUN}`;
-    const seen = await withTestDbLock(ADMIN_URL!, EXPERT_DIRECTORY_POLICY_LOCK, () =>
+    const seen = await withTestDbLocks(ADMIN_URL!, [EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK], () =>
       asApp(async (c) => {
         const viewRows = async () =>
           Number((await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM "ExpertDirectoryEntry" WHERE id = $1`, [verified])).rows[0]?.n ?? -1);
@@ -582,7 +591,7 @@ describe('NG-187: the seal binds the purpose, a later purpose change opens nothi
     if (!ready) return ctx.skip(skipReason);
     const { verified, pending } = ids('f2');
     // rls-verify-system-scope-policy-set.live swaps expert_directory out under this lock.
-    const seen = await withTestDbLock(ADMIN_URL!, EXPERT_DIRECTORY_POLICY_LOCK, () =>
+    const seen = await withTestDbLocks(ADMIN_URL!, [EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK], () =>
       asApp(async (c) => {
         await c.query('BEGIN');
         try {
@@ -617,7 +626,7 @@ describe('NG-187: the seal binds the purpose, a later purpose change opens nothi
   test('for every purpose, changing the purpose after the seal (to any other purpose or empty) opens nothing', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     const { verified, pending } = ids('all');
-    const result = await withTestDbLock(ADMIN_URL!, EXPERT_DIRECTORY_POLICY_LOCK, () =>
+    const result = await withTestDbLocks(ADMIN_URL!, [EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK], () =>
       asApp(async (c) => {
         await c.query('BEGIN');
         try {
@@ -669,6 +678,8 @@ describe('NG-187: the seal binds the purpose, a later purpose change opens nothi
       'public-intake': { sealed: true, experts: 2, directory: 0, memberships: 0 },
       // NG-188: the base table is shut to expert-directory; its one verified row is in the view.
       'expert-directory': { sealed: true, experts: 0, directory: 1, memberships: 0 },
+      // NG-367 Ö-3: CookieConsentRecord only.
+      'cookie-consent': { sealed: true, experts: 0, directory: 0, memberships: 0 },
     });
   });
 

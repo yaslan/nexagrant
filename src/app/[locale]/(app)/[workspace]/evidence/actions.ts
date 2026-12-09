@@ -25,7 +25,11 @@ import { calculateEvidenceHealthScore, HealthScoreResult, MinimalEvidenceItem } 
 import { errorCode, errorMessage } from '@/lib/errors';
 import { EVIDENCE_READ_ACTION, evidenceReadWhere } from '@/lib/evidence-access';
 import { isPresentId } from '@/lib/required-id';
+import { EVIDENCE_SCAN_RETRY_WAITS_MS, enqueueEvidenceScan } from '@/lib/evidence-scan';
+import { cordisOrgTypeForTenant } from '@/lib/evidence/org-type-source';
+import { EvidenceOrgTypeInputSchema, userOrgTypeFields } from '@/lib/org-type';
 import type { EvidenceItemData } from './evidence-client';
+import { scanRemovedIds } from './data';
 
 /**
  * Retrieves all Evidence items for active tenant
@@ -43,8 +47,8 @@ export async function getEvidenceItemsAction(categoryFilter?: string) {
       whereClause.category = categoryFilter;
     }
 
-    const items = await withTenant(tenantId, (tx) =>
-      tx.evidence.findMany({
+    const items = await withTenant(tenantId, async (tx) => {
+      const rows = await tx.evidence.findMany({
         where: whereClause,
         include: {
           claimLinks: {
@@ -54,13 +58,67 @@ export async function getEvidenceItemsAction(categoryFilter?: string) {
           },
         },
         orderBy: { updatedAt: 'desc' },
-      })
-    );
+      });
+      const removed = await scanRemovedIds(tx, tenantId, rows.map((row) => row.id));
+      return rows.map((row) => ({ ...row, scanObjectRemoved: removed.has(row.id) }));
+    });
 
     return (items as unknown as EvidenceItemData[]) || [];
   } catch (error) {
     console.warn(`[getEvidenceItemsAction] DB error: ${errorMessage(error)}`);
     return [];
+  }
+}
+
+/**
+ * What the evidence screen reads while a scan is open (NG-264 (b)): each row's id and
+ * scan state, and whether the server will still retry a failed scan. Same tenant, role
+ * and read rule as getEvidenceItemsAction, without the claim join.
+ *
+ * `ok: false` is a failed read. An `ok` answer that lacks a row means the row is gone
+ * (NG-264 Ö-2); an empty list is not a failure, so the two are told apart by `ok`.
+ */
+export async function getEvidenceScanStatusAction(): Promise<
+  | { ok: true; rows: Array<{ id: string; scanStatus: string; scanObjectRemoved: boolean; retrying: boolean }> }
+  | { ok: false }
+> {
+  const { tenantId, role } = await requireTenantAction({ readOnly: true, can: EVIDENCE_READ_ACTION });
+  const readable = evidenceReadWhere(role);
+  if (!readable) return { ok: true, rows: [] };
+
+  try {
+    const rows = await withTenant(tenantId, async (tx) => {
+      const found = await tx.evidence.findMany({
+        where: { tenantId, ...readable },
+        select: { id: true, scanStatus: true, scanAttempts: true },
+      });
+      // Only an INFECTED row can say "removed"; the others need no removal lookup.
+      const removed = await scanRemovedIds(
+        tx,
+        tenantId,
+        found.filter((row) => row.scanStatus === 'INFECTED').map((row) => row.id),
+      );
+      return found.map((row) => ({ ...row, scanObjectRemoved: removed.has(row.id) }));
+    });
+    return {
+      ok: true,
+      rows: rows.map((row) => ({
+        id: row.id,
+        scanStatus: row.scanStatus,
+        scanObjectRemoved: row.scanObjectRemoved,
+        // A PENDING row is always waited for. For an ERROR row, scanEvidence (evidence-scan.ts)
+        // writes scanAttempts = k + 1 when attempt k fails and queues attempt k + 1 while
+        // EVIDENCE_SCAN_RETRY_WAITS_MS[k] exists. So scanAttempts 1..WAITS.length each still have
+        // a queued try (the last one is the longest wait); only past WAITS.length are the retries
+        // over, and the sweep takes the row, hours later (NG-264 review E-2).
+        retrying:
+          row.scanStatus === 'PENDING' ||
+          (row.scanStatus === 'ERROR' && row.scanAttempts <= EVIDENCE_SCAN_RETRY_WAITS_MS.length),
+      })),
+    };
+  } catch (error) {
+    console.warn(`[getEvidenceScanStatusAction] DB error: ${errorMessage(error)}`);
+    return { ok: false };
   }
 }
 
@@ -264,6 +322,9 @@ export async function confirmEvidenceUploadAction(data: {
         const copied = await copyIncomingObject(objectKey, finalKey, timeLeft);
         if (!copied.ok) return { kind: 'not_copied' as const, error: copied.error };
 
+        // NG-468: the tenant's CORDIS participant type, or "not stated" (both null).
+        const orgTypeFields = await cordisOrgTypeForTenant(tx, tenantId);
+
         const evidence = await tx.evidence.create({
           data: {
             tenantId,
@@ -299,6 +360,7 @@ export async function confirmEvidenceUploadAction(data: {
             },
             tags: extracted.tags,
             createdBy: userId,
+            ...orgTypeFields,
           },
         });
         return { kind: 'saved' as const, evidence };
@@ -343,6 +405,11 @@ export async function confirmEvidenceUploadAction(data: {
     console.warn(`[confirmEvidenceUploadAction] staging object left behind: ${objectKey}`);
   }
 
+  // NG-239: the row is PENDING (schema default) and does not download until the
+  // scan says CLEAN. A queue write that fails leaves it PENDING; the sweep
+  // queues it then. Never fails the upload.
+  await enqueueEvidenceScan({ tenantId, evidenceId: evidence.id, attempt: 0 });
+
   revalidatePath('/[locale]/(app)/[workspace]/evidence', 'page');
   return { success: true, evidence };
 }
@@ -382,9 +449,11 @@ export async function createEvidence(formData: FormData) {
   const extracted = await extractEvidenceMetadata();
 
   try {
-    const rawEvidence = await withTenant(tenantId, (tx) =>
+    const rawEvidence = await withTenant(tenantId, async (tx) =>
       tx.evidence.create({
       data: {
+        // NG-468: same source as the presigned path.
+        ...(await cordisOrgTypeForTenant(tx, tenantId)),
         tenantId,
         title: title || fileName || 'Kanıt Belgesi',
         kind,
@@ -404,6 +473,8 @@ export async function createEvidence(formData: FormData) {
       })
     );
     const evidence = rawEvidence as unknown as EvidenceItemData;
+    // NG-239: same as confirm — PENDING until scanned; only a row with a stored file is scanned.
+    if (objectKey) await enqueueEvidenceScan({ tenantId, evidenceId: evidence.id, attempt: 0 });
 
     revalidatePath('/[locale]/(app)/[workspace]/evidence', 'page');
     return evidence;
@@ -487,6 +558,41 @@ export async function verifyEvidenceAction(evidenceId: string, status: string) {
 
   revalidatePath('/[locale]/(app)/[workspace]/evidence', 'page');
   return { success: updated > 0 };
+}
+
+/**
+ * NG-468 (K-590630 = C): a member sets, corrects or clears a document's organisation type.
+ *
+ * Same role as the other evidence writes (`edit_proposal`). The input is parsed with zod; the
+ * source is not an input: any type a member chooses — the CORDIS one included — is recorded as
+ * USER, and `null` clears both fields back to "not stated" (src/lib/org-type.ts). The row is
+ * matched by (id, tenantId), so another tenant's id updates nothing.
+ */
+export async function setEvidenceOrgTypeAction(input: unknown) {
+  const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+  const parsed = EvidenceOrgTypeInputSchema.safeParse(input);
+  if (!parsed.success) return { success: false as const, error: 'invalid_input' as const };
+  const { evidenceId, orgType } = parsed.data;
+  if (!isPresentId(evidenceId)) return { success: false as const, error: 'invalid_input' as const };
+  const fields = userOrgTypeFields(orgType);
+
+  let updated = 0;
+  try {
+    updated = await withTenant<number>(tenantId, async (tx) => {
+      const result = await tx.evidence.updateMany({
+        where: { id: evidenceId, tenantId },
+        data: fields,
+      });
+      return result.count;
+    });
+  } catch (error) {
+    console.warn(`[setEvidenceOrgTypeAction] DB error: ${errorMessage(error)}`);
+    return { success: false as const, error: 'save_failed' as const };
+  }
+  if (updated === 0) return { success: false as const, error: 'not_found' as const };
+
+  revalidatePath('/[locale]/(app)/[workspace]/evidence', 'page');
+  return { success: true as const, ...fields };
 }
 
 /**

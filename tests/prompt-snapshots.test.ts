@@ -51,6 +51,10 @@ vi.mock('@/lib/llm', () => ({
   generateCompletion: vi.fn(async (arg: unknown) => h.capture(arg)),
   // NG-209: enrichment asks whether the e2e fake site is on; off here, as it is under vitest.
   fakeAiEnabled: () => false,
+  // NG-47: the M0 call summary reads its price from the catalogue before the model call.
+  resolveCredits: () => ({ credits: 1, published: false }),
+  // NG-456: M2 runs its background search only with an embedding key; on here so the context field is filled.
+  embeddingConfigured: () => true,
 }));
 vi.mock('@/lib/tenant', () => ({
   requireTenantAction: vi.fn(async () => ({ tenantId: 'tenant-1', userId: 'user-1' })),
@@ -78,6 +82,7 @@ vi.mock('@/lib/rag', async (importOriginal) => {
 });
 vi.mock('@/modules/m2/server/templates', async (importOriginal) => ({
   sectionsWithWordLimit: (await importOriginal<typeof import('@/modules/m2/server/templates')>()).sectionsWithWordLimit,
+  firstInvalidSectionKey: (await importOriginal<typeof import('@/modules/m2/server/templates')>()).firstInvalidSectionKey,
   findAccessibleTemplate: vi.fn(async () => ({ id: 'tpl-1', schema: [] })),
   templateSections: vi.fn(() => [
     { key: 'objectives', label: 'Objectives', promptKey: 'Describe the objectives.', maxWords: 250 },
@@ -191,6 +196,43 @@ describe('M17 Interreg pre-assessment prompts (tr + en)', () => {
       evaluate: renderPrompt('m17/evaluate', { rubric: '{"id":"rubric"}', project_context: 'PROJECT TEXT' }, locale),
       retry: renderPrompt('m17/evaluate-retry', { problems: '- criterionMarks: missing' }, locale),
     }).toMatchSnapshot();
+  });
+});
+
+/**
+ * NG-47 (K3-3) — the M0 draft call summary prompt, driven through `generateCallSummary` up to
+ * `@/lib/llm`. The reservation is stubbed at its seam (the ledger is not under test here); the
+ * instructions and the data block are what the snapshot pins.
+ */
+describe('M0 draft call summary prompts (tr + en)', () => {
+  test.each(['en', 'tr'] as const)('instructions and data reach the model — %s', async (locale) => {
+    const { generateCallSummary } = await import('@/lib/calls/call-summary');
+    h.captured.length = 0;
+    await generateCallSummary(
+      {
+        tenantId: 'tenant-1',
+        userId: 'user-1',
+        topic: {
+          id: 'topic-1',
+          identifier: 'HORIZON-CL5-2027-D3-01',
+          title: 'Next-generation storage',
+          description: 'Expected outcome: projects will ...',
+          sourceUrl: 'https://ec.europa.eu/topic-details/horizon-cl5-2027-d3-01',
+        },
+        documents: [{ name: 'Call text', kind: 'CALL_TEXT', sourceUrl: 'https://ec.europa.eu/a.pdf' }],
+        locale,
+      },
+      {
+        inTenant: async (_t, fn) => fn(h.tx as never),
+        reserve: async () => 'ref-1',
+        release: async () => {},
+      },
+    ).catch((e: unknown) => {
+      // The model mock captures the request and stops here, as the other call-site tests do.
+      if (!(e instanceof h.Stop)) throw e;
+    });
+    expect(h.captured).toHaveLength(1);
+    expect(h.captured[0]).toMatchSnapshot();
   });
 });
 
