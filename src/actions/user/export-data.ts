@@ -71,6 +71,7 @@ export async function exportUserData(): Promise<ExportResult> {
       projectIdeas,
       decisions,
       opportunityNotes,
+      contactLogRows,
     ] = await withSystemScope('subject-scoped', 'gdpr-export.subjectRows', (tx) =>
       Promise.all([
         tx.user.findUnique({
@@ -271,6 +272,23 @@ export async function exportUserData(): Promise<ExportResult> {
           select: { id: true, tenantId: true, opportunityId: true, text: true, createdAt: true },
           orderBy: { createdAt: 'asc' },
         }),
+        // NG-56 (ADR-0010 row 87, "E"): the contact rows the subject wrote, in every tenant.
+        // `leadContactId` is left out: it points at another person's LeadContact row, and whether
+        // a linked person's rows reach that person's DSAR is open with counsel (F5). `summary` is
+        // what the subject wrote, so it stays.
+        tx.contactLog.findMany({
+          where: { createdById: userId },
+          select: {
+            id: true,
+            tenantId: true,
+            opportunityId: true,
+            channel: true,
+            summary: true,
+            contactedAt: true,
+            createdAt: true,
+          },
+          orderBy: { contactedAt: 'asc' },
+        }),
       ])
     );
 
@@ -319,6 +337,7 @@ export async function exportUserData(): Promise<ExportResult> {
       ProjectIdea: projectIdeas,
       DecisionLog: decisions,
       OpportunityNote: opportunityNotes,
+      ContactLog: contactLogRows,
     };
 
     await recordAccessAudit(userId, tenantId, tables);

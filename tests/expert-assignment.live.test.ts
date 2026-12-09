@@ -77,6 +77,22 @@ function rls<T>(tenantId: string, cb: (tx: TenantTx) => Promise<T>): Promise<T> 
   return withTenantOn(state.rls!, tenantId, cb);
 }
 
+/**
+ * NG-499: the same tenant-scoped transaction as {@link rls}, but at REPEATABLE READ. Under the
+ * default READ COMMITTED each statement takes its own snapshot, and `Call` is a shared catalogue
+ * that other live files insert into while this one runs; reads taken in separate statements can
+ * then disagree about how many calls exist. One snapshot makes the count and the page agree.
+ */
+function rlsSnapshot<T>(tenantId: string, cb: (tx: TenantTx) => Promise<T>): Promise<T> {
+  return state.rls!.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantId}, true)`;
+      return cb(tx as TenantTx);
+    },
+    { isolationLevel: 'RepeatableRead' }
+  );
+}
+
 async function user(key: string): Promise<string> {
   const u = await admin!.user.create({ data: { email: `${RUN}-${key}@example.com`, name: key } });
   users.push(u.id);
@@ -421,9 +437,12 @@ describe('NG-441: the call catalogue is open to every expert, the tenant data is
 
   test('NG-443: ?sayfa=999999 reads the last page of the real catalogue, not an empty offset', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
-    const total = await rls(a.tenantId, (tx) => tx.call.count());
+    // One snapshot for the count and the page: see rlsSnapshot (NG-499).
+    const { total, p } = await rlsSnapshot(a.tenantId, async (tx) => ({
+      total: await tx.call.count(),
+      p: await expertCallCatalog(tx, 999999),
+    }));
     const lastPage = Math.max(1, Math.ceil(total / 50));
-    const p = await rls(a.tenantId, (tx) => expertCallCatalog(tx, 999999));
     expect(p.page).toBe(lastPage);
     expect(p.hasNext).toBe(false);
     expect(p.calls.length).toBe(total - (lastPage - 1) * 50);

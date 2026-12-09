@@ -37,6 +37,19 @@ pnpm jobs:enqueue -- <iş-adı> --force     # önceki elle eklenen iş kalıcı 
 İşi çalışan bir `pnpm jobs:worker` alır; worker yoksa iş kuyrukta bekler. İş gövdesini kuyruksuz koşturan betikler:
 `pnpm jobs:k1`, `pnpm jobs:k2 -- --month YYYY-MM`, `pnpm jobs:alerts-sweep`, `scripts/run-feedback-digest.ts`.
 
+### Yetim AI kredi rezervasyonları (NG-498)
+
+`pnpm jobs:ai-reserve-reconcile -- --since <ISO>` çöken süreçlerin bıraktığı, ne `refund:` ne `settle:` satırı olan
+`usage:<modül>` borçlarını bulur ve iade eder. Varsayılan **dry-run**; yazmak için `--apply`.
+
+- `--since` zorunlu: settle işaretinin devreye girdiği an. Bundan önceki teslim edilmiş işler işaretsizdir ve iade edilirdi.
+  Koddaki taban `SETTLE_MARKER_FLOOR` (`scripts/run-ai-reservation-reconcile.ts`), 2026-12-08T10:07:31Z'den önce bir değer reddedilir.
+  Gerçek değer işaretin canlıya çıktığı andır; taban yalnızca en eski mümkün tarihtir.
+- `--before-minutes` (varsayılan ve asgari 30): daha genç borçlar uçuştaki bir koşu olabilir, atlanır.
+- `--modules` (varsayılan `M18`): bilinmeyen modül hata verir. M17 kendi süpürücüsüyle (`m17-stale-runs`) kurtarılır.
+- Çıktı JSON'dur; bir iade başarısız olursa `llm-refund` hata alarmı açılır ve çıkış kodu 1 olur.
+- İade, ledger'a `refund:<modül>` satırı yazar; ikinci koşu bu satırı görüp hiçbir şey yazmaz (idempotent).
+
 ## İzleme ve uyarılar
 
 - Worker logu (`[<iş>] START/DONE/FAIL …`).

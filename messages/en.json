@@ -6637,6 +6637,16 @@
       "next": "Next page"
     }
   },
+  "ContactLog": {
+    "summaryRule": "Do not write a person's name in the contact note; write only the organisation and role (e.g. \"Organisation A — procurement lead\"). Use the person record for who was contacted.",
+    "refusal": {
+      "notFound": "Opportunity not found.",
+      "notApplied": "A contact note linked to a person can be written only after the APPLY decision.",
+      "personNotFound": "Person record not found.",
+      "contactDetailsInSummary": "The note contains an e-mail address or phone number. Remove the contact details; use the person record instead.",
+      "invalidInput": "Invalid contact log entry."
+    }
+  },
   "SimilarProjects": {
     "title": "Similar funded projects",
     "subtitle": "Funded projects in CORDIS close to this topic; programme, consortium and budget from the CORDIS record.",
