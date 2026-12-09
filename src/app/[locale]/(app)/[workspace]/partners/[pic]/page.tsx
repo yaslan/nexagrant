@@ -11,6 +11,7 @@ import { getTranslations } from 'next-intl/server';
 import { PartnerOutreach, type PartnerOutreachProps } from '@/modules/m1/ui/PartnerOutreach';
 import { OrganizationAnnouncements } from '@/modules/m1/ui/partner-search/OrganizationAnnouncements';
 import { createRelationship } from '../../relationships/actions';
+import { loadFirstMessageControl } from '../../pipeline/[id]/consortium/first-message-control';
 
 interface OrgDetail {
   id: string;
@@ -111,6 +112,13 @@ export default async function PartnerDetailPage({
     en: tEn.raw('templates') as PartnerOutreachProps['templates']['en'],
   };
 
+  // NG-512: switch on → the app sends the draft; off → mailto. A failed read keeps the app's
+  // send closed (fail closed), which leaves the mailto link.
+  const firstMessage = await loadFirstMessageControl(tenantId).catch((e) => {
+    console.error(`[PartnerDetailPage] first-message control failed: ${errorMessage(e)}`);
+    return { enabled: false, fields: null, missing: [] };
+  });
+
   return (
     <div className="max-w-5xl mx-auto py-8 sm:px-4">
       {/* Breadcrumb */}
@@ -178,6 +186,7 @@ export default async function PartnerDetailPage({
             topics={topics}
             templates={templates}
             locale={locale}
+            firstMessage={firstMessage}
           />
         </div>
 

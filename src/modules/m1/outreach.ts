@@ -12,7 +12,9 @@
  *          strings, and the GREENET tool is a b2match community behind a login, so
  *          both get their plain search page plus a copyable search text.
  *   2. First-contact e-mail templates: placeholder filling and a `mailto:` link with
- *      an empty recipient. Nothing is ever sent from the app.
+ *      an empty recipient (the ONLY place a mailto link for a draft is built). The app's own
+ *      send exists only behind the `first_message_send_enabled` switch; which of the two a
+ *      screen shows is `firstMessageDeliveryMode` below.
  *
  * Privacy rule: only the organisation name, its country and a topic ever reach a URL.
  * Anything that looks like an e-mail address or a phone number is stripped before a
@@ -172,4 +174,21 @@ export function fillTemplate(template: string, values: OutreachTemplateValues): 
 export function buildMailto(subject: string, body: string): string {
   const crlfBody = body.replace(/\r?\n/g, '\r\n');
   return `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(crlfBody)}`;
+}
+
+// ── First-message delivery (NG-512, decision K-591294 = A) ──────────────────────────
+
+/**
+ * How a first-message draft leaves the screen:
+ *   - `send`: the platform switch `first_message_send_enabled` is on → the app's own approve-and-send
+ *     (FirstMessageSender, POST /api/outreach/first-message). No mailto link.
+ *   - `mailto`: the switch is off, unreadable or unknown → a `buildMailto` link to the user's own
+ *     e-mail program. Nothing is sent by the app.
+ * Both outreach screens (/partners/[pic] and the consortium candidate drafts) branch on this one
+ * function; nothing else decides it.
+ */
+export type FirstMessageDeliveryMode = 'send' | 'mailto';
+
+export function firstMessageDeliveryMode(control: { enabled: boolean } | null | undefined): FirstMessageDeliveryMode {
+  return control?.enabled === true ? 'send' : 'mailto';
 }

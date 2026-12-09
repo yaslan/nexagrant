@@ -16,6 +16,7 @@ import { listBudgetShares, type BudgetShareView } from '@/lib/gates/readiness-re
 import { loadG1ConsortiumInputs, type G1ConsortiumInputs } from '@/lib/gates/g1-consortium';
 import { groupDraftedStepsBySeat, loadDraftedOutreachSteps, visibleDraftedSteps } from '@/modules/m8/server/outreach-drafts';
 import { buildSeatDrafts, type OutreachTemplateSet, type SeatDraftView } from './seat-drafts';
+import { loadFirstMessageControl } from './first-message-control';
 
 /** `CordisOrganization` columns this page maps onto the manager's `OrgInfo`. */
 interface CordisOrgRow {
@@ -210,7 +211,7 @@ export default async function ConsortiumPage({
 
       // NG-422 (K2-3): the DRAFTED follow-ups of these seats. outreach-schedule.ts writes them and
       // nothing else showed them. The text is the m1 template of the UI locale, filled from this
-      // page's own data; the mail is only ever opened by the user (mailto, empty recipient).
+      // page's own data; the user approves each one and the app sends it (NG-97), with no address stored.
       // A failed draft read empties only the drafts list (like the budget column above): the live
       // demand badge and the G1 band above and below stay on screen.
       try {
@@ -265,6 +266,14 @@ export default async function ConsortiumPage({
   // different answers, and only the second one is a 404.
   const t = await getTranslations({ locale, namespace: 'Consortium' });
 
+  // NG-97: the app's own first-message send. A failed read keeps it closed (fail closed).
+  const firstMessage = queryFailed
+    ? { enabled: false, fields: null, missing: [] }
+    : await loadFirstMessageControl(tenantId).catch((e) => {
+        console.error(`[ConsortiumPage] first-message control failed for ${id}: ${errorMessage(e)}`);
+        return { enabled: false, fields: null, missing: [] };
+      });
+
   if (queryFailed) {
     return (
       <div className="max-w-5xl mx-auto py-8 sm:px-4">
@@ -313,6 +322,7 @@ export default async function ConsortiumPage({
         g1={g1}
         budgetShares={budgetSharesFailed ? null : budgetShares}
         drafts={drafts}
+        firstMessage={firstMessage}
       />
     </div>
   );

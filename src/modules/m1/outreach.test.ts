@@ -6,6 +6,7 @@ import {
   buildMailto,
   buildPartnerSearchLinks,
   fillTemplate,
+  firstMessageDeliveryMode,
   sanitizeQueryText,
 } from './outreach';
 
@@ -123,5 +124,32 @@ describe('buildMailto', () => {
   it('has an empty recipient and RFC 6068 encoding', () => {
     const url = buildMailto('Hi & bye', 'Line 1\nLine 2');
     expect(url).toBe('mailto:?subject=Hi%20%26%20bye&body=Line%201%0D%0ALine%202');
+  });
+
+  it('encodes Turkish letters as UTF-8 and every line break as CRLF (NG-512)', () => {
+    const subject = 'Ortaklık daveti: Şebeke esnekliği — İzmir';
+    const body = 'Sayın ğüşıöç ekibi,\n\nÇağrı: HORIZON-CL5\r\nSaygılarımla';
+    const url = buildMailto(subject, body);
+    expect(url).toBe(
+      'mailto:?subject=Ortakl%C4%B1k%20daveti%3A%20%C5%9Eebeke%20esnekli%C4%9Fi%20%E2%80%94%20%C4%B0zmir' +
+        '&body=Say%C4%B1n%20%C4%9F%C3%BC%C5%9F%C4%B1%C3%B6%C3%A7%20ekibi%2C%0D%0A%0D%0A%C3%87a%C4%9Fr%C4%B1%3A%20HORIZON-CL5%0D%0ASayg%C4%B1lar%C4%B1mla',
+    );
+    // Round trip: a mail client decoding the link gets the exact text back, with CRLF line ends.
+    const parsed = new URL(url);
+    expect(parsed.protocol).toBe('mailto:');
+    expect(decodeURIComponent(url.split('subject=')[1]!.split('&')[0]!)).toBe(subject);
+    expect(decodeURIComponent(url.split('&body=')[1]!)).toBe(body.replace(/\r?\n/g, '\r\n'));
+    // No raw "+", "&" or newline survives in the parts (they would split or corrupt the fields).
+    expect(url.split('&')).toHaveLength(2);
+    expect(url).not.toMatch(/[\r\n+]/);
+  });
+});
+
+describe('firstMessageDeliveryMode (NG-512, K-591294 = A)', () => {
+  it('switch on → send; off, unread or unknown → mailto', () => {
+    expect(firstMessageDeliveryMode({ enabled: true })).toBe('send');
+    expect(firstMessageDeliveryMode({ enabled: false })).toBe('mailto');
+    expect(firstMessageDeliveryMode(null)).toBe('mailto');
+    expect(firstMessageDeliveryMode(undefined)).toBe('mailto');
   });
 });
