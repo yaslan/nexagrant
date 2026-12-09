@@ -812,6 +812,7 @@
     "outreach": {
       "title": "Takip e-postası taslakları",
       "note": "Kendiliğinden hiçbir şey gönderilmez. Metni okuyup alıcı adresini girersiniz, her mesajı siz onaylarsınız; uygulama gönderir.",
+      "noteMailto": "Kendiliğinden hiçbir şey gönderilmez. Uygulamadan gönderim kapalı: her taslağı e-posta programınızda açın, alıcıyı orada yazıp kendiniz gönderin.",
       "send": {
         "button": "Onayla ve gönder",
         "sending": "Gönderiliyor…",
@@ -4373,6 +4374,10 @@
     "expiredTitle": "Pilot süresi doldu.",
     "expiredBody": "Pilotun son günü {date} idi. Verileriniz korunuyor ve görüntülenebilir; yeni kayıt ve düzenleme kapalı. Devam etmek için hesap yöneticinizle görüşün."
   },
+  "OutreachDelivery": {
+    "openMail": "E-posta programında aç",
+    "mailtoHint": "Uygulamadan gönderim kapalı. Taslak e-posta programınızda açılır; alıcıyı orada yazarsınız."
+  },
   "PartnerOutreach": {
     "title": "Dış kaynaklarda ortak ara",
     "intro": "Bu kurumu ve konusunu dış ortak arama sitelerinde arayın. Bağlantılar yeni sekmede açılır; bağlantıya yalnız kurum adı, ülke ve konu eklenir, kişisel veri eklenmez.",
@@ -4406,6 +4411,7 @@
     },
     "emailTitle": "İlk temas e-posta şablonları",
     "emailIntro": "Şablonu seçin, alanları doldurun, sonra kopyalayın ya da kendi e-posta programınızda açın. Uygulama e-posta göndermez; alıcıyı siz yazarsınız.",
+    "emailIntroSend": "Şablonu seçin, alanları doldurun. Sonra alıcı adresini yazıp onaylayın: bu tek mesajı uygulama gönderir. Adres kaydedilmez.",
     "templateLabel": "Şablon",
     "templateLangLabel": "Şablon dili",
     "langTr": "Türkçe",
@@ -4417,7 +4423,6 @@
     "subjectLabel": "Konu satırı",
     "bodyLabel": "E-posta metni",
     "copyEmail": "Metni kopyala",
-    "openMail": "E-posta programında aç",
     "templateNames": {
       "invite": "Konsorsiyum daveti",
       "info": "Bilgi isteği",

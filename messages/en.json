@@ -812,6 +812,7 @@
     "outreach": {
       "title": "Follow-up e-mail drafts",
       "note": "Nothing is sent automatically. You read the text, enter the recipient address and approve each message; the app sends it.",
+      "noteMailto": "Nothing is sent automatically. The app's own sending is off: open each draft in your e-mail program, add the recipient there and send it yourself.",
       "send": {
         "button": "Approve and send",
         "sending": "Sending…",
@@ -4373,6 +4374,10 @@
     "expiredTitle": "The pilot has ended.",
     "expiredBody": "The last day of the pilot was {date}. Your data is kept and can be viewed; new records and edits are closed. Talk to your account manager to continue."
   },
+  "OutreachDelivery": {
+    "openMail": "Open in e-mail program",
+    "mailtoHint": "The app's own sending is off. The draft opens in your e-mail program; you add the recipient there."
+  },
   "PartnerOutreach": {
     "title": "Search for partners on external sites",
     "intro": "Search for this organisation and its topic on external partner-search sites. The links open in a new tab. They carry only the organisation name, country and topic, never personal data.",
@@ -4406,6 +4411,7 @@
     },
     "emailTitle": "First-contact e-mail templates",
     "emailIntro": "Pick a template, fill in the fields, then copy it or open it in your own e-mail program. The app does not send e-mail; you add the recipient.",
+    "emailIntroSend": "Pick a template and fill in the fields. Then enter the recipient address and approve: the app sends this one message. The address is not saved.",
     "templateLabel": "Template",
     "templateLangLabel": "Template language",
     "langTr": "Turkish",
@@ -4417,7 +4423,6 @@
     "subjectLabel": "Subject line",
     "bodyLabel": "E-mail text",
     "copyEmail": "Copy text",
-    "openMail": "Open in e-mail program",
     "templateNames": {
       "invite": "Consortium invitation",
       "info": "Request for information",
