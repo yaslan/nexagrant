@@ -134,11 +134,11 @@ describe('FirstMessageDelivery (NG-512 + NG-525)', () => {
   // labelled like the partner page's button and not pointing at a button "above".
   it('too-long draft → a copy button with the draft (subject, blank line, body) and the TR label', () => {
     const longBody = 'Uzun paragraf. '.repeat(200);
-    const root = render('tr', { enabled: false, canSend: true, fields: null, missing: [] });
+    const root = render('tr', Q7_COMPLETE, 'kısa');
     expect(root.querySelector('[data-testid="outreach-copy"]')).toBeNull();
     const html = renderToStaticMarkup(
       <NextIntlClientProvider locale="tr" messages={trMessages}>
-        <FirstMessageDelivery subject={SUBJECT} body={longBody} control={{ enabled: false, canSend: true, fields: null, missing: [] }} />
+        <FirstMessageDelivery subject={SUBJECT} body={longBody} control={Q7_COMPLETE} />
       </NextIntlClientProvider>,
     );
     const longRoot = document.createElement('div');
@@ -152,7 +152,7 @@ describe('FirstMessageDelivery (NG-512 + NG-525)', () => {
   it('too-long draft, English UI: the English copy label', () => {
     const html = renderToStaticMarkup(
       <NextIntlClientProvider locale="en" messages={enMessages}>
-        <FirstMessageDelivery subject={SUBJECT} body={'Long paragraph. '.repeat(200)} control={null} />
+        <FirstMessageDelivery subject={SUBJECT} body={'Long paragraph. '.repeat(200)} control={Q7_COMPLETE} />
       </NextIntlClientProvider>,
     );
     const root = document.createElement('div');
