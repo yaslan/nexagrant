@@ -76,6 +76,21 @@ export interface FirstMessageSendDeps {
 const REFUSED_TYPE = 'outreach.first_message.refused' as const;
 const ACCEPTED_TYPE = 'outreach.first_message.accepted' as const;
 
+/**
+ * Records a refusal without letting a failed audit write change the answer (NG-97 Ö3): the
+ * refusal is what the coordinator is told, and a 500 would hide it. The log keeps the error
+ * class only, the same rule as the accepted path below.
+ */
+async function recordRefusal(deps: FirstMessageSendDeps, event: Parameters<FirstMessageSendDeps['audit']>[0]): Promise<void> {
+  try {
+    await deps.audit(event);
+  } catch (error) {
+    logger.error('[outreach][first-message] refused audit failed', undefined, {
+      error: error instanceof Error ? error.name : 'unknown',
+    });
+  }
+}
+
 export async function sendFirstMessage(
   draft: FirstMessageDraft,
   options: FirstMessageSendOptions,
@@ -94,7 +109,7 @@ export async function sendFirstMessage(
   const target = deps.subjectHash(draft.recipient);
   const check = await deps.claim({ tenantId: draft.tenantId, email: draft.recipient });
   if (!check.ok) {
-    await deps.audit({ tenantId: draft.tenantId, type: REFUSED_TYPE, target, data: { reason: check.reason, approvedByUserId: draft.approvedByUserId } });
+    await recordRefusal(deps, { tenantId: draft.tenantId, type: REFUSED_TYPE, target, data: { reason: check.reason, approvedByUserId: draft.approvedByUserId } });
     return { ok: false, reason: check.reason };
   }
 
@@ -107,7 +122,7 @@ export async function sendFirstMessage(
     messageId = receipt?.messageId ?? '';
   } catch (error) {
     const code = mailFailureCode(error) ?? 'unknown_error';
-    await deps.audit({
+    await recordRefusal(deps, {
       tenantId: draft.tenantId,
       type: REFUSED_TYPE,
       target,
