@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import { invitationMailBaseUrl } from '@/lib/email/invitation-mail-policy';
 import { type Mailer, mailFailureCode, reportMailNotConfigured, smtpMailer } from '@/lib/email/mailer';
 import { prisma } from '@/lib/db';
-import { env } from '@/lib/env';
+import { authSecret, env } from '@/lib/env';
 import { ipBucket } from '@/lib/leads/public-lead';
 import { logger } from '@/lib/logger';
 import { withSystemScopeOn } from '@/lib/system-scope';
@@ -113,7 +113,7 @@ export async function registerExpertPreRegistration(
   const now = options.now ?? new Date();
   const db = options.db ?? prisma;
   const salt =
-    options.salt === undefined ? expertPreRegIpSalt(env.EXPERT_PREREG_IP_SALT, process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET) : options.salt;
+    options.salt === undefined ? expertPreRegIpSalt(env.EXPERT_PREREG_IP_SALT, authSecret() ?? undefined) : options.salt;
   if (!salt && !warnedNoSalt) {
     warnedNoSalt = true;
     logger.warn('EXPERT_PREREG_IP_SALT and AUTH_SECRET are unset: no IP is stored and the per-IP limit is off');

@@ -14,6 +14,9 @@ import type { BudgetShareView } from '@/lib/gates/readiness-records';
 import { isBackupFor, seatNamesMember, type G1ConsortiumInputs } from '@/lib/gates/g1-consortium';
 import { partnerOrgKey, seatStage, SEAT_STEP_COUNT, type SeatStage } from './seat-view';
 import type { SeatDraftView } from './seat-drafts';
+import { FirstMessageDelivery } from '@/modules/m1/ui/FirstMessageDelivery';
+import { firstMessageDeliveryMode } from '@/modules/m1/outreach';
+import type { FirstMessageField, FirstMessageFields } from '@/lib/email/first-contact';
 
 // Local types matching prisma/schema.prisma — the generated client is not
 // available here (see src/types/prisma-override.d.ts). NG-20 F4: the
@@ -67,6 +70,12 @@ interface Props {
   budgetShares?: BudgetShareView[] | null;
   /** NG-422 (K2-3): DRAFTED follow-up steps per seat id, with their mail text. Read-only here. */
   drafts?: Record<string, SeatDraftView[]>;
+  /**
+   * NG-97: the app's own first-message send. `enabled` = the switch `first_message_send_enabled`
+   * is on (the page reads it on the server); `fields`/`missing` = lawyer Q7 from the tenant
+   * settings. Left out or `enabled: false` = no send control is shown.
+   */
+  firstMessage?: { enabled: boolean; fields: FirstMessageFields | null; missing: FirstMessageField[] };
   /**
    * NG-457: the viewer is a platform admin, decided on the server. Only they can open
    * /admin/cordis, so only they get the link when "Aday Bul" finds no CORDIS data.
@@ -389,7 +398,7 @@ function G1Band({
   );
 }
 
-export default function ConsortiumManager({ opportunityId, seats: initSeats, candidates: initCandidates, orgMap, canConfirm = false, liveDemandOrgIds = [], g1 = null, budgetShares = [], drafts = {}, isPlatformAdmin = false, opportunityHref }: Props) {
+export default function ConsortiumManager({ opportunityId, seats: initSeats, candidates: initCandidates, orgMap, canConfirm = false, liveDemandOrgIds = [], g1 = null, budgetShares = [], drafts = {}, firstMessage, isPlatformAdmin = false, opportunityHref }: Props) {
   const liveDemand = new Set(liveDemandOrgIds);
   const t = useTranslations('Consortium');
   const format = useFormatter();
@@ -857,8 +866,8 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                 </div>
               </dl>
 
-              {/* NG-422 (K2-3): the follow-up drafts of this seat. Nothing is sent from here: the
-                  link opens the user's own mail client with an empty recipient. */}
+              {/* NG-422 (K2-3): the follow-up drafts of this seat. NG-97/NG-512: switch on → an
+                  approved draft is sent from the app; off → a mailto link (FirstMessageDelivery). */}
               {(drafts[seat.id] ?? []).length > 0 && (
                 <section
                   aria-labelledby={`${seat.id}-drafts`}
@@ -868,7 +877,9 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                   <h3 id={`${seat.id}-drafts`} className="text-muted font-semibold mb-1">
                     {t('outreach.title')}
                   </h3>
-                  <p className="text-muted mb-2">{t('outreach.note')}</p>
+                  <p className="text-muted mb-2">
+                    {firstMessageDeliveryMode(firstMessage) === 'send' ? t('outreach.note') : t('outreach.noteMailto')}
+                  </p>
                   <ul className="space-y-2">
                     {(drafts[seat.id] ?? []).map((draft) => (
                       <li
@@ -888,14 +899,9 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                             {t('outreach.subjectLabel')}: {draft.subject}
                           </div>
                         </div>
-                        <a
-                          href={draft.mailto}
-                          data-testid="seat-outreach-mailto"
-                          aria-label={`${t('outreach.openMail')}: ${draft.subject}`}
-                          className="shrink-0 inline-flex items-center justify-center rounded-lg border border-border bg-surface px-3 py-1.5 font-semibold text-ink hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-accent"
-                        >
-                          {t('outreach.openMail')}
-                        </a>
+                        <div className="w-full sm:w-auto" data-testid="seat-outreach-send">
+                          <FirstMessageDelivery subject={draft.subject} body={draft.body} control={firstMessage} />
+                        </div>
                       </li>
                     ))}
                   </ul>

@@ -85,6 +85,8 @@ model Tenant {
   agency        Tenant?  @relation("AgencyMembers", fields: [agencyId], references: [id], onDelete: SetNull)
   agencyMembers Tenant[] @relation("AgencyMembers")
   agencyInviteCodes AgencyInviteCode[]
+  // NG-54: the first messages this tenant sent, by recipient hash (cross-tenant 14-day rule).
+  firstContacts FirstContact[]
   @@index([deletedAt])
   @@index([agencyId])
 }
@@ -1022,6 +1024,38 @@ model ExpertPreRegAttempt {
   createdAt DateTime @default(now())
   @@index([createdAt])
   @@index([ipHash, createdAt])
+}
+
+/// NG-54 (lawyer Q6, 2026-12-08): the platform-wide "do not write to me" list. No tenant: a
+/// block binds every tenant, indefinitely, until the person lifts it. `subjectHash` is
+/// HMAC-SHA256(CONTACT_SUBJECT_HASH_KEY, normalised address), never the address: a keyless hash
+/// of an address is reversed with a dictionary. Deliberately no FK to LeadContact, so the
+/// 6-month purge of a hidden contact (lawyer Q4) cannot take the block with it.
+/// SYSTEM_WIDE, RLS on with `system_scope` only (SYSTEM_SCOPE_POLICY); read and written only in
+/// withSystemScope('subject-scoped') by src/lib/email/first-contact-store.ts.
+/// Migration: prisma/migrations/add-first-contact-rules.sql.
+model ContactBlock {
+  subjectHash String   @id
+  /// Which path recorded it: 'opt-out-link' | 'manual'. A fixed identifier, never free text.
+  source      String
+  createdAt   DateTime @default(now())
+}
+
+/// NG-54 (lawyer Q5, 2026-12-08): one row per first message a tenant sent to a person, keyed by
+/// the same HMAC as ContactBlock. Read across tenants (withSystemScope('subject-scoped')) for
+/// one yes/no question only: did ANOTHER tenant send this person a first message inside the
+/// cooldown (PlatformSetting `first_contact_cooldown_days`)? Which tenant it was is never
+/// returned. Tenant-scoped otherwise (tenant_isolation). Written only by
+/// src/lib/email/first-contact-store.ts claimFirstContact.
+model FirstContact {
+  id          String   @id @default(cuid())
+  tenantId    String
+  subjectHash String
+  sentAt      DateTime
+  createdAt   DateTime @default(now())
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  @@index([subjectHash, sentAt])
+  @@index([tenantId, sentAt])
 }
 
 /// NG-9 (FE-1.5): one row per cookie choice a visitor saves (banner or preference panel).

@@ -75,6 +75,10 @@ export const SYSTEM_WIDE: ReadonlySet<string> = new Set([
   // account, no tenant). RLS on with system_scope only (SYSTEM_SCOPE_POLICY).
   // See prisma/migrations/add-cookie-consent-record.sql.
   'CookieConsentRecord',
+  // NG-54 (lawyer Q6): the platform-wide "do not write to me" list, an HMAC of the address and
+  // nothing else. No tenant: a block binds every tenant. RLS on with system_scope only
+  // (SYSTEM_SCOPE_POLICY). See prisma/migrations/add-first-contact-rules.sql.
+  'ContactBlock',
 ]);
 
 /**
@@ -97,7 +101,7 @@ export const PLATFORM_POLICY: ReadonlySet<string> = new Set([
  * K-562266 = A). Reachable only through withSystemScope(). tests/rls-coverage.test.ts
  * pins this set to the block in prisma/rls.sql.
  */
-export const SYSTEM_SCOPE_POLICY: ReadonlySet<string> = new Set(['CookieConsentRecord', 'ExpertFounderCounter', 'ExpertPreRegistration', 'ExpertPreRegAttempt', 'ProvinceLeadRoute', 'PublicLead']);
+export const SYSTEM_SCOPE_POLICY: ReadonlySet<string> = new Set(['ContactBlock', 'CookieConsentRecord', 'ExpertFounderCounter', 'ExpertPreRegistration', 'ExpertPreRegAttempt', 'ProvinceLeadRoute', 'PublicLead']);
 
 /**
  * NG-243 (NG-9 review Ö-1): the SYSTEM_SCOPE_POLICY tables an anonymous visitor writes. For the

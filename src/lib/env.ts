@@ -165,6 +165,15 @@ const envSchema = z.object({
    * and then rotating AUTH_SECRET breaks them. 32+ random characters; not AUTH_SECRET.
    */
   EMAIL_OPTOUT_SECRET: blankToUndefined(z.string().min(32).optional()),
+  /**
+   * NG-54 (lawyer Q5/Q6, 2026-12-08): the HMAC key of a first-message recipient's address, as
+   * stored in `ContactBlock` and `FirstContact` (src/lib/email/first-contact.ts). The block list
+   * has no expiry, so this key must NEVER rotate: a new key makes every recorded block and every
+   * cooldown unreachable. No fallback to AUTH_SECRET on purpose (rotating the session key would
+   * silently lift every block). Unset = no first message can be checked, so none may go out
+   * (claimFirstContact answers `not-configured`). 32+ random characters; not AUTH_SECRET.
+   */
+  CONTACT_SUBJECT_HASH_KEY: blankToUndefined(z.string().min(32).optional()),
   WORKER_URL: z.string().optional(),
   WORKER_TOKEN: z.string().optional(),
   /** Where the weekly beta feedback digest goes. Unset = digest computes but does not send. */
@@ -203,6 +212,13 @@ const envSchema = z.object({
    */
   AUTH_SECRET: blankToUndefined(z.string().optional()),
   NEXTAUTH_SECRET: blankToUndefined(z.string().optional()),
+  /**
+   * NG-518. The session-signing key AUTH_SECRET replaced, kept only while sessions signed with it
+   * are still live: during a rotation it is still accepted for DECODING (never for signing).
+   * Same length rule as AUTH_SECRET's startup check. Unset/blank = no rotation window. Read via
+   * {@link authSessionSecret}; remove it once the old sessions have expired.
+   */
+  AUTH_SECRET_PREVIOUS: blankToUndefined(z.string().min(32).optional()),
   STRIPE_SECRET_KEY: z.string().optional(),
   STRIPE_WEBHOOK_SECRET: z.string().optional(),
   STRIPE_PUBLISHABLE_KEY: z.string().optional(),
@@ -553,9 +569,27 @@ export function authSecret(): string | null {
   return env.AUTH_SECRET ?? env.NEXTAUTH_SECRET ?? null;
 }
 
+/**
+ * NG-518. The keys a session JWT is decoded with: the current key first (it signs), then the
+ * previous one during a rotation (AUTH_SECRET_PREVIOUS). This is the ONE value both Auth.js
+ * (`authConfig.secret`) and readSignedInUser (the NG-515 check) take, so they accept the same
+ * cookies. If they ever read different keys, the check refuses a cookie Auth.js accepts, or the
+ * reverse, and the NG-515 guard fails open. Null when no key is configured.
+ */
+export function authSessionSecret(): string | string[] | null {
+  const current = authSecret();
+  if (!current) return null;
+  return env.AUTH_SECRET_PREVIOUS ? [current, env.AUTH_SECRET_PREVIOUS] : current;
+}
+
 /** The key of the opt-out links: its own when set, otherwise the session key. */
 export function emailOptOutSecret(): string | null {
   return env.EMAIL_OPTOUT_SECRET ?? authSecret();
+}
+
+/** NG-54: the key of the recipient HMAC, or `null` when unset (fail closed, no fallback). */
+export function contactSubjectHashKey(): string | null {
+  return env.CONTACT_SUBJECT_HASH_KEY ?? null;
 }
 
 /**

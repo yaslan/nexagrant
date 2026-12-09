@@ -36,7 +36,16 @@ vi.mock('@/lib/llm', () => ({
 const mockAlert = vi.hoisted(() => ({ recordAlert: vi.fn() }));
 vi.mock('@/lib/observability/system-alert', () => ({ recordAlert: mockAlert.recordAlert }));
 
-import { findOrphanReservations, refundOrphanReservation, type ReservationDebit } from './ai-reservation-reconcile';
+import {
+  assertReconcilable,
+  assertSinceAllowed,
+  findOrphanReservations,
+  refundOrphanReservation,
+  RESERVATION_REF_PATTERNS,
+  SETTLE_MARKER_FLOOR,
+  settleFloor,
+  type ReservationDebit,
+} from './ai-reservation-reconcile';
 
 const debit = (over: Partial<ReservationDebit> & Pick<ReservationDebit, 'refId' | 'module'>): ReservationDebit => ({
   tenantId: 't1',
@@ -152,5 +161,93 @@ describe('refundOrphanReservation (refund gate)', () => {
     mockTx.creditLedger.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'refund-row' });
     await expect(refundOrphanReservation(orphan)).resolves.toBe('already_closed');
     expect(mockLlm.releaseAiReservation).not.toHaveBeenCalled();
+  });
+});
+
+describe('generic generateCompletion reservations (NG-501)', () => {
+  const win = { since, before };
+  const M2_REF = 'M2:Drafting section: impact:6f1c2a3e-1111-4222-8333-444455556666';
+  const M10_REF = 'M10:document_generation_brief:7a2d3b4f-1111-4222-8333-444455557777';
+  const PROPOSAL_UUID_REF = '9b8c7d6e-1111-4222-8333-444455558888';
+
+  it('finds an open M2 reservation whose purpose contains spaces and a colon (crashed call)', () => {
+    const orphans = findOrphanReservations([debit({ module: 'M2', refId: M2_REF })], [], win);
+    expect(orphans.map((o) => o.refId)).toEqual([M2_REF]);
+  });
+
+  it('does not report a delivered M2 reservation (settle:M2 marker keeps its charge)', () => {
+    const orphans = findOrphanReservations(
+      [debit({ module: 'M2', refId: M2_REF })],
+      [{ tenantId: 't1', refId: M2_REF, reason: 'settle:M2' }],
+      win,
+    );
+    expect(orphans).toEqual([]);
+  });
+
+  it('does not report a refunded M6 reservation (refund:M6 row)', () => {
+    const ref = 'M6:evaluation:7a2d3b4f-1111-4222-8333-444455557777';
+    const orphans = findOrphanReservations(
+      [debit({ module: 'M6', refId: ref })],
+      [{ tenantId: 't1', refId: ref, reason: 'refund:M6' }],
+      win,
+    );
+    expect(orphans).toEqual([]);
+  });
+
+  it('covers every module listed in the generic set (M2, M6, M7, M9, M10)', () => {
+    const refs = ['M2', 'M6', 'M7', 'M9', 'M10'].map((m) => ({ module: m, refId: `${m}:purpose x:6f1c2a3e-1111-4222-8333-444455556666` }));
+    const orphans = findOrphanReservations(refs.map((r) => debit(r)), [], win);
+    expect(orphans.map((o) => o.module).sort()).toEqual(['M10', 'M2', 'M6', 'M7', 'M9']);
+  });
+
+  it('skips an unreserved M10 debit whose refId is a bare proposal id (no module prefix)', () => {
+    const orphans = findOrphanReservations([debit({ module: 'M10', refId: PROPOSAL_UUID_REF })], [], win);
+    expect(orphans).toEqual([]);
+  });
+
+  it('skips a generic refId booked under another module (M10 ref under usage:M2)', () => {
+    const orphans = findOrphanReservations([debit({ module: 'M2', refId: M10_REF })], [], win);
+    expect(orphans).toEqual([]);
+  });
+
+  it('a module outside the generic set is refused by the guard, not silently skipped (NG-501 Ö-3)', () => {
+    expect(RESERVATION_REF_PATTERNS['K1']).toBeUndefined();
+    expect(() => assertReconcilable({ modules: ['K1'], before })).toThrow(/unknown module/);
+  });
+});
+
+describe('settle-marker floor per module (NG-501 B-1)', () => {
+  const MARKER = new Date('2026-12-08T10:07:31Z');
+  const after = new Date('2026-12-08T12:00:00Z');
+
+  it('refuses M2 with since = the M17/M18 marker while the generic floor is unset (fail-closed)', () => {
+    expect(() => assertSinceAllowed({ modules: ['M2'], since: MARKER })).toThrow(/GENERIC_SETTLE_FLOOR is unset/);
+  });
+
+  it('accepts M18 with the same since (its floor is the M17/M18 marker)', () => {
+    expect(() => assertSinceAllowed({ modules: ['M18'], since: MARKER })).not.toThrow();
+  });
+
+  it('refuses M18 with a since before the M17/M18 marker', () => {
+    expect(() => assertSinceAllowed({ modules: ['M18'], since: new Date('2026-12-08T10:00:00Z') })).toThrow(/before the settle marker of M18/);
+  });
+
+  it('a mixed list is refused as soon as one generic module has no floor', () => {
+    expect(() => assertSinceAllowed({ modules: ['M18', 'M10'], since: after })).toThrow(/M10/);
+  });
+
+  it('with a generic floor set (after the NG-501 merge), M2 is refused before it and accepted after it', () => {
+    const generic = new Date('2026-12-10T08:00:00Z');
+    expect(() => assertSinceAllowed({ modules: ['M2'], since: MARKER }, generic)).toThrow(/before the settle marker of M2/);
+    expect(() => assertSinceAllowed({ modules: ['M2'], since: new Date('2026-12-11T00:00:00Z') }, generic)).not.toThrow();
+  });
+
+  it('the generic floor does not leak to the M17/M18 floor', () => {
+    expect(settleFloor('M18', new Date('2026-12-20T00:00:00Z'))).toEqual(SETTLE_MARKER_FLOOR);
+    expect(SETTLE_MARKER_FLOOR).toEqual(MARKER);
+  });
+
+  it('an unknown module has no floor and is refused', () => {
+    expect(() => assertSinceAllowed({ modules: ['K1'], since: after })).toThrow(/unknown module K1/);
   });
 });

@@ -691,6 +691,14 @@ const SYSTEM_SCOPE_TABLES: ReadonlyArray<{
         ? [`insert into "ProvinceLeadRoute" (id, province, "targetTenantId", active, "updatedAt") values ($1, 'Bolu', $2, false, now())`, [id, tenantId]]
         : null,
   },
+  {
+    // NG-54 (lawyer Q6): the platform-wide "do not write to me" list, HMAC only. Read and
+    // written under subject-scoped (src/lib/email/first-contact-store.ts, opt-out-store.ts).
+    table: 'ContactBlock',
+    migration: 'add-first-contact-rules.sql',
+    purpose: 'subject-scoped',
+    insert: (id) => [`insert into "ContactBlock" ("subjectHash", source) values ($1, 'manual')`, [id]],
+  },
 ];
 
 /**
@@ -1010,6 +1018,8 @@ const PURPOSE_NARROWED = new Map<string, ReadonlySet<string>>([
   ['PublicLead', new Set(['public-intake', 'platform-admin', 'cross-tenant-job'])],
   [COOKIE_CONSENT_TABLE, new Set([COOKIE_CONSENT_PURPOSE, 'platform-admin', 'cross-tenant-job'])],
   ['ProvinceLeadRoute', new Set(['platform-admin', 'cross-tenant-job'])],
+  // NG-54 Ö-2 (lawyer Q6): the do-not-write list opens only for the person's own request.
+  ['ContactBlock', new Set(['subject-scoped', 'platform-admin', 'cross-tenant-job'])],
 ]);
 
 /**
@@ -1323,6 +1333,9 @@ async function probePurposeTables(
           ]);
         }
         if (shut.includes('PublicLead')) writes.push(['PublicLead', [PUBLIC_LEAD_INSERT, [probeId()]]]);
+        if (shut.includes('ContactBlock')) {
+          writes.push(['ContactBlock', [`insert into "ContactBlock" ("subjectHash", source) values ($1, 'manual')`, [probeId()]]]);
+        }
         if (shut.includes(COOKIE_CONSENT_TABLE)) writes.push([COOKIE_CONSENT_TABLE, [COOKIE_CONSENT_INSERT, [probeId()]]]);
         if (shut.includes('ProvinceLeadRoute') && tenantId) {
           writes.push([

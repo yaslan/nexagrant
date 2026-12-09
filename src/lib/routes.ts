@@ -54,6 +54,7 @@ export type WorkspaceRouteKey =
   | 'settingsGates'
   | 'settingsMembers'
   | 'settingsExperts'
+  | 'settingsFirstMessage'
   | 'expertAssignments'
   | 'settingsPrivacy';
 
@@ -176,6 +177,9 @@ export function getWorkspaceRoute(
       return isTr ? `/${locale}/${workspace}/ayarlar/gizlilik` : `/${locale}/${workspace}/settings/privacy`;
     case 'settingsExperts':
       return isTr ? `/${locale}/${workspace}/ayarlar/uzmanlar` : `/${locale}/${workspace}/settings/experts`;
+    // NG-511: the owner/admin types the five lawyer Q7 parts of a first message here.
+    case 'settingsFirstMessage':
+      return isTr ? `/${locale}/${workspace}/ayarlar/ilk-mesaj` : `/${locale}/${workspace}/settings/first-message`;
     // NG-61/NG-439: the expert's pages have one path in both locales (no alias page).
     case 'expertAssignments':
       return `/${locale}/${workspace}/uzman/atamalar`;
@@ -262,6 +266,7 @@ export function switchLocalePath(pathname: string, targetLocale: string): string
         'kapilar': 'settingsGates', 'gates': 'settingsGates',
         'uyeler': 'settingsMembers', 'members': 'settingsMembers',
         'uzmanlar': 'settingsExperts', 'experts': 'settingsExperts',
+        'ilk-mesaj': 'settingsFirstMessage', 'first-message': 'settingsFirstMessage',
         'gizlilik': 'settingsPrivacy', 'privacy': 'settingsPrivacy',
       };
       const detailRouteKey = detailedRoutes[subRoute];

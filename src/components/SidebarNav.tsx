@@ -81,6 +81,8 @@ export default function SidebarNav({ locale, isPlatformAdmin = false, canManageM
           { key: 'members', href: getWorkspaceRoute('settingsMembers', locale, workspaceSlug), label: t('members') },
           // NG-439: the tenant admin seats experts here; same door as Members (manage_users).
           { key: 'experts', href: getWorkspaceRoute('settingsExperts', locale, workspaceSlug), label: t('experts') },
+          // NG-511: the first-message fields (lawyer Q7) belong to the owner and admin, the `send_first_message` door.
+          { key: 'firstMessage', href: getWorkspaceRoute('settingsFirstMessage', locale, workspaceSlug), label: t('firstMessage') },
         ]
       : []),
     {

@@ -5,11 +5,12 @@ import { useTranslations } from 'next-intl';
 
 import {
   OUTREACH_TEMPLATE_IDS,
-  buildMailto,
   buildPartnerSearchLinks,
   fillTemplate,
+  firstMessageDeliveryMode,
   type OutreachTemplateId,
 } from '@/modules/m1/outreach';
+import { FirstMessageDelivery, type FirstMessageDeliveryControl } from './FirstMessageDelivery';
 
 type TemplateLang = 'tr' | 'en';
 type TemplateSet = Record<OutreachTemplateId, { subject: string; body: string }>;
@@ -23,6 +24,11 @@ export interface PartnerOutreachProps {
   templates: Record<TemplateLang, TemplateSet>;
   /** Initial template language — the UI locale. */
   locale: string;
+  /**
+   * NG-512: the first-message switch and Q7 parts, read on the server. Switch on → the app sends
+   * the draft (FirstMessageSender); off or absent → a mailto link (FirstMessageDelivery decides).
+   */
+  firstMessage?: FirstMessageDeliveryControl | null;
 }
 
 const inputClass =
@@ -55,7 +61,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
-export function PartnerOutreach({ orgName, country, topics, templates, locale }: PartnerOutreachProps) {
+export function PartnerOutreach({ orgName, country, topics, templates, locale, firstMessage = null }: PartnerOutreachProps) {
   const t = useTranslations('PartnerOutreach');
   const ids = useId();
 
@@ -154,7 +160,9 @@ export function PartnerOutreach({ orgName, country, topics, templates, locale }:
         <h2 id={`${ids}-email`} className="text-lg font-bold font-heading text-ink mb-2">
           {t('emailTitle')}
         </h2>
-        <p className="text-xs text-muted mb-4">{t('emailIntro')}</p>
+        <p className="text-xs text-muted mb-4">
+          {firstMessageDeliveryMode(firstMessage) === 'send' ? t('emailIntroSend') : t('emailIntro')}
+        </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
           <div>
@@ -246,10 +254,8 @@ export function PartnerOutreach({ orgName, country, topics, templates, locale }:
           </div>
           <div className="flex flex-wrap gap-2">
             <CopyButton text={`${subject}\n\n${body}`} label={t('copyEmail')} />
-            <a href={buildMailto(subject, body)} className={buttonClass} data-testid="outreach-mailto">
-              {t('openMail')}
-            </a>
           </div>
+          <FirstMessageDelivery subject={subject} body={body} control={firstMessage} />
         </div>
       </section>
     </div>
