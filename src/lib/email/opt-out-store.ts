@@ -25,6 +25,11 @@ export async function recordOptOut(payload: OptOutPayload): Promise<void> {
   const tenantId = unsubscribe ? null : payload.tenantId;
   try {
     await withSystemScope('subject-scoped', 'email.opt-out.record', async (tx) => {
+      // NG-97 Ö2: the same advisory lock as claimFirstContact (first-contact-store.ts, key
+      // hashtextextended(subjectHash, 54)). An opt-out written while a claim for this person is
+      // between its read and its ledger row would otherwise be missed by that claim. Only an
+      // unsubscribe carries the subject HMAC (OptOutPayload.subject); a decline has no key here.
+      if (payload.subject) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${payload.subject}, 54))`;
       const existing = await tx.auditEvent.findFirst({
         where: { tenantId, type, target: payload.hash },
         select: { id: true },
