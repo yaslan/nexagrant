@@ -31,7 +31,7 @@ export const EMAIL_DECLINED = 'email.declined';
 export const OPT_OUT_TARGET_LOCK_NAMESPACE = 55;
 
 export async function lockOptOutTarget(tx: SystemTx, target: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${target}, 55))`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${target}, ${OPT_OUT_TARGET_LOCK_NAMESPACE}::bigint))`;
 }
 
 /** Records the choice once. A second click, or the mail client's retry, adds nothing. */

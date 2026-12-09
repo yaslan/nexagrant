@@ -69,6 +69,9 @@ async function decide(input: FirstContactInput, record: boolean): Promise<FirstC
     // NG-522: an opt-out written during this claim's read (a decline, which has no subject lock)
     // queues on the target lock; it commits before or after this claim, never between its read
     // and its ledger row.
+    // O-2: this also runs on the check path (`record === false`, `checkFirstContact`), which has no
+    // ledger row to protect and no caller yet. There it only waits longer behind an in-flight
+    // decline; the answer is unchanged. Kept on purpose so check and claim read the same way.
     for (const target of optOutTargets) await lockOptOutTarget(tx, target);
     const block = await tx.contactBlock.findUnique({ where: { subjectHash }, select: { subjectHash: true } });
     if (block) return { ok: false, reason: 'blocked' } as const;
