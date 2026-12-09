@@ -44,7 +44,7 @@ vi.mock('@/lib/env', async (importOriginal) => {
 const { createDbClient, withTenantOn } = await import('@/lib/db');
 const store = await import('@/lib/email/first-contact-store');
 const { contactSubjectHash } = await import('@/lib/email/first-contact');
-const { withOptOut, emailOptOutHash } = await import('@/lib/email/opt-out');
+const { withOptOut, emailOptOutHash, legacyEmailOptOutHash } = await import('@/lib/email/opt-out');
 const { EMAIL_UNSUBSCRIBED, EMAIL_DECLINED, recordOptOut } = await import('@/lib/email/opt-out-store');
 const optOut = await import('@/app/api/email/opt-out/route');
 const { NextRequest } = await import('next/server');
@@ -246,8 +246,9 @@ describe('lawyer Q6: platform-wide block, stored as an HMAC', () => {
   });
 
   test('an NG-42 unsubscribe with no block row still stops the claim (NG-97 review B5)', async () => {
+    // Written before NG-502: the keyless SHA-256 target, which the claim must still read (NG-502 Ö-3).
     const email = nextEmail();
-    const target = emailOptOutHash(email);
+    const target = legacyEmailOptOutHash(email);
     optOutRows.push(target);
     await admin!.auditEvent.create({ data: { tenantId: null, type: EMAIL_UNSUBSCRIBED, target, data: { source: 'test' } } });
     expect(await store.claimFirstContact({ tenantId: tenantB, email })).toEqual({ ok: false, reason: 'blocked' });
@@ -259,7 +260,7 @@ describe('lawyer Q6: platform-wide block, stored as an HMAC', () => {
     // between its read and its ledger row: the opt-out must wait for it. Without the lock in
     // recordOptOut nothing queues, waitUntilQueued throws, and the test is red.
     const email = nextEmail();
-    const hash = emailOptOutHash(email);
+    const hash = emailOptOutHash(email, SECRET);
     const subjectHash = hashOf(email);
     optOutRows.push(hash);
     const holder = holdClaimLock(subjectHash, null);
@@ -281,8 +282,9 @@ describe('lawyer Q6: platform-wide block, stored as an HMAC', () => {
   });
 
   test('an NG-42 decline holds only the tenant it was given to (NG-97 review B5)', async () => {
+    // Written after NG-502: the HMAC target under the opt-out secret.
     const email = nextEmail();
-    const target = emailOptOutHash(email);
+    const target = emailOptOutHash(email, SECRET);
     optOutRows.push(target);
     await admin!.auditEvent.create({ data: { tenantId: tenantA, type: EMAIL_DECLINED, target, data: { source: 'test' } } });
     expect(await store.claimFirstContact({ tenantId: tenantA, email })).toEqual({ ok: false, reason: 'blocked' });

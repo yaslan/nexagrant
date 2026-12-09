@@ -3,7 +3,14 @@ import { createHash } from 'node:crypto';
 import nodemailer from 'nodemailer';
 
 import { sendMail, type MailMessage, type SmtpConfig } from '../mailer';
-import { emailOptOutHash, signOptOutToken, verifyOptOutToken, withOptOut } from '../opt-out';
+import { emailOptOutHash, legacyEmailOptOutHash, signOptOutToken, verifyOptOutToken, withOptOut } from '../opt-out';
+
+// NG-502 Ö-5: withOptOut refuses a secret other than emailOptOutSecret(). The env key is the
+// suite's test secret, set before src/lib/env.ts is read at import; the env-reading tests below
+// stub and re-import the module on their own.
+vi.hoisted(() => {
+  process.env.EMAIL_OPTOUT_SECRET = 'test-secret-at-least-thirty-two-characters';
+});
 
 /**
  * NG-42 — the opt-out link of a first message. `jsonTransport` runs nodemailer's
@@ -15,16 +22,16 @@ const secret = 'test-secret-at-least-thirty-two-characters';
 const baseUrl = 'https://app.example.invalid';
 const message: MailMessage = { to: 'Invitee@Example.invalid', subject: 's', html: '<p>h</p>', text: 'h' };
 const config: SmtpConfig = { host: 'h', port: 25, secure: false, auth: null, from: 'x <x@example.invalid>' };
-const payload = { kind: 'unsubscribe', hash: emailOptOutHash('a@example.invalid'), source: 'invitation', tenantId: 't1' } as const;
+const payload = { kind: 'unsubscribe', hash: emailOptOutHash('a@example.invalid', secret), source: 'invitation', tenantId: 't1' } as const;
 
 function urlsIn(text: string): string[] {
   return [...text.matchAll(/https:\/\/\S+/g)].map((m) => m[0]);
 }
 
-describe('emailOptOutHash', () => {
-  it('is the same for any case and surrounding space, and never contains the address', () => {
-    const hash = emailOptOutHash('  A.Person@Example.invalid ');
-    expect(hash).toBe(emailOptOutHash('a.person@example.invalid'));
+describe('emailOptOutHash (NG-502 Ö-3: HMAC under the opt-out secret)', () => {
+  it('is the same for any case and surrounding space, and is 64 hex characters', () => {
+    const hash = emailOptOutHash('  A.Person@Example.invalid ', secret);
+    expect(hash).toBe(emailOptOutHash('a.person@example.invalid', secret));
     expect(hash).toMatch(/^[0-9a-f]{64}$/);
   });
 
@@ -34,13 +41,34 @@ describe('emailOptOutHash', () => {
     '"a <b@example.invalid>" <a.person@example.invalid>',
     '  <a.person@example.invalid>  ',
   ])('hashes the address inside %s', (to) => {
-    expect(emailOptOutHash(to)).toBe(emailOptOutHash('a.person@example.invalid'));
+    expect(emailOptOutHash(to, secret)).toBe(emailOptOutHash('a.person@example.invalid', secret));
   });
 
-  it('does not change the hash of a bare address', () => {
+  it('depends on the secret: without it a dictionary of addresses finds nothing', () => {
+    const address = 'a.person@example.invalid';
+    const h = emailOptOutHash(address, secret);
+    expect(emailOptOutHash(address, 'x'.repeat(32))).not.toBe(h);
+    expect(h).not.toBe(legacyEmailOptOutHash(address));
+    expect(h).not.toContain('person');
+  });
+
+  it('is an HMAC, not the plain SHA-256 of the label and address (a bare sha256 would be recomputable)', () => {
+    const plain = createHash('sha256').update('fonbridge:email-opt-out:v1:a.person@example.invalid', 'utf8').digest('hex');
+    expect(emailOptOutHash('a.person@example.invalid', secret)).not.toBe(plain);
+  });
+});
+
+describe('legacyEmailOptOutHash (NG-42 keyless SHA-256, read-only)', () => {
+  it('still produces the NG-42 value, so opt-outs recorded before NG-502 stay findable', () => {
     // A recorded opt-out is found by this value, so it may never move.
-    expect(emailOptOutHash('a.person@example.invalid')).toBe(
+    expect(legacyEmailOptOutHash('a.person@example.invalid')).toBe(
       createHash('sha256').update('fonbridge:email-opt-out:v1:a.person@example.invalid', 'utf8').digest('hex')
+    );
+  });
+
+  it('is the same for any spelling of the address', () => {
+    expect(legacyEmailOptOutHash('"a <b@example.invalid>" <A.Person@Example.invalid>')).toBe(
+      legacyEmailOptOutHash('a.person@example.invalid')
     );
   });
 });
@@ -101,6 +129,17 @@ describe('opt-out token', () => {
 describe('withOptOut', () => {
   const out = withOptOut(message, { baseUrl, secret, source: 'invitation', tenantId: 't1' });
 
+  it('NG-502 Ö-5: refuses a secret that differs from emailOptOutSecret(), so the target hash cannot miss the suppression check', async () => {
+    vi.stubEnv('EMAIL_OPTOUT_SECRET', 'x'.repeat(32));
+    vi.resetModules();
+    const fresh = await import('../opt-out');
+    try {
+      expect(() => fresh.withOptOut(message, { baseUrl, secret, source: 'invitation', tenantId: 't1' })).toThrow(/emailOptOutSecret/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('keeps the message and points the header at the one-click endpoint', () => {
     expect(out).toMatchObject({ to: message.to, subject: 's' });
     expect(out.listUnsubscribe).toMatch(/^https:\/\/app\.example\.invalid\/api\/email\/opt-out\?t=/);
@@ -116,13 +155,13 @@ describe('withOptOut', () => {
 
   it('hashes the recipient the same way the suppression check does', () => {
     const token = new URL(out.listUnsubscribe!).searchParams.get('t');
-    expect(verifyOptOutToken(token, secret)?.hash).toBe(emailOptOutHash('invitee@example.invalid'));
+    expect(verifyOptOutToken(token, secret)?.hash).toBe(emailOptOutHash('invitee@example.invalid', secret));
   });
 
   it('gives a "Name <address>" recipient the hash the suppression check looks up', () => {
     const named = withOptOut({ ...message, to: 'Davetli Kişi <Invitee@Example.invalid>' }, { baseUrl, secret, source: 'invitation', tenantId: 't1' });
     const token = new URL(named.listUnsubscribe!).searchParams.get('t');
-    expect(verifyOptOutToken(token, secret)?.hash).toBe(emailOptOutHash('invitee@example.invalid'));
+    expect(verifyOptOutToken(token, secret)?.hash).toBe(emailOptOutHash('invitee@example.invalid', secret));
   });
 });
 

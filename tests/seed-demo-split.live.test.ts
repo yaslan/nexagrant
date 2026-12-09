@@ -88,6 +88,8 @@ function run(bin: string, args: string[], env: SeedEnv): Run {
   // NG-40 sec F2: a production process (or one with no NODE_ENV, round 3) refuses the published
   // fixture key the gate exports. These children are seeds on a scratch database, so they get a throwaway key of their own.
   if (NODE_ENV === 'production' || NODE_ENV === undefined) childEnv.TAX_ID_ENCRYPTION_KEY = 'b'.repeat(64);
+  // NG-502 Ö-3: production also refuses to start without its own opt-out key; a throwaway one here too.
+  if (NODE_ENV === 'production') childEnv.EMAIL_OPTOUT_SECRET = 'c'.repeat(44);
   const r = spawnSync(bin, args, { cwd: REPO, env: childEnv as NodeJS.ProcessEnv, encoding: 'utf8', timeout: 300_000 });
   return { status: r.status, output: `${r.stdout}${r.stderr}${r.error ? String(r.error) : ''}` };
 }

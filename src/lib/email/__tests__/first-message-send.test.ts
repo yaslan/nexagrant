@@ -1,4 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+
+// NG-502 Ö-5: withOptOut refuses a secret other than emailOptOutSecret(), so the env key is
+// OPTIONS.secret (set before src/lib/env.ts is read at import), as the route passes it.
+vi.hoisted(() => {
+  process.env.EMAIL_OPTOUT_SECRET = 'test-secret-for-optout-links-0123456789';
+});
+
 import { MailSendError, type Mailer } from '../mailer';
 import { sendFirstMessage, type FirstMessageDraft, type FirstMessageSendDeps } from '../first-message-send';
 import { isFirstMessageSendOn } from '../first-message-send-setting';

@@ -331,6 +331,15 @@
     },
     {
       "check": "D",
+      "file": "src/lib/email/first-contact-retention.ts",
+      "subject": "system-scope:cross-tenant-job",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "cross-tenant-job",
+      "reason": "purgeOldFirstContacts(), run nightly by the first-contact-cleanup cron (NG-502 Ö-4): deletes every tenant's FirstContact rows older than 365 days. fabrika_app holds no DELETE on FirstContact, so the delete is the owner-run function first_contact_purge, which refuses any scope but cross-tenant-job and any cutoff nearer than 365 days. The tenant set is the rows' own dates, so no single tenant exists to hand withTenant."
+    },
+    {
+      "check": "D",
       "file": "src/lib/notifications/email-outbox.ts",
       "subject": "system-scope:cross-tenant-job",
       "count": 1,

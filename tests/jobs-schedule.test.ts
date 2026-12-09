@@ -59,6 +59,8 @@ describe('schedule (ADR-0008 §2)', () => {
       'cookie-consent-cleanup': '40 3 * * *',
       'public-lead-stuck': '*/15 * * * *',
       'expert-prereg-cleanup': '55 3 * * *',
+      // NG-502 Ö-4: new job, added to the frozen map so its slot is pinned too.
+      'first-contact-cleanup': '25 3 * * *',
       'k1-topic-match': '30 2 * * *',
       'k1-embeddings': '15 2 * * *',
       'm4-stale-relationships': '0 7 * * *',
