@@ -22,7 +22,7 @@ import {
 import { withOptOut } from '@/lib/email/opt-out';
 import { OPT_OUT_SECRET_UNSET } from '@/lib/email/opt-out-secret';
 import { isEmailOptedOut } from '@/lib/email/opt-out-store';
-import { emailOptOutSecret } from '@/lib/env';
+import { contactSubjectHashKey, emailOptOutSecret } from '@/lib/env';
 import { recordAlert } from '@/lib/observability/system-alert';
 import { appUrl } from '@/lib/app-url';
 import { FORBIDDEN_ROLE_DIGEST } from '@/lib/forbidden-role';
@@ -369,6 +369,7 @@ async function deliverInvitationEmail(params: {
         secret,
         source: 'invitation',
         tenantId,
+        subjectHashKey: contactSubjectHashKey(),
       })
     );
     await recordMailAccepted(tenantId, invitationId, receipt?.messageId ?? null);

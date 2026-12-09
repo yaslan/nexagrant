@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { escapeHtml } from '@/lib/feedback/digest';
 import type { MailMessage } from './mailer';
+import { contactSubjectHash, normalisedRecipientAddress } from './first-contact';
 import trMessages from '../../../messages/tr.json';
 import enMessages from '../../../messages/en.json';
 
@@ -23,7 +24,7 @@ import enMessages from '../../../messages/en.json';
 
 export type OptOutKind = 'unsubscribe' | 'decline';
 /** Which mail carried the link. A fixed identifier, never free text. */
-export type OptOutSource = 'invitation' | 'beta-invite';
+export type OptOutSource = 'invitation' | 'beta-invite' | 'first-message';
 
 export interface OptOutPayload {
   kind: OptOutKind;
@@ -32,6 +33,13 @@ export interface OptOutPayload {
   source: OptOutSource;
   /** The organisation the mail was sent for. */
   tenantId: string;
+  /**
+   * NG-54: the recipient's HMAC (src/lib/email/first-contact.ts contactSubjectHash), carried
+   * only by an unsubscribe link and only when CONTACT_SUBJECT_HASH_KEY is set. The route has
+   * no address, so this is how an unsubscribe reaches the platform-wide `ContactBlock` list.
+   * Absent on links issued before NG-54; those still work through the AuditEvent record.
+   */
+  subject?: string;
 }
 
 interface WireBody {
@@ -40,6 +48,8 @@ interface WireBody {
   h: string;
   s: OptOutSource;
   t: string;
+  /** NG-54, optional: {@link OptOutPayload.subject}. */
+  b?: string;
 }
 
 /** Separates this token's key from every other use of the same secret. */
@@ -48,7 +58,8 @@ const BASE64URL = /^[A-Za-z0-9_-]+$/;
 /** An HMAC-SHA256 digest is 32 bytes = 43 base64url characters. */
 const SIG_LENGTH = 43;
 const MAX_TOKEN_LENGTH = 600;
-const SOURCES: readonly OptOutSource[] = ['invitation', 'beta-invite'];
+const SOURCES: readonly OptOutSource[] = ['invitation', 'beta-invite', 'first-message'];
+const HEX64 = /^[0-9a-f]{64}$/;
 
 /**
  * SHA-256 of the normalised address, as `AuditEvent.target`. Keyless on
@@ -60,8 +71,7 @@ const SOURCES: readonly OptOutSource[] = ['invitation', 'beta-invite'];
  * cannot disagree over how `to` was written.
  */
 export function emailOptOutHash(recipient: string): string {
-  const address = /<([^<>]+)>\s*$/.exec(recipient)?.[1] ?? recipient;
-  return createHash('sha256').update(`${KEY_LABEL}:${address.trim().toLowerCase()}`, 'utf8').digest('hex');
+  return createHash('sha256').update(`${KEY_LABEL}:${normalisedRecipientAddress(recipient)}`, 'utf8').digest('hex');
 }
 
 function mac(body: string, secret: string): Buffer {
@@ -76,6 +86,7 @@ export function signOptOutToken(payload: OptOutPayload, secret: string): string 
     h: payload.hash,
     s: payload.source,
     t: payload.tenantId,
+    ...(payload.subject ? { b: payload.subject } : {}),
   };
   const body = Buffer.from(JSON.stringify(wire), 'utf8').toString('base64url');
   return `${body}.${mac(body, secret).toString('base64url')}`;
@@ -101,10 +112,17 @@ export function verifyOptOutToken(raw: unknown, secret: string): OptOutPayload |
     return null;
   }
   if (wire.v !== 1 || (wire.k !== 'u' && wire.k !== 'd')) return null;
-  if (typeof wire.h !== 'string' || !/^[0-9a-f]{64}$/.test(wire.h)) return null;
+  if (typeof wire.h !== 'string' || !HEX64.test(wire.h)) return null;
   if (typeof wire.t !== 'string' || wire.t === '') return null;
   if (typeof wire.s !== 'string' || !SOURCES.includes(wire.s)) return null;
-  return { kind: wire.k === 'd' ? 'decline' : 'unsubscribe', hash: wire.h, source: wire.s, tenantId: wire.t };
+  if (wire.b !== undefined && (typeof wire.b !== 'string' || !HEX64.test(wire.b))) return null;
+  return {
+    kind: wire.k === 'd' ? 'decline' : 'unsubscribe',
+    hash: wire.h,
+    source: wire.s,
+    tenantId: wire.t,
+    ...(wire.b ? { subject: wire.b } : {}),
+  };
 }
 
 function optOutUrl(baseUrl: string, payload: OptOutPayload, secret: string): string {
@@ -119,11 +137,19 @@ function optOutUrl(baseUrl: string, payload: OptOutPayload, secret: string): str
  */
 export function withOptOut(
   message: MailMessage,
-  options: { baseUrl: string; secret: string; source: OptOutSource; tenantId: string }
+  options: {
+    baseUrl: string;
+    secret: string;
+    source: OptOutSource;
+    tenantId: string;
+    /** NG-54: CONTACT_SUBJECT_HASH_KEY. When set, the unsubscribe link also blocks platform-wide. */
+    subjectHashKey?: string | null;
+  }
 ): MailMessage {
-  const { baseUrl, secret, source, tenantId } = options;
+  const { baseUrl, secret, source, tenantId, subjectHashKey } = options;
   const hash = emailOptOutHash(message.to);
-  const unsubscribe = optOutUrl(baseUrl, { kind: 'unsubscribe', hash, source, tenantId }, secret);
+  const subject = subjectHashKey ? contactSubjectHash(message.to, subjectHashKey) : undefined;
+  const unsubscribe = optOutUrl(baseUrl, { kind: 'unsubscribe', hash, source, tenantId, ...(subject ? { subject } : {}) }, secret);
   const decline = optOutUrl(baseUrl, { kind: 'decline', hash, source, tenantId }, secret);
   const tr = trMessages.EmailOptOut.footer;
   const en = enMessages.EmailOptOut.footer;

@@ -5855,6 +5855,22 @@
     "passwordless": "Şifresiz Oturum",
     "demoSignInArrow": "Giriş →"
   },
+  "FirstContact": {
+    "fields": {
+      "senderOrganization": "Gönderen kurum",
+      "senderPerson": "Gönderen kişi",
+      "dataSource": "Kişi verisinin kaynağı",
+      "purpose": "İletişimin amacı",
+      "privacyPolicyUrl": "Gizlilik politikası bağlantısı",
+      "optOutUrl": "Tek tıkla ret bağlantısı"
+    },
+    "missingFields": "İlk mesaj eksik, kaydedilemez ve gönderilemez: {fields}",
+    "refusal": {
+      "blocked": "Bu kişi platformdaki kuruluşlardan e-posta almamayı seçti.",
+      "wait": "Bu kişiye şu an ilk mesaj gönderilemez. Daha sonra yeniden deneyin.",
+      "not-configured": "İlk mesaj kuralları yapılandırılmamış; gönderim kapalı."
+    }
+  },
   "EmailOptOut": {
     "title": "E-posta tercihi",
     "invalidHeading": "Bu bağlantı geçersiz",
