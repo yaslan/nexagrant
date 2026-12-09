@@ -27,7 +27,7 @@
  *     cross-tenant system scope, so an unscoped scan would read 0 rows and report a clean estate.
  */
 import { prisma, withTenant } from '@/lib/db';
-import { lockTenantCredits, releaseAiReservation } from '@/lib/llm';
+import { boundLockWait, lockTenantCredits, releaseAiReservation } from '@/lib/llm';
 import { LLM_CALL_TOTAL_MS, LLM_RETRY_OVERSHOOT_MS } from '@/lib/llm-limits';
 import { recordAlert } from '@/lib/observability/system-alert';
 import { errorMessage } from '@/lib/errors';
@@ -73,33 +73,34 @@ export const SETTLE_MARKER_FLOOR = new Date('2026-12-08T10:07:31Z');
 
 /**
  * The settle-marker rollout for the generic `generateCompletion` modules (M2, M6, M7, M9, M10), NG-501.
- * The commit time of the NG-501 merge to dev (PR #578, bedb2e71, 2026-12-09 10:44:14 +03:00 = 07:44:14Z).
- * No settle row exists before it, so a `since` earlier than this would refund delivered history. Set from the
- * commit (the same convention as SETTLE_MARKER_FLOOR). Against a database that went live later, use that
- * deploy time: a later floor only narrows the window and is always safe.
+ * `null` = fail-closed: the reconciler refuses every generic module until the floor is set. Do NOT set it to a
+ * dev commit time (NG-510 B-1): dev is not live, and a floor before the live deploy would let `--apply` refund
+ * results delivered on the live system before that deploy. Set it in a separate PR once the live deploy time
+ * is known, and only then run `--apply` for the generic modules (RELEASE_CHECKLIST §3.1).
  */
-export const GENERIC_SETTLE_FLOOR: Date | null = new Date('2026-12-09T07:44:14Z');
+export const GENERIC_SETTLE_FLOOR: Date | null = null;
 
 const GENERIC_MODULES: ReadonlySet<string> = new Set(['M2', 'M6', 'M7', 'M9', 'M10']);
 
-/** The settle-marker rollout of one module, or `null` when it is not known yet. */
-export function settleFloor(module: string, generic: Date | null = GENERIC_SETTLE_FLOOR): Date | null {
+/**
+ * The settle-marker rollout of one module, or `null` when it is not known yet. `generic` has no default
+ * (NG-510 Ö-3): an `undefined` floor is read as `null` (fail-closed), never as the constant.
+ */
+export function settleFloor(module: string, generic: Date | null): Date | null {
   if (module === 'M17' || module === 'M18') return SETTLE_MARKER_FLOOR;
-  if (GENERIC_MODULES.has(module)) return generic;
+  if (GENERIC_MODULES.has(module)) return generic ?? null;
   return null;
 }
 
 /**
  * Refuses a `since` earlier than the settle-marker rollout of any listed module (NG-501 B-1). The floor is
  * per module: an M18 window may start at the M17/M18 rollout, a generic-module window needs its own floor.
- * `generic` is injectable for tests; production uses GENERIC_SETTLE_FLOOR.
+ * `generic` is required, with no default (NG-510 Ö-3): a default would turn an `undefined` floor into the constant.
+ * Callers pass GENERIC_SETTLE_FLOOR or an injected value; `null` means "no floor" (fail-closed).
  */
-export function assertSinceAllowed(
-  options: { modules: readonly string[]; since: Date },
-  generic: Date | null = GENERIC_SETTLE_FLOOR,
-): void {
+export function assertSinceAllowed(options: { modules: readonly string[]; since: Date }, generic: Date | null): void {
   for (const name of options.modules) {
-    const floor = settleFloor(name, generic);
+    const floor = settleFloor(name, generic ?? null);
     if (floor === null) {
       throw new Error(
         GENERIC_MODULES.has(name)
@@ -228,6 +229,7 @@ export type RefundOutcome = 'refunded' | 'settled_meanwhile' | 'already_closed';
  */
 export async function refundOrphanReservation(orphan: OrphanReservation): Promise<RefundOutcome> {
   return withTenant(orphan.tenantId, async (tx) => {
+    await boundLockWait(tx);
     await lockTenantCredits(tx, orphan.tenantId);
     const settled = await tx.creditLedger.findFirst({
       where: { tenantId: orphan.tenantId, refId: orphan.refId, reason: `settle:${orphan.module}` },
@@ -293,7 +295,8 @@ export interface ReconcileResult {
 export async function reconcileAiReservations(options: ReconcileOptions): Promise<ReconcileResult> {
   assertReconcilable(options);
   // `in`, not `??`: an injected null means "no floor" (fail-closed), and must not fall back to the constant.
-  assertSinceAllowed(options, 'genericSettleFloor' in options ? options.genericSettleFloor : GENERIC_SETTLE_FLOOR);
+  // `?? null` too: an injected `undefined` is also "no floor" (NG-510 Ö-3), not the constant.
+  assertSinceAllowed(options, 'genericSettleFloor' in options ? (options.genericSettleFloor ?? null) : GENERIC_SETTLE_FLOOR);
   const orphans = await scanOrphanReservations(options.modules, options);
   const result: ReconcileResult = {
     apply: options.apply,

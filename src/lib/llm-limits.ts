@@ -27,6 +27,13 @@ export const LLM_CALL_TOTAL_MS = 10 * 60_000;
 export const LLM_RETRY_OVERSHOOT_MS = LLM_RETRY_BASE_MS * (2 ** LLM_MAX_RETRIES - 1);
 
 /**
+ * The longest a settle or refund transaction waits for the tenant credit lock (NG-510 Ö-1). Set on the
+ * transaction with `set_config('lock_timeout', …, true)` before lockTenantCredits, so the wait is bounded.
+ * Below RECONCILE_TAIL_MS (5 min), which is the tail the reconciler's MIN_IN_FLIGHT_MINUTES leaves for these writes.
+ */
+export const SETTLE_LOCK_WAIT_MS = 4 * 60_000;
+
+/**
  * The absolute deadline (epoch ms) of one call: the caller's own `deadlineAt` (M17 passes its run deadline)
  * or the total limit, whichever comes first. A caller can shorten the limit, never lengthen it.
  */

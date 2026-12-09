@@ -44,11 +44,12 @@ pnpm jobs:enqueue -- <iş-adı> --force     # önceki elle eklenen iş kalıcı 
 
 - `--since` zorunlu: settle işaretinin devreye girdiği an. Bundan önceki teslim edilmiş işler işaretsizdir ve iade edilirdi.
   Her modülün tabanı `settleFloor` ile gelir (`src/lib/ai-reservation-reconcile.ts`): M17/M18 için `SETTLE_MARKER_FLOOR`
-  (2026-12-08T10:07:31Z); genel modüller (M2/M6/M7/M9/M10) için `GENERIC_SETTLE_FLOOR` (2026-12-09T07:44:14Z, NG-501 dev
-  birleşme commit'inin zamanı). Bu tabandan önceki `--since` reddedilir. `GENERIC_SETTLE_FLOOR` ayarlı değilse genel
-  modüller fail-closed reddedilir (tarama yapılmaz).
-  Canlı için: `GENERIC_SETTLE_FLOOR`'un değeri işaretin canlıya çıktığı andır (dev commit zamanı değil). Canlı, dev'den
-  geç kurulduysa taban o zaman damgasıyla güncellenmeli; taban yalnızca en eski mümkün tarihtir.
+  (2026-12-08T10:07:31Z); genel modüller (M2/M6/M7/M9/M10) için `GENERIC_SETTLE_FLOOR` şu an `null` (NG-510 B-1).
+  `null` = fail-closed: genel modüllerde `--since` kabul edilmez ve tarama hiç başlamaz. Bu tabandan önceki `--since` reddedilir.
+  Taban, dev birleşme commit'inin zamanına (2026-12-09T07:44:14Z) ayarlanmamalı: dev canlı değildir ve canlı deploy'dan önce
+  bir taban, canlıda teslim edilmiş işleri iade ettirebilir.
+  Canlı için: `GENERIC_SETTLE_FLOOR` işaretin canlıya çıktığı anla ayarlanır; bu ayrı bir PR'dır. Ayarlanana kadar genel
+  modüller için `--apply` çalıştırılmaz (RELEASE_CHECKLIST §3.1).
 - `--before-minutes` (varsayılan ve asgari `MIN_IN_FLIGHT_MINUTES` = 16 dk): daha genç borçlar uçuştaki bir koşu olabilir,
   atlanır. Değer, toplam çağrı sınırından türetilir: `LLM_CALL_TOTAL_MS` (10 dk) + yeniden deneme taşması
   `LLM_RETRY_OVERSHOOT_MS` (7 sn) + kurtarma kuyruğu `RECONCILE_TAIL_MS` (5 dk), dakikaya yukarı yuvarlanır

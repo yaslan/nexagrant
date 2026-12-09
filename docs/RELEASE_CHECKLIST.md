@@ -142,6 +142,7 @@ add-notification.sql
 Canlı DB'de sıra (CI'daki `Prepare database` adımıyla aynı, `.github/workflows/ci.yml:99`):
 
 - [ ] 0. **Önce yedek** (§4.1) — geri dönüşün tek güvenli yolu.
+- [ ] 0b. **Yetim AI rezervasyonu (NG-510 B-1):** genel modüller (M2/M6/M7/M9/M10) için `pnpm jobs:ai-reserve-reconcile -- --apply` yalnız `GENERIC_SETTLE_FLOOR` canlı deploy zamanına ayarlandıktan sonra koşulur. Taban `null` iken genel modüller fail-closed reddedilir; bu madde o ayarın PR'ından önce `--apply` yasağını hatırlatır (`docs/INNGEST_SETUP.md`, "Yetim AI kredi rezervasyonları").
 - [ ] 0a. **Go-live ön kontrolü R-1** (TASK-MUOG51GJ3PUOG; kaynak `docs/agent-results/TASK-MUOEY2GBFHY7U-crw2-fb.md` §Riskler R-1). 1. adımdan (`db push`) **önce**, sahip rolüyle:
   ```bash
   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/golive/r1-topicmatch-check.sql

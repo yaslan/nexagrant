@@ -23,7 +23,7 @@ import type { TenantTx } from '@/lib/db';
 import { declaredNodeEnv, env } from '@/lib/env';
 import { errorStatus } from '@/lib/errors';
 import { LLM_REFUSED_DIGEST, LLM_TRUNCATED_DIGEST } from '@/lib/llm-outcome';
-import { LLM_MAX_RETRIES, LLM_RETRY_BASE_MS, callDeadlineAt } from '@/lib/llm-limits';
+import { LLM_MAX_RETRIES, LLM_RETRY_BASE_MS, SETTLE_LOCK_WAIT_MS, callDeadlineAt } from '@/lib/llm-limits';
 import { DEFAULT_EMBEDDING_MODEL, EMBEDDING_MODEL_PREFIX, isEmbeddingModel } from '@/lib/llm-embedding-model';
 
 export type LlmProvider = 'anthropic' | 'openai';
@@ -629,6 +629,17 @@ export async function lockTenantCredits(tx: Prisma.TransactionClient, tenantId: 
 }
 
 /**
+ * Bounds the wait for the tenant credit lock in a settle or refund transaction (NG-510 Ö-1). Without it,
+ * `pg_advisory_xact_lock` waits as long as the holder keeps the lock, and the reconciler's tail
+ * (RECONCILE_TAIL_MS) would not cover the write. Call it first in the transaction, before lockTenantCredits.
+ * The setting is transaction-local (`is_local`), so it ends with the transaction. A timeout throws, and the
+ * caller's own failure path (refundOrAlert / the usage write) takes over.
+ */
+export async function boundLockWait(tx: Prisma.TransactionClient): Promise<void> {
+  await tx.$executeRaw`SELECT set_config('lock_timeout', ${`${SETTLE_LOCK_WAIT_MS}ms`}, true)`;
+}
+
+/**
  * The balance as the caller's transaction sees it, including reservations it has already
  * written. Use this inside a locked transaction; {@link getCreditBalance} opens its own.
  */
@@ -823,6 +834,7 @@ async function releaseHoldQuietly(options: LlmGenerateOptions, hold: string | un
 /** Gives back a reservation whose call delivered nothing (FO-288). Idempotent, see {@link releaseAiReservation}. */
 async function releaseCallCredits(options: LlmGenerateOptions, refId: string): Promise<void> {
   await withTenant(options.tenantId, async (tx) => {
+    await boundLockWait(tx);
     await lockTenantCredits(tx, options.tenantId);
     await releaseAiReservation(tx, { tenantId: options.tenantId, module: options.module, refId });
   });
@@ -993,6 +1005,7 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
       // reads a delivered call as a crashed one and refunds it. The tenant lock is taken first, as
       // settleAiReservation requires, so a concurrent reconcile refund cannot interleave.
       if (reservation && credits > 0) {
+        await boundLockWait(tx);
         await lockTenantCredits(tx, options.tenantId);
         await settleAiReservation(tx, { tenantId: options.tenantId, module: options.module, refId: reservation });
       }

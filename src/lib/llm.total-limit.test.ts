@@ -27,7 +27,34 @@ const mockEnv = vi.hoisted(() => ({
 vi.mock('@/lib/env', () => ({ env: mockEnv }));
 
 import { generateCompletion } from './llm';
-import { LLM_CALL_TOTAL_MS, callDeadlineAt } from './llm-limits';
+import { LLM_CALL_TOTAL_MS, LLM_RETRY_OVERSHOOT_MS, SETTLE_LOCK_WAIT_MS, callDeadlineAt } from './llm-limits';
+
+/** A fetch that answers 500 after `delayMs`; like the real fetch, it rejects at once when the signal already fired. */
+function failingFetch(delayMs: number) {
+  return vi.fn(async (_url: string, init: RequestInit) => {
+    const signal = init.signal as AbortSignal;
+    if (signal.aborted) throw signal.reason;
+    return new Promise<Response>((resolve, reject) => {
+      const timer = setTimeout(() => resolve(new Response('upstream 500', { status: 500 })), delayMs);
+      signal.addEventListener('abort', () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      });
+    });
+  });
+}
+
+/**
+ * Stands in for AbortSignal.timeout with a timer that the fake clock drives. The real one runs on Node's
+ * internal timers, which vi.useFakeTimers does not move, so a 10-minute limit could not be reached in a test.
+ */
+function fakeClockTimeoutSignal() {
+  return vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException('The operation timed out.', 'TimeoutError')), ms);
+    return controller.signal;
+  });
+}
 
 const baseOptions = {
   tenantId: 'tenant_1',
@@ -172,5 +199,89 @@ describe('a slow answer is cut at the limit and its reservation is given back (N
     expect(settles).toHaveLength(0);
     expect(mockPrisma.aiUsageLog.create).not.toHaveBeenCalled();
     expect(mockAlert.recordAlert).not.toHaveBeenCalled();
+  });
+});
+
+describe('behaviour on the fake clock: no caller deadline, the limit still applies (NG-510 Ö-5)', () => {
+  it('a call with no deadline and a trickling answer is cut at LLM_CALL_TOTAL_MS (about 10 min), one refund, no settle', async () => {
+    vi.useFakeTimers();
+    try {
+      fakeClockTimeoutSignal();
+      vi.stubGlobal('fetch', trickleFetch(1000));
+      const started = Date.now();
+
+      // The time of the cut is read where the error lands, not after the clock is advanced.
+      const pending = generateCompletion(baseOptions).then(
+        () => null,
+        (e: unknown) => ({ error: e, at: Date.now() }),
+      );
+      await vi.advanceTimersByTimeAsync(LLM_CALL_TOTAL_MS + 60_000);
+      const { error, at } = (await pending) as { error: unknown; at: number };
+      const elapsedMs = at - started;
+
+      expect(error).toBeInstanceOf(Error);
+      expect(elapsedMs).toBeGreaterThanOrEqual(LLM_CALL_TOTAL_MS);
+      expect(elapsedMs).toBeLessThan(LLM_CALL_TOTAL_MS + 5_000);
+      expect(ledgerWrites('refund:')).toHaveLength(1);
+      expect(ledgerWrites('settle:')).toHaveLength(0);
+      expect(mockPrisma.aiUsageLog.create).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a retry that wakes after the limit ends at most LLM_RETRY_OVERSHOOT_MS late: no third attempt, one refund', async () => {
+    vi.useFakeTimers();
+    try {
+      fakeClockTimeoutSignal();
+      // Attempt 1 fails 100 ms before the limit; the 1 s backoff then wakes after it.
+      const fetchMock = failingFetch(LLM_CALL_TOTAL_MS - 100);
+      vi.stubGlobal('fetch', fetchMock);
+      const started = Date.now();
+
+      const pending = generateCompletion(baseOptions).then(
+        () => null,
+        (e: unknown) => ({ error: e, at: Date.now() }),
+      );
+      await vi.advanceTimersByTimeAsync(LLM_CALL_TOTAL_MS + LLM_RETRY_OVERSHOOT_MS + 60_000);
+      const { error, at } = (await pending) as { error: unknown; at: number };
+      const elapsedMs = at - started;
+
+      expect(error).toBeInstanceOf(Error);
+      expect(elapsedMs).toBeLessThanOrEqual(LLM_CALL_TOTAL_MS + LLM_RETRY_OVERSHOOT_MS);
+      // The second attempt is made once the backoff ends; the signal has fired, so nothing after it.
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(ledgerWrites('refund:')).toHaveLength(1);
+      expect(ledgerWrites('settle:')).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('the settle transaction bounds its lock wait before it takes the tenant lock (NG-510 Ö-1)', () => {
+  it('lock_timeout is set to SETTLE_LOCK_WAIT_MS inside the settle transaction, ahead of the advisory lock', async () => {
+    stubCompleteAnswer();
+    const statements: string[] = [];
+    mockPrisma.withTenant.mockImplementation(async (_t: string, cb: (tx: unknown) => Promise<unknown>) =>
+      cb({
+        aiUsageLog: mockPrisma.aiUsageLog,
+        creditLedger: mockPrisma.creditLedger,
+        $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+          statements.push(`${strings.join('?')} :: ${values.map(String).join(',')}`);
+          return 0;
+        },
+      }),
+    );
+
+    await generateCompletion(baseOptions);
+
+    const bound = statements.findIndex((s) => s.includes('lock_timeout') && s.includes(`${SETTLE_LOCK_WAIT_MS}ms`));
+    expect(bound).toBeGreaterThanOrEqual(0);
+    expect(statements[bound + 1]).toContain('pg_advisory_xact_lock');
+  });
+
+  it('the lock-wait limit is 4 min: below the 5 min tail the reconciler leaves for its writes', () => {
+    expect(SETTLE_LOCK_WAIT_MS).toBe(4 * 60_000);
   });
 });

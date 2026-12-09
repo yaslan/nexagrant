@@ -21,7 +21,7 @@
 import 'dotenv/config';
 
 import { prisma } from '../src/lib/db';
-import { MIN_IN_FLIGHT_MINUTES, assertReconcilable, assertSinceAllowed, reconcileAiReservations } from '../src/lib/ai-reservation-reconcile';
+import { GENERIC_SETTLE_FLOOR, MIN_IN_FLIGHT_MINUTES, assertReconcilable, assertSinceAllowed, reconcileAiReservations } from '../src/lib/ai-reservation-reconcile';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -41,7 +41,7 @@ function parse(): { since: Date; before: Date; modules: string[]; apply: boolean
   const modules = (arg('modules') ?? 'M18').split(',').map((m) => m.trim()).filter(Boolean);
   const before = new Date(Date.now() - minutes * 60_000);
   assertReconcilable({ modules, before });
-  assertSinceAllowed({ modules, since });
+  assertSinceAllowed({ modules, since }, GENERIC_SETTLE_FLOOR);
   if (since >= before) throw new Error('--since must be earlier than now minus --before-minutes');
   return { since, before, modules, apply: process.argv.includes('--apply') };
 }
