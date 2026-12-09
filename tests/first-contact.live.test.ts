@@ -118,12 +118,24 @@ describe('lawyer Q5: one first message per person per period, across tenants', (
     expect(JSON.stringify(refused)).not.toContain(tenantA);
     // Tenant A's day-5 follow-up is not stopped.
     expect(await store.claimFirstContact({ tenantId: tenantA, email, now: new Date(now.getTime() + 4 * DAY) })).toEqual({ ok: true });
-    // B is refused until the end of the period from A's LAST message, and free after it.
-    expect(await store.checkFirstContact({ tenantId: tenantB, email, now: new Date(now.getTime() + 17 * DAY) })).toEqual({ ok: false, reason: 'wait' });
-    expect(await store.checkFirstContact({ tenantId: tenantB, email, now: new Date(now.getTime() + 18 * DAY + 1000) })).toEqual({ ok: true });
-    // B's refused claim wrote nothing; A has two rows.
+    // B's refused claim wrote nothing; A still has only its first-message row.
     expect(await admin!.firstContact.count({ where: { subjectHash: hashOf(email), tenantId: tenantB } })).toBe(0);
-    expect(await admin!.firstContact.count({ where: { subjectHash: hashOf(email), tenantId: tenantA } })).toBe(2);
+    expect(await admin!.firstContact.count({ where: { subjectHash: hashOf(email), tenantId: tenantA } })).toBe(1);
+  });
+
+  test('the period is pinned to the FIRST message: A follow-ups on day 5/10/13 do not extend it (P2)', async () => {
+    const email = nextEmail();
+    const first = new Date();
+    expect(await store.claimFirstContact({ tenantId: tenantA, email, now: first })).toEqual({ ok: true });
+    // A's follow-ups on day 5, 10 and 13: ok, and they write no new rows.
+    for (const d of [5, 10, 13]) {
+      expect(await store.claimFirstContact({ tenantId: tenantA, email, now: new Date(first.getTime() + d * DAY) })).toEqual({ ok: true });
+    }
+    expect(await admin!.firstContact.count({ where: { subjectHash: hashOf(email), tenantId: tenantA } })).toBe(1);
+    // B waits through day 13 (the period from A's first message is still running) ...
+    expect(await store.checkFirstContact({ tenantId: tenantB, email, now: new Date(first.getTime() + 13 * DAY) })).toEqual({ ok: false, reason: 'wait' });
+    // ... and is free 14 days after the FIRST message, not 14 days after A's last follow-up.
+    expect(await store.checkFirstContact({ tenantId: tenantB, email, now: new Date(first.getTime() + 14 * DAY + 1000) })).toEqual({ ok: true });
   });
 
   test('two tenants claiming the same person at once: exactly one wins', async () => {

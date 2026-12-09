@@ -68,11 +68,15 @@ async function decide(input: FirstContactInput, record: boolean): Promise<FirstC
     // still a race with a send that began earlier, as before.
     if (await optedOutIn(tx, email, tenantId)) return { ok: false, reason: 'blocked' } as const;
     const recent = await tx.firstContact.findMany({
-      where: { subjectHash, sentAt: { gt: windowStart } },
+      where: { subjectHash, sentAt: { gte: windowStart } },
       select: { tenantId: true, sentAt: true },
     });
     if (crossTenantCooldownActive(recent, tenantId, now, days)) return { ok: false, reason: 'wait' } as const;
-    if (record) await tx.firstContact.create({ data: { tenantId, subjectHash, sentAt: now } });
+    // Lawyer Q5: the period is pinned to the FIRST message. This tenant's own row already in the
+    // window means this is a follow-up of that same sequence: answer ok, write nothing, so the
+    // window does not move forward.
+    const ownInWindow = recent.some((r) => r.tenantId === tenantId);
+    if (record && !ownInWindow) await tx.firstContact.create({ data: { tenantId, subjectHash, sentAt: now } });
     return { ok: true } as const;
   });
 }
@@ -86,6 +90,9 @@ export function checkFirstContact(input: FirstContactInput): Promise<FirstContac
  * The check, and on `ok` the ledger row, in one locked transaction. Call it right before the
  * first message goes to SMTP. A send that then fails still holds the period for other tenants:
  * the conservative side of lawyer Q5.
+ *
+ * Gün 5/10/14 takipleri claim/check ÇAĞIRMAZ: they are not first messages and do not extend
+ * or reopen the period. The period is pinned to the tenant's first message in the window.
  */
 export function claimFirstContact(input: FirstContactInput): Promise<FirstContactCheck> {
   return decide(input, true);

@@ -65,6 +65,15 @@ describe('AuthCard ?error= messages', () => {
     },
   );
 
+  // NG-515 — the refusal of a link while another account is signed in, in both languages.
+  test.each([
+    ['tr', trMessages.Auth.signInError.signed_in_as_other],
+    ['en', enMessages.Auth.signInError.signed_in_as_other],
+  ] as const)('signed_in_as_other tells the person to sign out first (%s)', (locale, message) => {
+    renderCard(locale, 'error=signed_in_as_other');
+    expect(screen.getByRole('alert').textContent).toContain(message);
+  });
+
   test('no or empty error parameter, no alert', () => {
     renderCard('tr', '');
     expect(screen.queryByRole('alert')).toBeNull();
