@@ -1,6 +1,6 @@
 # ADR-0013 — Sistem kapsamına uygulama rolü dışında sınır (kimlik yazımı)
 
-- **Durum:** TASLAK — karar bekliyor. Faz 2 (uygulama) bu karar gelmeden başlamaz.
+- **Durum:** KABUL — seçim **A** (K-591685, 10.12.2026: "Ayrı rol fabrika_system + ikinci havuz"). Uygulama (Faz 2) henüz yapılmadı; bkz. §6.
 - **Tarih:** 2026-12-10
 - **Kart:** TASK-MXHAGHJP529HM (NG-529, NG-126 takibi)
 - **Numara notu:** Kart bu taslağı ADR-0009 olarak istedi. `docs/adr/ADR-0009-signed-system-scope.md` zaten var ve "UYGULANDI" durumunda; o ADR'ın §4 "Hâlâ açık" (c) maddesi bu taslağın konusu. Çakışmamak için bu taslak **ADR-0013** numarası ile açıldı. Karar verilince ADR-0009 §4 buna işaret edecek.
@@ -46,3 +46,10 @@ Kısıt: Veritabanı içi her mekanizma (fonksiyon, GUC, tablo, imza) aynı rold
 
 - Ana seçim: A / B / C (öneri A).
 - A seçilirse ikinci bağlantı havuzunun bağlantı sınırı (öneri: sistem havuzu en fazla 5 bağlantı).
+
+## 6. Karar sonrası: Faz 2 durumu ve açık tasarım noktası
+
+- **Yapıldı:** Seçim A kaydedildi (K-591685 cevaplı, karar_anladim onaylı). Faz 1 (Ö-1 yardımcısı + mutasyon kanıtı, Ö-2 notu) ayrı commit'te.
+- **Yapılmadı (Faz 2):** `fabrika_system` rolü, ikinci havuz (`DATABASE_URL_SYSTEM`), `identity_write_guard`/`system_scope_open` rol koşulu, enjeksiyon modeli testleri. Bunlar canlı DB gate'i (izole Postgres) ile doğrulanacak; bu turda koşulmadı.
+- **Açık tasarım noktası (karar gerekmez, tasarımla çözülür):** `withSystemScopeIn(tx, ...)` bugün bir tenant transaction'ının İÇİNDE çalışır ve atomiklik sağlar. İkinci havuzda bu, ayrı bir bağlantı/transaction demektir: sistem yazımı tenant yazımından bağımsız commit olur. Önerim: `withSystemScopeIn` kullanan çağrılar ya ikinci havuzda kendi transaction'ını açar ya da tenant yazımından önce/sonra ayrı adım olur; her çağrı noktası tek tek gözden geçirilir. Bu, Faz 2'nin en büyük iş kalemi.
+- **Çağrı sayısı:** `withSystemScope` çağrı noktası ~35 (`scripts/tenant-bypass-baseline.json` kayıtlı); değişen tek dosya beklenen `src/lib/system-scope.ts` + `prisma/rls.sql` + rol kurulumu, ama `withSystemScopeIn` çağrıları tek tek incelenmeli.
