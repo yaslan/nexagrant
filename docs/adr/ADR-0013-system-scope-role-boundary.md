@@ -53,3 +53,22 @@ Kısıt: Veritabanı içi her mekanizma (fonksiyon, GUC, tablo, imza) aynı rold
 - **Yapılmadı (Faz 2):** `fabrika_system` rolü, ikinci havuz (`DATABASE_URL_SYSTEM`), `identity_write_guard`/`system_scope_open` rol koşulu, enjeksiyon modeli testleri. Bunlar canlı DB gate'i (izole Postgres) ile doğrulanacak; bu turda koşulmadı.
 - **Açık tasarım noktası (karar gerekmez, tasarımla çözülür):** `withSystemScopeIn(tx, ...)` bugün bir tenant transaction'ının İÇİNDE çalışır ve atomiklik sağlar. İkinci havuzda bu, ayrı bir bağlantı/transaction demektir: sistem yazımı tenant yazımından bağımsız commit olur. Önerim: `withSystemScopeIn` kullanan çağrılar ya ikinci havuzda kendi transaction'ını açar ya da tenant yazımından önce/sonra ayrı adım olur; her çağrı noktası tek tek gözden geçirilir. Bu, Faz 2'nin en büyük iş kalemi.
 - **Çağrı sayısı:** `withSystemScope` çağrı noktası ~35 (`scripts/tenant-bypass-baseline.json` kayıtlı); değişen tek dosya beklenen `src/lib/system-scope.ts` + `prisma/rls.sql` + rol kurulumu, ama `withSystemScopeIn` çağrıları tek tek incelenmeli.
+
+## 7. Ek (NG-529 faz 2b): seçenek C — `identity_create_user` ve enjeksiyon modeli
+
+**Karar:** Seçenek B (kapalı, geçici) yerine seçenek C uygulandı. Üç kayıt yazımı (credentials kaydı, davet kabulü, kodlu OAuth kaydı) `withSystemScopeIn` yerine `createIdentityUserIn(tx, …)` ile geçer; bu da `public.identity_create_user(p_email, p_name, p_image, p_email_verified, p_locale)` fonksiyonunu **aynı kiracı işleminin içinde** çağırır. Yalnız bu üç yol değişti; diğer ~84 `withSystemScope` çağrısı değişmedi.
+
+**Fonksiyonun sınırı (`prisma/rls.sql`):**
+- Sahip `fabrika_system` (mühür üretebilen tek rol); `SECURITY DEFINER`; `SET search_path = pg_catalog, public` sabit. `REVOKE ALL … FROM PUBLIC`, `EXECUTE` yalnız `fabrika_app`'e.
+- Tek işlem: `"User"` tablosuna **tek** satır INSERT. Güncelleme, bağlama (Account), yönetici bayrağı, kiracı üyeliği yok. Çağrıya `isPlatformAdmin` ya da herhangi bir yetki parametresi **eklenmedi**; imza testle sabitlendi.
+- Girdi doğrulaması: e-posta NULL değil, 3–254 karakter, `^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$`; ad ≤200 karakter ve kontrol karakteri yok; görsel ≤2048 ve `^https://[^[:space:]]+$`; dil `tr`/`en` ya da NULL.
+- Mühür yalnız bu çağrının içinde açılır (`subject-scoped`); çağrıdan önceki üç ayar (`app.system_scope`, `app.system_scope_purpose`, `app.system_scope_token`) geri yüklenir. Çağrı dönünce aynı işlemde kalan sonraki kimlik yazımı `identity_write_guard` tarafından reddedilir (test: "the seal does not outlive the call").
+
+**Enjeksiyon modeli (fabrika_app'in bu fonksiyonla yapabildikleri):**
+- Yapabildiği: geçerli bir e-posta ile **yeni** bir kullanıcı satırı oluşturmak (e-posta sahiplenme / "squatting" riski). Bu, eski `authorize` / davet akışlarının zaten yaptığı işin dar bir alt kümesidir ve kiracı verisine dokunmaz.
+- Yapamadığı: mevcut bir kullanıcıyı güncellemek, hesap bağlamak (Account), yönetici yapmak, kiracı üyeliği/rolü yazmak; `enter_system_scope` ve `system_scope_seal` çağırmak (EXECUTE yok, canlı testle doğrulandı); `fabrika_private.system_scope_key` okumak (permission denied).
+- Kalan risk (kabul edilen, izlenen): squatting. Azaltma ayrı bir iş: e-posta doğrulama akışı kullanıcı satırı oluştuktan sonra zorunlu kılınmalı (bu karar ürün tarafında, ayrı kart).
+
+**Doğrulama:** `tests/identity-create-user.live.test.ts` (15 durum: geçerli kayıt, 10 geçersiz girdi reddi, mühür sızıntısı yok, sahip/SECURITY DEFINER/search_path/EXECUTE ACL, imza, seal ve anahtar erişimi reddi). Mutasyon: görsel kontrolü kaldırınca iki durum kırmızı, geri alınınca yeşil. Enjeksiyon testi 6/6 korundu (`tests/system-role-injection.live.test.ts`).
+
+**Açık konu:** `fabrika_system` sahipliği yalnız `db:rls` koşan rolün `ALTER FUNCTION … OWNER TO fabrika_system` yetkisi varsa geçer (RELEASE_CHECKLIST §3.1 adım 4'e not eklendi).

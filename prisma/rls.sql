@@ -281,10 +281,14 @@ INSERT INTO fabrika_private.system_scope_key (secret)
 -- variable-length field between pid/timestamp and the closing secret, so two
 -- different purposes never hash the same input (NG-187). A NULL purpose gives a
 -- NULL seal, which matches nothing.
+-- SECURITY DEFINER (NG-529, ADR-0013 option C): the key table is readable by its owner only, so the
+-- seal is computed as the owner and a caller needs only EXECUTE. Granted to fabrika_system below
+-- (identity_create_user runs as that role). Still no grant to fabrika_app.
 CREATE OR REPLACE FUNCTION fabrika_private.system_scope_seal(purpose text)
 RETURNS text
 LANGUAGE sql
 STABLE
+SECURITY DEFINER
 PARALLEL RESTRICTED
 SET search_path = pg_catalog
 AS $fn$
@@ -888,7 +892,7 @@ END $$;
 --     subject's own deletion), 'cross-tenant-job' (the stale-relationship digest claim),
 --     'platform-admin'. The read-only and intake purposes cannot write them.
 --
--- In code: withSystemScope / withSystemScopeIn (src/lib/system-scope.ts) at every write site;
+-- In code: withSystemScope (src/lib/system-scope.ts) at every write site, and createIdentityUserIn (NG-529 C) for the three registrations that call identity_create_user;
 -- `pnpm rls:bypass-check` CHECK D counts them. FOR EACH STATEMENT, so the cost is one check
 -- per statement whatever the row count; TRUNCATE included. Re-runnable: CREATE OR REPLACE +
 -- DROP TRIGGER IF EXISTS. Trigger functions are not EXECUTE-checked when fired, so PUBLIC
@@ -977,4 +981,100 @@ BEGIN
       EXECUTE format('REVOKE ALL ON FUNCTION %s FROM %I', f, r);
     END LOOP;
   END LOOP;
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- NG-529 (ADR-0013 option C): the one identity write the app role may request.
+--
+-- The app role (fabrika_app) used to write "User" through withSystemScopeIn, which called
+-- enter_system_scope in the caller's transaction and was refused for that role (42501). The
+-- three registrations that need the new user to stay in one transaction with its tenant and
+-- consent rows now call this function instead, inside that same transaction.
+--
+--   * Owner: fabrika_system, the one role that may seal (ADR-0013). SECURITY DEFINER, search_path
+--     pinned, so the body runs as that role and cannot be re-pointed by the caller.
+--   * Seal for THIS statement only: it seals purpose 'subject-scoped' itself, inserts, then writes
+--     back the three settings the caller's transaction had. No seal and no flag survives the call,
+--     so the tenant scope the caller holds is unchanged afterwards (tests/identity-create-user.live.test.ts).
+--   * Input checks are the only guard on the values: e-mail shape and length, name without control
+--     characters, image as https URL, locale from the two shipped locales. A failed check raises and
+--     writes nothing. The mutation test (tests/identity-create-user.live.test.ts) proves the checks bite.
+--   * What it can NOT do, by construction: set isPlatformAdmin (no parameter; the superadmin is
+--     promoted in a separate platform-admin scope), update or delete an existing row, touch
+--     "Account", or return a seal. It returns the new row's id and nothing else.
+--   * EXECUTE: fabrika_app only (PUBLIC revoked). Granted only when fabrika_system exists, so on a
+--     database without the role the call fails closed (42501) rather than running as the owner.
+--
+-- Known residual (ADR-0013 §injection): an injection under fabrika_app can call this function with any
+-- valid e-mail address and create a "User" row for it. It cannot take over an existing row or link an
+-- Account, but a pre-created row for someone else's address is a squatting risk, see the ADR.
+CREATE OR REPLACE FUNCTION public.identity_create_user(
+  p_email          text,
+  p_name           text,
+  p_image          text,
+  p_email_verified timestamptz,
+  p_locale         text
+)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $fn$
+DECLARE
+  v_id      text;
+  v_flag    text := coalesce(current_setting('app.system_scope', true), '');
+  v_purpose text := coalesce(current_setting('app.system_scope_purpose', true), '');
+  v_token   text := coalesce(current_setting('app.system_scope_token', true), '');
+BEGIN
+  IF p_email IS NULL
+     OR length(p_email) NOT BETWEEN 3 AND 254
+     OR p_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$' THEN
+    RAISE EXCEPTION 'identity_create_user: e-mail is not a valid address'
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  IF p_name IS NOT NULL AND (length(p_name) > 200 OR p_name ~ '[[:cntrl:]]') THEN
+    RAISE EXCEPTION 'identity_create_user: name is too long or contains control characters'
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  IF p_image IS NOT NULL AND (length(p_image) > 2048 OR p_image !~ '^https://[^[:space:]]+$') THEN
+    RAISE EXCEPTION 'identity_create_user: image must be an https URL'
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  IF p_locale IS NOT NULL AND p_locale NOT IN ('tr', 'en') THEN
+    RAISE EXCEPTION 'identity_create_user: locale % is not supported', p_locale
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+
+  -- The seal for this call's own purpose, is_local => true: it ends with the transaction and is
+  -- written back below, so the caller's transaction is not sealed after the call returns.
+  PERFORM set_config('app.system_scope_token', fabrika_private.system_scope_seal('subject-scoped'), true);
+  PERFORM set_config('app.system_scope', 'on', true);
+  PERFORM set_config('app.system_scope_purpose', 'subject-scoped', true);
+
+  v_id := 'u' || replace(gen_random_uuid()::text, '-', '');
+  INSERT INTO public."User" (id, email, "emailVerified", image, name, locale, "createdAt", "updatedAt")
+    VALUES (v_id, p_email, p_email_verified, p_image, p_name, coalesce(p_locale, 'tr'), now(), now());
+
+  PERFORM set_config('app.system_scope', v_flag, true);
+  PERFORM set_config('app.system_scope_purpose', v_purpose, true);
+  PERFORM set_config('app.system_scope_token', v_token, true);
+  RETURN v_id;
+END
+$fn$;
+
+COMMENT ON FUNCTION public.identity_create_user(text, text, text, timestamptz, text) IS
+  'NG-529 (ADR-0013 C): inserts one "User" row for a registration inside the caller''s transaction. Owner fabrika_system; seals subject-scoped for this INSERT only and restores the caller''s scope settings. Validates e-mail, name, image and locale. Cannot set isPlatformAdmin, update or link rows, or return a seal. EXECUTE: fabrika_app only.';
+
+REVOKE ALL ON FUNCTION public.identity_create_user(text, text, text, timestamptz, text) FROM PUBLIC;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_system') THEN
+    EXECUTE 'ALTER FUNCTION public.identity_create_user(text, text, text, timestamptz, text) OWNER TO fabrika_system';
+    EXECUTE 'GRANT USAGE ON SCHEMA fabrika_private TO fabrika_system';
+    EXECUTE 'GRANT EXECUTE ON FUNCTION fabrika_private.system_scope_seal(text) TO fabrika_system';
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_app') THEN
+      EXECUTE 'GRANT EXECUTE ON FUNCTION public.identity_create_user(text, text, text, timestamptz, text) TO fabrika_app';
+    END IF;
+  END IF;
 END $$;

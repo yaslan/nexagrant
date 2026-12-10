@@ -232,14 +232,13 @@ describe('NG-126 identity_write_guard (as fabrika_app)', () => {
     expect((await admin!.user.findUniqueOrThrow({ where: { id: userId } })).name).toBe('scoped');
   });
 
-  test('withSystemScopeIn restores the tenant scope the transaction had', async (ctx) => {
+  test('createIdentityUserIn leaves the tenant scope and no seal behind (NG-529 C)', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     const tenant = await admin!.tenant.create({ data: { name: `ng126 restore ${RUN}`, slug: `restore-${RUN}`, country: 'TR' } });
     created.tenants.add(tenant.id);
     const seen = await lib!.db.withTenantOn(app!, tenant.id, async (tx) => {
-      await lib!.scope.withSystemScopeIn(tx, 'subject-scoped', 'ng126.test', (stx) =>
-        stx.user.create({ data: { email: mail('restore') } })
-      );
+      const made = await lib!.scope.createIdentityUserIn(tx, { email: mail('restore') });
+      expect(made.email).toBe(mail('restore'));
       const [after] = await tx.$queryRaw<Array<{ flag: string; purpose: string; token: string; tenant: string }>>`
         SELECT coalesce(current_setting('app.system_scope', true), '') AS flag,
                coalesce(current_setting('app.system_scope_purpose', true), '') AS purpose,

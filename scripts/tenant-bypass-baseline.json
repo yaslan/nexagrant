@@ -534,7 +534,7 @@
       "count": 2,
       "kind": "system-scope",
       "class": "subject-scoped",
-      "reason": "NG-126: inIdentityScope, the one wrapper every Auth.js adapter write to \"User\"/\"Account\" goes through (createUser without a code, linkAccount with the OAuth tokens dropped, updateUser, deleteUser, unlinkAccount). Each touches only the signing-in person's own identity row; User and Account have no tenant, and identity_write_guard (prisma/rls.sql) refuses their writes outside a sealed system scope. Second site: withSystemScopeIn around the credentials registration's `tx.user.create`, inside the bare transaction bound to the new tenant later by bindTransactionToTenant; entered for that statement only, previous settings restored."
+      "reason": "NG-126: inIdentityScope, the one wrapper every Auth.js adapter write to \"User\"/\"Account\" goes through (createUser without a code, linkAccount with the OAuth tokens dropped, updateUser, deleteUser, unlinkAccount). Each touches only the signing-in person's own identity row; User and Account have no tenant, and identity_write_guard (prisma/rls.sql) refuses their writes outside a sealed system scope. Second site: the credentials registration's user insert goes through createIdentityUserIn (NG-529 C), which calls public.identity_create_user: a SECURITY DEFINER function owned by fabrika_system that seals subject-scoped for its own INSERT only and restores the caller's settings; inside the bare transaction bound to the new tenant later by bindTransactionToTenant."
     },
     {
       "check": "D",
@@ -543,7 +543,7 @@
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
-      "reason": "NG-126: withSystemScopeIn around the one `tx.user.create` of registerInvitedOAuthUser, inside its withTenantOn transaction so the new user stays atomic with the invitation's membership. The scope is entered for that single statement and the previous scope settings are restored after it, so the membership write still runs under the invitation's tenant. User has no tenant; identity_write_guard (prisma/rls.sql) needs the sealed scope."
+      "reason": "NG-126 / NG-529 C: the one user insert of registerInvitedOAuthUser goes through createIdentityUserIn, which calls public.identity_create_user (SECURITY DEFINER, owned by fabrika_system; seals subject-scoped for its own INSERT and restores the caller's settings). It stays atomic with the invitation's membership inside its withTenantOn transaction. User has no tenant; identity_write_guard (prisma/rls.sql) needs the sealed scope."
     },
     {
       "check": "D",
@@ -552,7 +552,7 @@
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
-      "reason": "NG-126: withSystemScopeIn around the one `tx.user.create` of registerOAuthUserWithInvite, in the same bare transaction as the invite-code redemption and the tenant bootstrap, which binds the tenant later (bindTransactionToTenant). Scope entered for the single statement, previous settings restored. User has no tenant; identity_write_guard (prisma/rls.sql) needs the sealed scope."
+      "reason": "NG-126 / NG-529 C: the one user insert of registerOAuthUserWithInvite goes through createIdentityUserIn, which calls public.identity_create_user (SECURITY DEFINER, owned by fabrika_system; seals subject-scoped for its own INSERT and restores the caller's settings). Same bare transaction as the invite-code redemption and the tenant bootstrap, which binds the tenant later (bindTransactionToTenant). User has no tenant; identity_write_guard (prisma/rls.sql) needs the sealed scope."
     },
     {
       "check": "D",

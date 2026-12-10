@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient, User } from '@prisma/client';
 import { systemDbClient } from '@/lib/db';
 import { logger } from '@/lib/logger';
 import { dbTxMaxWaitMs } from '@/lib/env';
@@ -201,54 +201,37 @@ export async function withSystemScopeOn<T>(
   });
 }
 
+/** The values a registration may give the new "User" row. Nothing else reaches the database. */
+export type IdentityUserInput = {
+  email: string;
+  name?: string | null;
+  image?: string | null;
+  emailVerified?: Date | null;
+  locale?: 'tr' | 'en' | null;
+};
+
 /**
- * NG-126 — the sealed system scope for a few statements INSIDE a transaction the
- * caller already holds, then back to whatever scope the transaction had before.
+ * NG-529 (ADR-0013 option C) — creates one "User" row INSIDE the caller's transaction.
  *
- * Why it exists: the identity tables ("User", "Account") refuse every write that
- * does not run in a sealed system scope (prisma/rls.sql, identity_write_guard).
- * Three registrations create the User row in a transaction that must stay one
- * transaction with what follows it — the invitation accept (withTenantOn), the
- * invite-code OAuth registration and the credentials registration (bare
- * `$transaction`, bound to the new tenant later by bindTransactionToTenant).
- * `withSystemScope` opens its OWN transaction, so it would split the user from
- * its membership and consent rows; this enters the scope in the caller's.
+ * The identity tables ("User", "Account") refuse every write outside a sealed system scope
+ * (prisma/rls.sql, identity_write_guard). Three registrations create the user in a transaction
+ * that must stay one transaction with the tenant, membership and consent rows that follow it
+ * (invitation accept, invite-code OAuth registration, credentials registration), and
+ * `withSystemScope` opens its OWN transaction, so it cannot be used there.
  *
- * Same mechanism, nothing new: `enter_system_scope(purpose)` seals the scope, and
- * afterwards the three settings it wrote are put back with `set_config(..., true)`
- * — the restore the SECURITY DEFINER functions already do before every RETURN
- * (docs/RELEASE_CHECKLIST.md §3.1 (i)). So the statements after the callback run
- * under the tenant scope the transaction had, not across every tenant. On a
- * throw nothing is restored: the error aborts the transaction, which rolls the
- * settings back with it.
- *
- * Keep the callback to the identity write itself. Counted by CHECK D of
- * `pnpm rls:bypass-check` exactly like withSystemScope (scripts/tenant-bypass-scan.ts).
+ * The app role cannot seal a scope (enter_system_scope is refused for fabrika_app), so the write
+ * goes through `public.identity_create_user`: a SECURITY DEFINER function owned by fabrika_system
+ * that seals for its own INSERT and writes the caller's scope settings back before it returns.
+ * The caller's tenant scope and its atomicity are unchanged. The function cannot set
+ * isPlatformAdmin, update an existing row or return a seal; the superadmin is promoted in a
+ * separate platform-admin scope (scripts/create-superadmin.ts). Checks: prisma/rls.sql.
  */
-export async function withSystemScopeIn<T>(
-  tx: Prisma.TransactionClient,
-  purpose: SystemScopePurpose,
-  context: string,
-  callback: (tx: SystemTx) => Promise<T>
-): Promise<T> {
-  if (!(SYSTEM_SCOPE_PURPOSES as readonly string[]).includes(purpose)) {
-    throw new UnknownSystemScopePurposeError(String(purpose));
-  }
-
-  const [before] = await tx.$queryRaw<Array<{ flag: string | null; purpose: string | null; token: string | null }>>`
-    SELECT current_setting('app.system_scope', true) AS flag,
-           current_setting('app.system_scope_purpose', true) AS purpose,
-           current_setting('app.system_scope_token', true) AS token`;
-  await tx.$executeRaw`SELECT enter_system_scope(${purpose})`;
-
-  logger.debug('system scope inside a transaction', { purpose, context });
-
-  const result = await callback(tx as SystemTx);
-
-  await tx.$executeRaw`SELECT set_config('app.system_scope', ${before?.flag ?? ''}, true),
-                              set_config('app.system_scope_purpose', ${before?.purpose ?? ''}, true),
-                              set_config('app.system_scope_token', ${before?.token ?? ''}, true)`;
-  return result;
+export async function createIdentityUserIn(tx: Prisma.TransactionClient, input: IdentityUserInput): Promise<User> {
+  const [row] = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT public.identity_create_user(${input.email}::text, ${input.name ?? null}::text, ${input.image ?? null}::text,
+                                       ${input.emailVerified ?? null}::timestamptz, ${input.locale ?? null}::text) AS id`;
+  if (!row) throw new Error('identity_create_user returned no id');
+  return tx.user.findUniqueOrThrow({ where: { id: row.id } });
 }
 
 /**
