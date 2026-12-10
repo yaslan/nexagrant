@@ -15,13 +15,21 @@ import { requireActionId } from '@/lib/required-id';
  * data subject's own choice.
  *
  * `AuditEvent` until the outbox of DV-07 exists; no job deletes from it.
- * NG-502 Ö-1: a lift is a NEW row (`email.resubscribed`), never a delete. An opt-out
- * counts only if it was written after the newest lift of the same address.
+ * NG-502 Ö-1: a lift is a NEW row (`email.resubscribed`), never a delete. An opt-out counts
+ * only if it was written after the newest lift of the same address.
+ *
+ * NG-502 B-2: every row's `createdAt` comes from ONE clock, the database's
+ * (`clock_timestamp()`, read under the target lock), and is forced strictly after the newest
+ * row already written for the same target (see {@link monotonicAfter}). So the order of the rows
+ * is the order of their writes, and two rows never share a time. The application clock is not used.
  */
 
 export const EMAIL_UNSUBSCRIBED = 'email.unsubscribed';
 export const EMAIL_DECLINED = 'email.declined';
 export const EMAIL_RESUBSCRIBED = 'email.resubscribed';
+
+/** Every row that says something about an address's opt-out state. */
+const OPT_OUT_STATE_TYPES = [EMAIL_UNSUBSCRIBED, EMAIL_DECLINED, EMAIL_RESUBSCRIBED] as const;
 
 /**
  * NG-522: the advisory lock on an opt-out TARGET (the address HMAC, or the NG-42 SHA-256 of a
@@ -36,6 +44,34 @@ export const OPT_OUT_TARGET_LOCK_NAMESPACE = 55;
 
 export async function lockOptOutTarget(tx: SystemTx, target: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${target}, ${OPT_OUT_TARGET_LOCK_NAMESPACE}::bigint))`;
+}
+
+/**
+ * NG-502 B-2: the time for a new row. `latest` is the newest opt-out-state row of the same
+ * target(s), or `null`. The database clock wins unless it is not after `latest`; then the row goes
+ * 1 ms after `latest`. Stored times have millisecond precision, so the step is 1 ms. Pure.
+ */
+export function monotonicAfter(clock: Date, latest: Date | null): Date {
+  if (latest && latest.getTime() >= clock.getTime()) return new Date(latest.getTime() + 1);
+  return new Date(clock.getTime());
+}
+
+/** The database's clock (`clock_timestamp()`: the real time now, not the start of the transaction). */
+async function databaseNow(tx: SystemTx): Promise<Date> {
+  const rows = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+  const now = rows[0]?.now;
+  if (!(now instanceof Date)) throw new Error('databaseNow: clock_timestamp() returned no time');
+  return now;
+}
+
+/** The newest opt-out-state row (opt-out or lift) among `targets`, or `null`. */
+async function newestStateAt(tx: SystemTx, targets: string[]): Promise<Date | null> {
+  const row = await tx.auditEvent.findFirst({
+    where: { type: { in: [...OPT_OUT_STATE_TYPES] }, target: { in: targets } },
+    orderBy: { createdAt: 'desc' },
+    select: { createdAt: true },
+  });
+  return row?.createdAt ?? null;
 }
 
 /**
@@ -82,9 +118,9 @@ export async function recordOptOut(payload: OptOutPayload): Promise<void> {
       // a second click on a link whose first click predates NG-54 still adds the block.
       if (unsubscribe && payload.subject) await insertContactBlock(tx, payload.subject, 'opt-out-link');
       if (existing) return;
-      // The clock is read here, under the lock: rows are ordered by commit order, and liftedSince
-      // compares these times. A DB default (transaction start) could put a later write first.
-      await tx.auditEvent.create({ data: { tenantId, type, target: payload.hash, data: { source: payload.source }, createdAt: new Date() } });
+      // NG-502 B-2: one clock (the database's), forced after the newest row of this target.
+      const createdAt = monotonicAfter(await databaseNow(tx), await newestStateAt(tx, [payload.hash]));
+      await tx.auditEvent.create({ data: { tenantId, type, target: payload.hash, data: { source: payload.source }, createdAt } });
     });
   } catch (error) {
     // The organisation was deleted after the mail went out: there is no one
@@ -94,21 +130,56 @@ export async function recordOptOut(payload: OptOutPayload): Promise<void> {
   }
 }
 
+/** What {@link liftOptOut} did: `lifted` (rows written), `nothing` (no opt-out or block to lift; nothing written), `stale` (the token is superseded). */
+export type LiftOutcome = 'lifted' | 'nothing' | 'stale';
+
 /**
  * NG-502 Ö-1 (patron K-591715 = C, "all paths"): the recipient lifts their own opt-out. In one
- * locked transaction, in the lock order above: the ContactBlock row goes (the block list, every
- * tenant), and an `email.resubscribed` row is written for each target of the address. Nothing is
- * deleted from AuditEvent: the earlier opt-out rows stay, and {@link optedOutIn} reads them as void.
+ * locked transaction, in the lock order above: a token is refused if it is stale (below), the
+ * ContactBlock row goes (the block list, every tenant), and, only when there was something to
+ * lift, an `email.resubscribed` row is written for each target of the address. Nothing is deleted
+ * from AuditEvent: the earlier opt-out rows stay, and {@link optedOutIn} reads them as void.
+ *
+ * NG-502 D-3, a token is stale when (a) a lift already used this same token (`data.issuedAt`
+ * equal; the replay check does not depend on any clock), or (b) it was signed before the newest
+ * opt-out-state row of the address, so an old link cannot lift a later opt-out.
+ * NG-502 D-4: with no ContactBlock and no opt-out in force, nothing is written (idempotent; a
+ * repeated POST adds no AuditEvent row).
  */
-export async function liftOptOut(payload: ResubscribePayload): Promise<void> {
-  await withSystemScope('subject-scoped', 'email.opt-out.resubscribe', async (tx) => {
+export async function liftOptOut(payload: ResubscribePayload): Promise<LiftOutcome> {
+  return withSystemScope('subject-scoped', 'email.opt-out.resubscribe', async (tx): Promise<LiftOutcome> => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${payload.subject}, 54))`;
-    for (const target of [payload.hash, payload.legacyHash]) await lockOptOutTarget(tx, target);
-    await tx.contactBlock.deleteMany({ where: { subjectHash: requireActionId(payload.subject, 'subjectHash') } });
-    const at = new Date();
-    for (const target of [payload.hash, payload.legacyHash]) {
-      await tx.auditEvent.create({ data: { tenantId: null, type: EMAIL_RESUBSCRIBED, target, data: { source: 'self-service' }, createdAt: at } });
+    const targets = [payload.hash, payload.legacyHash];
+    for (const target of targets) await lockOptOutTarget(tx, target);
+
+    const newest = await newestStateAt(tx, targets);
+    if (newest && payload.issuedAt < newest.getTime()) return 'stale';
+    const replayed = await tx.auditEvent.findFirst({
+      where: { tenantId: null, type: EMAIL_RESUBSCRIBED, target: { in: targets }, data: { path: ['issuedAt'], equals: payload.issuedAt } },
+      select: { id: true },
+    });
+    if (replayed) return 'stale';
+
+    const since = await liftedSince(tx, targets);
+    const optOutInForce = await tx.auditEvent.findFirst({
+      where: {
+        OR: [
+          { tenantId: null, type: EMAIL_UNSUBSCRIBED, target: { in: targets }, ...afterLift(since) },
+          { type: EMAIL_DECLINED, target: { in: targets }, ...afterLift(since) },
+        ],
+      },
+      select: { id: true },
+    });
+    const block = await tx.contactBlock.deleteMany({ where: { subjectHash: requireActionId(payload.subject, 'subjectHash') } });
+    if (!optOutInForce && block.count === 0) return 'nothing';
+
+    const at = monotonicAfter(await databaseNow(tx), newest);
+    for (const target of targets) {
+      await tx.auditEvent.create({
+        data: { tenantId: null, type: EMAIL_RESUBSCRIBED, target, data: { source: 'self-service', issuedAt: payload.issuedAt }, createdAt: at },
+      });
     }
+    return 'lifted';
   });
 }
 

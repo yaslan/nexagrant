@@ -160,6 +160,8 @@ export interface ResubscribePayload {
   legacyHash: string;
   /** The recipient's contact HMAC (ContactBlock.subjectHash). Required: a lift that cannot reach the block list is refused. */
   subject: string;
+  /** NG-502 D-3: when the token was signed, epoch milliseconds (the app clock). */
+  issuedAt: number;
 }
 
 interface ResubscribeWire {
@@ -168,20 +170,31 @@ interface ResubscribeWire {
   h: string;
   l: string;
   b: string;
+  /** `issuedAt`, epoch milliseconds. */
+  i: number;
 }
 
-export function resubscribePayloadFor(recipient: string, subject: string, secret: string): ResubscribePayload {
-  return { hash: emailOptOutHash(recipient, secret), legacyHash: legacyEmailOptOutHash(recipient), subject };
+/** NG-502 D-3: a lift token is valid for 30 days after it was signed. */
+export const RESUBSCRIBE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+/** A token signed on a host whose clock runs this far ahead is refused, not trusted. */
+export const RESUBSCRIBE_CLOCK_SKEW_MS = 5 * 60 * 1000;
+
+export function resubscribePayloadFor(recipient: string, subject: string, secret: string, issuedAt: number = Date.now()): ResubscribePayload {
+  return { hash: emailOptOutHash(recipient, secret), legacyHash: legacyEmailOptOutHash(recipient), subject, issuedAt };
 }
 
 export function signResubscribeToken(payload: ResubscribePayload, secret: string): string {
-  const wire: ResubscribeWire = { v: 1, k: 'r', h: payload.hash, l: payload.legacyHash, b: payload.subject };
+  const wire: ResubscribeWire = { v: 1, k: 'r', h: payload.hash, l: payload.legacyHash, b: payload.subject, i: payload.issuedAt };
   const body = Buffer.from(JSON.stringify(wire), 'utf8').toString('base64url');
   return `${body}.${mac(body, secret).toString('base64url')}`;
 }
 
-/** Anything but an intact `r` token of the right shape is `null`. */
-export function verifyResubscribeToken(raw: unknown, secret: string): ResubscribePayload | null {
+/**
+ * Anything but an intact `r` token of the right shape, or one older than
+ * {@link RESUBSCRIBE_MAX_AGE_MS} (or signed in the future), is `null`. Whether a
+ * newer lift or opt-out has made it stale is decided in the database, by liftOptOut.
+ */
+export function verifyResubscribeToken(raw: unknown, secret: string, now: number = Date.now()): ResubscribePayload | null {
   if (typeof raw !== 'string' || raw.length > MAX_TOKEN_LENGTH) return null;
   const dot = raw.indexOf('.');
   if (dot <= 0) return null;
@@ -202,7 +215,11 @@ export function verifyResubscribeToken(raw: unknown, secret: string): Resubscrib
   if (typeof wire.h !== 'string' || !HEX64.test(wire.h)) return null;
   if (typeof wire.l !== 'string' || !HEX64.test(wire.l)) return null;
   if (typeof wire.b !== 'string' || !HEX64.test(wire.b)) return null;
-  return { hash: wire.h, legacyHash: wire.l, subject: wire.b };
+  if (!Number.isSafeInteger(wire.i) || (wire.i as number) <= 0) return null;
+  const issuedAt = wire.i as number;
+  if (issuedAt > now + RESUBSCRIBE_CLOCK_SKEW_MS) return null;
+  if (now - issuedAt > RESUBSCRIBE_MAX_AGE_MS) return null;
+  return { hash: wire.h, legacyHash: wire.l, subject: wire.b, issuedAt };
 }
 
 /**

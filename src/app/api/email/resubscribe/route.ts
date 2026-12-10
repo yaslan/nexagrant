@@ -53,7 +53,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'too_many_requests', code: 'RESUBSCRIBE_RATE_LIMITED' }, { status: 429, headers: { 'Retry-After': '60' } });
     }
 
-    await liftOptOut(payload);
+    // A superseded token (already used, or older than a later opt-out) is refused like a forged one.
+    // `nothing` (no opt-out to lift) is still ok: the address is in the state the recipient asked for.
+    if ((await liftOptOut(payload)) === 'stale') return invalidRequest();
     return NextResponse.json({ ok: true, code: 'RESUBSCRIBED' });
   } catch (error) {
     logger.error('email resubscribe failed', { error: error instanceof Error ? error.name : 'unknown' });

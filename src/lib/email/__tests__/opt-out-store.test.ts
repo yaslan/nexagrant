@@ -19,9 +19,11 @@ const findFirst = vi.hoisted(() =>
 const create = vi.hoisted(() => vi.fn(async () => ({})));
 const deleteMany = vi.hoisted(() => vi.fn(async () => ({ count: 1 })));
 const executeRaw = vi.hoisted(() => vi.fn(async () => 0));
+// NG-502 B-2: the database clock every new row is stamped with (clock_timestamp()).
+const queryRaw = vi.hoisted(() => vi.fn(async () => [{ now: new Date('2026-12-10T10:00:00.000Z') }]));
 const withSystemScope = vi.hoisted(() =>
   vi.fn(async (_p: string, _c: string, cb: (tx: unknown) => Promise<unknown>) =>
-    cb({ auditEvent: { findFirst, create }, contactBlock: { deleteMany }, $executeRaw: executeRaw })
+    cb({ auditEvent: { findFirst, create }, contactBlock: { deleteMany }, $executeRaw: executeRaw, $queryRaw: queryRaw })
   )
 );
 
@@ -130,7 +132,7 @@ describe('NG-502 Ö-1: a lift voids the opt-outs written before it', () => {
   });
 
   it('liftOptOut deletes the ContactBlock row and writes one email.resubscribed row per target, never a delete on AuditEvent', async () => {
-    const payload = { hash: emailOptOutHash('a.person@example.invalid', SECRET), legacyHash: legacyEmailOptOutHash('a.person@example.invalid'), subject: SUBJECT };
+    const payload = { hash: emailOptOutHash('a.person@example.invalid', SECRET), legacyHash: legacyEmailOptOutHash('a.person@example.invalid'), subject: SUBJECT, issuedAt: Date.now() };
     await liftOptOut(payload);
     expect(deleteMany).toHaveBeenCalledWith({ where: { subjectHash: SUBJECT } });
     expect(create).toHaveBeenCalledTimes(2);

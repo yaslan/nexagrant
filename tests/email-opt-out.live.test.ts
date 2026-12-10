@@ -387,4 +387,50 @@ describe('NG-502 Ö-1: the recipient lifts their own opt-out (every path)', () =
     expect(await liftRows(email)).toBe(0);
     expect(await isEmailOptedOut(email, tenantId)).toBe(true);
   });
+
+  test('NG-502 D-3: a lift token works once; the same token again is refused and changes nothing', async () => {
+    const email = fresh();
+    await oneClick(subjectToken(email, 'unsubscribe'));
+    const t = liftToken(email);
+    expect((await lift(t)).status).toBe(200);
+    expect(await liftRows(email)).toBe(2);
+    expect((await lift(t)).status).toBe(400);
+    expect(await liftRows(email)).toBe(2);
+    expect(await isEmailOptedOut(email, tenantId)).toBe(false);
+  });
+
+  test('NG-502 D-3: a token signed before a later opt-out cannot lift that opt-out', async () => {
+    const email = fresh();
+    await oneClick(subjectToken(email, 'unsubscribe'));
+    expect((await lift(liftToken(email))).status).toBe(200);
+    const older = liftToken(email);
+    await new Promise((r) => setTimeout(r, 5));
+    expect((await oneClick(subjectToken(email, 'unsubscribe'))).status).toBe(200);
+    expect((await lift(older)).status).toBe(400);
+    expect(await isEmailOptedOut(email, tenantId)).toBe(true);
+    expect(await blockRows(email)).toBe(1);
+  });
+
+  test('NG-502 D-4: a lift with nothing to lift is ok and writes no AuditEvent row', async () => {
+    const email = fresh();
+    expect(await lift(liftToken(email))).toMatchObject({ status: 200 });
+    expect(await liftRows(email)).toBe(0);
+  });
+
+  test('NG-502 D-6: a body over 1 KB is refused with 413 before anything is lifted', async () => {
+    const email = fresh();
+    await oneClick(subjectToken(email, 'unsubscribe'));
+    expect((await lift(liftToken(email), `confirm=1&locale=${'x'.repeat(2000)}`)).status).toBe(413);
+    expect(await blockRows(email)).toBe(1);
+    expect(await liftRows(email)).toBe(0);
+  });
+
+  test('NG-502 D-6: each POST that passes the token check spends the token budget; the 21st is 429', async () => {
+    const email = fresh();
+    const t = liftToken(email);
+    const statuses: number[] = [];
+    for (let i = 0; i < 21; i += 1) statuses.push((await lift(t)).status);
+    expect(statuses.slice(0, 20).every((s) => s === 200)).toBe(true);
+    expect(statuses[20]).toBe(429);
+  });
 });
