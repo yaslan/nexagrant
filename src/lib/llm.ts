@@ -827,6 +827,58 @@ async function releaseHoldQuietly(options: LlmGenerateOptions, hold: string | un
   }
 }
 
+/**
+ * NG-523: the AiUsageLog row of a call the total limit cut. It exists because the prompt reached the
+ * provider (CLAUDE.md rule 5, GDPR art. 30), and it is written like a truncated call: credits 0, no
+ * reservation marker. Tokens are 0 because the cut happened before any usage figure came back, so the
+ * row under-states what the provider may have billed. The hold leaves in the same transaction as the row.
+ * Never throws: the caller's outcome is the provider error. A row that cannot be written is alerted
+ * (`llm-usage-cut`, no tenant id, like llm-refund) and its hold is released on its own.
+ */
+async function recordCutCall(
+  options: LlmGenerateOptions,
+  call: { provider: string; model: string; messages: LlmMessage[]; hold: string | undefined }
+): Promise<void> {
+  try {
+    await withTenant(options.tenantId, async (tx: TenantTx) => {
+      await tx.aiUsageLog.create({
+        data: {
+          tenantId: options.tenantId,
+          userId: options.userId,
+          module: options.module,
+          purpose: options.purpose,
+          provider: call.provider,
+          model: call.model,
+          promptHash: hashMessages(call.messages),
+          inputTokens: 0,
+          outputTokens: 0,
+          credits: 0,
+          proposalId: options.proposalId,
+          section: options.section,
+          refId: null,
+        },
+      });
+      if (call.hold) await releaseNgAiHold(tx, options.tenantId, call.hold);
+    });
+  } catch (error) {
+    console.error('[generateCompletion] AiUsageLog row for a call cut by the total limit could not be written', {
+      module: options.module,
+      purpose: options.purpose,
+    }, error);
+    await releaseHoldQuietly(options, call.hold);
+    try {
+      await recordAlert({
+        level: 'error',
+        source: 'llm-usage-cut',
+        message: 'A provider call cut by the total time limit has no AiUsageLog row',
+        meta: { module: options.module, purpose: options.purpose },
+      });
+    } catch {
+      // Best-effort: the caller's outcome must not change.
+    }
+  }
+}
+
 /** Gives back a reservation whose call delivered nothing (FO-288). Idempotent, see {@link releaseAiReservation}. */
 async function releaseCallCredits(options: LlmGenerateOptions, refId: string): Promise<void> {
   await withTenant(options.tenantId, async (tx) => {
@@ -963,10 +1015,14 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
     deadlineAt,
     signal
   ).catch(async (e: unknown) => {
+    // NG-523: the total limit (or the caller's deadline) cut the call. The provider was reached, so the
+    // call is recorded (credits 0, tokens unknown, refId NULL: not a delivery). The refund below is unchanged.
+    const cut = signal?.aborted === true;
+    if (cut) await recordCutCall(options, { provider, model, messages, hold });
     // No answer came back, so nothing was delivered: give the reservation back before rethrowing.
     // The rethrown error is the provider's, whatever happens to the refund (FO-319 Ö-3).
     if (reservation) await refundOrAlert(options, reservation);
-    await releaseHoldQuietly(options, hold);
+    if (!cut) await releaseHoldQuietly(options, hold);
     throw e;
   });
 

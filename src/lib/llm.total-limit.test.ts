@@ -71,6 +71,17 @@ function ledgerWrites(prefix: string) {
     .filter((d) => String(d?.reason).startsWith(prefix));
 }
 
+/** The AiUsageLog rows written for a call cut by the limit (NG-523). */
+function cutUsageRows() {
+  return mockPrisma.aiUsageLog.create.mock.calls.map((c) => c[0]?.data as {
+    credits: number;
+    refId: string | null;
+    inputTokens: number;
+    outputTokens: number;
+    module: string;
+  });
+}
+
 function stubCompleteAnswer() {
   vi.stubGlobal(
     'fetch',
@@ -197,7 +208,9 @@ describe('a slow answer is cut at the limit and its reservation is given back (N
     expect(refunds).toHaveLength(1);
     expect(refunds[0]!.refId).toBe(debits[0]!.refId);
     expect(settles).toHaveLength(0);
-    expect(mockPrisma.aiUsageLog.create).not.toHaveBeenCalled();
+    // NG-523: the cut call is on record: one usage row, no credits, no reservation marker, tokens unknown (0).
+    expect(cutUsageRows()).toHaveLength(1);
+    expect(cutUsageRows()[0]).toMatchObject({ credits: 0, refId: null, inputTokens: 0, outputTokens: 0, module: 'M2' });
     expect(mockAlert.recordAlert).not.toHaveBeenCalled();
   });
 });
@@ -224,10 +237,25 @@ describe('behaviour on the fake clock: no caller deadline, the limit still appli
       expect(elapsedMs).toBeLessThan(LLM_CALL_TOTAL_MS + 5_000);
       expect(ledgerWrites('refund:')).toHaveLength(1);
       expect(ledgerWrites('settle:')).toHaveLength(0);
-      expect(mockPrisma.aiUsageLog.create).not.toHaveBeenCalled();
+      expect(cutUsageRows()).toHaveLength(1);
+      expect(cutUsageRows()[0]).toMatchObject({ credits: 0, refId: null });
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('a cut call whose usage row cannot be written: the refund still happens, the caller gets the provider error, an llm-usage-cut alert is raised (NG-523)', async () => {
+    mockPrisma.aiUsageLog.create.mockRejectedValue(new Error('db down'));
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.stubGlobal('fetch', trickleFetch(20));
+
+    const error = await generateCompletion({ ...baseOptions, deadlineAt: Date.now() + 400 }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).not.toMatch(/AiUsageLog/);
+    expect(ledgerWrites('refund:')).toHaveLength(1);
+    expect(mockAlert.recordAlert).toHaveBeenCalledWith(expect.objectContaining({ source: 'llm-usage-cut' }));
+    errorSpy.mockRestore();
   });
 
   it('a retry that wakes after the limit ends at most LLM_RETRY_OVERSHOOT_MS late: no third attempt, one refund', async () => {
