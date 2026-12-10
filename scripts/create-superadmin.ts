@@ -1,3 +1,4 @@
+import { withSystemScope, withSystemScopeIn } from '../src/lib/system-scope';
 import 'dotenv/config';
 
 import { prisma } from '../src/lib/db';
@@ -19,14 +20,17 @@ async function main() {
 
     if (!user) {
       user = await prisma.$transaction(async (tx) => {
-        const newUser = await tx.user.create({
-          data: {
-            email,
-            name,
-            locale: 'tr',
-            isPlatformAdmin: true,
-          },
-        });
+        // NG-126: identity write inside the sealed scope (see identity_write_guard).
+        const newUser = await withSystemScopeIn(tx, 'platform-admin', 'create-superadmin.user', (stx) =>
+          stx.user.create({
+            data: {
+              email,
+              name,
+              locale: 'tr',
+              isPlatformAdmin: true,
+            },
+          })
+        );
 
         const tenant = await tx.tenant.create({
           data: {
@@ -67,13 +71,17 @@ async function main() {
 
       console.log(`✓ Superadmin user successfully created in database with ID: ${user.id}`);
     } else {
-      await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          isPlatformAdmin: true,
-          name,
-        },
-      });
+      // Narrowed here; a closure would lose the narrowing of the `let user` binding.
+      const existingId = user.id;
+      await withSystemScope('platform-admin', 'create-superadmin.promote', (tx) =>
+        tx.user.update({
+          where: { id: existingId },
+          data: {
+            isPlatformAdmin: true,
+            name,
+          },
+        })
+      );
       console.log(`✓ Existing user updated to Superadmin (isPlatformAdmin = true) with ID: ${user.id}`);
     }
   } catch (err) {

@@ -180,6 +180,33 @@ describe('NG-126 identity_write_guard (as fabrika_app)', () => {
     expect((await admin!.user.findUniqueOrThrow({ where: { id: userId } })).email).toBe(mail('upd'));
   });
 
+  // fabrika_app holds no TRUNCATE privilege on "Account" (measured: 42501 "permission denied", before the
+  // trigger is reached), so on this role the GRANT refuses first. The trigger's own TRUNCATE coverage is pinned
+  // by the next test (tgtype bit 32), not by this refusal.
+  test('TRUNCATE "Account" outside a system scope is refused, and the rows survive', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const userId = await plainUser('trunc');
+    await admin!.account.create({ data: { userId, type: 'oidc', provider: 'google', providerAccountId: `sub-trunc-${RUN}` } });
+    // Rolled back on purpose: if the guard ever let TRUNCATE through, the sentinel throw below would undo it,
+    // so the proof cannot empty a table even when it fails.
+    const msg = await refusal(
+      app!.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe('TRUNCATE "Account"');
+        throw new Error('TRUNCATE_ACCEPTED');
+      })
+    );
+    expect(msg).toMatch(/identity tables are written only inside a sealed system scope|permission denied for table "?Account"?/);
+    expect(await admin!.account.count({ where: { userId } })).toBe(1);
+  });
+
+  test('identity_write_guard is registered for TRUNCATE on both tables (tgtype bit 32)', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const rows = await admin!.$queryRaw<Array<{ rel: string; tgtype: number }>>`
+      SELECT tgrelid::regclass::text AS rel, tgtype::int AS tgtype FROM pg_trigger WHERE tgname = 'identity_write_guard'`;
+    expect(rows.map((r) => r.rel).sort()).toEqual(['"Account"', '"User"']);
+    for (const r of rows) expect(r.tgtype & 32).not.toBe(0);
+  });
+
   test('a forged app.system_scope = on without the seal is refused', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     const userId = await plainUser('forge');

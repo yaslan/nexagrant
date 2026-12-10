@@ -39,6 +39,7 @@
  *   --modules=mvp
  */
 
+import { withSystemScope } from '../src/lib/system-scope';
 import 'dotenv/config';
 
 import path from 'path';
@@ -192,11 +193,15 @@ async function applyPartner(
     },
   });
 
-  const user = await prisma.user.upsert({
-    where: { email: partner.contactEmail },
-    update: { name: partner.contactName, locale: partner.locale },
-    create: { email: partner.contactEmail, name: partner.contactName, locale: partner.locale },
-  });
+  // NG-126: a "User" write is refused outside a sealed system scope (identity_write_guard).
+  // Operator action, so 'platform-admin'; the script must not depend on which role it connects as.
+  const user = await withSystemScope('platform-admin', 'beta-onboarding.upsertUser', (tx) =>
+    tx.user.upsert({
+      where: { email: partner.contactEmail },
+      update: { name: partner.contactName, locale: partner.locale },
+      create: { email: partner.contactEmail, name: partner.contactName, locale: partner.locale },
+    })
+  );
 
   await prisma.membership.upsert({
     where: { tenantId_userId: { tenantId: tenant.id, userId: user.id } },
@@ -293,7 +298,9 @@ async function rollback(partners: BetaPartner[], apply: boolean): Promise<void> 
       include: { memberships: true },
     });
     if (user && user.memberships.length === 0) {
-      await prisma.user.delete({ where: { id: user.id } });
+      await withSystemScope('platform-admin', 'beta-onboarding.rollbackUser', (tx) =>
+        tx.user.delete({ where: { id: user.id } })
+      );
       log('rollback', `${partner.slug}: tenant + orphaned user removed`);
     } else {
       log('rollback', `${partner.slug}: tenant removed, user kept (still a member elsewhere)`);
