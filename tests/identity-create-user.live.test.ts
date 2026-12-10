@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
-import { presentIds } from './helpers/teardown-guard';
+import { presentIds, requireId } from './helpers/teardown-guard';
 
 /**
  * NG-529 (ADR-0013 option C) — public.identity_create_user, the one identity write the app role may request.
@@ -114,7 +114,7 @@ runSuite('NG-529 identity_create_user (ADR-0013 C, as fabrika_app)', () => {
       expect(user.isPlatformAdmin).toBe(false);
       expect(await admin!.user.count({ where: { email } })).toBe(1);
     } finally {
-      await admin!.user.deleteMany({ where: { id: user.id } });
+      await admin!.user.deleteMany({ where: { id: requireId(user.id, 'user.id') } });
     }
   });
 

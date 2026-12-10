@@ -1,3 +1,4 @@
+import { systemRls } from './helpers/system-role';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
 /**
@@ -56,7 +57,7 @@ const MINE = { endsWith: `-${RUN}@example.test` };
 const PROVINCE = 'Kırşehir';
 const T: Record<'a' | 'b', string> = { a: '', b: '' };
 const nameOf = (k: keyof typeof T) => `ng204-${k}-${RUN}`;
-const port = createLeadIntakePort(prisma, createEventBus());
+const port = createLeadIntakePort(systemRls(), createEventBus());
 
 const dealsIn = (tenantId: string) => admin.deal.count({ where: { tenantId } });
 const route = async (tenantId: string) => {
@@ -79,7 +80,7 @@ const submit = (key: string, shownName: string) =>
       source: 'fon-hazirlik',
       locale: 'tr',
     },
-    { db: prisma, secret: null },
+    { db: systemRls(), secret: null },
   );
 const leadOf = (key: string) => admin.publicLead.findFirstOrThrow({ where: { email: `${key}-${RUN}@example.test` } });
 /** Raw read: the recipient columns are read by name so this file does not depend on the generated client. */
@@ -132,7 +133,7 @@ describe.skipIf(!HAS_DB)('transfer consent is bound to the recipient the visitor
     await route(T.b);
     const [beforeA, beforeB] = [await dealsIn(T.a), await dealsIn(T.b)];
 
-    const result = await forwardPublicLead(lead.id, port, prisma);
+    const result = await forwardPublicLead(lead.id, port, systemRls());
 
     expect(await dealsIn(T.b)).toBe(beforeB);
     expect(await dealsIn(T.a)).toBe(beforeA);
@@ -147,11 +148,11 @@ describe.skipIf(!HAS_DB)('transfer consent is bound to the recipient the visitor
     expect(await submit('remap', nameOf('a'))).toEqual({ ok: true });
     const lead = await leadOf('remap');
     await admin.provinceLeadRoute.deleteMany({ where: { province: PROVINCE } });
-    expect(await forwardPublicLead(lead.id, port, prisma)).toEqual({ status: 'skipped', reason: 'unmatched', unmatchedReason: 'province_unmapped' });
+    expect(await forwardPublicLead(lead.id, port, systemRls())).toEqual({ status: 'skipped', reason: 'unmatched', unmatchedReason: 'province_unmapped' });
     await route(T.b);
     const beforeB = await dealsIn(T.b);
 
-    expect(await forwardPublicLead(lead.id, port, prisma)).toEqual({ status: 'skipped', reason: 'unmatched', unmatchedReason: 'consent_recipient_mismatch' });
+    expect(await forwardPublicLead(lead.id, port, systemRls())).toEqual({ status: 'skipped', reason: 'unmatched', unmatchedReason: 'consent_recipient_mismatch' });
     expect(await dealsIn(T.b)).toBe(beforeB);
   });
 
@@ -160,7 +161,7 @@ describe.skipIf(!HAS_DB)('transfer consent is bound to the recipient the visitor
     expect(await submit('stale-form', nameOf('a'))).toEqual({ ok: true });
     const lead = await leadOf('stale-form');
     expect(lead).toMatchObject({ transferConsent: false, transferConsentVersion: null, transferConsentAt: null });
-    expect(await forwardPublicLead(lead.id, port, prisma)).toEqual({ status: 'skipped', reason: 'transfer_consent_off' });
+    expect(await forwardPublicLead(lead.id, port, systemRls())).toEqual({ status: 'skipped', reason: 'transfer_consent_off' });
   });
 
   test('control: map unchanged → the lead lands in the organisation the visitor consented to', async () => {
@@ -168,7 +169,7 @@ describe.skipIf(!HAS_DB)('transfer consent is bound to the recipient the visitor
     expect(await submit('same', nameOf('a'))).toEqual({ ok: true });
     const lead = await leadOf('same');
     const beforeA = await dealsIn(T.a);
-    expect((await forwardPublicLead(lead.id, port, prisma)).status).toBe('created');
+    expect((await forwardPublicLead(lead.id, port, systemRls())).status).toBe('created');
     expect(await dealsIn(T.a)).toBe(beforeA + 1);
     expect(await admin.publicLead.findUniqueOrThrow({ where: { id: lead.id } })).toMatchObject({ routeStatus: 'routed', routedTenantId: T.a });
   });

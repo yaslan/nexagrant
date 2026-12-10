@@ -1,3 +1,4 @@
+import { systemRls } from './helpers/system-role';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
 /**
@@ -142,7 +143,7 @@ describe.skipIf(!HAS_DB)('stuck routed leads (live database, fabrika_app)', () =
   });
 
   test('(a) a routed lead whose tenant holds a copy (LeadContact or Deal) is NOT listed', async () => {
-    const page = await listStuckRoutedLeads(prisma, { olderThanMinutes: MIN, now: NOW, purpose: 'platform-admin' });
+    const page = await listStuckRoutedLeads(systemRls(), { olderThanMinutes: MIN, now: NOW, purpose: 'platform-admin' });
     const ids = mine(page.rows.map((r) => r.publicLeadId));
     expect(ids).not.toContain(L.withContact);
     expect(ids).not.toContain(L.withDeal);
@@ -150,7 +151,7 @@ describe.skipIf(!HAS_DB)('stuck routed leads (live database, fabrika_app)', () =
   });
 
   test('(b) a routed lead with no copy in its routed tenant IS listed, with tenant, routedAt and deleted flag', async () => {
-    const page = await listStuckRoutedLeads(prisma, { olderThanMinutes: MIN, now: NOW, purpose: 'cross-tenant-job' });
+    const page = await listStuckRoutedLeads(systemRls(), { olderThanMinutes: MIN, now: NOW, purpose: 'cross-tenant-job' });
     const row = page.rows.find((r) => r.publicLeadId === L.stuck);
     expect(row).toBeDefined();
     expect(row).toMatchObject({ routedTenantId: T.a, routedTenantName: `stuck-a-${RUN}`, tenantDeleted: false });
@@ -158,14 +159,14 @@ describe.skipIf(!HAS_DB)('stuck routed leads (live database, fabrika_app)', () =
     expect(page.total).toBeGreaterThanOrEqual(1);
     expect(page.olderThanMinutes).toBe(MIN);
     // Without a caller threshold the reader applies PUBLIC_LEAD_STUCK_AFTER_MINUTES (the admin screen's path).
-    expect((await listStuckRoutedLeads(prisma, { now: NOW })).olderThanMinutes).toBe(MIN);
+    expect((await listStuckRoutedLeads(systemRls(), { now: NOW })).olderThanMinutes).toBe(MIN);
   });
 
   test('(c) a routed, copy-less lead younger than the threshold is not listed and raises no alert', async () => {
-    const page = await listStuckRoutedLeads(prisma, { olderThanMinutes: MIN, now: NOW });
+    const page = await listStuckRoutedLeads(systemRls(), { olderThanMinutes: MIN, now: NOW });
     expect(mine(page.rows.map((r) => r.publicLeadId))).not.toContain(L.young);
 
-    const result = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: prisma });
+    const result = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: systemRls() });
     expect(result.raised).toBeGreaterThanOrEqual(1);
     expect(result).toMatchObject({ overflow: 0, summary: 'none' }); // default cap (STUCK_LEAD_ALERTS_MAX) is far above this file's leads
     expect(await alertsFor(L.young)).toHaveLength(0);
@@ -182,7 +183,7 @@ describe.skipIf(!HAS_DB)('stuck routed leads (live database, fabrika_app)', () =
   test('(d) a second run opens no second alert for the same lead', async () => {
     const before = await alertsFor(L.stuck);
     expect(before).toHaveLength(1);
-    const again = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: prisma });
+    const again = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: systemRls() });
     expect(again.alreadyOpen).toBeGreaterThanOrEqual(1);
     const after = await alertsFor(L.stuck);
     expect(after).toHaveLength(1);
@@ -214,7 +215,7 @@ describe.skipIf(!HAS_DB)('stuck routed leads (live database, fabrika_app)', () =
   test('(f) more stuck leads than the cap: per-lead alerts up to the cap, ONE summary for the rest; a second run opens nothing', async () => {
     for (let i = 0; i < 7; i += 1) EXTRA.push(await mkLead(`extra-${i}`, routed(T.a, MIN * 4 + i)));
     // L.stuck still holds its open alert from (c)/(d); it counts against the cap.
-    const first = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: prisma, maxLeadAlerts: CAP });
+    const first = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: systemRls(), maxLeadAlerts: CAP });
     expect(first.stuck).toBe(8); // ground truth: L.stuck + 7 extras, nothing foreign on this database
     expect(first).toMatchObject({ alreadyOpen: 1, raised: CAP - 1, resolved: 0, overflow: 8 - CAP, summary: 'opened' });
 
@@ -232,7 +233,7 @@ describe.skipIf(!HAS_DB)('stuck routed leads (live database, fabrika_app)', () =
     const blob = JSON.stringify({ message: summary.message, meta: summary.meta });
     for (const forbidden of [T.a, `stuck-a-${RUN}`, 'Ayşe', '@example.test']) expect(blob).not.toContain(forbidden);
 
-    const second = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: prisma, maxLeadAlerts: CAP });
+    const second = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: systemRls(), maxLeadAlerts: CAP });
     expect(second).toMatchObject({ stuck: 8, alreadyOpen: CAP, raised: 0, resolved: 0, overflow: 5, summary: 'unchanged' });
     const again = await openOfSource();
     expect(again.map((a) => a.id)).toEqual(open.map((a) => a.id));
@@ -242,7 +243,7 @@ describe.skipIf(!HAS_DB)('stuck routed leads (live database, fabrika_app)', () =
   test('(g) the summary follows the count in place: same row, new count', async () => {
     const before = (await openOfSource()).filter((a) => isSummary(a.meta));
     await copyOf(EXTRA[0]!); // an uncovered lead recovers
-    const r = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: prisma, maxLeadAlerts: CAP });
+    const r = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: systemRls(), maxLeadAlerts: CAP });
     expect(r).toMatchObject({ stuck: 7, raised: 0, resolved: 0, overflow: 4, summary: 'updated' });
     const after = (await openOfSource()).filter((a) => isSummary(a.meta));
     expect(after).toHaveLength(1);
@@ -255,7 +256,7 @@ describe.skipIf(!HAS_DB)('stuck routed leads (live database, fabrika_app)', () =
     expect(healedAlerts).toHaveLength(2);
     // Two alerted leads and two uncovered ones recover: left stuck = L.stuck, extra-2, extra-1 (= CAP).
     for (const i of [6, 5, 4, 3]) await copyOf(EXTRA[i]!);
-    const r = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: prisma, maxLeadAlerts: CAP });
+    const r = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: systemRls(), maxLeadAlerts: CAP });
     expect(r).toMatchObject({ stuck: CAP, alreadyOpen: 1, resolved: 2, raised: 2, overflow: 0, summary: 'resolved' });
 
     const closed = await admin.systemAlert.findMany({ where: { id: { in: healedAlerts.map((a) => a.id) } } });
@@ -270,7 +271,7 @@ describe.skipIf(!HAS_DB)('stuck routed leads (live database, fabrika_app)', () =
     expect(new Set(open.map((a) => (a.meta as Record<string, unknown>).publicLeadId))).toEqual(new Set([L.stuck, EXTRA[2], EXTRA[1]]));
 
     // Steady state: nothing more to do.
-    const again = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: prisma, maxLeadAlerts: CAP });
+    const again = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: systemRls(), maxLeadAlerts: CAP });
     expect(again).toMatchObject({ stuck: CAP, alreadyOpen: CAP, raised: 0, resolved: 0, overflow: 0, summary: 'none' });
   });
 
@@ -289,7 +290,7 @@ describe.skipIf(!HAS_DB)('stuck routed leads (live database, fabrika_app)', () =
     // Ground truth: all four are unrouted.
     expect(await admin.publicLead.count({ where: { id: { in: Object.values(NEVER) }, routeStatus: null, routedTenantId: null } })).toBe(4);
 
-    const r = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: prisma });
+    const r = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: systemRls() });
     // Left from (h): L.stuck, extra-2, extra-1 (alerts open) + the one old never-routed lead.
     expect(r).toMatchObject({ stuck: CAP + 1, alreadyOpen: CAP, raised: 1, resolved: 0, overflow: 0 });
     const raised = await alertsFor(NEVER.old);
@@ -302,12 +303,12 @@ describe.skipIf(!HAS_DB)('stuck routed leads (live database, fabrika_app)', () =
     for (const id of [NEVER.young, NEVER.noConsent, NEVER.noVersion, L.unmatched]) expect(await alertsFor(id)).toHaveLength(0);
 
     // Idempotent: a second run opens nothing.
-    const again = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: prisma });
+    const again = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: systemRls() });
     expect(again).toMatchObject({ stuck: CAP + 1, alreadyOpen: CAP + 1, raised: 0, resolved: 0 });
     expect(await alertsFor(NEVER.old)).toHaveLength(1);
 
     // The admin "Stuck (no copy)" list stays the routed-without-copy list (its rows name a routed tenant).
-    const page = await listStuckRoutedLeads(prisma, { olderThanMinutes: MIN, now: NOW });
+    const page = await listStuckRoutedLeads(systemRls(), { olderThanMinutes: MIN, now: NOW });
     expect(page.rows.map((r) => r.publicLeadId)).not.toContain(NEVER.old);
   });
 
@@ -315,10 +316,10 @@ describe.skipIf(!HAS_DB)('stuck routed leads (live database, fabrika_app)', () =
     const id = EXTRA[EXTRA.length - 4]!; // NEVER.old from (i)
     await admin.publicLead.update({ where: { id }, data: { routeStatus: 'routed', routedTenantId: T.a, routedAt: ago(MIN * 2) } });
     // Routed but still without a copy: still stuck (now as "no copy"), the same alert stays open.
-    const mid = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: prisma });
+    const mid = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: systemRls() });
     expect(mid).toMatchObject({ stuck: CAP + 1, alreadyOpen: CAP + 1, raised: 0, resolved: 0 });
     await copyOf(id);
-    const healed = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: prisma });
+    const healed = await alertStuckRoutedLeads({ olderThanMinutes: MIN, now: NOW, db: systemRls() });
     expect(healed).toMatchObject({ stuck: CAP, alreadyOpen: CAP, raised: 0, resolved: 1 });
     const [alert] = await alertsFor(id);
     expect(alert?.resolvedAt).not.toBeNull();

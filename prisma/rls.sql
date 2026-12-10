@@ -458,6 +458,25 @@ $fn$;
 
 COMMENT ON FUNCTION public.system_scope_open(regclass) IS
   'system_scope RLS predicate: app.system_scope is on AND (caller holds the table owner''s privileges OR app.system_scope_token is this transaction''s seal from enter_system_scope). Purpose public-intake opens only ExpertPreRegistration, ExpertFounderCounter, ExpertPreRegAttempt and PublicLead (FO-52, FO-26, NG-175); purpose cookie-consent opens only CookieConsentRecord (NG-367); ExpertPreRegistration and ExpertPreRegAttempt open only for public-intake, platform-admin, platform-aggregate and cross-tenant-job (FO-92); PublicLead only for public-intake, platform-admin and cross-tenant-job (NG-175); ContactBlock only for subject-scoped, platform-admin and cross-tenant-job (NG-54); CookieConsentRecord only for cookie-consent, platform-admin and cross-tenant-job (NG-9, NG-367); ProvinceLeadRoute only for platform-admin and cross-tenant-job (NG-175); expert-directory opens nothing here (NG-52; its one read is the view ExpertDirectoryEntry, NG-188). TASK-MUOGMQK3JAH4Y.';
+-- ADR-0013 (decision, dev): fabrika_system is not the table owner, so the owner-only path above
+-- refuses its writes. The plan catalogue (Plan, PlanVersion, PlanFeature) is written by the
+-- platform console through withSystemScope('platform-admin') (src/lib/billing/plan-repository.ts).
+-- platform_admin_write opens INSERT/UPDATE/DELETE for that purpose and for nothing else: the seal
+-- comes from enter_system_scope, which only fabrika_system may call, and the purpose must be
+-- 'platform-admin'. The platform_no_* policies above stay as they are.
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['Plan','PlanVersion','PlanFeature'] LOOP
+    EXECUTE format('DROP POLICY IF EXISTS platform_admin_write ON %I', t);
+    EXECUTE format(
+      'CREATE POLICY platform_admin_write ON %I FOR ALL
+         USING ((SELECT public.system_scope_open(%L::regclass)) AND coalesce(current_setting(''app.system_scope_purpose'', true), '''') = ''platform-admin'')
+         WITH CHECK ((SELECT public.system_scope_open(%L::regclass)) AND coalesce(current_setting(''app.system_scope_purpose'', true), '''') = ''platform-admin'')',
+      t, '"' || t || '"', '"' || t || '"');
+  END LOOP;
+END $$;
+
 
 -- The policy itself, over every table that already carries one of the two
 -- tenant policies. Derived from pg_policies rather than a third hand-kept table

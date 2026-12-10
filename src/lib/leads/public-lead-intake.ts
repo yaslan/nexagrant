@@ -1,7 +1,7 @@
 import type { LeadIntakePort, LeadIntakeRequest, LeadIntakeResult } from '@/core/contracts/lead-intake';
 import { LEAD_INTAKE_CONSENT_DOCUMENT_ID } from '@/core/contracts/lead-intake';
 import type { UnmatchedReason } from '@/core/contracts/lead-routing';
-import { prisma } from '@/lib/db';
+import { prisma, systemDbClient } from '@/lib/db';
 import { requireActionId } from '@/lib/required-id';
 import { resolveLeadRoute } from '@/lib/leads/province-route';
 import { withSystemScopeOn } from '@/lib/system-scope';

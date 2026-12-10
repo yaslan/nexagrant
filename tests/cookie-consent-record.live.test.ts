@@ -37,6 +37,7 @@ import { createDbClient, prisma } from '@/lib/db';
 import { COOKIE_POLICY_VERSION } from '@/lib/cookie-consent';
 import { COOKIE_CONSENT_HOURLY_LIMIT, recordCookieConsent } from '@/lib/cookie-consent-record';
 import { SYSTEM_SCOPE_PURPOSES, withSystemScopeOn } from '@/lib/system-scope';
+import { systemRls } from './helpers/system-role';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { COOKIE_CONSENT_RECORD_LOCK, holdTestDbLock } from './helpers/test-db-lock';
 
@@ -111,22 +112,22 @@ describe.skipIf(!HAS_DB)('cookie consent record (NG-367)', () => {
     test("'public-intake' can no longer insert or read a consent record", async () => {
       const v = newVisitor();
       await admin.cookieConsentRecord.create({ data: row(v) });
-      expect(await withSystemScopeOn(prisma, 'public-intake', 'ng-367.test', (tx) => tx.cookieConsentRecord.count({ where: { visitorId: v } }))).toBe(0);
+      expect(await withSystemScopeOn(systemRls(), 'public-intake', 'ng-367.test', (tx) => tx.cookieConsentRecord.count({ where: { visitorId: v } }))).toBe(0);
       await expect(
-        withSystemScopeOn(prisma, 'public-intake', 'ng-367.test', (tx) => tx.cookieConsentRecord.create({ data: row(newVisitor()) }))
+        withSystemScopeOn(systemRls(), 'public-intake', 'ng-367.test', (tx) => tx.cookieConsentRecord.create({ data: row(newVisitor()) }))
       ).rejects.toThrow(/row-level security|42501/i);
     });
 
     test("'cookie-consent' reads and inserts the consent record", async () => {
       const v = newVisitor();
-      await withSystemScopeOn(prisma, 'cookie-consent', 'ng-367.test', (tx) => tx.cookieConsentRecord.create({ data: row(v) }));
-      expect(await withSystemScopeOn(prisma, 'cookie-consent', 'ng-367.test', (tx) => tx.cookieConsentRecord.count({ where: { visitorId: v } }))).toBe(1);
+      await withSystemScopeOn(systemRls(), 'cookie-consent', 'ng-367.test', (tx) => tx.cookieConsentRecord.create({ data: row(v) }));
+      expect(await withSystemScopeOn(systemRls(), 'cookie-consent', 'ng-367.test', (tx) => tx.cookieConsentRecord.count({ where: { visitorId: v } }))).toBe(1);
       expect(await ownerCount(v)).toBe(1);
     });
 
     test("'cookie-consent' reaches neither the readiness lead nor the expert tables, nor a NULL-tenant audit row", async () => {
       const truth = { leads: await admin.publicLead.count(), experts: await admin.expertPreRegistration.count() };
-      const seen = await withSystemScopeOn(prisma, 'cookie-consent', 'ng-367.test', async (tx) => ({
+      const seen = await withSystemScopeOn(systemRls(), 'cookie-consent', 'ng-367.test', async (tx) => ({
         leads: await tx.publicLead.count(),
         experts: await tx.expertPreRegistration.count(),
         attempts: await tx.expertPreRegAttempt.count(),
@@ -136,14 +137,14 @@ describe.skipIf(!HAS_DB)('cookie consent record (NG-367)', () => {
       expect(truth.leads).toBeGreaterThanOrEqual(0);
       expect(truth.experts).toBeGreaterThanOrEqual(0);
       await expect(
-        withSystemScopeOn(prisma, 'cookie-consent', 'ng-367.test', (tx) =>
+        withSystemScopeOn(systemRls(), 'cookie-consent', 'ng-367.test', (tx) =>
           tx.publicLead.create({
             data: { name: 'probe', email: `${randomUUID()}@ng367.invalid`, organisation: 'probe', consentVersion: 'probe', consentAt: new Date(), source: 'fon-hazirlik', locale: 'tr' },
           })
         )
       ).rejects.toThrow(/row-level security|42501/i);
       await expect(
-        withSystemScopeOn(prisma, 'cookie-consent', 'ng-367.test', (tx) => tx.auditEvent.create({ data: { tenantId: null, type: 'ng367.test' } }))
+        withSystemScopeOn(systemRls(), 'cookie-consent', 'ng-367.test', (tx) => tx.auditEvent.create({ data: { tenantId: null, type: 'ng367.test' } }))
       ).rejects.toThrow(/row-level security|42501/i);
     });
   });
