@@ -856,6 +856,63 @@ BEGIN
   END LOOP;
 END $$;
 
+-- ---------------------------------------------------------------------------
+-- NG-126 (R-d): the identity tables are written only inside a sealed system scope.
+--
+-- "User" and "Account" have no tenantId, so they are policy-less with RLS off (block near the
+-- top of this file): any session of the app role could INSERT an "Account" row linking a stranger's
+-- Google sub to any user, or UPDATE "User".email and take the account over by sign-in. A statement
+-- trigger closes that with the mechanism the rest of this file already uses, nothing new:
+--
+--   * the table owner passes, exactly as in system_scope_open(): it can DISABLE the trigger
+--     anyway, so stopping it buys nothing. That is the seed, scripts/apply-migrations.sh, the
+--     SECURITY DEFINER functions, and the local `fabrika` role every test and seed runs as.
+--   * anyone else passes only in a SEALED system scope (enter_system_scope(), checked by
+--     system_scope_sealed(); a plain SET app.system_scope = 'on' has no seal) whose purpose is one
+--     of the three that write identity rows: 'subject-scoped' (sign-in, registration, the data
+--     subject's own deletion), 'cross-tenant-job' (the stale-relationship digest claim),
+--     'platform-admin'. The read-only and intake purposes cannot write them.
+--
+-- In code: withSystemScope / withSystemScopeIn (src/lib/system-scope.ts) at every write site;
+-- `pnpm rls:bypass-check` CHECK D counts them. FOR EACH STATEMENT, so the cost is one check
+-- per statement whatever the row count; TRUNCATE included. Re-runnable: CREATE OR REPLACE +
+-- DROP TRIGGER IF EXISTS. Trigger functions are not EXECUTE-checked when fired, so PUBLIC
+-- loses EXECUTE on it (nobody needs to call it by hand).
+CREATE OR REPLACE FUNCTION public.identity_write_guard()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog
+AS $fn$
+BEGIN
+  IF pg_has_role(current_user, (SELECT c.relowner FROM pg_class c WHERE c.oid = TG_RELID), 'USAGE') THEN
+    RETURN NULL;
+  END IF;
+  IF coalesce(current_setting('app.system_scope', true) = 'on', false)
+     AND public.system_scope_sealed()
+     AND coalesce(current_setting('app.system_scope_purpose', true), '')
+           IN ('subject-scoped', 'cross-tenant-job', 'platform-admin') THEN
+    RETURN NULL;
+  END IF;
+  RAISE EXCEPTION '% on "%" refused: identity tables are written only inside a sealed system scope (NG-126)',
+    TG_OP, TG_TABLE_NAME
+    USING ERRCODE = 'insufficient_privilege';
+END
+$fn$;
+
+REVOKE ALL ON FUNCTION public.identity_write_guard() FROM PUBLIC;
+
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['User', 'Account'] LOOP
+    IF to_regclass(format('public.%I', t)) IS NOT NULL THEN
+      EXECUTE format('DROP TRIGGER IF EXISTS identity_write_guard ON public.%I', t);
+      EXECUTE format('CREATE TRIGGER identity_write_guard BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON public.%I '
+                     'FOR EACH STATEMENT EXECUTE FUNCTION public.identity_write_guard()', t);
+    END IF;
+  END LOOP;
+END $$;
+
 -- No function of this schema is callable through Supabase's Data API roles
 -- (TASK-MUOG51GJ3PUOG R-S2, crw2-fb Ö-2). The policies above call
 -- system_scope_open/system_scope_sealed as the querying role, and the pricing

@@ -1,0 +1,304 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+/**
+ * NG-510 — the total limit of one generateCompletion call. Every reserved call is cut at LLM_CALL_TOTAL_MS from
+ * its start, across all attempts, backoffs and the body read. A call cut by the limit gives its reservation back
+ * (refund), and writes no settle marker and no usage row, so the reconciler and the tenant agree.
+ *
+ * Harness: the same mocks as llm.refund.test.ts. The provider is a fetch double; the slow one honours the request
+ * signal the way fetch does, so the body read is aborted too.
+ */
+
+const mockPrisma = vi.hoisted(() => ({
+  aiUsageLog: { create: vi.fn() },
+  creditLedger: { aggregate: vi.fn(), create: vi.fn(), findFirst: vi.fn() },
+  withTenant: vi.fn(),
+}));
+vi.mock('@/lib/billing/nexagrant/usage', () => ({ assertNgAiQuota: async () => undefined }));
+vi.mock('@/lib/db', () => ({ withTenant: mockPrisma.withTenant }));
+
+const mockAlert = vi.hoisted(() => ({ recordAlert: vi.fn() }));
+vi.mock('@/lib/observability/system-alert', () => ({ recordAlert: mockAlert.recordAlert }));
+
+const mockEnv = vi.hoisted(() => ({
+  ANTHROPIC_API_KEY: 'sk-ant-test' as string | undefined,
+  OPENAI_API_KEY: 'sk-openai-test' as string | undefined,
+}));
+vi.mock('@/lib/env', () => ({ env: mockEnv }));
+
+import { generateCompletion, lockTenantCredits } from './llm';
+import { LLM_CALL_TOTAL_MS, LLM_RETRY_OVERSHOOT_MS, SETTLE_LOCK_WAIT_MS, callDeadlineAt } from './llm-limits';
+
+/** A fetch that answers 500 after `delayMs`; like the real fetch, it rejects at once when the signal already fired. */
+function failingFetch(delayMs: number) {
+  return vi.fn(async (_url: string, init: RequestInit) => {
+    const signal = init.signal as AbortSignal;
+    if (signal.aborted) throw signal.reason;
+    return new Promise<Response>((resolve, reject) => {
+      const timer = setTimeout(() => resolve(new Response('upstream 500', { status: 500 })), delayMs);
+      signal.addEventListener('abort', () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      });
+    });
+  });
+}
+
+/**
+ * Stands in for AbortSignal.timeout with a timer that the fake clock drives. The real one runs on Node's
+ * internal timers, which vi.useFakeTimers does not move, so a 10-minute limit could not be reached in a test.
+ */
+function fakeClockTimeoutSignal() {
+  return vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException('The operation timed out.', 'TimeoutError')), ms);
+    return controller.signal;
+  });
+}
+
+const baseOptions = {
+  tenantId: 'tenant_1',
+  userId: 'user_1',
+  module: 'M2',
+  purpose: 'concept_note_draft',
+  prompt: 'Draft the impact section.',
+  system: 'You are an expert EU Horizon Europe proposal writer.',
+};
+
+function ledgerWrites(prefix: string) {
+  return mockPrisma.creditLedger.create.mock.calls
+    .map((c) => c[0]?.data as { reason: string; refId: string; delta: number })
+    .filter((d) => String(d?.reason).startsWith(prefix));
+}
+
+function stubCompleteAnswer() {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        stop_reason: 'end_turn',
+        content: [{ type: 'text', text: 'answer' }],
+        usage: { input_tokens: 10, output_tokens: 5 },
+      }),
+    }),
+  );
+}
+
+/**
+ * A provider whose answer never finishes: one byte every `everyMs`, the body never closes. Like fetch, it fails
+ * the body read with the signal's reason once the signal fires, so a limit that reaches the body is observed.
+ */
+function trickleFetch(everyMs: number) {
+  return vi.fn(async (_url: string, init: RequestInit) => {
+    const signal = init.signal as AbortSignal;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        if (signal.aborted) {
+          controller.error(signal.reason);
+          return;
+        }
+        signal.addEventListener('abort', () => {
+          clearTimeout(timer);
+          controller.error(signal.reason);
+        });
+        const drip = () => {
+          controller.enqueue(new TextEncoder().encode(' '));
+          timer = setTimeout(drip, everyMs);
+        };
+        drip();
+      },
+      cancel() {
+        clearTimeout(timer);
+      },
+    });
+    return new Response(body, { status: 200 });
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockEnv.ANTHROPIC_API_KEY = 'sk-ant-test';
+  mockPrisma.creditLedger.aggregate.mockResolvedValue({ _sum: { delta: 500 } });
+  mockPrisma.aiUsageLog.create.mockResolvedValue({ id: 'log_1' });
+  mockPrisma.creditLedger.create.mockResolvedValue({ id: 'ledger_1' });
+  mockPrisma.creditLedger.findFirst.mockImplementation(async (args: { where: { delta?: unknown } }) =>
+    args.where.delta ? { delta: -1 } : null,
+  );
+  mockPrisma.withTenant.mockImplementation(async (_t: string, cb: (tx: unknown) => Promise<unknown>) =>
+    cb({ aiUsageLog: mockPrisma.aiUsageLog, creditLedger: mockPrisma.creditLedger, $executeRaw: async () => 0 }),
+  );
+  mockAlert.recordAlert.mockResolvedValue({ status: 'recorded', id: 'alert_1' });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('callDeadlineAt (NG-510, pure)', () => {
+  const start = 1_000_000;
+
+  it('with no caller deadline, the call is limited to LLM_CALL_TOTAL_MS from its start', () => {
+    expect(callDeadlineAt(undefined, start)).toBe(start + LLM_CALL_TOTAL_MS);
+  });
+
+  it('a caller deadline earlier than the limit shortens it (M17 run deadline stays as it was)', () => {
+    expect(callDeadlineAt(start + 5_000, start)).toBe(start + 5_000);
+  });
+
+  it('a caller deadline later than the limit cannot lengthen it', () => {
+    expect(callDeadlineAt(start + 3 * LLM_CALL_TOTAL_MS, start)).toBe(start + LLM_CALL_TOTAL_MS);
+  });
+});
+
+describe('the total limit is armed on every reserved call (NG-510)', () => {
+  it('a generic call with no caller deadline builds its request signal from LLM_CALL_TOTAL_MS', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    stubCompleteAnswer();
+
+    const result = await generateCompletion(baseOptions);
+
+    expect(result.text).toBe('answer');
+    const limits = timeout.mock.calls.map((c) => c[0] as number);
+    // The limit is counted from the call's start, so the armed value is at most the full limit and only a few
+    // milliseconds below it.
+    expect(limits.some((ms) => ms <= LLM_CALL_TOTAL_MS && ms > LLM_CALL_TOTAL_MS - 5_000)).toBe(true);
+  });
+
+  it('a caller that reserved already (creditsReserved, M18 style) is limited the same way', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    stubCompleteAnswer();
+
+    await generateCompletion({ ...baseOptions, creditsReserved: true, reservationRefId: 'M2:concept_note_draft:ref-1' });
+
+    const limits = timeout.mock.calls.map((c) => c[0] as number);
+    expect(limits.some((ms) => ms <= LLM_CALL_TOTAL_MS && ms > LLM_CALL_TOTAL_MS - 5_000)).toBe(true);
+  });
+});
+
+describe('a slow answer is cut at the limit and its reservation is given back (NG-510)', () => {
+  it('a trickling body is aborted at the deadline: one refund of the same reservation, no settle, no usage row', async () => {
+    vi.stubGlobal('fetch', trickleFetch(20));
+    const started = Date.now();
+
+    const error = await generateCompletion({ ...baseOptions, deadlineAt: Date.now() + 400 }).catch((e: unknown) => e);
+    const elapsedMs = Date.now() - started;
+
+    expect(error).toBeInstanceOf(Error);
+    // Cut at about the deadline, not after the provider finished (which never happens here).
+    expect(elapsedMs).toBeLessThan(3000);
+
+    const debits = ledgerWrites('usage:');
+    const refunds = ledgerWrites('refund:');
+    const settles = ledgerWrites('settle:');
+    expect(debits).toHaveLength(1);
+    expect(refunds).toHaveLength(1);
+    expect(refunds[0]!.refId).toBe(debits[0]!.refId);
+    expect(settles).toHaveLength(0);
+    expect(mockPrisma.aiUsageLog.create).not.toHaveBeenCalled();
+    expect(mockAlert.recordAlert).not.toHaveBeenCalled();
+  });
+});
+
+describe('behaviour on the fake clock: no caller deadline, the limit still applies (NG-510 Ö-5)', () => {
+  it('a call with no deadline and a trickling answer is cut at LLM_CALL_TOTAL_MS (about 10 min), one refund, no settle', async () => {
+    vi.useFakeTimers();
+    try {
+      fakeClockTimeoutSignal();
+      vi.stubGlobal('fetch', trickleFetch(1000));
+      const started = Date.now();
+
+      // The time of the cut is read where the error lands, not after the clock is advanced.
+      const pending = generateCompletion(baseOptions).then(
+        () => null,
+        (e: unknown) => ({ error: e, at: Date.now() }),
+      );
+      await vi.advanceTimersByTimeAsync(LLM_CALL_TOTAL_MS + 60_000);
+      const { error, at } = (await pending) as { error: unknown; at: number };
+      const elapsedMs = at - started;
+
+      expect(error).toBeInstanceOf(Error);
+      expect(elapsedMs).toBeGreaterThanOrEqual(LLM_CALL_TOTAL_MS);
+      expect(elapsedMs).toBeLessThan(LLM_CALL_TOTAL_MS + 5_000);
+      expect(ledgerWrites('refund:')).toHaveLength(1);
+      expect(ledgerWrites('settle:')).toHaveLength(0);
+      expect(mockPrisma.aiUsageLog.create).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a retry that wakes after the limit ends at most LLM_RETRY_OVERSHOOT_MS late: no third attempt, one refund', async () => {
+    vi.useFakeTimers();
+    try {
+      fakeClockTimeoutSignal();
+      // Attempt 1 fails 100 ms before the limit; the 1 s backoff then wakes after it.
+      const fetchMock = failingFetch(LLM_CALL_TOTAL_MS - 100);
+      vi.stubGlobal('fetch', fetchMock);
+      const started = Date.now();
+
+      const pending = generateCompletion(baseOptions).then(
+        () => null,
+        (e: unknown) => ({ error: e, at: Date.now() }),
+      );
+      await vi.advanceTimersByTimeAsync(LLM_CALL_TOTAL_MS + LLM_RETRY_OVERSHOOT_MS + 60_000);
+      const { error, at } = (await pending) as { error: unknown; at: number };
+      const elapsedMs = at - started;
+
+      expect(error).toBeInstanceOf(Error);
+      expect(elapsedMs).toBeLessThanOrEqual(LLM_CALL_TOTAL_MS + LLM_RETRY_OVERSHOOT_MS);
+      // The second attempt is made once the backoff ends; the signal has fired, so nothing after it.
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(ledgerWrites('refund:')).toHaveLength(1);
+      expect(ledgerWrites('settle:')).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('the settle transaction bounds its lock wait before it takes the tenant lock (NG-510 Ö-1)', () => {
+  it('lock_timeout is set to SETTLE_LOCK_WAIT_MS inside the settle transaction, ahead of the advisory lock', async () => {
+    stubCompleteAnswer();
+    const statements: string[] = [];
+    mockPrisma.withTenant.mockImplementation(async (_t: string, cb: (tx: unknown) => Promise<unknown>) =>
+      cb({
+        aiUsageLog: mockPrisma.aiUsageLog,
+        creditLedger: mockPrisma.creditLedger,
+        $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+          statements.push(`${strings.join('?')} :: ${values.map(String).join(',')}`);
+          return 0;
+        },
+      }),
+    );
+
+    await generateCompletion(baseOptions);
+
+    const bound = statements.findIndex((s) => s.includes('lock_timeout') && s.includes(`${SETTLE_LOCK_WAIT_MS}ms`));
+    expect(bound).toBeGreaterThanOrEqual(0);
+    expect(statements[bound + 1]).toContain('pg_advisory_xact_lock');
+  });
+
+  it('the lock-wait limit is 4 min: below the 5 min tail the reconciler leaves for its writes', () => {
+    expect(SETTLE_LOCK_WAIT_MS).toBe(4 * 60_000);
+  });
+
+  it('lockTenantCredits itself bounds the wait for every caller (M17/M18 included), ahead of the advisory lock', async () => {
+    const statements: string[] = [];
+    const tx = {
+      $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        statements.push(`${strings.join('?')} :: ${values.map(String).join(',')}`);
+        return 0;
+      },
+    };
+
+    await lockTenantCredits(tx as never, 't1');
+
+    expect(statements).toHaveLength(2);
+    expect(statements[0]).toContain('lock_timeout');
+    expect(statements[0]).toContain(`${SETTLE_LOCK_WAIT_MS}ms`);
+    expect(statements[1]).toContain('pg_advisory_xact_lock');
+  });
+});

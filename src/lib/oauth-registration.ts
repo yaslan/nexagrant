@@ -26,6 +26,7 @@ import type { InvitationSignInView } from './invitations/accept';
 import { acknowledgementMatchesCurrent } from './legal/consent-documents';
 import { bindTransactionToTenant, writeRegistrationConsent } from './legal/registration-consent';
 import { readinessSettings } from './readiness/account';
+import { withSystemScopeIn } from './system-scope';
 import { withNewTenantGateRules } from './gates/g1-rules';
 import { startNgTrialAtRegistration } from './billing/nexagrant/repository';
 
@@ -409,14 +410,19 @@ export async function registerOAuthUserWithInvite(
   input: OAuthInviteRegistration
 ): Promise<User> {
   return client.$transaction(async (tx) => {
-    const user = await tx.user.create({
-      data: {
-        email: input.user.email,
-        name: input.user.name ?? null,
-        image: input.user.image ?? null,
-        emailVerified: input.user.emailVerified ?? null,
-      },
-    });
+    // NG-126: "User" is written only in a sealed system scope (prisma/rls.sql,
+    // identity_write_guard); entered in THIS transaction so the user stays atomic
+    // with what follows it.
+    const user = await withSystemScopeIn(tx, 'subject-scoped', 'oauth.registerWithInviteCode', (stx) =>
+      stx.user.create({
+        data: {
+          email: input.user.email,
+          name: input.user.name ?? null,
+          image: input.user.image ?? null,
+          emailVerified: input.user.emailVerified ?? null,
+        },
+      })
+    );
     const agencyId = await redeemInviteCode(tx, input.code);
     if (!agencyId) throw new InviteCodeRejectedError();
     await bootstrapOAuthTenant(tx, {

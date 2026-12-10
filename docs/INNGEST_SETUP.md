@@ -43,9 +43,20 @@ pnpm jobs:enqueue -- <iş-adı> --force     # önceki elle eklenen iş kalıcı 
 `usage:<modül>` borçlarını bulur ve iade eder. Varsayılan **dry-run**; yazmak için `--apply`.
 
 - `--since` zorunlu: settle işaretinin devreye girdiği an. Bundan önceki teslim edilmiş işler işaretsizdir ve iade edilirdi.
-  Koddaki taban `SETTLE_MARKER_FLOOR` (`scripts/run-ai-reservation-reconcile.ts`), 2026-12-08T10:07:31Z'den önce bir değer reddedilir.
-  Gerçek değer işaretin canlıya çıktığı andır; taban yalnızca en eski mümkün tarihtir.
-- `--before-minutes` (varsayılan ve asgari 30): daha genç borçlar uçuştaki bir koşu olabilir, atlanır.
+  Her modülün tabanı `settleFloor` ile gelir (`src/lib/ai-reservation-reconcile.ts`): M17/M18 için `SETTLE_MARKER_FLOOR`
+  (2026-12-08T10:07:31Z); genel modüller (M2/M6/M7/M9/M10) için `GENERIC_SETTLE_FLOOR` şu an `null` (NG-510 B-1).
+  `null` = fail-closed: genel modüllerde `--since` kabul edilmez ve tarama hiç başlamaz. Bu tabandan önceki `--since` reddedilir.
+  Taban, dev birleşme commit'inin zamanına (2026-12-09T07:44:14Z) ayarlanmamalı: dev canlı değildir ve canlı deploy'dan önce
+  bir taban, canlıda teslim edilmiş işleri iade ettirebilir.
+  Canlı için: `GENERIC_SETTLE_FLOOR` işaretin canlıya çıktığı anla ayarlanır; bu ayrı bir PR'dır. Ayarlanana kadar genel
+  modüller için `--apply` çalıştırılmaz (RELEASE_CHECKLIST §3.1).
+- `--before-minutes` (varsayılan ve asgari `MIN_IN_FLIGHT_MINUTES` = 16 dk): daha genç borçlar uçuştaki bir koşu olabilir,
+  atlanır. Değer, toplam çağrı sınırından türetilir: `LLM_CALL_TOTAL_MS` (10 dk) + yeniden deneme taşması
+  `LLM_RETRY_OVERSHOOT_MS` (7 sn) + kurtarma kuyruğu `RECONCILE_TAIL_MS` (5 dk), dakikaya yukarı yuvarlanır
+  (`src/lib/llm-limits.ts`, `src/lib/ai-reservation-reconcile.ts`). Önceki asgari 30 dk'ydı.
+- Toplam çağrı sınırı (NG-510): `generateCompletion` içindeki her rezerveli çağrı, başlangıcından itibaren en fazla
+  `LLM_CALL_TOTAL_MS` (10 dk) sürer; yeniden denemeler, geri çekilmeler ve gövde okuma dahil. M17'nin kendi `deadlineAt`'i
+  daha kısaysa o geçerlidir (sınır yalnızca kısaltır). Sınırla kesilen çağrı iade edilir (`refund:`), settle yazılmaz.
 - `--modules` (varsayılan `M18`): bilinmeyen modül hata verir. M17 kendi süpürücüsüyle (`m17-stale-runs`) kurtarılır.
 - Çıktı JSON'dur; bir iade başarısız olursa `llm-refund` hata alarmı açılır ve çıkış kodu 1 olur.
 - İade, ledger'a `refund:<modül>` satırı yazar; ikinci koşu bu satırı görüp hiçbir şey yazmaz (idempotent).

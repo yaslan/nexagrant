@@ -6,6 +6,7 @@ import {
   type FirstMessageFields,
 } from '@/lib/email/first-contact';
 import { readFirstMessageSendEnabled } from '@/lib/email/first-message-send-setting';
+import { asRole, can } from '@/lib/rbac';
 
 /**
  * NG-97 — what the consortium page needs to show the app's own first-message send.
@@ -21,11 +22,21 @@ import { readFirstMessageSendEnabled } from '@/lib/email/first-message-send-sett
  */
 export interface FirstMessageControl {
   enabled: boolean;
+  /**
+   * NG-524: the role may send a first message (`send_first_message`, the same door the send route
+   * checks). False → the screen shows a "no permission" line instead of the send form.
+   */
+  canSend: boolean;
   fields: FirstMessageFields | null;
   missing: FirstMessageField[];
 }
 
 const SENDABLE_FIELDS = FIRST_MESSAGE_FIELDS.filter((name) => name !== 'optOutUrl');
+
+/** The role door of the first-message send (src/lib/rbac.ts). A role outside the enum gets false. */
+export function canSendFirstMessage(role: string | null | undefined): boolean {
+  return can(asRole(role), 'send_first_message');
+}
 
 export function firstContactFieldsFromSettings(settings: unknown): FirstMessageFields | null {
   if (!settings || typeof settings !== 'object') return null;
@@ -39,14 +50,18 @@ export function firstContactFieldsFromSettings(settings: unknown): FirstMessageF
   return out;
 }
 
-export async function loadFirstMessageControl(tenantId: string): Promise<FirstMessageControl> {
+export async function loadFirstMessageControl(
+  tenantId: string,
+  role: string | null | undefined,
+): Promise<FirstMessageControl> {
+  const canSend = canSendFirstMessage(role);
   const enabled = await readFirstMessageSendEnabled();
-  if (!enabled) return { enabled: false, fields: null, missing: [] };
+  if (!enabled) return { enabled: false, canSend, fields: null, missing: [] };
 
   const row = await withTenant(tenantId, (tx) =>
     tx.tenant.findUnique({ where: { id: tenantId }, select: { settings: true } })
   );
   const fields = firstContactFieldsFromSettings(row?.settings);
   const missing = missingFirstMessageFields(fields ?? {}).filter((name) => name !== 'optOutUrl');
-  return { enabled: true, fields, missing };
+  return { enabled: true, canSend, fields, missing };
 }

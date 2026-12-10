@@ -1970,6 +1970,33 @@ async function probeFirstContactPurgeCatalog(admin: pg.Client): Promise<{ failur
   return { failures, checks };
 }
 
+/**
+ * NG-126 O-3. identity_write_guard lets the table OWNER through: `pg_has_role(current_user, relowner, 'USAGE')`.
+ * That exemption is safe only while the application role owns no public table and is a member of no role
+ * that does. The rule is measured on the catalogue here, not assumed from the migration's comment.
+ */
+async function probeAppRoleOwnsNothing(client: pg.Client): Promise<{ failures: string[]; checks: string[] }> {
+  const failures: string[] = [];
+  const checks: string[] = [];
+  const exists = (await client.query<{ n: number }>("select count(*)::int as n from pg_roles where rolname = 'fabrika_app'")).rows[0]?.n ?? 0;
+  if (exists === 0) {
+    checks.push('uygulama rolü sahiplik: fabrika_app yok — ölçüm atlandı');
+    return { failures, checks };
+  }
+  const owned = await client.query<{ rel: string }>(
+    `select c.relname::text as rel
+       from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relkind in ('r', 'p')
+        and pg_has_role('fabrika_app', c.relowner, 'USAGE')`
+  );
+  if (owned.rows.length > 0) {
+    failures.push(`uygulama rolü sahiplik: fabrika_app şu tabloların sahibi ya da sahip rolünün üyesi (identity_write_guard muafiyeti ona açılır): ${owned.rows.map((r) => r.rel).join(', ')}`);
+  } else {
+    checks.push('uygulama rolü sahiplik: fabrika_app hiçbir public tablonun sahibi değil ve sahip rollerin üyesi değil (identity_write_guard muafiyeti kapalı)');
+  }
+  return { failures, checks };
+}
+
 async function main() {
   const dotenv = readDotenv();
   const url = process.env.DATABASE_URL ?? dotenv.DATABASE_URL;
@@ -2266,6 +2293,11 @@ async function main() {
       const tokenWrites = await probeExpertPreregTokenWrites(client, measurer.client);
       failures.push(...tokenWrites.failures);
       checks.push(...tokenWrites.checks);
+    }
+    {
+      const ownership = await probeAppRoleOwnsNothing(client);
+      failures.push(...ownership.failures);
+      checks.push(...ownership.checks);
     }
     if (existing.has('ProvinceLeadRoute')) {
       const ownRoute = await probeOwnRouteClose(client, measurer.client);

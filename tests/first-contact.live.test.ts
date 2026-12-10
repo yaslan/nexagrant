@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { presentIds, requireId } from './helpers/teardown-guard';
@@ -45,7 +45,7 @@ const { createDbClient, withTenantOn } = await import('@/lib/db');
 const store = await import('@/lib/email/first-contact-store');
 const { contactSubjectHash } = await import('@/lib/email/first-contact');
 const { withOptOut, emailOptOutHash, legacyEmailOptOutHash } = await import('@/lib/email/opt-out');
-const { EMAIL_UNSUBSCRIBED, EMAIL_DECLINED, recordOptOut } = await import('@/lib/email/opt-out-store');
+const { EMAIL_UNSUBSCRIBED, EMAIL_DECLINED, OPT_OUT_TARGET_LOCK_NAMESPACE, recordOptOut } = await import('@/lib/email/opt-out-store');
 const optOut = await import('@/app/api/email/opt-out/route');
 const { NextRequest } = await import('next/server');
 
@@ -73,7 +73,15 @@ const hashOf = (email: string) => contactSubjectHash(email, state.key!);
  */
 const LOCK_WAIT_MS = 5_000;
 
-function holdClaimLock(subjectHash: string, tenantId: string | null): { locked: Promise<void>; release: () => void; done: Promise<void> } {
+/**
+ * Holds a claim's locks: the subject lock (namespace 54), then the opt-out target locks (namespace
+ * 55, NG-522) in the same order claimFirstContact takes them, and writes its ledger row.
+ */
+function holdClaimLock(
+  subjectHash: string,
+  tenantId: string | null,
+  targets: string[] = []
+): { locked: Promise<void>; release: () => void; done: Promise<void> } {
   let markLocked!: () => void;
   let release!: () => void;
   const locked = new Promise<void>((resolve) => (markLocked = resolve));
@@ -81,6 +89,9 @@ function holdClaimLock(subjectHash: string, tenantId: string | null): { locked: 
   const done = admin!.$transaction(
     async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${subjectHash}, 54))`;
+      for (const target of targets) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${target}, ${OPT_OUT_TARGET_LOCK_NAMESPACE}::bigint))`;
+      }
       if (tenantId) await tx.firstContact.create({ data: { tenantId, subjectHash, sentAt: new Date() } });
       markLocked();
       await released;
@@ -90,24 +101,81 @@ function holdClaimLock(subjectHash: string, tenantId: string | null): { locked: 
   return { locked, release, done };
 }
 
-/** How many sessions are queued (not granted) on the advisory lock of `subjectHash`. */
-async function queuedOnClaimLock(subjectHash: string): Promise<number> {
+/**
+ * How many sessions are queued (not granted) on the advisory lock `key` in `namespace`. Only this
+ * database's locks count (O-3): another database on the same server can hold the same key.
+ */
+async function queuedOnAdvisoryLock(key: string, namespace: 54 | 55): Promise<number> {
   const rows = await admin!.$queryRaw<{ n: number }[]>`
     SELECT count(*)::int AS n FROM pg_locks
     WHERE locktype = 'advisory' AND NOT granted
-      AND classid::text::bigint = ((hashtextextended(${subjectHash}, 54) >> 32) & 4294967295)
-      AND objid::text::bigint = (hashtextextended(${subjectHash}, 54) & 4294967295)`;
+      AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+      AND classid::text::bigint = ((hashtextextended(${key}, ${namespace}::bigint) >> 32) & 4294967295)
+      AND objid::text::bigint = (hashtextextended(${key}, ${namespace}::bigint) & 4294967295)`;
   return rows[0]?.n ?? 0;
 }
 
 /** Polls until a session queues on the lock; throws if none does within LOCK_WAIT_MS. */
-async function waitUntilQueued(subjectHash: string): Promise<void> {
+async function waitUntilQueued(key: string, namespace: 54 | 55 = 54): Promise<void> {
   const deadline = Date.now() + LOCK_WAIT_MS;
   while (Date.now() < deadline) {
-    if ((await queuedOnClaimLock(subjectHash)) > 0) return;
+    if ((await queuedOnAdvisoryLock(key, namespace)) > 0) return;
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
-  throw new Error(`no session queued on the first-contact advisory lock within ${LOCK_WAIT_MS} ms`);
+  throw new Error(`no session queued on the advisory lock (namespace ${namespace}) within ${LOCK_WAIT_MS} ms`);
+}
+
+/**
+ * A decline of tenant A for `target` is in flight (its target lock held, its row written, not yet
+ * committed). A real claim by tenant A for the same person must queue on that target lock, and once
+ * the decline commits, be refused as `blocked` with no ledger row.
+ */
+async function expectClaimRefusedBehindDecline(email: string, target: string): Promise<void> {
+  const subjectHash = hashOf(email);
+  const holder = holdLocks([{ key: target, namespace: OPT_OUT_TARGET_LOCK_NAMESPACE }], (tx) =>
+    tx.auditEvent.create({ data: { tenantId: tenantA, type: EMAIL_DECLINED, target, data: { source: 'test' } } }).then(() => undefined)
+  );
+  let claim: Promise<unknown> | undefined;
+  try {
+    await holder.locked;
+    claim = store.claimFirstContact({ tenantId: tenantA, email });
+    await waitUntilQueued(target, OPT_OUT_TARGET_LOCK_NAMESPACE);
+    holder.release();
+    await holder.done;
+    expect(await claim).toEqual({ ok: false, reason: 'blocked' });
+  } finally {
+    holder.release();
+    await holder.done.catch(() => undefined);
+    await claim?.catch(() => undefined);
+  }
+  expect(await admin!.firstContact.count({ where: { subjectHash, tenantId: tenantA } })).toBe(0);
+}
+
+/**
+ * Holds the given advisory locks in one admin transaction, runs `write` inside it, and commits only
+ * when `release` resolves. Stands in for a writer in flight: a claim (subject lock, then target
+ * locks) or an opt-out (its target lock, or its subject lock when it carries one).
+ */
+function holdLocks(
+  locks: { key: string; namespace: 54 | 55 }[],
+  write: (tx: Prisma.TransactionClient) => Promise<void>
+): { locked: Promise<void>; release: () => void; done: Promise<void> } {
+  let markLocked!: () => void;
+  let release!: () => void;
+  const locked = new Promise<void>((resolve) => (markLocked = resolve));
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const done = admin!.$transaction(
+    async (tx) => {
+      for (const { key, namespace } of locks) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, ${namespace}::bigint))`;
+      }
+      await write(tx);
+      markLocked();
+      await released;
+    },
+    { timeout: 30_000 }
+  );
+  return { locked, release, done };
 }
 
 beforeAll(async () => {
@@ -279,6 +347,100 @@ describe('lawyer Q6: platform-wide block, stored as an HMAC', () => {
     }
     expect(await admin!.auditEvent.count({ where: { type: EMAIL_UNSUBSCRIBED, target: hash } })).toBe(1);
     expect(await store.claimFirstContact({ tenantId: tenantB, email })).toEqual({ ok: false, reason: 'blocked' });
+  });
+
+  test('NG-522: a decline (no subject) queues behind a claim in flight for the same person, then holds', async () => {
+    // The race of NG-513 Ö2: the claim reads the opt-outs, then a decline commits before the claim
+    // writes its ledger row. The decline carries no subject lock, so it must take the target lock
+    // the claim holds. Here the claim is in flight (subject lock and both target locks held, its row
+    // written). The decline must queue on the target lock. Removing lockOptOutTarget from recordOptOut
+    // makes the decline answer at once, waitUntilQueued throws, and the test is red.
+    const email = nextEmail();
+    const target = emailOptOutHash(email, SECRET);
+    const legacy = legacyEmailOptOutHash(email);
+    const subjectHash = hashOf(email);
+    optOutRows.push(target);
+    const holder = holdClaimLock(subjectHash, tenantA, [target, legacy]);
+    let declining: Promise<void> | undefined;
+    try {
+      await holder.locked;
+      declining = recordOptOut({ kind: 'decline', hash: target, source: 'first-message', tenantId: tenantA });
+      await waitUntilQueued(target, OPT_OUT_TARGET_LOCK_NAMESPACE);
+      holder.release();
+      await holder.done;
+      await declining;
+    } finally {
+      holder.release();
+      await holder.done.catch(() => undefined);
+      await declining?.catch(() => undefined);
+    }
+    expect(await admin!.auditEvent.count({ where: { tenantId: tenantA, type: EMAIL_DECLINED, target } })).toBe(1);
+    // The decline committed after the claim: from now on tenant A is refused.
+    expect(await store.claimFirstContact({ tenantId: tenantA, email })).toEqual({ ok: false, reason: 'blocked' });
+  });
+
+  test('NG-522: a legacy (NG-42 SHA-256) decline also queues behind the claim', async () => {
+    // The same race through a link issued before NG-502: its `h` is the keyless SHA-256 target.
+    const email = nextEmail();
+    const legacy = legacyEmailOptOutHash(email);
+    const subjectHash = hashOf(email);
+    optOutRows.push(legacy);
+    const holder = holdClaimLock(subjectHash, tenantA, [emailOptOutHash(email, SECRET), legacy]);
+    let declining: Promise<void> | undefined;
+    try {
+      await holder.locked;
+      declining = recordOptOut({ kind: 'decline', hash: legacy, source: 'first-message', tenantId: tenantA });
+      await waitUntilQueued(legacy, OPT_OUT_TARGET_LOCK_NAMESPACE);
+      holder.release();
+      await holder.done;
+      await declining;
+    } finally {
+      holder.release();
+      await holder.done.catch(() => undefined);
+      await declining?.catch(() => undefined);
+    }
+    expect(await admin!.auditEvent.count({ where: { tenantId: tenantA, type: EMAIL_DECLINED, target: legacy } })).toBe(1);
+    expect(await store.claimFirstContact({ tenantId: tenantA, email })).toEqual({ ok: false, reason: 'blocked' });
+  });
+
+  // NG-504 B-1: the claim side, measured with the REAL claimFirstContact. The holder below stands in
+  // for the writer; the claim must queue on the lock, and only the committed writer's row can refuse it.
+  // Removing a lock line from claimFirstContact (first-contact-store.ts:68 subject, :72 target) makes
+  // the claim answer `ok` at once, waitUntilQueued throws, and the test is red.
+  test('NG-504 B-1: a claim queues on a decline in flight (HMAC target, ns 55), then is refused', async () => {
+    const email = nextEmail();
+    const target = emailOptOutHash(email, SECRET);
+    optOutRows.push(target);
+    await expectClaimRefusedBehindDecline(email, target);
+  });
+
+  test('NG-504 B-1: a claim queues on a legacy decline in flight (NG-42 SHA-256 target, ns 55), then is refused', async () => {
+    const email = nextEmail();
+    const legacy = legacyEmailOptOutHash(email);
+    optOutRows.push(legacy);
+    await expectClaimRefusedBehindDecline(email, legacy);
+  });
+
+  test('NG-504 B-1: a claim queues on an unsubscribe in flight (subject lock, ns 54), then is refused', async () => {
+    const email = nextEmail();
+    const subjectHash = hashOf(email);
+    const holder = holdLocks([{ key: subjectHash, namespace: 54 }], (tx) =>
+      tx.contactBlock.create({ data: { subjectHash, source: 'opt-out-link' } }).then(() => undefined)
+    );
+    let claim: Promise<unknown> | undefined;
+    try {
+      await holder.locked;
+      claim = store.claimFirstContact({ tenantId: tenantA, email });
+      await waitUntilQueued(subjectHash, 54);
+      holder.release();
+      await holder.done;
+      expect(await claim).toEqual({ ok: false, reason: 'blocked' });
+    } finally {
+      holder.release();
+      await holder.done.catch(() => undefined);
+      await claim?.catch(() => undefined);
+    }
+    expect(await admin!.firstContact.count({ where: { subjectHash, tenantId: tenantA } })).toBe(0);
   });
 
   test('an NG-42 decline holds only the tenant it was given to (NG-97 review B5)', async () => {

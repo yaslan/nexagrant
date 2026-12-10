@@ -475,12 +475,17 @@ const ALLOWED_FALLBACKS: ReadonlySet<string> = new Set([
 /** Any mint of the TenantTx brand. */
 const BRAND_CAST = /\bas\s+(?:unknown\s+as\s+)?TenantTx\b/g;
 
-/** Any use of the sanctioned cross-tenant path. */
-const SYSTEM_SCOPE_CALL = /\bwithSystemScope(?:On)?\s*\(/g;
+/**
+ * Any use of the sanctioned cross-tenant path. `withSystemScopeIn` (NG-126) enters
+ * the same sealed scope inside a transaction the caller holds; it is counted here
+ * too, or it would be the mute button CHECK D exists to prevent.
+ */
+const SYSTEM_SCOPE_CALL = /\bwithSystemScope(?:On|In)?\s*\(/g;
 /**
  * The purpose literal, read out of the raw source within a short window of the
  * call — a window rather than the same line because prettier wraps a three-
- * argument call, and `withSystemScopeOn` puts a client in front of the purpose.
+ * argument call, and `withSystemScopeOn` / `withSystemScopeIn` put a client or a
+ * transaction in front of the purpose.
  */
 const SYSTEM_SCOPE_PURPOSE = /['"]([a-z][a-z-]*)['"]/;
 const KNOWN_PURPOSES: ReadonlySet<string> = new Set([

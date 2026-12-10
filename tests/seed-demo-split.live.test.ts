@@ -111,6 +111,7 @@ if (!reachable) {
 describe.skipIf(!reachable)(SUITE, () => {
   let created = false;
   let push: Run | undefined;
+  let rls: Run | undefined;
   const runs: Record<string, Run> = {};
   const counts: Record<string, Counts> = {};
   let demoTenantAfterReference = -1;
@@ -138,6 +139,10 @@ describe.skipIf(!reachable)(SUITE, () => {
     created = true;
     push = run(PRISMA, ['db', 'push'], { NODE_ENV: 'test', SEED_DEMO: '' });
     if (push.status !== 0) return;
+    // db:setup applies the RLS policies and enter_system_scope() before it seeds (scripts/db-setup.sh). The seed
+    // writes User through withSystemScope (NG-126 fix2), so the scratch schema needs the same functions.
+    rls = run(TSX, ['scripts/apply-rls.ts'], { NODE_ENV: 'test', SEED_DEMO: '' });
+    if (rls.status !== 0) return;
     tables = (
       await onDb<{ t: string }>(
         `SELECT table_name AS t FROM information_schema.tables
@@ -175,6 +180,7 @@ describe.skipIf(!reachable)(SUITE, () => {
 
   it('builds the scratch schema and counts every named table', () => {
     expect(push?.status, push?.output).toBe(0);
+    expect(rls?.status, rls?.output).toBe(0);
     for (const t of [...REFERENCE, ...DEMO, 'BlogPost']) expect(tables, t).toContain(t);
   });
 

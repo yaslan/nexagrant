@@ -4376,7 +4376,9 @@
   },
   "OutreachDelivery": {
     "openMail": "E-posta programında aç",
-    "mailtoHint": "Uygulamadan gönderim kapalı. Taslak e-posta programınızda açılır; alıcıyı orada yazarsınız."
+    "mailtoHint": "Uygulamadan gönderim kapalı. Taslak e-posta programınızda açılır; alıcıyı orada yazarsınız.",
+    "noPermission": "Yetkiniz yok: ilk mesajı uygulamadan yalnız kiracı sahibi ve yöneticisi gönderebilir.",
+    "mailtoTooLong": "Taslak e-posta bağlantısına sığmayacak kadar uzun. Metni kopyala düğmesiyle kopyalayıp e-posta programınıza yapıştırın."
   },
   "PartnerOutreach": {
     "title": "Dış kaynaklarda ortak ara",
