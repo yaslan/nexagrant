@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { presentIds } from './helpers/teardown-guard';
+import { rolledBack } from './helpers/rolled-back-probe';
 import type { PrismaClient } from '@prisma/client';
 
 /**
@@ -187,15 +188,9 @@ describe('NG-126 identity_write_guard (as fabrika_app)', () => {
     if (!ready) return ctx.skip(skipReason);
     const userId = await plainUser('trunc');
     await admin!.account.create({ data: { userId, type: 'oidc', provider: 'google', providerAccountId: `sub-trunc-${RUN}` } });
-    // Rolled back on purpose: if the guard ever let TRUNCATE through, the sentinel throw below would undo it,
-    // so the proof cannot empty a table even when it fails.
-    const msg = await refusal(
-      app!.$transaction(async (tx) => {
-        await tx.$executeRawUnsafe('TRUNCATE "Account"');
-        throw new Error('TRUNCATE_ACCEPTED');
-      })
-    );
-    expect(msg).toMatch(/identity tables are written only inside a sealed system scope|permission denied for table "?Account"?/);
+    // Rolled back on purpose: if the guard ever let TRUNCATE through, the sentinel throw inside rolledBack would
+    // undo it, so the proof cannot empty a table even when it fails. The scanners exempt this statement only here.
+    const msg = await refusal(rolledBack(app!, 'TRUNCATE "Account"'));    expect(msg).toMatch(/identity tables are written only inside a sealed system scope|permission denied for table "?Account"?/);
     expect(await admin!.account.count({ where: { userId } })).toBe(1);
   });
 
