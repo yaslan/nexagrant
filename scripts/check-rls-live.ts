@@ -76,6 +76,8 @@ const PROBE_TENANT_B = 'rls-verify-probe-b';
 
 /** `--require-db`: an unreachable or unset database fails instead of skipping. */
 const REQUIRE_DB = process.argv.includes('--require-db');
+/** `--allow-empty`: first install only. No tenant row yet, so unmeasured reads do not fail the run (NG-528). */
+const ALLOW_EMPTY = process.argv.includes('--allow-empty');
 
 function skipped(reason: string): void {
   if (REQUIRE_DB) {
@@ -2335,9 +2337,15 @@ async function main() {
       process.exit(1);
     }
 
-    console.log(
-      `\n${rlsVerdict({ models: models.length, role: measurer.caps.rolname, readTables: populated.length, writeMeasured: existing.has('AiUsageLog') })}`
-    );
+    const writeMeasured = existing.has('AiUsageLog');
+    const verdict = rlsVerdict({ models: models.length, role: measurer.caps.rolname, readTables: populated.length, writeMeasured });
+    console.log(`\n${verdict.text}`);
+    // A partial measurement is not a pass: `ops.sh verify` decides by the exit code (NG-528 F1).
+    // exitCode, not exit(): the `finally` below still has to drop the probe role.
+    if (!verdict.green && !(ALLOW_EMPTY && writeMeasured)) {
+      if (writeMeasured) console.error('   Yalnız ilk kurulumda (henüz hiç kiracı yokken): --allow-empty');
+      process.exitCode = 1;
+    }
   } finally {
     await measurer?.cleanup().catch(() => {});
     await truth?.cleanup().catch(() => {});

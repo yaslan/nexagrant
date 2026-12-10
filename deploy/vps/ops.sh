@@ -10,6 +10,7 @@
 #   deploy/vps/ops.sh migrate    # prisma/migrations, apply-order.txt sırasıyla (psql, host üzerinde) — sahip rol
 #   deploy/vps/ops.sh seed       # prisma/seed.ts — SEED_DEMO=false (RUNBOOK §4 adım 6, K3)
 #   deploy/vps/ops.sh verify     # RLS canlı doğrulama (scripts/check-rls-live.ts --require-db) — uygulama rolü
+#   deploy/vps/ops.sh verify-first-install  # aynısı + --allow-empty: YALNIZ ilk kurulum, henüz hiç kiracı yokken (RUNBOOK §4 adım 7)
 #
 # Sırlar iki dosyada (FO-301 Y-5):
 #   .env.prod  → uygulama sırları (web ve worker bunu alır).
@@ -111,6 +112,9 @@ case "${1:-}" in
       || die "R-1 DUR: TopicMatch kontrolü devam ettirmiyor (bkz. R1_SONUC satırı yukarıda)"
     ;;
   verify)   worker_run app node_modules/.bin/tsx scripts/check-rls-live.ts --require-db ;;
+  verify-first-install)
+    # NG-528: boş kurulumda okuma ölçülemez; verify bunu başarısız sayar. Bu komut yalnız o durumu kabul eder.
+    worker_run app node_modules/.bin/tsx scripts/check-rls-live.ts --require-db --allow-empty ;;
   migrate)
     # Host psql: sahip URL'i (.env.db'deki OWNER_DATABASE_URL) okur; dosyayı source etmez, şifreyi ekrana basmaz.
     # DB-1 (Supabase): URL'deki sertifika yolu konteyner yoludur (/app/certs/...); host'ta aynı dosya depo
@@ -121,7 +125,7 @@ case "${1:-}" in
     DATABASE_URL="$url" scripts/apply-migrations.sh
     ;;
   *)
-    echo "kullanım: $0 {bootstrap|r1|diff|push|rls-role|rls|migrate|seed|verify}" >&2
+    echo "kullanım: $0 {bootstrap|r1|diff|push|rls-role|rls|migrate|seed|verify|verify-first-install}" >&2
     exit 2
     ;;
 esac
