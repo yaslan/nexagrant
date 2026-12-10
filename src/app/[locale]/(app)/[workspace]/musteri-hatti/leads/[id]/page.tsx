@@ -12,6 +12,8 @@ import { LiveNoticeProvider } from '../../_components/live-notice';
 import { eligibilityCallChoices, listEligibilityReports } from '@/modules/m18/server/eligibility';
 import { aiCreditEntry } from '@/lib/billing/catalog';
 import { ApproveReportButton, EligibilityForm, EnrichmentPanel, PreAssessmentLabel } from '../../_components/ai-panels';
+import { HideLeadContactButton } from '../../_components/hide-lead-contact';
+import { leadContactRetentionDays } from '@/lib/lead-contact/retention';
 
 export default async function LeadDetailPage({
   params,
@@ -23,6 +25,8 @@ export default async function LeadDetailPage({
   const locked = await moduleGate('M18', locale);
   if (locked) return locked;
   const canWrite = can(asRole(role), 'client_pipeline_write');
+  const isAdmin = can(asRole(role), 'client_pipeline_admin');
+  const purgeDays = leadContactRetentionDays();
   const t = await getTranslations({ locale, namespace: 'm18' });
   const back = `/${locale}/${workspace}/musteri-hatti/leads`;
 
@@ -73,6 +77,11 @@ export default async function LeadDetailPage({
                   <span className="font-medium">{c.fullName}</span>{' '}
                   <span className="text-slate-600">{[c.title, c.email].filter(Boolean).join(', ')}</span>
                   {c.doNotContact ? <span className="ml-2 text-red-700">{t('lead.doNotContact')}</span> : null}
+                  {isAdmin ? (
+                    <span className="ml-2">
+                      <HideLeadContactButton leadContactId={c.id} purgeDays={purgeDays} />
+                    </span>
+                  ) : null}
                 </li>
               ))}
             </ul>

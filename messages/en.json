@@ -6287,7 +6287,14 @@
       "email": "Email",
       "phone": "Phone",
       "website": "Website",
-      "legalName": "Legal name"
+      "legalName": "Legal name",
+      "hideContact": "Remove person",
+      "hideContactTitle": "Remove this person?",
+      "hideContactBody": "The person is removed from lists straight away. After {days} days, the person and their contact records are permanently deleted. This cannot be undone.",
+      "hideContactConfirm": "Remove person",
+      "hideContactCancel": "Cancel",
+      "hideContactClose": "Close",
+      "hideContactFailed": "The person could not be removed. Please try again."
     },
     "deal": {
       "heading": "New deal",

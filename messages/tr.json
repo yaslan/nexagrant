@@ -6287,7 +6287,14 @@
       "email": "E-posta",
       "phone": "Telefon",
       "website": "Web sitesi",
-      "legalName": "Ticaret unvanı"
+      "legalName": "Ticaret unvanı",
+      "hideContact": "Kişiyi kaldır",
+      "hideContactTitle": "Bu kişi kaldırılsın mı?",
+      "hideContactBody": "Kişi hemen listelerden kaldırılır. {days} gün sonra kişi ve temas kayıtları kalıcı olarak silinir. Bu işlem geri alınamaz.",
+      "hideContactConfirm": "Kişiyi kaldır",
+      "hideContactCancel": "Vazgeç",
+      "hideContactClose": "Kapat",
+      "hideContactFailed": "Kişi kaldırılamadı. Lütfen tekrar deneyin."
     },
     "deal": {
       "heading": "Yeni fırsat",

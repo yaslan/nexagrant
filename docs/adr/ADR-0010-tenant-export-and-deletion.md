@@ -85,6 +85,8 @@ fonbridge-export-<slug>-<YYYYMMDD>.zip
 7. **`DELETE FROM "Tenant"`:** geri kalan 29 tablo cascade ile gider.
 8. Hata olursa kurum başına `SystemAlert` yazılır. Yalnız kod ve kurum id'si taşır, içerik taşımaz (`buildPurgeFailureAlert` kalıbı, `users-scheduled-deletion.ts:46-64`).
 
+**Kişi düzeyi (NG-516, K-591271 = A):** Bu ADR kurum silmesini anlatır; dış kişi (`LeadContact`) için ayrı bir yol vardır. Yönetici kişiyi gizler (`deletedAt`, `deletionReason = 'admin_hidden'`, denetim `lead_contact.hidden`), geri alma yoktur, kalıcı silme 180 gün sonra `lead-contact-purge` ile yapılır (`src/modules/m18/server/lead-contact-hide.ts`, `src/lib/lead-contact/retention.ts`). Kurum silmesinin 1–8 adımları bu kişi yolunu kapsamaz.
+
 **Doğrulanması gereken varsayım:** FK cascade eylemlerinin RLS'e takılmadığı varsayılıyor. PostgreSQL'de referans bütünlüğü RLS'i atlar. `MeetingBrief` yorumu da aynı şeyi söylüyor (`schema.prisma:1376-1377`: "constraint checks bypass RLS"). Bu, `fabrika_app` ile canlı testte ölçülecek (kart U-3). Ölçüm başarısız çıkarsa 7. adım sahip rolüyle çalışan bir SECURITY DEFINER fonksiyona taşınır.
 
 ### 2.4 30 gün bekleme ve bekleme sırasındaki durum
