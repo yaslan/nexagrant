@@ -113,6 +113,11 @@ test.afterAll(async () => {
 test('NG-512: switch off → the draft opens in the mail program (mailto from the same text), no send form', async ({ page }) => {
   test.setTimeout(180_000);
   await setSwitch(false);
+  // NG-525: a mailto draft is closed while a Q7 part is missing, so the Q7 parts are saved first.
+  await prisma.tenant.update({
+    where: { id: TENANT },
+    data: { settings: { ...((settingsBefore ?? {}) as Record<string, unknown>), firstContact: Q7 } },
+  });
   const email = await openPartner(page);
 
   const mailto = email.getByTestId('outreach-mailto');
@@ -123,10 +128,17 @@ test('NG-512: switch off → the draft opens in the mail program (mailto from th
 
   const subject = await page.getByTestId('outreach-subject').inputValue();
   const body = await page.getByTestId('outreach-body').inputValue();
-  const expected = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body.replace(/\r?\n/g, '\r\n'))}`;
-  await expect(mailto).toHaveAttribute('href', expected);
+  // The mailto body is the screen's draft plus the Q7 footer and the refusal line (NG-525).
+  const href = (await mailto.getAttribute('href')) ?? '';
+  expect(href.startsWith('mailto:?subject=')).toBe(true);
+  expect(href).toContain(`subject=${encodeURIComponent(subject)}`);
+  const decodedBody = new URL(href).searchParams.get('body') ?? '';
+  const normalize = (s: string) => s.replace(/\r\n/g, '\n');
+  expect(normalize(decodedBody).startsWith(normalize(body))).toBe(true);
+  expect(decodedBody).toContain(Q7.privacyPolicyUrl);
+  expect(decodedBody).toContain(Q7.senderOrganization);
   expect(body).toContain(ORG_NAME);
-  expect(expected).toContain('%C5%9Eebeke'); // "Ş" as UTF-8
+  expect(href).toContain('%C5%9Eebeke'); // "Ş" as UTF-8
   await email.screenshot({ path: `${SHOTS}/NG-512-partner-anahtar-kapali.png` });
 });
 
