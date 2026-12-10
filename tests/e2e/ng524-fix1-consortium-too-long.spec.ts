@@ -58,7 +58,26 @@ test.beforeAll(async () => {
   const row = await prisma.platformSetting.findUnique({ where: { key: SWITCH }, select: { value: true } });
   switchBefore = { existed: row !== null, value: row?.value === true };
   await rollback();
-  await prisma.tenant.create({ data: { id: TENANT, name: SLUG, slug: SLUG, country: 'TR', orgType: 'SME', kind: 'ORGANIZATION' } });
+  // NG-525: the mailto draft (switch off) needs the five Q7 parts; a missing part closes it.
+  await prisma.tenant.create({
+    data: {
+      id: TENANT,
+      name: SLUG,
+      slug: SLUG,
+      country: 'TR',
+      orgType: 'SME',
+      kind: 'ORGANIZATION',
+      settings: {
+        firstContact: {
+          senderOrganization: 'NG524F1 Gönderen Kurum',
+          senderPerson: 'NG524F1 Koordinatör',
+          dataSource: 'Kurumların kamuya açık iletişim bilgileri',
+          purpose: 'Konsorsiyum daveti',
+          privacyPolicyUrl: 'https://example.com/gizlilik',
+        },
+      } as never,
+    },
+  });
   await prisma.workspace.create({ data: { id: WORKSPACE, tenantId: TENANT, name: SLUG, slug: SLUG } });
   await prisma.user.create({ data: { id: USER, email: EMAIL, name: SLUG, locale: 'tr' } });
   await prisma.membership.create({ data: { userId: USER, tenantId: TENANT, role: 'TENANT_OWNER', workspaceIds: [WORKSPACE] } });

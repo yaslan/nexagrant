@@ -62,6 +62,10 @@ async function decide(input: FirstContactInput, record: boolean): Promise<FirstC
   // NG-522: the two targets an opt-out of this address can carry (the HMAC, and the NG-42 SHA-256
   // of a link issued before NG-502). Both are locked below, in this order, after the subject lock.
   const optOutTargets = [emailOptOutHash(email, secret), legacyEmailOptOutHash(email)];
+  // Two-step boundary, on purpose. This DB pre-filter is `gte` (wide): a row dated exactly
+  // `now - days` comes back. The decision is `>` inside crossTenantCooldownActive: for another
+  // tenant the period is over at exactly `days`. Do NOT change the filter to `gt` alone: the
+  // sender's own row at that exact instant feeds `ownInWindow` below, and `gt` would change it.
   const windowStart = new Date(now.getTime() - days * 86_400_000);
   return withSystemScope('subject-scoped', record ? 'first-contact.claim' : 'first-contact.check', async (tx) => {
     // Two tenants claiming the same person at the same moment queue here, so only one wins.

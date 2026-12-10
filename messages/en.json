@@ -4382,7 +4382,9 @@
     "openMail": "Open in e-mail program",
     "mailtoHint": "The app's own sending is off. The draft opens in your e-mail program; you add the recipient there.",
     "noPermission": "No permission: only the tenant owner and an admin can send the first message from the app.",
-    "mailtoTooLong": "The draft is too long for an e-mail link. Use the Copy text button to copy it and paste it into your e-mail program."
+    "mailtoTooLong": "The draft is too long for an e-mail link. Use the Copy text button to copy it and paste it into your e-mail program.",
+    "refuseLine": "If you do not want to receive this message, reply to this e-mail to tell us.",
+    "q7SettingsLink": "Complete the sender details in settings"
   },
   "PartnerOutreach": {
     "title": "Search for partners on external sites",
@@ -6289,7 +6291,14 @@
       "email": "Email",
       "phone": "Phone",
       "website": "Website",
-      "legalName": "Legal name"
+      "legalName": "Legal name",
+      "hideContact": "Remove person",
+      "hideContactTitle": "Remove this person?",
+      "hideContactBody": "The person is removed from lists straight away. After {days} days, the person and their contact records are permanently deleted. This cannot be undone.",
+      "hideContactConfirm": "Remove person",
+      "hideContactCancel": "Cancel",
+      "hideContactClose": "Close",
+      "hideContactFailed": "The person could not be removed. Please try again."
     },
     "deal": {
       "heading": "New deal",

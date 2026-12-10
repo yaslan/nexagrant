@@ -92,6 +92,10 @@ const KNOWN: Record<string, string> = {
     'NG-496: `ids` is the `id` column of the batch `findMany` (take = PURGE_BATCH_SIZE, `{ tenantId, deletedAt < cutoff }`) read just above in purgeTenant; a primary key, never undefined, never client input; an empty array matches nothing. The `primaryContactId` and `id` filters sit beside a `tenantId` scope.',
   'src/lib/lead-contact/retention.ts { tenantId } (shorthand)':
     'NG-496: `tenantId` is the tenant of the withTenant transaction the purge runs in (the id the tenant list was read from), never client input; `ids` beside it are primary keys read in the same transaction.',
+  'src/modules/m18/server/lead-contact-hide.ts { id } (shorthand)':
+    'NG-516: `id` is the return value of LeadContactIdSchema.parse(leadContactId) one line above, which throws on anything outside the id pattern; never undefined, never raw client input.',
+  'src/modules/m18/server/lead-contact-hide.ts { tenantId } (shorthand)':
+    'NG-516: `tenantId` is the function parameter; the server action passes the session tenant from requireTenantAction and runs the call inside withTenant, so it is never client input.',
   'src/lib/invitations/retention.ts AND: [{ tenantId }, due]':
     '`tenantId` is a `groupBy` key of Invitation rows (non-null column); `due` comes from purgeableInvitationWhere, which throws on an invalid cutoff; cron input, no client',
   'src/lib/relationships/stale-reminder.ts lastContactAt: r.lastContactAt':

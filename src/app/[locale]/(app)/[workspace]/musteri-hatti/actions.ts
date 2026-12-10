@@ -3,8 +3,10 @@
 import { revalidatePath } from 'next/cache';
 import { getLocale } from 'next-intl/server';
 import { withTenant } from '@/lib/db';
-import { assertModuleAccess } from '@/lib/modules/access';
+import { assertModuleAccess, assertModuleWrite } from '@/lib/modules/access';
 import { requireTenantAction } from '@/lib/tenant';
+import { LeadContactIdSchema } from '@/lib/lead-contact/single-export';
+import { hideLeadContact } from '@/modules/m18/server/lead-contact-hide';
 import { createLead, type CreateLeadResult } from '@/modules/m18/server/leads-repo';
 import { createDeal, DealTransitionError, moveDealStage } from '@/modules/m18/server/deals-repo';
 import { createTask, setTaskDone } from '@/modules/m18/server/tasks-repo';
@@ -169,6 +171,31 @@ export async function mergeLeadsAction(input: unknown): Promise<ActionResult<Mer
     if (!merged) return { ok: false, code: 'NOT_FOUND' } as const;
     revalidatePath('/', 'layout');
     return { ok: true, data: merged } as const;
+  } catch (e) {
+    return invalidOrFailed(e);
+  }
+}
+
+const hideLeadContactRequestSchema = z.object({ leadContactId: LeadContactIdSchema });
+
+/**
+ * NG-516 (K-591271 = A): the administrator hides one outside person. Hiding is final here: there is
+ * no restore action. The row is deleted for good 180 days later by the purge (lead-contact-purge).
+ * Only TENANT_OWNER and TENANT_ADMIN hold `client_pipeline_admin`.
+ */
+export async function hideLeadContactAction(
+  input: unknown,
+): Promise<ActionResult<{ status: 'hidden' | 'already_hidden' }>> {
+  try {
+    await assertModuleWrite('M18');
+    const scope = await requireTenantAction({ can: 'client_pipeline_admin' });
+    const req = hideLeadContactRequestSchema.parse(input);
+    const result = await withTenant(scope.tenantId, (tx) =>
+      hideLeadContact(tx, scope.tenantId, scope.userId ?? null, req.leadContactId, new Date())
+    );
+    if (result.status === 'not_found') return { ok: false, code: 'NOT_FOUND' } as const;
+    revalidatePath('/', 'layout');
+    return { ok: true, data: { status: result.status } } as const;
   } catch (e) {
     return invalidOrFailed(e);
   }

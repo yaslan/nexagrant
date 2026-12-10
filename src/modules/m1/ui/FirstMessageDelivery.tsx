@@ -1,9 +1,20 @@
 'use client';
 
-import { useTranslations } from 'next-intl';
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import { useLocale, useTranslations } from 'next-intl';
 
 import type { FirstMessageField, FirstMessageFields } from '@/lib/email/first-contact';
-import { buildMailto, firstMessageDeliveryMode, mailtoFits } from '@/modules/m1/outreach';
+import { getWorkspaceRoute } from '@/lib/routes';
+import {
+  Q7_FOOTER_FIELDS,
+  buildMailto,
+  firstMessageDeliveryMode,
+  mailtoDraftBody,
+  mailtoFits,
+  q7FooterValues,
+  type Q7FooterLabels,
+} from '@/modules/m1/outreach';
 import { CopyButton, outreachButtonClass } from './CopyButton';
 import { FirstMessageSender } from './FirstMessageSender';
 
@@ -12,15 +23,20 @@ import { FirstMessageSender } from './FirstMessageSender';
  *
  * - Switch `first_message_send_enabled` ON  → only FirstMessageSender (the app sends after approval;
  *   a missing lawyer Q7 part keeps its button closed).
- * - Switch OFF (or unread) → only a mailto link built by `buildMailto` from the same subject/body,
- *   with an empty recipient. The user sends it from their own e-mail program.
+ * - Switch OFF (or unread) → only a mailto link built from the same subject and body, with an empty
+ *   recipient. The user sends it from their own e-mail program.
+ *
+ * NG-525 (K-1 = B): the mailto draft carries the same Q7 footer as the app's send (outreach.ts
+ * q7FooterText) and a refusal line. It is shown only when every Q7 part is present; otherwise the link
+ * is not drawn and the send screen's "missing" notice is shown, with a link to the settings.
  *
  * The branch is `firstMessageDeliveryMode`; /partners/[pic] (PartnerOutreach) and the consortium
  * candidate drafts both render this component and copy neither the branch nor the mailto string.
  *
  * NG-524: in the send branch, `canSend` (the server's `can(role, 'send_first_message')`) decides whether
  * the form is shown; without it the user gets a "no permission" line. A mailto draft longer than
- * MAILTO_MAX_LENGTH gets a hint instead of a link: the copy button above the text carries the draft.
+ * MAILTO_MAX_LENGTH gets a hint and a copy button that carries the full draft (subject, blank line,
+ * body with the Q7 footer) instead of a truncated link.
  */
 
 export interface FirstMessageDeliveryControl {
@@ -43,6 +59,11 @@ const linkClass = outreachButtonClass;
 export function FirstMessageDelivery({ subject, body, control }: FirstMessageDeliveryProps) {
   const t = useTranslations('OutreachDelivery');
   const tOutreach = useTranslations('PartnerOutreach');
+  const tField = useTranslations('FirstContact.fields');
+  const tSend = useTranslations('Consortium.outreach.send');
+  const locale = useLocale();
+  const params = useParams<{ workspace?: string }>();
+  const workspace = params?.workspace ?? '';
 
   if (firstMessageDeliveryMode(control) === 'send' && control) {
     if (!control.canSend) {
@@ -57,7 +78,39 @@ export function FirstMessageDelivery({ subject, body, control }: FirstMessageDel
     );
   }
 
-  if (!mailtoFits(subject, body)) {
+  // Mailto mode. Q7 must be complete: unknown (no control) or any missing part closes the link.
+  const q7Complete = control?.fields != null && control.missing.length === 0;
+  if (!q7Complete) {
+    const missing = control?.fields != null ? control.missing : [...Q7_FOOTER_FIELDS];
+    const missingLabels = missing.map((name) => tField(name)).join(', ');
+    return (
+      <div className="flex flex-col gap-1" data-testid="outreach-mailto-closed">
+        <p role="status" data-testid="first-message-missing" className="text-xs text-amber-900 dark:text-amber-200">
+          {tSend('missing', { fields: missingLabels })}
+        </p>
+        {workspace !== '' && (
+          <Link
+            href={getWorkspaceRoute('settingsFirstMessage', locale, workspace)}
+            className="text-xs font-semibold text-accent underline"
+            data-testid="outreach-mailto-settings-link"
+          >
+            {t('q7SettingsLink')}
+          </Link>
+        )}
+      </div>
+    );
+  }
+
+  const labels: Q7FooterLabels = {
+    senderOrganization: tField('senderOrganization'),
+    senderPerson: tField('senderPerson'),
+    dataSource: tField('dataSource'),
+    purpose: tField('purpose'),
+    privacyPolicyUrl: tField('privacyPolicyUrl'),
+  };
+  const mailBody = mailtoDraftBody(body, q7FooterValues(control.fields), labels, t('refuseLine'));
+
+  if (!mailtoFits(subject, mailBody)) {
     // NG-524 fix1 (B-1): the consortium screen has no other copy button, so the hint carries one.
     return (
       <div className="flex flex-col gap-1" data-testid="outreach-mailto-too-long-box">
@@ -65,7 +118,7 @@ export function FirstMessageDelivery({ subject, body, control }: FirstMessageDel
           {t('mailtoTooLong')}
         </p>
         <div>
-          <CopyButton text={`${subject}\n\n${body}`} label={tOutreach('copyEmail')} />
+          <CopyButton text={`${subject}\n\n${mailBody}`} label={tOutreach('copyEmail')} />
         </div>
       </div>
     );
@@ -73,7 +126,7 @@ export function FirstMessageDelivery({ subject, body, control }: FirstMessageDel
 
   return (
     <div className="flex flex-col gap-1" data-testid="outreach-mailto-box">
-      <a href={buildMailto(subject, body)} className={`${linkClass} self-start`} data-testid="outreach-mailto">
+      <a href={buildMailto(subject, mailBody)} className={`${linkClass} self-start`} data-testid="outreach-mailto">
         {t('openMail')}
       </a>
       <p className="text-xs text-muted">{t('mailtoHint')}</p>
