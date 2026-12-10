@@ -268,10 +268,10 @@ export default async function ConsortiumPage({
 
   // NG-97: the app's own first-message send. A failed read keeps it closed (fail closed).
   const firstMessage = queryFailed
-    ? { enabled: false, fields: null, missing: [] }
-    : await loadFirstMessageControl(tenantId).catch((e) => {
+    ? { enabled: false, canSend: false, fields: null, missing: [] }
+    : await loadFirstMessageControl(tenantId, role).catch((e) => {
         console.error(`[ConsortiumPage] first-message control failed for ${id}: ${errorMessage(e)}`);
-        return { enabled: false, fields: null, missing: [] };
+        return { enabled: false, canSend: false, fields: null, missing: [] };
       });
 
   if (queryFailed) {

@@ -114,9 +114,9 @@ export default async function PartnerDetailPage({
 
   // NG-512: switch on → the app sends the draft; off → mailto. A failed read keeps the app's
   // send closed (fail closed), which leaves the mailto link.
-  const firstMessage = await loadFirstMessageControl(tenantId).catch((e) => {
+  const firstMessage = await loadFirstMessageControl(tenantId, role).catch((e) => {
     console.error(`[PartnerDetailPage] first-message control failed: ${errorMessage(e)}`);
-    return { enabled: false, fields: null, missing: [] };
+    return { enabled: false, canSend: false, fields: null, missing: [] };
   });
 
   return (

@@ -176,6 +176,17 @@ export function buildMailto(subject: string, body: string): string {
   return `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(crlfBody)}`;
 }
 
+/**
+ * NG-524 (Ö-2): the longest `mailto:` link we hand to a mail program, in characters. Outlook on
+ * Windows cuts a longer link and drops the rest of the body without a warning. A draft above this
+ * limit is not turned into a link; the screen shows the text for copy-paste instead (FirstMessageDelivery).
+ */
+export const MAILTO_MAX_LENGTH = 2000;
+
+export function mailtoFits(subject: string, body: string): boolean {
+  return buildMailto(subject, body).length <= MAILTO_MAX_LENGTH;
+}
+
 // ── First-message delivery (NG-512, decision K-591294 = A) ──────────────────────────
 
 /**

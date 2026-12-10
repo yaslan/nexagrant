@@ -14,7 +14,7 @@ import { presentIds, requireId } from './helpers/teardown-guard';
  *  2. a delivered reservation (settle marker) is never refunded;
  *  3. a refund followed by a late settle (NG-498 B-2): the settle is a no-op and an `llm-settle` alert is
  *     written, the delivered result is not silently free;
- *  4. the guards: `before` younger than 30 minutes and an unknown module are refused.
+ *  4. the guards: `before` younger than MIN_IN_FLIGHT_MINUTES and an unknown module are refused.
  *
  * Only the clock is shaped: debits are backdated (createdAt) so they fall outside the in-flight window. No
  * AI provider is called (the reconciler and the credit helpers never reach one). `.live`: needs `pnpm
@@ -52,7 +52,7 @@ vi.mock('@/lib/env', async (importOriginal) => {
 const { aiCreditEntry } = await import('@/lib/billing/catalog');
 const { withTenant } = await import('@/lib/db');
 const llm = await import('@/lib/llm');
-const { reconcileAiReservations } = await import('@/lib/ai-reservation-reconcile');
+const { reconcileAiReservations, MIN_IN_FLIGHT_MINUTES } = await import('@/lib/ai-reservation-reconcile');
 const { reserveM18Action, releaseM18Action, settleM18Action } = await import('@/modules/m18/server/ai-credits');
 
 let admin: PrismaClient | undefined;
@@ -210,11 +210,11 @@ describe('AI credit reservations left open by a crash (NG-498)', () => {
     ).toBe(1);
   });
 
-  test('guards: a before younger than 30 minutes, and an unknown module, are refused', async () => {
+  test('guards: a before younger than MIN_IN_FLIGHT_MINUTES, and an unknown module, are refused', async () => {
     if (!ready) return;
     await expect(
       reconcileAiReservations({ since: new Date(Date.now() - 60 * MIN), before: new Date(), modules: ['M18'], apply: false }),
-    ).rejects.toThrow(/at least 30 minutes/);
+    ).rejects.toThrow(`at least ${MIN_IN_FLIGHT_MINUTES} minutes`);
     await expect(
       reconcileAiReservations({ ...WINDOW(), modules: ['M99'], apply: false }),
     ).rejects.toThrow(/unknown module M99/);

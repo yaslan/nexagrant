@@ -31,10 +31,15 @@ describe('assertReconcilable (NG-498 Ö-2, B-2)', () => {
 
   it('refuses a before younger than the minimum (a live run may still deliver)', () => {
     const before = new Date(Date.now() - 5 * MIN);
-    expect(() => assertReconcilable({ modules: ['M18'], before })).toThrow(/at least 30 minutes/);
+    expect(() => assertReconcilable({ modules: ['M18'], before })).toThrow(`at least ${MIN_IN_FLIGHT_MINUTES} minutes`);
   });
 
   it('refuses before = now (the zero window an operator could pass as --before-minutes 0)', () => {
-    expect(() => assertReconcilable({ modules: ['M18'], before: new Date() })).toThrow(/at least 30 minutes/);
+    expect(() => assertReconcilable({ modules: ['M18'], before: new Date() })).toThrow(`at least ${MIN_IN_FLIGHT_MINUTES} minutes`);
+  });
+
+  it('refuses a before one minute short of the derived minimum (the boundary is the derived value, not a literal)', () => {
+    const before = new Date(Date.now() - (MIN_IN_FLIGHT_MINUTES * MIN - MIN));
+    expect(() => assertReconcilable({ modules: ['M18'], before })).toThrow(`at least ${MIN_IN_FLIGHT_MINUTES} minutes`);
   });
 });

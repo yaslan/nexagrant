@@ -90,6 +90,11 @@ function token(email: string, kind: 'unsubscribe' | 'decline', tenant: string = 
   return signOptOutToken({ kind, hash: emailOptOutHash(email, SECRET), source: 'invitation', tenantId: tenant }, SECRET);
 }
 
+/** A link mailed before NG-502: its `h` is the keyless NG-42 SHA-256 of the address (NG-502 Ö-1). */
+function legacyToken(email: string, kind: 'unsubscribe' | 'decline', tenant: string = tenantId) {
+  return signOptOutToken({ kind, hash: legacyEmailOptOutHash(email), source: 'invitation', tenantId: tenant }, SECRET);
+}
+
 const req = (t: string, init?: { method?: string; body?: string; lang?: string }) =>
   new NextRequest(`http://localhost/api/email/opt-out?t=${encodeURIComponent(t)}`, {
     method: init?.method ?? 'GET',
@@ -137,6 +142,7 @@ beforeEach(async (ctx) => {
 afterAll(async () => {
   if (admin && tenantId) {
     await admin.auditEvent.deleteMany({ where: { tenantId: null, type: requireId(EMAIL_UNSUBSCRIBED, 'type'), target: { in: presentIds(Array.from({ length: seq }, (_, i) => emailOptOutHash(`${RUN}-${i + 1}@example.invalid`, SECRET))) } } });
+    await admin.auditEvent.deleteMany({ where: { tenantId: null, type: requireId(EMAIL_UNSUBSCRIBED, 'type'), target: { in: presentIds(Array.from({ length: seq }, (_, i) => legacyEmailOptOutHash(`${RUN}-${i + 1}@example.invalid`))) } } });
     await admin.tenant.deleteMany({ where: { id: { in: [requireId(tenantId, 'tenantId'), requireId(otherTenantId, 'otherTenantId')] } } });
   }
   await state.rls?.$disconnect();
@@ -196,6 +202,24 @@ describe('opt-out link', () => {
     const row = await admin!.auditEvent.findFirstOrThrow({ where: { type: EMAIL_UNSUBSCRIBED, target: emailOptOutHash(email, SECRET) } });
     expect(row.tenantId).toBeNull();
     expect(JSON.stringify(row)).not.toContain('@');
+  });
+
+  test('NG-502 Ö-1: a link issued before NG-502 (legacy SHA-256 h) works through the route and suppresses', async () => {
+    // The chain: the mail client's one-click POST with the legacy token -> 200 -> the address is
+    // suppressed for every tenant. Removing the legacy target from optedOutIn makes the last line red.
+    const email = nextEmail();
+    const res = await oneClick(legacyToken(email, 'unsubscribe'));
+    expect(res.status).toBe(200);
+    expect(await admin!.auditEvent.count({ where: { type: EMAIL_UNSUBSCRIBED, target: legacyEmailOptOutHash(email) } })).toBe(1);
+    expect(await isEmailOptedOut(email, otherTenantId)).toBe(true);
+  });
+
+  test('NG-502 Ö-1: a legacy decline link suppresses only the tenant it was given to', async () => {
+    const email = nextEmail();
+    const res = await confirm(legacyToken(email, 'decline', tenantId));
+    expect(res.status).toBe(303);
+    expect(await isEmailOptedOut(email, tenantId)).toBe(true);
+    expect(await isEmailOptedOut(email, otherTenantId)).toBe(false);
   });
 
   test('the confirm form redirects to the done page', async () => {

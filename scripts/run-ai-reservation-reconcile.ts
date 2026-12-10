@@ -9,7 +9,8 @@
  *                   Per module: must not be earlier than that module's settle-marker floor (settleFloor in
  *                   src/lib/ai-reservation-reconcile.ts). The generic modules (M2/M6/M7/M9/M10) have no floor
  *                   yet and are refused until GENERIC_SETTLE_FLOOR is set after the NG-501 merge.
- * --before-minutes  Debits younger than this may still be in flight and are skipped (default and minimum 30).
+ * --before-minutes  Debits younger than this may still be in flight and are skipped (default and minimum
+ *                   MIN_IN_FLIGHT_MINUTES = the total call limit + retry overshoot + tail, NG-510).
  * --modules         Comma list of reserving modules (default M18). An unknown module is an error, never a
  *                   silent empty scan. M17 is recovered by its own sweeper (m17-stale-runs, FO-317); include
  *                   it here only after checking the candidates.
@@ -20,7 +21,7 @@
 import 'dotenv/config';
 
 import { prisma } from '../src/lib/db';
-import { MIN_IN_FLIGHT_MINUTES, assertReconcilable, assertSinceAllowed, reconcileAiReservations } from '../src/lib/ai-reservation-reconcile';
+import { GENERIC_SETTLE_FLOOR, MIN_IN_FLIGHT_MINUTES, assertReconcilable, assertSinceAllowed, reconcileAiReservations } from '../src/lib/ai-reservation-reconcile';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -40,7 +41,7 @@ function parse(): { since: Date; before: Date; modules: string[]; apply: boolean
   const modules = (arg('modules') ?? 'M18').split(',').map((m) => m.trim()).filter(Boolean);
   const before = new Date(Date.now() - minutes * 60_000);
   assertReconcilable({ modules, before });
-  assertSinceAllowed({ modules, since });
+  assertSinceAllowed({ modules, since }, GENERIC_SETTLE_FLOOR);
   if (since >= before) throw new Error('--since must be earlier than now minus --before-minutes');
   return { since, before, modules, apply: process.argv.includes('--apply') };
 }
