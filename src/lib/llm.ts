@@ -828,54 +828,26 @@ async function releaseHoldQuietly(options: LlmGenerateOptions, hold: string | un
 }
 
 /**
- * NG-523: the AiUsageLog row of a call the total limit cut. It exists because the prompt reached the
- * provider (CLAUDE.md rule 5, GDPR art. 30), and it is written like a truncated call: credits 0, no
- * reservation marker. Tokens are 0 because the cut happened before any usage figure came back, so the
- * row under-states what the provider may have billed. The hold leaves in the same transaction as the row.
- * Never throws: the caller's outcome is the provider error. A row that cannot be written is alerted
- * (`llm-usage-cut`, no tenant id, like llm-refund) and its hold is released on its own.
+ * NG-523: a call the total limit cut leaves a SystemAlert trace, not an AiUsageLog row. A row would count
+ * against the tenant's monthly NexaGrant allowance (countAiThisMonth counts every row, credits ignored), and
+ * a call the limit cut was never delivered: the NG-271 contract is that a timeout gives its place back
+ * (llm.total-limit / ng271 live test 4). The provider may have billed tokens before the cut; no usage figure
+ * came back, so that cost is not in AiUsageLog. This is the rule-5 exception for cut calls, pending the
+ * leader's decision (see docs/agent-results/NG-523-coe-gnd.md). Never throws.
  */
-async function recordCutCall(
+async function alertCutCall(
   options: LlmGenerateOptions,
-  call: { provider: string; model: string; messages: LlmMessage[]; hold: string | undefined }
+  call: { provider: string; model: string }
 ): Promise<void> {
   try {
-    await withTenant(options.tenantId, async (tx: TenantTx) => {
-      await tx.aiUsageLog.create({
-        data: {
-          tenantId: options.tenantId,
-          userId: options.userId,
-          module: options.module,
-          purpose: options.purpose,
-          provider: call.provider,
-          model: call.model,
-          promptHash: hashMessages(call.messages),
-          inputTokens: 0,
-          outputTokens: 0,
-          credits: 0,
-          proposalId: options.proposalId,
-          section: options.section,
-          refId: null,
-        },
-      });
-      if (call.hold) await releaseNgAiHold(tx, options.tenantId, call.hold);
+    await recordAlert({
+      level: 'warn',
+      source: 'llm-call-cut',
+      message: 'A provider call was cut by the total time limit; it has no AiUsageLog row',
+      meta: { module: options.module, purpose: options.purpose, provider: call.provider, model: call.model },
     });
-  } catch (error) {
-    console.error('[generateCompletion] AiUsageLog row for a call cut by the total limit could not be written', {
-      module: options.module,
-      purpose: options.purpose,
-    }, error);
-    await releaseHoldQuietly(options, call.hold);
-    try {
-      await recordAlert({
-        level: 'error',
-        source: 'llm-usage-cut',
-        message: 'A provider call cut by the total time limit has no AiUsageLog row',
-        meta: { module: options.module, purpose: options.purpose },
-      });
-    } catch {
-      // Best-effort: the caller's outcome must not change.
-    }
+  } catch {
+    // Best-effort: an alert that cannot be written must not replace the caller's outcome.
   }
 }
 
@@ -1015,14 +987,12 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
     deadlineAt,
     signal
   ).catch(async (e: unknown) => {
-    // NG-523: the total limit (or the caller's deadline) cut the call. The provider was reached, so the
-    // call is recorded (credits 0, tokens unknown, refId NULL: not a delivery). The refund below is unchanged.
-    const cut = signal?.aborted === true;
-    if (cut) await recordCutCall(options, { provider, model, messages, hold });
+    // NG-523: the total limit (or the caller's deadline) cut the call: leave a SystemAlert trace (see alertCutCall).
+    if (signal?.aborted === true) await alertCutCall(options, { provider, model });
     // No answer came back, so nothing was delivered: give the reservation back before rethrowing.
     // The rethrown error is the provider's, whatever happens to the refund (FO-319 Ö-3).
     if (reservation) await refundOrAlert(options, reservation);
-    if (!cut) await releaseHoldQuietly(options, hold);
+    await releaseHoldQuietly(options, hold);
     throw e;
   });
 
