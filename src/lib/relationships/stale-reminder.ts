@@ -5,6 +5,7 @@ import { canAccessStatus } from '@/lib/modules/state-machine';
 import type { ModuleStatus } from '@/lib/modules/types';
 import { isPresentId } from '@/lib/required-id';
 import { errorMessage } from '@/lib/errors';
+import { withSystemScope } from '@/lib/system-scope';
 import type { Mailer } from '@/lib/email/mailer';
 import { dayStartUtc, isReminderDue, staleCutoff, STALE_AFTER_DAYS } from './stale';
 import { renderStaleRelationshipsEmail, type StaleDigestSection } from '@/lib/email/stale-relationships-email';
@@ -252,22 +253,28 @@ function utcDay(now: Date): string {
 async function claimDigest(userId: string, now: Date): Promise<{ previous: string | null } | false> {
   if (!isPresentId(userId)) return false;
   const today = utcDay(now);
-  const rows = await prisma.$queryRaw<Array<{ previous: string | null }>>`
-    UPDATE "User" u
-       SET "staleDigestOn" = ${today}::date
-      FROM (SELECT id, "staleDigestOn" AS prev FROM "User" WHERE id = ${userId} FOR UPDATE) o
-     WHERE u.id = o.id
-       AND (o.prev IS NULL OR o.prev < ${today}::date)
-    RETURNING o.prev::text AS previous`;
+  // NG-126: "User" is written only in a sealed system scope (prisma/rls.sql,
+  // identity_write_guard); this daily job crosses every tenant's users.
+  const rows = await withSystemScope('cross-tenant-job', 'stale-reminder.claimDigest', (tx) =>
+    tx.$queryRaw<Array<{ previous: string | null }>>`
+      UPDATE "User" u
+         SET "staleDigestOn" = ${today}::date
+        FROM (SELECT id, "staleDigestOn" AS prev FROM "User" WHERE id = ${userId} FOR UPDATE) o
+       WHERE u.id = o.id
+         AND (o.prev IS NULL OR o.prev < ${today}::date)
+      RETURNING o.prev::text AS previous`
+  );
   return rows.length === 1 ? { previous: rows[0]!.previous } : false;
 }
 
 /** Gives a claim back after a rejected send, so a later run the same day may try again. */
 async function releaseDigest(userId: string, previous: string | null, now: Date): Promise<void> {
   if (!isPresentId(userId)) return;
-  await prisma.$executeRaw`
-    UPDATE "User" SET "staleDigestOn" = ${previous}::date
-     WHERE id = ${userId} AND "staleDigestOn" = ${utcDay(now)}::date`;
+  await withSystemScope('cross-tenant-job', 'stale-reminder.releaseDigest', (tx) =>
+    tx.$executeRaw`
+      UPDATE "User" SET "staleDigestOn" = ${previous}::date
+       WHERE id = ${userId} AND "staleDigestOn" = ${utcDay(now)}::date`
+  );
 }
 
 /**
