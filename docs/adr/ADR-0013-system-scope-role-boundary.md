@@ -1,6 +1,6 @@
 # ADR-0013 — Sistem kapsamına uygulama rolü dışında sınır (kimlik yazımı)
 
-- **Durum:** KABUL — seçim **A** (K-591685, 10.12.2026: "Ayrı rol fabrika_system + ikinci havuz"). Uygulama (Faz 2) henüz yapılmadı; bkz. §6.
+- **Durum:** KABUL — **A + C** (patron onayı; kesin karar §8). Seçenek A (`fabrika_system` rolü + ikinci havuz) kodda hazır, canlıya uygulanmadı; seçenek C (`identity_create_user`) uygulandı. Canlı rol/env geçişi ayrı onay ister (§8).
 - **Tarih:** 2026-12-10
 - **Kart:** TASK-MXHAGHJP529HM (NG-529, NG-126 takibi)
 - **Numara notu:** Kart bu taslağı ADR-0009 olarak istedi. `docs/adr/ADR-0009-signed-system-scope.md` zaten var ve "UYGULANDI" durumunda; o ADR'ın §4 "Hâlâ açık" (c) maddesi bu taslağın konusu. Çakışmamak için bu taslak **ADR-0013** numarası ile açıldı. Karar verilince ADR-0009 §4 buna işaret edecek.
@@ -53,6 +53,20 @@ Kısıt: Veritabanı içi her mekanizma (fonksiyon, GUC, tablo, imza) aynı rold
 - **Yapılmadı (Faz 2):** `fabrika_system` rolü, ikinci havuz (`DATABASE_URL_SYSTEM`), `identity_write_guard`/`system_scope_open` rol koşulu, enjeksiyon modeli testleri. Bunlar canlı DB gate'i (izole Postgres) ile doğrulanacak; bu turda koşulmadı.
 - **Açık tasarım noktası (karar gerekmez, tasarımla çözülür):** `withSystemScopeIn(tx, ...)` bugün bir tenant transaction'ının İÇİNDE çalışır ve atomiklik sağlar. İkinci havuzda bu, ayrı bir bağlantı/transaction demektir: sistem yazımı tenant yazımından bağımsız commit olur. Önerim: `withSystemScopeIn` kullanan çağrılar ya ikinci havuzda kendi transaction'ını açar ya da tenant yazımından önce/sonra ayrı adım olur; her çağrı noktası tek tek gözden geçirilir. Bu, Faz 2'nin en büyük iş kalemi.
 - **Çağrı sayısı:** `withSystemScope` çağrı noktası ~35 (`scripts/tenant-bypass-baseline.json` kayıtlı); değişen tek dosya beklenen `src/lib/system-scope.ts` + `prisma/rls.sql` + rol kurulumu, ama `withSystemScopeIn` çağrıları tek tek incelenmeli.
+
+## 8. Kesinleşmiş karar: A + C (NG-529 crw5 düzeltmeleri)
+
+**Karar:** A ve C birlikte kabul edildi. Bu, REVIEW-NG529-crw5 Ö-2 bulgusunu kapatır (önceki başlık yalnız A diyordu, kod C'yi de uyguluyordu).
+
+| Seçenek | Durum | Kodda | Canlıda |
+|---|---|---|---|
+| A — `fabrika_system` rolü + ikinci havuz (`DATABASE_URL_SYSTEM`) | KABUL | hazır (`prisma/rls-system-role.sql`, `systemDbClient`) | **uygulanmadı** |
+| B — sırrı DB dışına taşıma | REDDEDİLDİ (geçici kapalı kalmadı) | yok | yok |
+| C — `identity_create_user` (SECURITY DEFINER, tek INSERT, doğrulamalı) | KABUL | uygulandı (`createIdentityUserIn`, 3 kayıt yolu) | **uygulanmadı** |
+
+**Canlı geçiş için ayrı onay gerekir** (bu karar bunu vermez): `fabrika_system` rolünün oluşturulması, `DATABASE_URL_SYSTEM` sırrının eklenmesi, `pnpm db:rls` ile `enter_system_scope` kapatılması ve `identity_create_user` sahipliğinin `fabrika_system`'e geçirilmesi. Canlı `RELEASE_CHECKLIST.md` §2.1 ve §3.1 adımları bu onaydan sonra koşulur.
+
+**C'nin kalan sınırı:** `emailVerified` değerini enjekte edilmiş bir uygulama oturumu şimdi-zamanı (`now()`) olarak damgalayabilir (Ö-1 pencere kontrolü 1970 / 2100 / dünkü tarihleri eler, anlık tarihi eleyemez). Bunu kapatmak, doğrulanmış işaretin güvenilir bir sağlayıcı adımından gelmesini gerektirir; ürün kartı olarak açık.
 
 ## 7. Ek (NG-529 faz 2b): seçenek C — `identity_create_user` ve enjeksiyon modeli
 

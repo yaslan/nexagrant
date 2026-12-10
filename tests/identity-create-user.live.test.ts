@@ -126,6 +126,37 @@ runSuite('NG-529 identity_create_user (ADR-0013 C, as fabrika_app)', () => {
     if (email) expect(await admin!.user.count({ where: { email } }), label).toBe(0);
   });
 
+  // NG-529 Ö-1 (REVIEW-NG529-crw5): emailVerified is caller-supplied, so an injected app session could otherwise
+  // stamp any date (1970, 2100) on a new row. Only NULL or a sign-in-time value (now, up to 10 minutes old,
+  // at most 1 minute ahead of the DB clock) is accepted. Residual, accepted: an injected session can still stamp
+  // now(); closing that needs the verified flag to come from a trusted provider step (ADR-0013 §7, product card).
+  test.each([
+    ['backdated to 1970', new Date('1970-01-01T00:00:00Z')],
+    ['backdated by one day', new Date(Date.now() - 24 * 3600_000)],
+    ['dated in 2100', new Date('2100-01-01T00:00:00Z')],
+  ])('emailVerified %s is refused, no row written', async (label, when) => {
+    const email = mail(`ev-${label.replace(/\W+/g, '-')}`);
+    const msg = await refusal(
+      app!.$queryRaw`SELECT identity_create_user(${email}::text, NULL::text, NULL::text, ${when}::timestamptz, NULL::text)`
+    );
+    expect(msg, label).toContain('identity_create_user:');
+    expect(await admin!.user.count({ where: { email } }), label).toBe(0);
+  });
+
+  test('emailVerified at sign-in time (now) and NULL are accepted', async () => {
+    const now = await admin!.$queryRaw<Array<{ t: Date }>>`SELECT now() AS t`;
+    const verified = mail('ev-now');
+    const plain = mail('ev-null');
+    const userA = await app!.$transaction((tx) => lib!.createIdentityUserIn(tx, { email: verified, emailVerified: now[0]!.t }));
+    const userB = await app!.$transaction((tx) => lib!.createIdentityUserIn(tx, { email: plain, emailVerified: null }));
+    try {
+      expect(userA.emailVerified).not.toBeNull();
+      expect(userB.emailVerified).toBeNull();
+    } finally {
+      await admin!.user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
+    }
+  });
+
   test('the seal does not outlive the call: an identity write later in the same transaction is refused', async () => {
     const email = mail('sealed-after');
     const msg = await refusal(
@@ -152,7 +183,8 @@ runSuite('NG-529 identity_create_user (ADR-0013 C, as fabrika_app)', () => {
     expect(row).toBeDefined();
     expect(row!.owner).toBe('fabrika_system');
     expect(row!.secdef).toBe(true);
-    expect((row!.config ?? []).join(' ')).toMatch(/search_path=/);
+    // NG-529 Ö-4: pinned to pg_catalog only; "public" is not on the path (the body qualifies public."User").
+    expect(row!.config).toEqual(['search_path=pg_catalog']);
     expect(Number(row!.public_grants)).toBe(0);
     expect(row!.app_exec).toBe(true);
   });

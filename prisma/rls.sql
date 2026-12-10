@@ -1018,7 +1018,7 @@ CREATE OR REPLACE FUNCTION public.identity_create_user(
 RETURNS text
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog
 AS $fn$
 DECLARE
   v_id      text;
@@ -1044,6 +1044,14 @@ BEGIN
     RAISE EXCEPTION 'identity_create_user: locale % is not supported', p_locale
       USING ERRCODE = 'invalid_parameter_value';
   END IF;
+  -- NG-529 Ö-1: emailVerified is caller-supplied. Only NULL or a sign-in-time value is accepted (the callers pass
+  -- new Date() or null); a back-dated or far-future stamp is refused. An injected session can still stamp now():
+  -- closing that needs a trusted provider step (ADR-0013 §8).
+  IF p_email_verified IS NOT NULL
+     AND (p_email_verified < now() - interval '10 minutes' OR p_email_verified > now() + interval '1 minute') THEN
+    RAISE EXCEPTION 'identity_create_user: emailVerified must be NULL or a sign-in-time value'
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
 
   -- The seal for this call's own purpose, is_local => true: it ends with the transaction and is
   -- written back below, so the caller's transaction is not sealed after the call returns.
@@ -1063,7 +1071,7 @@ END
 $fn$;
 
 COMMENT ON FUNCTION public.identity_create_user(text, text, text, timestamptz, text) IS
-  'NG-529 (ADR-0013 C): inserts one "User" row for a registration inside the caller''s transaction. Owner fabrika_system; seals subject-scoped for this INSERT only and restores the caller''s scope settings. Validates e-mail, name, image and locale. Cannot set isPlatformAdmin, update or link rows, or return a seal. EXECUTE: fabrika_app only.';
+  'NG-529 (ADR-0013 C): inserts one "User" row for a registration inside the caller''s transaction. Owner fabrika_system; seals subject-scoped for this INSERT only and restores the caller''s scope settings. Validates e-mail, name, image, locale and emailVerified (NULL or within 10 minutes back / 1 minute ahead of now()). Cannot set isPlatformAdmin, update or link rows, or return a seal. EXECUTE: fabrika_app only.';
 
 REVOKE ALL ON FUNCTION public.identity_create_user(text, text, text, timestamptz, text) FROM PUBLIC;
 

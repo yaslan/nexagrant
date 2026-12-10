@@ -86,7 +86,10 @@ async function main() {
       console.log(`✓ Existing user updated to Superadmin (isPlatformAdmin = true) with ID: ${user.id}`);
     }
   } catch (err) {
-    console.warn(`! DB seed note: Database connection skipped (${errorMessage(err)}). In-memory superadmin auth rules applied.`);
+    // NG-529 Ö-3: a failed seed is a failed run. Warning and exiting 0 hid a half-built superadmin.
+    // NG-529 Ö-3: a failed seed is a failed run. Warning and exiting 0 hid a half-built superadmin.
+    console.error(`✗ Superadmin seed failed: ${errorMessage(err)}`);
+    process.exitCode = 1;
   }
 }
 
