@@ -45,6 +45,7 @@ describe('privacy notice — hosting recipient', () => {
   it.each(['tr', 'en'] as const)('lists Hostinger as a cross-border recipient, not Vulut (%s)', (locale) => {
     const s5 = CATALOGUES[locale].legal.privacy.s5;
     expect(s5.rows.hostinger.recipient).toContain('Hostinger');
+    expect(s5.rows.hostinger.location).toBe(locale === 'tr' ? 'Hollanda' : 'Netherlands');
     expect(PRIVACY_TABLES.s5.rows).toContain('hostinger');
     expect(PRIVACY_LISTS.s5domestic).not.toContain('hosting');
     expect(JSON.stringify(CATALOGUES[locale])).not.toMatch(/vulut/i);

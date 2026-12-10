@@ -55,11 +55,6 @@ export const PRIVACY_PLACEHOLDERS: readonly { key: string; tr: string; en: strin
     tr: '[LOG SAKLAMA SÜRESİ — barındırma sağlayıcısı teyidi]',
     en: '[LOG RETENTION PERIOD — hosting provider confirmation]',
   },
-  {
-    key: 's5.rows.hostinger.location',
-    tr: '[SUNUCU ÜLKESİ — PANEL TEYİDİ]',
-    en: '[SERVER COUNTRY — PANEL CONFIRMATION]',
-  },
   { key: 's9.effective', tr: '[YÜRÜRLÜK TARİHİ]', en: '[EFFECTIVE DATE]' },
 ];
 

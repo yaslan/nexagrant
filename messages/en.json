@@ -1872,7 +1872,7 @@
         "rows": {
           "hostinger": {
             "recipient": "Hostinger",
-            "location": "[SERVER COUNTRY — PANEL CONFIRMATION]",
+            "location": "Netherlands",
             "data": "Database, application server and email sending: hosting of the data processed on the Platform"
           },
           "anthropic": {
