@@ -254,7 +254,8 @@ export async function decideOAuthSignIn(
   }
 
   // NG-531 — past this point nobody holds a tenant invitation. An agency code
-  // brings a new customer, so it is refused too.
+  // brings a new customer, so it is refused too and not consumed (owner decision
+  // 10.12: "ajans kodu da kapalı").
   if (deps.signupInviteOnly?.()) {
     await deps.clearInvite();
     return refuse(locale, 'kayit', OAUTH_SIGNIN_ERROR.signupClosed);

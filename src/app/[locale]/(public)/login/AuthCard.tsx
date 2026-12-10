@@ -50,6 +50,8 @@ interface AuthCardProps {
   demoLoginEnabled: boolean;
   /** Which OAuth providers have credentials. Off-demo, only these get a button. */
   oauthProviders: OAuthProviderAvailability;
+  /** NG-531 — SIGNUP_INVITE_ONLY as the server resolved it. */
+  signupClosed?: boolean;
 }
 
 export default function AuthCard({
@@ -57,6 +59,7 @@ export default function AuthCard({
   defaultMode = 'login',
   demoLoginEnabled,
   oauthProviders,
+  signupClosed = false,
 }: AuthCardProps) {
   const searchParams = useSearchParams();
   /**
@@ -343,6 +346,16 @@ export default function AuthCard({
             : tCard('registerSubtitle')}
         </p>
       </div>
+
+      {/* NG-531 — said up front, before anybody fills in a form that would be refused. */}
+      {signupClosed && (
+        <p
+          data-testid="signup-closed-notice"
+          className="p-3 bg-accent/10 border border-accent/30 text-ink text-xs rounded-xl text-center"
+        >
+          {tAuthCard('signupClosedNotice')}
+        </p>
+      )}
 
       {/* Error Alert */}
       {errorMessage && (

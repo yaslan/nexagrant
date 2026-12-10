@@ -1032,6 +1032,7 @@
     },
     "disclosureAckAgency": "<privacy>Gizlilik Politikası ve KVKK Aydınlatma Metni</privacy>'ni ve yukarıdaki <addendum>Ajans Kanalı Aydınlatma Eki</addendum>'ni okudum; <terms>Kullanım Koşulları</terms>'nı kabul ediyorum.",
     "disclosureRequiredAgency": "Devam edebilmek için aydınlatma metnini ve ajans kanalı ekini okuduğunuzu, kullanım koşullarını kabul ettiğinizi onaylamanız gerekir.",
+    "signupClosedNotice": "Şu anda yeni hesaplar yalnız e-posta davetiyle açılıyor. Mevcut hesabınızla her zamanki gibi giriş yapabilirsiniz.",
     "signInError": {
       "invite_invalid": "Davet kodu geçersiz ya da artık kullanılamıyor.",
       "disclosure_required": "Yeni hesap açmak için önce Kayıt Ol sekmesinde aydınlatma metnini okuduğunuzu onaylamanız gerekir.",

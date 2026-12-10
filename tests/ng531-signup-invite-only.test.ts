@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 
 import { signupInviteOnly } from '../src/lib/env';
+import type { InvitationSignInView } from '../src/lib/invitations/accept';
 import { type OAuthSignInDeps, decideOAuthSignIn } from '../src/lib/oauth-registration';
 
 /**
@@ -49,13 +50,13 @@ describe('invite-only sign-up', () => {
   });
 
   test('lets a tenant invitation through', async () => {
-    const readInvitation = async () => ({
-      status: 'usable' as const,
+    const invitation: InvitationSignInView = {
+      status: 'pending',
       email: 'new@example.com',
-      locale: 'tr' as const,
+      locale: 'tr',
       readOnly: false,
-    });
-    expect(await decideOAuthSignIn(input, deps({ readInvitation: readInvitation as never }))).toEqual({ allow: true });
+    };
+    expect(await decideOAuthSignIn(input, deps({ readInvitation: async () => invitation }))).toEqual({ allow: true });
   });
 
   test('is off unless the variable is the literal true', async () => {

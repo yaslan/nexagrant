@@ -222,6 +222,7 @@ export const envSchema = z.object({
   OUTREACH_AUTO_SEND_ENABLED: blankToUndefined(z.enum(['true', 'false']).optional()),
   /**
    * NG-531: only invited people can open a NEW account; existing users sign in as before.
+   * Agency invite codes are closed too (owner decision 10.12: "ajans kodu da kapalı").
    * Unset/blank/false = off. Read via {@link signupInviteOnly}.
    */
   SIGNUP_INVITE_ONLY: blankToUndefined(z.enum(['true', 'false']).optional()),
