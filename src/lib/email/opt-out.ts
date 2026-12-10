@@ -148,6 +148,64 @@ function optOutUrl(baseUrl: string, payload: OptOutPayload, secret: string): str
 }
 
 /**
+ * NG-502 Ö-1 (patron K-591715 = C, "all paths"): the recipient lifts their own
+ * opt-out. The token names BOTH targets of the address (the HMAC and the legacy
+ * SHA-256, so a record written under either is lifted) and the ContactBlock key.
+ * `k: 'r'` keeps it apart from the opt-out tokens: each verifier rejects the other's kind.
+ */
+export interface ResubscribePayload {
+  /** {@link emailOptOutHash} of the recipient. */
+  hash: string;
+  /** {@link legacyEmailOptOutHash} of the recipient: an NG-42 opt-out is lifted too. */
+  legacyHash: string;
+  /** The recipient's contact HMAC (ContactBlock.subjectHash). Required: a lift that cannot reach the block list is refused. */
+  subject: string;
+}
+
+interface ResubscribeWire {
+  v: 1;
+  k: 'r';
+  h: string;
+  l: string;
+  b: string;
+}
+
+export function resubscribePayloadFor(recipient: string, subject: string, secret: string): ResubscribePayload {
+  return { hash: emailOptOutHash(recipient, secret), legacyHash: legacyEmailOptOutHash(recipient), subject };
+}
+
+export function signResubscribeToken(payload: ResubscribePayload, secret: string): string {
+  const wire: ResubscribeWire = { v: 1, k: 'r', h: payload.hash, l: payload.legacyHash, b: payload.subject };
+  const body = Buffer.from(JSON.stringify(wire), 'utf8').toString('base64url');
+  return `${body}.${mac(body, secret).toString('base64url')}`;
+}
+
+/** Anything but an intact `r` token of the right shape is `null`. */
+export function verifyResubscribeToken(raw: unknown, secret: string): ResubscribePayload | null {
+  if (typeof raw !== 'string' || raw.length > MAX_TOKEN_LENGTH) return null;
+  const dot = raw.indexOf('.');
+  if (dot <= 0) return null;
+  const body = raw.slice(0, dot);
+  const sig = raw.slice(dot + 1);
+  if (!BASE64URL.test(body) || sig.length !== SIG_LENGTH || !BASE64URL.test(sig)) return null;
+  const given = Buffer.from(sig, 'base64url');
+  const expected = mac(body, secret);
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+
+  let wire: Partial<ResubscribeWire>;
+  try {
+    wire = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Partial<ResubscribeWire>;
+  } catch {
+    return null;
+  }
+  if (wire.v !== 1 || wire.k !== 'r') return null;
+  if (typeof wire.h !== 'string' || !HEX64.test(wire.h)) return null;
+  if (typeof wire.l !== 'string' || !HEX64.test(wire.l)) return null;
+  if (typeof wire.b !== 'string' || !HEX64.test(wire.b)) return null;
+  return { hash: wire.h, legacyHash: wire.l, subject: wire.b };
+}
+
+/**
  * `message` with the opt-out added: the header for the mail client's own
  * button, and a decline and an unsubscribe link in both bodies. Turkish first,
  * English below, like the invitation it goes on: the recipient has no locale

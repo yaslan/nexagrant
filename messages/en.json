@@ -5946,6 +5946,10 @@
       "unsubscribe": {
         "heading": "You are unsubscribed",
         "body": "First-contact emails will no longer be sent to this address."
+      },
+      "resubscribe": {
+        "heading": "Block lifted",
+        "body": "Email can be sent to this address again. Your earlier decline or unsubscribe choice no longer applies."
       }
     }
   },

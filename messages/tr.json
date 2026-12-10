@@ -5946,6 +5946,10 @@
       "unsubscribe": {
         "heading": "Abonelikten çıktınız",
         "body": "Bu adrese artık ilk iletişim e-postası gönderilmeyecek."
+      },
+      "resubscribe": {
+        "heading": "Engel kaldırıldı",
+        "body": "Bu adrese artık e-posta gönderilebilir. Daha önce verdiğiniz ret ya da abonelikten çıkma tercihiniz geçersiz sayıldı."
       }
     }
   },
