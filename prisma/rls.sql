@@ -1095,9 +1095,26 @@ COMMENT ON FUNCTION public.identity_create_user(text, text, text, timestamptz, t
 REVOKE ALL ON FUNCTION public.identity_create_user(text, text, text, timestamptz, text) FROM PUBLIC;
 
 DO $$
+DECLARE
+  -- A non-superuser may hand a function to a role only when that role can CREATE in the schema.
+  -- fabrika_system does not get CREATE on public for good: it is granted and revoked again inside
+  -- this one block (one transaction), so no other session ever sees it. The caller must also be a
+  -- member of fabrika_system: prisma/rls-system-role.sql step 4 (pnpm db:rls-role) makes the
+  -- schema owner one. Without it this ALTER fails and db:rls stops, loudly (NG-529).
+  transient_create boolean := false;
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_system') THEN
+    IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+       AND (SELECT proowner FROM pg_proc WHERE oid = 'public.identity_create_user(text, text, text, timestamptz, text)'::regprocedure)
+           <> 'fabrika_system'::regrole
+       AND NOT has_schema_privilege('fabrika_system', 'public', 'CREATE') THEN
+      EXECUTE 'GRANT CREATE ON SCHEMA public TO fabrika_system';
+      transient_create := true;
+    END IF;
     EXECUTE 'ALTER FUNCTION public.identity_create_user(text, text, text, timestamptz, text) OWNER TO fabrika_system';
+    IF transient_create THEN
+      EXECUTE 'REVOKE CREATE ON SCHEMA public FROM fabrika_system';
+    END IF;
     EXECUTE 'GRANT USAGE ON SCHEMA fabrika_private TO fabrika_system';
     EXECUTE 'GRANT EXECUTE ON FUNCTION fabrika_private.system_scope_seal(text) TO fabrika_system';
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_app') THEN

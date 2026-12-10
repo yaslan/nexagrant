@@ -30,6 +30,8 @@ DECLARE
   app_role   text := 'fabrika_app';
   sys_pw     text := current_setting('fabrika.system_password', true);
   keep_pw    boolean := coalesce(current_setting('fabrika.system_password_keep', true), '') = 'on';
+  owner_role text;
+  owner_super boolean;
 BEGIN
   -- The inherited grants come from fabrika_app: it has to exist first (rls-app-role.sql).
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = app_role) THEN
@@ -75,5 +77,22 @@ BEGIN
   --    grants it to fabrika_system itself when the role exists (its DO block after the function).
   IF to_regprocedure('public.enter_system_scope(text)') IS NOT NULL THEN
     EXECUTE format('GRANT EXECUTE ON FUNCTION public.enter_system_scope(text) TO %I', sys_role);
+  END IF;
+
+  -- 4. NG-529 (ADR-0013 C): pnpm db:rls runs as the schema owner (RELEASE_CHECKLIST §3.1 step 4)
+  --    and hands public.identity_create_user to fabrika_system: ALTER FUNCTION … OWNER TO on the
+  --    first run, CREATE OR REPLACE on every later one. A non-superuser may do either only as a
+  --    member of fabrika_system ("must be able to SET ROLE"), so the owner of the tables (owner of
+  --    public."Tenant", the convention rls:verify uses) is made one. One direction only:
+  --    fabrika_system is not a member of the owner, so the sealed connection gains nothing, and
+  --    enter_system_scope / identity_write_guard (which test the caller against the OWNER) are
+  --    unchanged. A superuser owner (CI, local `fabrika`) needs nothing and is left alone.
+  SELECT r.rolname, r.rolsuper INTO owner_role, owner_super
+    FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
+   WHERE c.oid = to_regclass('public."Tenant"');
+  IF owner_role IS NOT NULL AND NOT owner_super AND owner_role NOT IN (sys_role, app_role)
+     AND NOT pg_has_role(owner_role, sys_role, 'MEMBER') THEN
+    EXECUTE format('GRANT %I TO %I', sys_role, owner_role);
+    RAISE NOTICE 'granted % to schema owner % (db:rls hands identity_create_user to it)', sys_role, owner_role;
   END IF;
 END $$;
