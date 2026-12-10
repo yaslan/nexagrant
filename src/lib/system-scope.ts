@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { prisma } from '@/lib/db';
+import { systemDbClient } from '@/lib/db';
 import { logger } from '@/lib/logger';
 import { dbTxMaxWaitMs } from '@/lib/env';
 
@@ -266,5 +266,7 @@ export async function withSystemScope<T>(
   context: string,
   callback: (tx: SystemTx) => Promise<T>
 ): Promise<T> {
-  return withSystemScopeOn(prisma, purpose, context, callback);
+  // ADR-0013 (K-591685 = A): the second pool, logged in as fabrika_system. The app pool
+  // (fabrika_app) is refused by enter_system_scope, so a sealed scope cannot be opened there.
+  return withSystemScopeOn(systemDbClient(), purpose, context, callback);
 }

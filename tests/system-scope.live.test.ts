@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { systemRls } from './helpers/system-role';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { resolve } from 'node:path';
@@ -128,7 +129,7 @@ describe('withSystemScope over a NOBYPASSRLS role', () => {
     // so seeing both tenants' rows is still the cross-tenant property.
     const where = { tenantId: { in: FIXTURE_TENANTS } };
     const truth = await admin.membership.count({ where });
-    const seen = await withSystemScopeOn(rls, 'platform-aggregate', 'test.membershipCount', (tx) =>
+    const seen = await withSystemScopeOn(systemRls(), 'platform-aggregate', 'test.membershipCount', (tx) =>
       tx.membership.findMany({ where, select: { tenantId: true } })
     );
 
@@ -142,7 +143,7 @@ describe('withSystemScope over a NOBYPASSRLS role', () => {
 
   test('the scope dies with its transaction', async (ctx) => {
     if (!ready || !rls) return ctx.skip(skipReason);
-    await withSystemScopeOn(rls, 'platform-aggregate', 'test.scopeLifetime', async (tx) => {
+    await withSystemScopeOn(systemRls(), 'platform-aggregate', 'test.scopeLifetime', async (tx) => {
       expect(await tx.membership.count()).toBeGreaterThan(0);
     });
     // Same client, next statement, no scope.
@@ -169,7 +170,7 @@ describe('the purpose list', () => {
   test('every purpose is accepted by the database', async (ctx) => {
     if (!ready || !rls) return ctx.skip(skipReason);
     for (const purpose of SYSTEM_SCOPE_PURPOSES) {
-      await withSystemScopeOn(rls, purpose, `test.${purpose}`, async (tx) => {
+      await withSystemScopeOn(systemRls(), purpose, `test.${purpose}`, async (tx) => {
         const [row] = await tx.$queryRaw<Array<{ p: string }>>`
           SELECT current_setting('app.system_scope_purpose', true) AS p`;
         expect(row?.p).toBe(purpose);

@@ -53,6 +53,9 @@ const env = vi.hoisted(() => {
   const ownerUrl = process.env.DATABASE_URL ?? read('DATABASE_URL');
   const rlsUrl = process.env.DATABASE_URL_RLS_TEST ?? read('DATABASE_URL_RLS_TEST');
   if (rlsUrl) process.env.DATABASE_URL = rlsUrl;
+  // ADR-0013: sealed scopes (withSystemScope) run on the fabrika_system pool, not on the app role.
+  const systemUrl = process.env.DATABASE_URL_SYSTEM ?? read('DATABASE_URL_SYSTEM');
+  if (systemUrl) process.env.DATABASE_URL_SYSTEM = systemUrl;
   process.env.DEMO_LOGIN_ENABLED = 'true';
   return { ownerUrl, rlsUrl, sessionUserId: '' };
 });

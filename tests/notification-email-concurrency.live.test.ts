@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { systemRls } from './helpers/system-role';
 import type { PrismaClient } from '@prisma/client';
 import { createTranslator } from 'next-intl';
 import tr from '../messages/tr.json';
@@ -74,7 +75,7 @@ function run(mode: 'INSTANT' | 'WEEKLY', mailer: (m: MailMessage) => Promise<voi
     mailer,
     now,
     translatorFor: () => t,
-    systemScope: (cb) => withSystemScopeOn(state.rls!, 'cross-tenant-job', 'test.ng131', cb),
+    systemScope: (cb) => withSystemScopeOn(systemRls(), 'cross-tenant-job', 'test.ng131', cb),
     runTenant: (tenantId, cb) => withTenantOn(state.rls!, tenantId, cb),
   });
 }
@@ -320,7 +321,7 @@ describe('two overlapping runs mail a recipient once (NG-131)', () => {
       mailer: box.mailer,
       now: new Date(),
       translatorFor: () => t,
-      systemScope: (cb) => withSystemScopeOn(state.rls!, 'cross-tenant-job', 'test.ng330', cb),
+      systemScope: (cb) => withSystemScopeOn(systemRls(), 'cross-tenant-job', 'test.ng330', cb),
       runTenant: (tid, cb) => withTenantOn(state.rls!, tid, cb),
       afterClaim: async () => {
         await admin!.notificationPreference.upsert({

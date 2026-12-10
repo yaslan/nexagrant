@@ -322,6 +322,15 @@ BEGIN
       USING ERRCODE = 'invalid_parameter_value';
   END IF;
 
+  -- ADR-0013 (K-591685 = A): only the system role (fabrika_system, second pool in
+  -- src/lib/system-scope.ts) or the owner may seal a scope. Inside a SECURITY DEFINER
+  -- function current_user is the OWNER, so the caller is read from session_user (the
+  -- login role). fabrika_app is refused here, which is what closes the injection path.
+  IF NOT (session_user = 'fabrika_system' OR pg_has_role(session_user, current_user, 'USAGE')) THEN
+    RAISE EXCEPTION 'enter_system_scope: login role % may not seal a system scope (ADR-0013)', session_user
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
   -- is_local => true: transaction-scoped. There is deliberately no
   -- exit_system_scope() — COMMIT and ROLLBACK are the exit, so a caller cannot
   -- leak the scope by forgetting to close it. The seal is what makes the flag
@@ -339,11 +348,17 @@ COMMENT ON FUNCTION public.enter_system_scope(text) IS
 -- Nobody by default; the app role by name. Guarded because prisma/rls.sql runs
 -- on databases where `pnpm db:rls-role` has not been run yet, and the grant is
 -- re-asserted from prisma/rls-app-role.sql for the opposite order.
+-- ADR-0013 (K-591685 = A): the app role gets NO execute here. Sealing belongs to
+-- fabrika_system (prisma/rls-system-role.sql), reached through its own pool. The
+-- REVOKE below also withdraws a grant that an earlier run of this file gave fabrika_app.
 REVOKE ALL ON FUNCTION public.enter_system_scope(text) FROM PUBLIC;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_app') THEN
-    EXECUTE 'GRANT EXECUTE ON FUNCTION public.enter_system_scope(text) TO fabrika_app';
+    EXECUTE 'REVOKE ALL ON FUNCTION public.enter_system_scope(text) FROM fabrika_app';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_system') THEN
+    EXECUTE 'GRANT EXECUTE ON FUNCTION public.enter_system_scope(text) TO fabrika_system';
   END IF;
 END $$;
 
@@ -942,6 +957,10 @@ BEGIN
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', f);
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_app') THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO fabrika_app', f);
+    END IF;
+    -- ADR-0013: the policy predicates run as the querying role, so the system role needs them too.
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_system') THEN
+      EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO fabrika_system', f);
     END IF;
   END LOOP;
 
