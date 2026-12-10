@@ -44,7 +44,7 @@ export default async function DocumentsPage({
   // leaving a catch here would swallow it and put the page back where it was.
   const opp = await withTenant(tenantId, (tx) =>
     tx.opportunity.findFirst({
-      where: { id, tenantId },
+      where: { id, tenantId, deletedAt: null },
       include: {
         followupDocs: {
           orderBy: { createdAt: 'desc' },
