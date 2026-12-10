@@ -30,8 +30,9 @@ import {
   type LeadIntakeRequest,
 } from '@/core/contracts/lead-intake';
 import { createEventBus, type DomainEvent } from '@/core/events';
-import { createDbClient, prisma } from '@/lib/db';
+import { createDbClient, prisma, withTenantOn } from '@/lib/db';
 import { forwardPublicLead } from '@/lib/leads/public-lead-intake';
+import { hideLeadContact } from '@/modules/m18/server/lead-contact-hide';
 import { createLeadIntakePort, leadIntakeConsentSubject } from '@/modules/m18/server/intake-repo';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { holdTestDbLock, PUBLIC_LEAD_TABLE_LOCK } from './helpers/test-db-lock';
@@ -175,6 +176,24 @@ describe.skipIf(!HAS_DB)('M18 lead intake', () => {
     expect(second.status).toBe('duplicate');
     if (first.status === 'created' && second.status === 'duplicate') expect(second.ids).toEqual(first.ids);
     expect(await counts(tenants.other)).toEqual(before);
+  });
+
+  test('NG-516: a person hidden after landing is not named again by the duplicate answer', async () => {
+    const r = req({ id: 'hidden', to: tenants.consultancy });
+    const first = await port.accept(r);
+    expect(first.status).toBe('created');
+    if (first.status !== 'created') return;
+    const personId = first.ids.contactId!;
+    const hidden = await withTenantOn(prisma, tenants.consultancy, (tx) =>
+      hideLeadContact(tx, tenants.consultancy, null, personId, NOW)
+    );
+    expect(hidden).toEqual({ status: 'hidden' });
+    const again = await port.accept(r);
+    expect(again.status).toBe('duplicate');
+    if (again.status === 'duplicate') {
+      expect(again.ids.contactId).toBeNull();
+      expect(again.ids.dealId).toBe(first.ids.dealId); // the rest of the answer stays intact
+    }
   });
 
   test('two concurrent requests for one public lead land once', async () => {
