@@ -292,6 +292,18 @@ describe('mailto draft with the Q7 footer (NG-525, K-1 = B)', () => {
     expect(decodeURIComponent(encodedBody)).toBe(draft.replace(/\r?\n/g, '\r\n'));
     expect(href).toContain(encodeURIComponent('https://ornek.example/gizlilik'));
   });
+
+  it('a multi-line value (purpose) is folded to one line, so the footer keeps one "Label: value" per line', () => {
+    const values = q7FooterValues({ ...Q7_SAMPLE, purpose: 'Birinci satır\r\nİkinci satır\n\n  Üçüncü' });
+    expect(values.purpose).toBe('Birinci satır İkinci satır Üçüncü');
+    const lines = q7FooterText(values, labels).split('\n');
+    expect(lines).toHaveLength(5);
+    expect(lines[3]).toBe(`${labels.purpose}: Birinci satır İkinci satır Üçüncü`);
+    const draft = mailtoDraftBody(body, values, labels, REFUSE_TR);
+    expect(draft).toContain(`\n${labels.purpose}: Birinci satır İkinci satır Üçüncü\n`);
+    const href = buildMailto('Ortaklık daveti', draft);
+    expect(decodeURIComponent(href.split('&body=')[1]!)).toBe(draft.replace(/\r?\n/g, '\r\n'));
+  });
 });
 
 describe('firstMessageDeliveryMode (NG-512, K-591294 = A)', () => {

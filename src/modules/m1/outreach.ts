@@ -201,12 +201,15 @@ export type Q7FooterField = (typeof Q7_FOOTER_FIELDS)[number];
 export type Q7FooterValues = Record<Q7FooterField, string>;
 export type Q7FooterLabels = Record<Q7FooterField, string>;
 
-/** The five parts, trimmed; a missing part is ''. */
+/**
+ * The five parts, trimmed, with every line break folded into one space (a value spanning lines would
+ * break the one-line-per-label footer). A missing part is ''. Footer and mailto both read this output.
+ */
 export function q7FooterValues(
   fields: Partial<Record<Q7FooterField, string | null | undefined>> | null | undefined,
 ): Q7FooterValues {
   const out = {} as Q7FooterValues;
-  for (const name of Q7_FOOTER_FIELDS) out[name] = fields?.[name]?.trim() ?? '';
+  for (const name of Q7_FOOTER_FIELDS) out[name] = fields?.[name]?.trim().replace(/\s*\r?\n\s*/g, ' ') ?? '';
   return out;
 }
 
