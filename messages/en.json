@@ -5924,6 +5924,7 @@
     "invalidBody": "The link may be damaged or incompletely copied. Open the link in the email again.",
     "footer": {
       "decline": "Decline this invitation",
+      "stopOrg": "Stop emails from this organisation",
       "unsubscribe": "Stop emailing me"
     },
     "confirm": {
@@ -5931,6 +5932,11 @@
         "heading": "Decline this organisation's invitation",
         "body": "This organisation will not be able to email you again. Invitations from other organisations are not affected.",
         "button": "Decline invitation"
+      },
+      "stopOrg": {
+        "heading": "Stop emails from this organisation",
+        "body": "This organisation will not email you again. Other organisations are not affected; use the link below to stop them too.",
+        "button": "Stop emails"
       },
       "unsubscribe": {
         "heading": "Leave the email list",
@@ -5942,6 +5948,10 @@
       "decline": {
         "heading": "Your decline was recorded",
         "body": "This organisation will not be able to email you again."
+      },
+      "stopOrg": {
+        "heading": "Saved",
+        "body": "This organisation will not email you again."
       },
       "unsubscribe": {
         "heading": "You are unsubscribed",

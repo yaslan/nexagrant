@@ -226,7 +226,8 @@ describe('opt-out link', () => {
     const email = nextEmail();
     const res = await confirm(token(email, 'decline'));
     expect(res.status).toBe(303);
-    expect(res.headers.get('location')).toMatch(/\/tr\/email-opt-out\?status=done&k=decline$/);
+    // The done page gets the same signed token back (NG-54 Soru 2: the copy follows its source).
+    expect(res.headers.get('location')).toMatch(/\/tr\/email-opt-out\?status=done&k=decline&t=[A-Za-z0-9_.%-]+$/);
     expect(await rows(EMAIL_DECLINED, email)).toBe(1);
   });
 

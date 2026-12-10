@@ -63,7 +63,8 @@ export async function POST(req: NextRequest) {
   try {
     const secret = emailOptOutSecret();
     if (!secret) throw new Error('EMAIL_OPTOUT_SECRET and AUTH_SECRET are not set');
-    const payload = verifyOptOutToken(req.nextUrl.searchParams.get('t'), secret);
+    const rawToken = req.nextUrl.searchParams.get('t') ?? '';
+    const payload = verifyOptOutToken(rawToken, secret);
     if (!payload) return invalidRequest();
 
     const declared = Number(req.headers.get('content-length') ?? '0');
@@ -84,7 +85,11 @@ export async function POST(req: NextRequest) {
 
     await recordOptOut(payload);
     if (oneClick) return NextResponse.json({ ok: true });
-    return NextResponse.redirect(pageUrl(req, localeFrom(body.get('locale')), `status=done&k=${payload.kind}`), 303);
+    // The same signed token, so the result page can pick its copy from the source (NG-54 Soru 2).
+    return NextResponse.redirect(
+      pageUrl(req, localeFrom(body.get('locale')), `status=done&k=${payload.kind}&t=${encodeURIComponent(rawToken)}`),
+      303
+    );
   } catch (error) {
     logger.error('email opt-out failed', { error: error instanceof Error ? error.name : 'unknown' });
     return internalError({ error: 'server' });
