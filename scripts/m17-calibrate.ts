@@ -18,8 +18,8 @@
  * Output is an internal pre-assessment (iç ön değerlendirme) and a calibration measurement, not an
  * official score.
  */
-import { withSystemScope } from '../src/lib/system-scope';
 import 'dotenv/config';
+import { withSystemScope } from '../src/lib/system-scope';
 
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';

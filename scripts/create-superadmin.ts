@@ -1,5 +1,5 @@
-import { withSystemScope, withSystemScopeIn } from '../src/lib/system-scope';
 import 'dotenv/config';
+import { withSystemScope, withSystemScopeIn } from '../src/lib/system-scope';
 
 import { prisma } from '../src/lib/db';
 import { PRODUCT_NAME } from '../src/lib/brand';

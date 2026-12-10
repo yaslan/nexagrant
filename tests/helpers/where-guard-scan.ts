@@ -58,6 +58,21 @@ export function sourceFiles(dir: string): string[] {
   return found;
 }
 
+/**
+ * Raw statements a test runs on purpose to see them refused. Each runs inside a transaction that always
+ * throws a sentinel, so it is rolled back even if it were accepted. Matched exactly (file and statement):
+ * a changed statement is flagged again. NG-126 K5 (crw2 O-4).
+ */
+const ROLLED_BACK_PROBES: Array<{ file: string; statement: string }> = [
+  { file: 'tests/identity-write-guard.live.test.ts', statement: 'TRUNCATE "Account"' },
+];
+
+/** `sqlLiteral` is the source text of the statement's string literal, quotes included. */
+function isRolledBackProbe(file: string, sqlLiteral: string): boolean {
+  const statement = sqlLiteral.slice(1, -1).trim();
+  return ROLLED_BACK_PROBES.some((p) => p.file === file && p.statement === statement);
+}
+
 /** Report every unguarded `where` value in one file, as `file:line text`. */
 export function unguardedWheres(source: string, fileName: string): string[] {
   const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -459,7 +474,7 @@ export function unguardedWheres(source: string, fileName: string): string[] {
   function checkRawSql(text: string, at: ts.Node) {
     const body = text.replace(/^[`'"]\s*/, '');
     const filterless = /^TRUNCATE\b/i.test(body) || (/^(DELETE\s+FROM|UPDATE)\b/i.test(body) && !/\bWHERE\b/i.test(body));
-    if (filterless) report(at, `${flat(at).slice(0, 120)} (raw write without WHERE)`);
+    if (filterless && !isRolledBackProbe(rel(), text)) report(at, `${flat(at).slice(0, 120)} (raw write without WHERE)`);
   }
 
   const methodName = (callee: ts.Expression): string | undefined => {

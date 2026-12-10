@@ -39,8 +39,8 @@
  *   --modules=mvp
  */
 
-import { withSystemScope } from '../src/lib/system-scope';
 import 'dotenv/config';
+import { withSystemScope } from '../src/lib/system-scope';
 
 import path from 'path';
 import fs from 'fs';
