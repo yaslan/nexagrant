@@ -99,6 +99,7 @@ export default function AuthCard({
       code === 'disclosure_required' ||
       code === 'email_unverified' ||
       code === 'signed_in_as_other' ||
+      code === 'signup_closed' ||
       code === 'OAuthAccountNotLinked'
       ? tAuthCard(`signInError.${code}`)
       : tAuthCard('signInError.generic');
