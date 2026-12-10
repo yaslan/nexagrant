@@ -119,28 +119,47 @@ async function openBoardCard(page: Page, locale: 'tr' | 'en') {
   return card;
 }
 
-test('no member row of your own: its own message, no retry, "Ekle" passive (tr and en)', async ({ page }) => {
-  await signInAs(page, { id: F.userId, email: F.email, name: F.name, role: 'TENANT_OWNER', tenantId: F.tenantId });
-  const { pageErrors } = watchPage(page);
+/**
+ * The member action succeeds but without the signed-in user's row: the case the session cannot be
+ * seeded into (no membership means no workspace at all), so the action's answer is edited in flight.
+ */
+async function dropOwnMemberRow(route: Route) {
+  if (!isServerAction(route)) return route.continue();
+  const res = await route.fetch();
+  const body = await res.text();
+  if (!body.includes('"currentMember"')) return route.fulfill({ response: res, body });
+  // In the RSC payload the own row is a reference into `members` ("$1:members:0"), or an object.
+  const edited = body.replace(/"currentMember":("[^"]*"|\{[^}]*\})/, '"currentMember":null');
+  expect(edited).not.toBe(body);
+  return route.fulfill({ response: res, body: edited });
+}
 
-  // The member action succeeds but without the signed-in user's row: the case the session cannot be
-  // seeded into (no membership means no workspace at all), so the action's answer is edited in flight.
-  await page.route('**/*', async (route) => {
-    if (!isServerAction(route)) return route.continue();
-    const res = await route.fetch();
-    const body = await res.text();
-    if (!body.includes('"currentMember"')) return route.fulfill({ response: res, body });
-    // In the RSC payload the own row is a reference into `members` ("$1:members:0"), or an object.
-    const edited = body.replace(/"currentMember":("[^"]*"|\{[^}]*\})/, '"currentMember":null');
-    expect(edited).not.toBe(body);
-    return route.fulfill({ response: res, body: edited });
-  });
+test('no member row of your own: its own message, no retry, "Ekle" passive (tr and en)', async ({ page, context }) => {
+  await signInAs(page, { id: F.userId, email: F.email, name: F.name, role: 'TENANT_OWNER', tenantId: F.tenantId });
 
   for (const [locale, text] of [
     ['tr', 'Bu çalışma alanında üye kaydınız yok'],
     ['en', 'You have no member record in this workspace'],
   ] as const) {
-    const card = await openBoardCard(page, locale);
+    // A page of its own per locale. Navigating a page whose action answer is still being read
+    // disposes that answer, and the route handler above then throws; the session cookie is shared.
+    const boardPage = await context.newPage();
+    const { pageErrors } = watchPage(boardPage);
+    const answers = new Set<Promise<unknown>>();
+    await boardPage.route('**/*', (route) => {
+      const answer = dropOwnMemberRow(route);
+      answers.add(answer);
+      return answer.finally(() => answers.delete(answer));
+    });
+    // The cookie banner is a full-screen alertdialog that swallows the card click (same as fabricated-fallbacks).
+    await boardPage.addInitScript(() => {
+      window.localStorage.setItem(
+        'fabrika_cookie_consent',
+        JSON.stringify({ necessary: true, analytics: true, marketing: true, time: new Date().toISOString(), version: 'draft-2026-11-18' }),
+      );
+    });
+
+    const card = await openBoardCard(boardPage, locale);
     const noMember = card.getByTestId(`pipeline-note-author-nomember-${F.oppId}`);
     await expect(noMember).toContainText(text, { timeout: 20_000 });
     // Not the load-failure message, and nothing to retry: loading again cannot add the row.
@@ -154,10 +173,12 @@ test('no member row of your own: its own message, no retry, "Ekle" passive (tr a
     const noMemberId = await noMember.getAttribute('id');
     expect(noMemberId).toBeTruthy();
     await expect(add).toHaveAttribute('aria-describedby', noMemberId!);
-    await page.screenshot({ path: `${SHOTS}/01-no-member-row-${locale}.png`, fullPage: true });
+    await boardPage.screenshot({ path: `${SHOTS}/01-no-member-row-${locale}.png`, fullPage: true });
+    expect(pageErrors).toEqual([]);
+    // Let the answers still being read finish before the page closes: closing it disposes them.
+    await Promise.all([...answers]);
+    await boardPage.close();
   }
-
-  expect(pageErrors).toEqual([]);
 });
 
 test('both mount actions fail with a 500: the failure is shown, nothing is unhandled', async ({ page }) => {
