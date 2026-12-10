@@ -1355,7 +1355,7 @@ export default function KanbanBoard({
                                       <span>→</span>
                                     </Link>
                                     <Link
-                                      href={`/${locale}/${workspace}/pipeline/${opp.id}/consortium`}
+                                      href={getWorkspaceRoute('opportunityConsortium', locale, workspace, opp.id)}
                                       className="text-xs bg-surface border border-border hover:border-accent hover:text-accent-ink rounded-lg p-2.5 flex items-center justify-between transition font-medium"
                                     >
                                       <span className="flex items-center gap-2">

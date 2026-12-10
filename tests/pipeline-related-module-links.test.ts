@@ -62,7 +62,9 @@ describe('pipeline card "İlgili modüller" links', () => {
     for (const page of ['concept-note', 'evaluations', 'documents', 'application']) {
       expect(source).not.toMatch(new RegExp(`pipeline/\\$\\{opp\\.id\\}/${page}\``));
     }
-    for (const key of ['opportunityConceptNote', 'opportunityEvaluations', 'opportunityDocuments', 'opportunityApplication']) {
+    // Consortium's own href (line ~997, the other card) is out of scope; the modal's consortium
+    // link is checked here through the helper rather than by a regex over the whole file.
+    for (const key of ['opportunityConceptNote', 'opportunityConsortium', 'opportunityEvaluations', 'opportunityDocuments', 'opportunityApplication']) {
       expect(source).toContain(`getWorkspaceRoute('${key}'`);
     }
   });
