@@ -14,9 +14,8 @@ import type { BudgetShareView } from '@/lib/gates/readiness-records';
 import { isBackupFor, seatNamesMember, type G1ConsortiumInputs } from '@/lib/gates/g1-consortium';
 import { partnerOrgKey, seatStage, SEAT_STEP_COUNT, type SeatStage } from './seat-view';
 import type { SeatDraftView } from './seat-drafts';
-import { FirstMessageDelivery } from '@/modules/m1/ui/FirstMessageDelivery';
+import { FirstMessageDelivery, type FirstMessageDeliveryControl } from '@/modules/m1/ui/FirstMessageDelivery';
 import { firstMessageDeliveryMode } from '@/modules/m1/outreach';
-import type { FirstMessageField, FirstMessageFields } from '@/lib/email/first-contact';
 
 // Local types matching prisma/schema.prisma — the generated client is not
 // available here (see src/types/prisma-override.d.ts). NG-20 F4: the
@@ -75,7 +74,7 @@ interface Props {
    * is on (the page reads it on the server); `fields`/`missing` = lawyer Q7 from the tenant
    * settings. Left out or `enabled: false` = no send control is shown.
    */
-  firstMessage?: { enabled: boolean; fields: FirstMessageFields | null; missing: FirstMessageField[] };
+  firstMessage?: FirstMessageDeliveryControl;
   /**
    * NG-457: the viewer is a platform admin, decided on the server. Only they can open
    * /admin/cordis, so only they get the link when "Aday Bul" finds no CORDIS data.
