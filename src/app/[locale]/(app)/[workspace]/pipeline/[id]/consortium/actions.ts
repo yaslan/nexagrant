@@ -21,7 +21,7 @@ import {
   type SeatMemberRecordResult,
 } from '@/modules/m8/server/actions';
 import { markOutreachStepSent as markOutreachStepSentRow } from '@/modules/m8/server/outreach-sent';
-import { canSendFirstMessage } from './first-message-control';
+import { asRole, can } from '@/lib/rbac';
 import {
   SEAT_CONFIRM_CONFLICT_CODE,
   SEAT_NOT_CONFIRMABLE_CODE,
@@ -99,7 +99,7 @@ export type MarkOutreachSentResult = { ok: true } | { ok: false; code: typeof OU
 
 export async function markOutreachStepSentAction(stepId: string): Promise<MarkOutreachSentResult> {
   const { tenantId, role } = await requireTenantAction();
-  if (!canSendFirstMessage(role)) throw new ForbiddenRoleError('send_first_message');
+  if (!can(asRole(role), 'send_first_message')) throw new ForbiddenRoleError('send_first_message');
   const result = await withTenant(tenantId, (tx) =>
     markOutreachStepSentRow(tx, { tenantId, stepId, now: new Date() }),
   );
