@@ -202,6 +202,56 @@ export async function withSystemScopeOn<T>(
 }
 
 /**
+ * NG-126 — the sealed system scope for a few statements INSIDE a transaction the
+ * caller already holds, then back to whatever scope the transaction had before.
+ *
+ * Why it exists: the identity tables ("User", "Account") refuse every write that
+ * does not run in a sealed system scope (prisma/rls.sql, identity_write_guard).
+ * Three registrations create the User row in a transaction that must stay one
+ * transaction with what follows it — the invitation accept (withTenantOn), the
+ * invite-code OAuth registration and the credentials registration (bare
+ * `$transaction`, bound to the new tenant later by bindTransactionToTenant).
+ * `withSystemScope` opens its OWN transaction, so it would split the user from
+ * its membership and consent rows; this enters the scope in the caller's.
+ *
+ * Same mechanism, nothing new: `enter_system_scope(purpose)` seals the scope, and
+ * afterwards the three settings it wrote are put back with `set_config(..., true)`
+ * — the restore the SECURITY DEFINER functions already do before every RETURN
+ * (docs/RELEASE_CHECKLIST.md §3.1 (i)). So the statements after the callback run
+ * under the tenant scope the transaction had, not across every tenant. On a
+ * throw nothing is restored: the error aborts the transaction, which rolls the
+ * settings back with it.
+ *
+ * Keep the callback to the identity write itself. Counted by CHECK D of
+ * `pnpm rls:bypass-check` exactly like withSystemScope (scripts/tenant-bypass-scan.ts).
+ */
+export async function withSystemScopeIn<T>(
+  tx: Prisma.TransactionClient,
+  purpose: SystemScopePurpose,
+  context: string,
+  callback: (tx: SystemTx) => Promise<T>
+): Promise<T> {
+  if (!(SYSTEM_SCOPE_PURPOSES as readonly string[]).includes(purpose)) {
+    throw new UnknownSystemScopePurposeError(String(purpose));
+  }
+
+  const [before] = await tx.$queryRaw<Array<{ flag: string | null; purpose: string | null; token: string | null }>>`
+    SELECT current_setting('app.system_scope', true) AS flag,
+           current_setting('app.system_scope_purpose', true) AS purpose,
+           current_setting('app.system_scope_token', true) AS token`;
+  await tx.$executeRaw`SELECT enter_system_scope(${purpose})`;
+
+  logger.debug('system scope inside a transaction', { purpose, context });
+
+  const result = await callback(tx as SystemTx);
+
+  await tx.$executeRaw`SELECT set_config('app.system_scope', ${before?.flag ?? ''}, true),
+                              set_config('app.system_scope_purpose', ${before?.purpose ?? ''}, true),
+                              set_config('app.system_scope_token', ${before?.token ?? ''}, true)`;
+  return result;
+}
+
+/**
  * Runs `callback` in a transaction where the `system_scope` RLS policy is open,
  * so a query may see rows belonging to every tenant.
  *
