@@ -4,7 +4,8 @@ import React, { useState, useSyncExternalStore, useTransition } from 'react';
 import { useFormatter, useLocale, useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { addSeat, findCandidates, assignSeat, confirmSeat, declineSeat, getConflicts, recordNdaForSeat, withdrawMemberFromSeat } from './actions';
+import { addSeat, findCandidates, assignSeat, confirmSeat, declineSeat, getConflicts, markOutreachStepSentAction, recordNdaForSeat, withdrawMemberFromSeat } from './actions';
+import type { OutreachCalendar, OutreachCalendarDay } from '@/modules/m8/server/outreach-calendar';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { useGateReasonText } from '@/lib/hooks/use-gate-reason-text';
 import { seatBreakdownWriter, seatScoreDimensionScale } from '@/lib/scoring/seat-dimension-scale';
@@ -69,6 +70,8 @@ interface Props {
   budgetShares?: BudgetShareView[] | null;
   /** NG-422 (K2-3): DRAFTED follow-up steps per seat id, with their mail text. Read-only here. */
   drafts?: Record<string, SeatDraftView[]>;
+  /** NG-19 (FE-3.3): the Gün 1/5/10/14 calendar per seat id (latest series). Read-only except "Gönderdim". */
+  calendars?: Record<string, OutreachCalendar>;
   /**
    * NG-97: the app's own first-message send. `enabled` = the switch `first_message_send_enabled`
    * is on (the page reads it on the server); `fields`/`missing` = lawyer Q7 from the tenant
@@ -114,6 +117,81 @@ function DueTime({ iso }: { iso: string }) {
     <time dateTime={iso} data-testid="outreach-due">
       {local ? `${local} (${t('outreach.yourTime')}) · ${brussels} (${t('outreach.brusselsTime')})` : `${brussels} (${t('outreach.brusselsTime')})`}
     </time>
+  );
+}
+
+/**
+ * NG-19 (FE-3.3): the Gün 1 / 5 / 10 / 14 calendar of one seat. Each line is the server's reading of
+ * its OutreachStep row (outreach-calendar.ts); the only action is "Gönderdim" on a ready draft, which
+ * records that the user sent it from their own mail program. Nothing is sent here, and the rules
+ * (reminder cap, close on day 14) are not repeated on screen beyond the one line of text.
+ */
+function OutreachCalendarView({ calendar }: { calendar: OutreachCalendar }) {
+  const t = useTranslations('Consortium');
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [marked, setMarked] = useState<Record<string, true>>({});
+  const [failed, setFailed] = useState(false);
+
+  const lineOf = (d: OutreachCalendarDay) => (marked[d.stepId] ? 'MARKED_SENT' : d.line);
+
+  const markSent = (stepId: string) => {
+    setFailed(false);
+    startTransition(async () => {
+      try {
+        const result = await markOutreachStepSentAction(stepId);
+        if (result.ok) {
+          setMarked((m) => ({ ...m, [stepId]: true }));
+          router.refresh();
+        } else {
+          setFailed(true);
+        }
+      } catch {
+        setFailed(true);
+      }
+    });
+  };
+
+  return (
+    <section aria-labelledby={`${calendar.seatId}-calendar`} data-testid="seat-outreach-calendar" className="px-5 pb-5 text-xs">
+      <h3 id={`${calendar.seatId}-calendar`} className="text-muted font-semibold mb-1">
+        {t('outreach.calendar.title')}
+      </h3>
+      <p className="text-muted mb-2">{t('outreach.calendar.rule')}</p>
+      <ol className="space-y-1.5">
+        {calendar.days.map((d) => {
+          const line = lineOf(d);
+          return (
+            <li key={d.stepId} data-testid="outreach-calendar-day" data-day={d.day} data-line={line} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="font-semibold text-ink">{t('outreach.calendar.day', { day: d.day })}</span>
+                <span className="ml-2 text-ink-2">· {t(`outreach.calendar.line.${line}`)}</span>
+                <div className="text-muted">
+                  {t('outreach.dueLabel')}: <DueTime iso={d.dueAt} />
+                </div>
+              </div>
+              {d.markable && line === 'DRAFT_READY' && (
+                <button
+                  type="button"
+                  onClick={() => markSent(d.stepId)}
+                  disabled={isPending}
+                  data-testid="outreach-mark-sent"
+                  className="self-start sm:self-auto rounded-md border border-border px-3 py-1.5 font-semibold text-ink hover:bg-ink/5 disabled:opacity-60"
+                >
+                  {t('outreach.calendar.markSent')}
+                  <span className="sr-only"> · {t('outreach.calendar.day', { day: d.day })}</span>
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {failed && (
+        <p role="alert" data-testid="outreach-mark-sent-failed" className="mt-2 text-amber-ink">
+          {t('outreach.calendar.markFailed')}
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -397,7 +475,7 @@ function G1Band({
   );
 }
 
-export default function ConsortiumManager({ opportunityId, seats: initSeats, candidates: initCandidates, orgMap, canConfirm = false, liveDemandOrgIds = [], g1 = null, budgetShares = [], drafts = {}, firstMessage, isPlatformAdmin = false, opportunityHref }: Props) {
+export default function ConsortiumManager({ opportunityId, seats: initSeats, candidates: initCandidates, orgMap, canConfirm = false, liveDemandOrgIds = [], g1 = null, budgetShares = [], drafts = {}, calendars = {}, firstMessage, isPlatformAdmin = false, opportunityHref }: Props) {
   const liveDemand = new Set(liveDemandOrgIds);
   const t = useTranslations('Consortium');
   const format = useFormatter();
@@ -906,6 +984,8 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                   </ul>
                 </section>
               )}
+
+              {calendars[seat.id] && <OutreachCalendarView calendar={calendars[seat.id]!} />}
 
               {/* NG-457: the last "Aday Bul" of this seat found nobody, and why. Before, an
                   empty answer changed nothing on screen. */}

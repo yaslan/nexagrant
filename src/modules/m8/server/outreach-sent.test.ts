@@ -1,0 +1,93 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { TenantTx } from '@/lib/db';
+import { markOutreachStepSent } from './outreach-sent';
+
+const TENANT = 'tenant-1';
+const NOW = new Date('2026-12-10T09:00:00Z');
+
+interface FakeStep {
+  id: string;
+  seatId: string;
+  organizationId: string;
+  day: number;
+  dueAt: Date;
+  status: 'PENDING' | 'DRAFTED' | 'SENT' | 'CANCELLED' | 'DONE';
+}
+
+function fakeTx(opts: { step: FakeStep | null; seat: { status: string; organizationId: string | null } | null }) {
+  const stepFindFirst = vi.fn(async () => opts.step);
+  const seatFindFirst = vi.fn(async () => (opts.seat ? { id: opts.step?.seatId ?? 'seat-1', ...opts.seat } : null));
+  const updateMany = vi.fn(async () => ({ count: opts.step?.status === 'DRAFTED' ? 1 : 0 }));
+  const tx = {
+    outreachStep: { findFirst: stepFindFirst, updateMany },
+    consortiumSeat: { findFirst: seatFindFirst },
+  };
+  return { tx: tx as unknown as TenantTx, updateMany };
+}
+
+const drafted = (over: Partial<FakeStep> = {}): FakeStep => ({
+  id: 'st-1',
+  seatId: 'seat-1',
+  organizationId: 'org-1',
+  day: 1,
+  dueAt: new Date('2026-12-09T09:00:00Z'),
+  status: 'DRAFTED',
+  ...over,
+});
+
+describe('markOutreachStepSent (NG-19 FE-3.3 "Gönderdim")', () => {
+  it('moves a visible DRAFTED step to SENT, scoped to the tenant and to DRAFTED', async () => {
+    const { tx, updateMany } = fakeTx({
+      step: drafted(),
+      seat: { status: 'INVITED', organizationId: 'org-1' },
+    });
+    const result = await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', now: NOW });
+    expect(result).toBe('marked');
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: 'st-1', tenantId: TENANT, status: 'DRAFTED' },
+      data: { status: 'SENT', doneAt: NOW },
+    });
+  });
+
+  it('refuses a step whose seat was declined: no write', async () => {
+    const { tx, updateMany } = fakeTx({
+      step: drafted(),
+      seat: { status: 'DECLINED', organizationId: 'org-1' },
+    });
+    expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', now: NOW })).toBe('not_markable');
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses a seat reassigned to another organisation: no write', async () => {
+    const { tx, updateMany } = fakeTx({
+      step: drafted(),
+      seat: { status: 'INVITED', organizationId: 'org-2' },
+    });
+    expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', now: NOW })).toBe('not_markable');
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses a step that is not DRAFTED (already marked, or still PENDING): no write', async () => {
+    for (const status of ['SENT', 'PENDING'] as const) {
+      const { tx, updateMany } = fakeTx({
+        step: drafted({ status }),
+        seat: { status: 'INVITED', organizationId: 'org-1' },
+      });
+      expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', now: NOW })).toBe('not_markable');
+      expect(updateMany).not.toHaveBeenCalled();
+    }
+  });
+
+  it('reports not_found for a step outside the tenant (the lookup carries the tenant)', async () => {
+    const { tx, updateMany } = fakeTx({ step: null, seat: null });
+    expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', now: NOW })).toBe('not_found');
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it('throws on an empty tenant id instead of writing without a tenant filter', async () => {
+    const { tx, updateMany } = fakeTx({ step: drafted(), seat: { status: 'INVITED', organizationId: 'org-1' } });
+    await expect(markOutreachStepSent(tx, { tenantId: '', stepId: 'st-1', now: NOW })).rejects.toThrow(/required/);
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+});

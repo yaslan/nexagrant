@@ -813,6 +813,23 @@
       "title": "Follow-up e-mail drafts",
       "note": "Nothing is sent automatically. You read the text, enter the recipient address and approve each message; the app sends it.",
       "noteMailto": "Nothing is sent automatically. The app's own sending is off: open each draft in your e-mail program, add the recipient there and send it yourself.",
+      "calendar": {
+        "title": "Follow-up calendar",
+        "rule": "At most two reminders after the invitation; if there is no answer by day 14 the series closes. An accept or a decline stops the remaining steps.",
+        "day": "Day {day}",
+        "line": {
+          "PLANNED": "Planned",
+          "DRAFT_READY": "Draft ready",
+          "MARKED_SENT": "Sent (marked by you)",
+          "ACCEPTED": "Organisation accepted",
+          "DECLINED": "Organisation declined",
+          "SUPERSEDED": "Replaced by another invitation; series stopped",
+          "MISSED": "Skipped, not sent",
+          "NO_RESPONSE": "No response; series closed"
+        },
+        "markSent": "I sent it",
+        "markFailed": "Could not be marked. Reload the page and try again."
+      },
       "send": {
         "button": "Approve and send",
         "sending": "Sending…",
