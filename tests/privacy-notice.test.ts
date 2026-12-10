@@ -78,6 +78,7 @@ describe('privacy notice copy (FO-170)', () => {
         's1.rows.mersis.value',
         's1.rows.taxId.value',
         's1.rows.verbis.value',
+        's5.rows.hostinger.location',
         's5.safeguards',
         's6.rows.trafficLogs.period',
         's9.effective',

@@ -1263,7 +1263,6 @@
       "compliance": "Compliance",
       "contact": "Contact",
       "residencyBadge": "● GDPR Compliant",
-      "dataResidency": "🇹🇷 Database hosted in Türkiye",
       "moduleCatalog": "Module Catalog",
       "cookiePolicy": "Cookie Policy"
     },
@@ -1863,8 +1862,7 @@
         "domestic": {
           "experts": "Your expert profile: only if you give explicit consent to publish it in the directory and once the directory goes live, to organisations that are members of the Platform (for project partnership and consultancy matching)",
           "advisors": "Accounting, financial advisory and legal advisory service providers",
-          "authorities": "Competent public authorities and courts (on request, under a legal obligation)",
-          "hosting": "Vulut (Türkiye): database, application server and email hosting"
+          "authorities": "Competent public authorities and courts (on request, under a legal obligation)"
         },
         "abroadHeading": "Transfers abroad (KVKK art.9, as amended by Law No. 7499):",
         "abroadBody": "The Platform uses service providers with servers outside Türkiye for the following services:",
@@ -1872,6 +1870,11 @@
         "colLocation": "Location",
         "colData": "Data transferred and purpose",
         "rows": {
+          "hostinger": {
+            "recipient": "Hostinger",
+            "location": "[SERVER COUNTRY — PANEL CONFIRMATION]",
+            "data": "Database, application server and email sending: hosting of the data processed on the Platform"
+          },
           "anthropic": {
             "recipient": "Anthropic PBC",
             "location": "USA",
@@ -1895,7 +1898,7 @@
           "cloudflare": {
             "recipient": "Cloudflare, Inc.",
             "location": "Region depends on account settings",
-            "data": "Uploaded files and screenshots"
+            "data": "Uploaded files and screenshots, and encrypted database backups"
           },
           "posthog": {
             "recipient": "PostHog Inc.",
