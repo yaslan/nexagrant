@@ -251,6 +251,30 @@ describe('lawyer Q5: one first message per person per period, across tenants', (
     expect(await store.checkFirstContact({ tenantId: tenantB, email, now: new Date(first.getTime() + 14 * DAY + 1000) })).toEqual({ ok: true });
   });
 
+  test('exact 14-day boundary on the live ledger: 13 d 23 h 59 min waits, exactly 14 d 0 ms is free', async () => {
+    const email = nextEmail();
+    const first = new Date();
+    expect(await store.claimFirstContact({ tenantId: tenantA, email, now: first })).toEqual({ ok: true });
+    expect(await store.checkFirstContact({ tenantId: tenantB, email, now: new Date(first.getTime() + 14 * DAY - 60_000) })).toEqual({
+      ok: false,
+      reason: 'wait',
+    });
+    expect(await store.checkFirstContact({ tenantId: tenantB, email, now: new Date(first.getTime() + 14 * DAY) })).toEqual({ ok: true });
+  });
+
+  test('exact 14-day boundary, sender side: its own row at exactly 14 d is still in the window (no new ledger row)', async () => {
+    // The DB pre-filter is gte, so the sender's own first-message row dated exactly now - 14 d is
+    // read and feeds ownInWindow: the follow-up answers ok and writes nothing. With gt that row
+    // drops out and a second ledger row would be written, moving the window forward.
+    const email = nextEmail();
+    const subjectHash = hashOf(email);
+    const first = new Date();
+    expect(await store.claimFirstContact({ tenantId: tenantA, email, now: first })).toEqual({ ok: true });
+    const atBoundary = new Date(first.getTime() + 14 * DAY);
+    expect(await store.claimFirstContact({ tenantId: tenantA, email, now: atBoundary })).toEqual({ ok: true });
+    expect(await admin!.firstContact.count({ where: { subjectHash, tenantId: tenantA } })).toBe(1);
+  });
+
   test('NG-97 Ö1: a second tenant claiming while the first holds the lock queues, then is refused', async () => {
     // Deterministic, not a Promise.all race: tenant A's claim is in flight (lock held, ledger row
     // written, not yet committed). Tenant B's claim must queue on the lock, and only after A commits
