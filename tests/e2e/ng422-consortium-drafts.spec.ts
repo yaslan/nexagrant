@@ -31,6 +31,17 @@ const PROJECT_TITLE = `NG422 Şebeke Esnekliği ${RUN}`;
 
 const SHOTS = shotsDir('NG-422-screenshots');
 
+// The five lawyer Q7 parts, in the shape the settings page saves (Tenant.settings.firstContact).
+const Q7_SETTINGS = {
+  firstContact: {
+    senderOrganization: 'NG422 Gönderen Kurum',
+    senderPerson: 'NG422 Koordinatör',
+    dataSource: 'Kurumların kamuya açık iletişim bilgileri',
+    purpose: 'Konsorsiyum daveti',
+    privacyPolicyUrl: 'https://example.com/gizlilik',
+  },
+};
+
 // NG-97: the send switch is a shared PlatformSetting row. Remember it, set it per test, put it back.
 const SWITCH = 'first_message_send_enabled';
 let switchBefore: { existed: boolean; value: boolean } = { existed: false, value: false };
@@ -117,6 +128,8 @@ test('NG-422 K2-3 / NG-512: the drafted invitation is on the seat; with the swit
 
   // NG-512 (K-591294 = A): with the switch OFF the draft gets a mailto link to the user's own mail
   // program, built from the same subject and body; the app's send form is not on the screen.
+  // NG-525: the mailto link needs the five Q7 parts (a missing part closes it), so they are saved first.
+  await prisma.tenant.update({ where: { id: TENANT }, data: { settings: Q7_SETTINGS as never } });
   await setSwitch(false);
   await page.reload();
   await expect(drafts.getByTestId('seat-outreach-draft')).toHaveCount(1);
@@ -151,6 +164,8 @@ test('NG-422 K2-3 / NG-512: the drafted invitation is on the seat; with the swit
 });
 
 test('NG-97 (NG-422 follow-up): with the switch on, the draft shows the app send; the Q7 warning clears once the parts are saved', async ({ page }) => {
+  // Precondition of this test: no Q7 parts yet (the mailto test above saved them).
+  await prisma.tenant.update({ where: { id: TENANT }, data: { settings: {} } });
   test.setTimeout(180_000);
   await signInAs(page, { id: USER, email: EMAIL, role: 'TENANT_OWNER', tenantId: TENANT });
   await setSwitch(true);

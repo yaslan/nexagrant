@@ -3,6 +3,7 @@
 import { useId, useState, type FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
 import type { FirstMessageField, FirstMessageFields } from '@/lib/email/first-contact';
+import { q7FooterText, q7FooterValues, type Q7FooterLabels } from '@/modules/m1/outreach';
 
 /**
  * NG-97 — "Onayla ve gönder": the coordinator's approval of ONE exact draft, sent from the app
@@ -25,9 +26,6 @@ export interface FirstMessageSenderProps {
   /** Q7 parts that are missing or invalid, computed on the server. Empty = sendable. */
   missing: FirstMessageField[];
 }
-
-const SENDABLE_FIELDS = ['senderOrganization', 'senderPerson', 'dataSource', 'purpose', 'privacyPolicyUrl'] as const;
-type SendableField = (typeof SENDABLE_FIELDS)[number];
 
 const inputClass =
   'w-full max-w-md rounded-lg border border-border bg-ground px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent';
@@ -60,26 +58,20 @@ export function FirstMessageSender({ subject, body, fields, missing }: FirstMess
   const [sent, setSent] = useState(false);
   const [result, setResult] = useState<SendResult | null>(null);
 
-  const q7Values = (): Record<SendableField, string> => {
-    const out = {} as Record<SendableField, string>;
-    for (const name of SENDABLE_FIELDS) out[name] = fields?.[name]?.trim() ?? '';
-    return out;
-  };
-
   // The Q7 parts go into the body the recipient reads (the server requires the privacy link there).
   // The opt-out link is added by the server (withOptOut), so it is not part of this footer.
-  const footerLines = (values: Record<SendableField, string>): string[] => [
-    `${tField('senderOrganization')}: ${values.senderOrganization}`,
-    `${tField('senderPerson')}: ${values.senderPerson}`,
-    `${tField('dataSource')}: ${values.dataSource}`,
-    `${tField('purpose')}: ${values.purpose}`,
-    `${tField('privacyPolicyUrl')}: ${values.privacyPolicyUrl}`,
-  ];
-
-  const values = q7Values();
-  const footer = footerLines(values);
-  const text = `${body}\n\n---\n${footer.join('\n')}`;
-  const html = `${textToHtml(body)}<hr>${footer.map((line) => `<p>${escapeHtml(line)}</p>`).join('')}`;
+  // The footer text is shared with the mailto draft (outreach.ts q7FooterText): one source.
+  const values = q7FooterValues(fields);
+  const labels: Q7FooterLabels = {
+    senderOrganization: tField('senderOrganization'),
+    senderPerson: tField('senderPerson'),
+    dataSource: tField('dataSource'),
+    purpose: tField('purpose'),
+    privacyPolicyUrl: tField('privacyPolicyUrl'),
+  };
+  const footerText = q7FooterText(values, labels);
+  const text = `${body}\n\n---\n${footerText}`;
+  const html = `${textToHtml(body)}<hr>${footerText.split('\n').map((line) => `<p>${escapeHtml(line)}</p>`).join('')}`;
 
   const canSend = missing.length === 0 && recipient.trim() !== '' && !pending && !sent;
 
