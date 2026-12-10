@@ -9,7 +9,7 @@
  * test pins the three shapes without a database.
  */
 export const IDENTITY_GUARD_SQLSTATE = '42501';
-const IDENTITY_GUARD_MESSAGE = 'identity tables are written only inside a sealed system scope';
+export const IDENTITY_GUARD_MESSAGE = 'identity tables are written only inside a sealed system scope';
 
 export function isIdentityGuardRefusal(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;

@@ -9,7 +9,7 @@ import type { OrgType, Role } from "@prisma/client";
 import { prisma } from "./db";
 import { withSystemScope, withSystemScopeIn, type SystemTx } from "./system-scope";
 import { withoutOAuthTokens } from "./oauth-account-tokens";
-import { isIdentityGuardRefusal } from "./identity-guard";
+import { alertIdentityWriteRefused } from "./identity-guard-alert";
 import { authSessionSecret, env } from "./env";
 import { errorMessage } from '@/lib/errors';
 import { PRODUCT_NAME } from './brand';
@@ -293,15 +293,7 @@ const safeAdapter: Adapter = {
       // NG-126 O-2: a guard refusal means the trigger or the role setup is wrong, not a flaky
       // database. The sign-in still continues (unchanged), but the missing Account row is an
       // operator problem, so it becomes a SystemAlert instead of a log line only.
-      if (isIdentityGuardRefusal(e)) {
-        await recordAlert({
-          level: "error",
-          source: "identity-guard",
-          message: "Account link refused by identity_write_guard: sign-in continued without an Account row",
-          meta: { provider: account.provider },
-          dedupeKey: "identity-guard:account-link",
-        });
-      }
+      await alertIdentityWriteRefused(e, account.provider);
       console.warn(`[AuthAdapter.linkAccount] DB error/fallback: ${errorMessage(e)}`);
       return kept;
     }

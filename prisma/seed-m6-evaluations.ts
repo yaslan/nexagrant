@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { prisma } from '../src/lib/db';
+import { withSystemScope } from '../src/lib/system-scope';
 
 /**
  * Seed M6 evaluation panel data for testing and development.
@@ -30,23 +31,32 @@ async function seedM6Evaluations() {
   const actualTenantId = tenant.id;
 
   // Create reviewers (3 users who will evaluate)
-  const reviewer1 = await prisma.user.upsert({
-    where: { email: 'reviewer1@demo.local' },
-    create: { email: 'reviewer1@demo.local', name: 'Reviewer One' },
-    update: {},
-  });
+  // "User" is an identity table: sealed system scope (identity_write_guard).
+  const reviewer1 = await withSystemScope('platform-admin', 'seed-m6-evaluations.reviewer1', (tx) =>
+    tx.user.upsert({
+      where: { email: 'reviewer1@demo.local' },
+      create: { email: 'reviewer1@demo.local', name: 'Reviewer One' },
+      update: {},
+    })
+  );
 
-  const reviewer2 = await prisma.user.upsert({
-    where: { email: 'reviewer2@demo.local' },
-    create: { email: 'reviewer2@demo.local', name: 'Reviewer Two' },
-    update: {},
-  });
+  // "User" is an identity table: sealed system scope (identity_write_guard).
+  const reviewer2 = await withSystemScope('platform-admin', 'seed-m6-evaluations.reviewer2', (tx) =>
+    tx.user.upsert({
+      where: { email: 'reviewer2@demo.local' },
+      create: { email: 'reviewer2@demo.local', name: 'Reviewer Two' },
+      update: {},
+    })
+  );
 
-  const reviewer3 = await prisma.user.upsert({
-    where: { email: 'reviewer3@demo.local' },
-    create: { email: 'reviewer3@demo.local', name: 'Reviewer Three' },
-    update: {},
-  });
+  // "User" is an identity table: sealed system scope (identity_write_guard).
+  const reviewer3 = await withSystemScope('platform-admin', 'seed-m6-evaluations.reviewer3', (tx) =>
+    tx.user.upsert({
+      where: { email: 'reviewer3@demo.local' },
+      create: { email: 'reviewer3@demo.local', name: 'Reviewer Three' },
+      update: {},
+    })
+  );
 
   // Create workspace + opportunity for context
   const workspace = await prisma.workspace.upsert({
