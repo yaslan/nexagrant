@@ -209,6 +209,7 @@ Toplam süre sınırı (`LLM_CALL_TOTAL_MS`, 10 dk) ya da çağıranın son tari
 
 - Rezervasyon iade edilir (`refund:`). Kiracıya kredi düşmez. İade akışı değişmez.
 - `AiUsageLog` satırı **yazılmaz**. Bunun yerine `llm-call-cut` SystemAlert (`level: warn`) bırakılır. Uyarının yazılamaması çağıranın sonucunu değiştirmez (en iyi çaba).
+- Uyarı `dedupeKey = llm-call-cut:<module>:<purpose>:<UTC saat>` ile saatlik tekilleştirilir (NG-534): yoğun kesintide her çağrı için değil, modül+amaç başına saatte bir satır yazılır. `tenantId` alarma eklenmez; `SystemAlert` kiracı kapsamı dışındadır ve `llm-refund` ile aynı gerekçeyle kiracı kimliği taşımaz.
 - Gerekçe: kesilen çağrıya kullanım bilgisi dönmediği için satırın token değeri tahmin olurdu. 0 kredili satır da `countAiThisMonth` üzerinden aylık NexaGrant kotasını tüketirdi; NG-271 sözleşmesi zaman aşımına uğrayan çağrının yerini geri vermesidir. Patron kararı (10.12.2026): seçenek A.
 - **Açık risk:** sağlayıcı kesilen çağrıda token faturalamış olabilir; bu maliyet `AiUsageLog`'da görünmez, yalnız `llm-call-cut` uyarısıyla izlenir. Maliyeti kayda geçirmenin yolu (token tahmini ya da sağlayıcı tarafı kullanım raporu) ayrı bir iştir.
 
