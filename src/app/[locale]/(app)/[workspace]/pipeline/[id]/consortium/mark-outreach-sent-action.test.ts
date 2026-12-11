@@ -27,7 +27,7 @@ describe('markOutreachStepSentAction (NG-19 B-1 role door)', () => {
   });
 
   it.each(['PIPELINE_MANAGER', 'WRITER', 'MEMBER'])('%s is refused with FORBIDDEN_ROLE and nothing is written', async (role) => {
-    requireTenantAction.mockResolvedValue({ tenantId: 'tenant-1', role });
+    requireTenantAction.mockResolvedValue({ tenantId: 'tenant-1', userId: 'user-1', role });
     const err = await markOutreachStepSentAction('st-1').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ForbiddenRoleError);
     expect((err as InstanceType<typeof ForbiddenRoleError>).message).toContain('send_first_message');
@@ -35,13 +35,14 @@ describe('markOutreachStepSentAction (NG-19 B-1 role door)', () => {
   });
 
   it.each(['TENANT_OWNER', 'TENANT_ADMIN'])('%s may mark a visible draft', async (role) => {
-    requireTenantAction.mockResolvedValue({ tenantId: 'tenant-1', role });
+    requireTenantAction.mockResolvedValue({ tenantId: 'tenant-1', userId: 'user-1', role });
     await expect(markOutreachStepSentAction('st-1')).resolves.toEqual({ ok: true });
-    expect(markRow).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ tenantId: 'tenant-1', stepId: 'st-1' }));
+    // NG-539: the signed-in user is the actor of the audit row.
+    expect(markRow).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ tenantId: 'tenant-1', stepId: 'st-1', actorId: 'user-1' }));
   });
 
   it('a malformed step id is "not markable" (Zod input check), not a thrown error', async () => {
-    requireTenantAction.mockResolvedValue({ tenantId: 'tenant-1', role: 'TENANT_OWNER' });
+    requireTenantAction.mockResolvedValue({ tenantId: 'tenant-1', userId: 'user-1', role: 'TENANT_OWNER' });
     await expect(markOutreachStepSentAction('')).resolves.toEqual({ ok: false, code: 'outreachNotMarkable' });
     await expect(markOutreachStepSentAction('x'.repeat(65))).resolves.toEqual({ ok: false, code: 'outreachNotMarkable' });
     expect(markRow).not.toHaveBeenCalled();
