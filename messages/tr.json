@@ -5926,6 +5926,7 @@
     "invalidBody": "Bağlantı bozulmuş ya da eksik kopyalanmış olabilir. E-postadaki bağlantıyı yeniden açın.",
     "footer": {
       "decline": "Bu daveti reddediyorum",
+      "stopOrg": "Bu kurumdan e-posta almak istemiyorum",
       "unsubscribe": "Bir daha e-posta almak istemiyorum"
     },
     "confirm": {
@@ -5933,6 +5934,11 @@
         "heading": "Bu kurumun davetini reddedin",
         "body": "Bu kurum size bir daha e-posta gönderemez. Başka kurumların davetleri bundan etkilenmez.",
         "button": "Daveti reddet"
+      },
+      "stopOrg": {
+        "heading": "Bu kurumdan gelecek e-postaları durdurun",
+        "body": "Bu kurum size bir daha e-posta gönderemez. Diğer kurumlar bundan etkilenmez. Platformdaki hiçbir kurumdan e-posta almak istemiyorsanız, size gelen e-postadaki “Bir daha e-posta almak istemiyorum” bağlantısını kullanın.",
+        "button": "E-postaları durdur"
       },
       "unsubscribe": {
         "heading": "E-posta listesinden çıkın",
@@ -5943,6 +5949,10 @@
     "done": {
       "decline": {
         "heading": "Ret kaydedildi",
+        "body": "Bu kurum size bir daha e-posta gönderemez."
+      },
+      "stopOrg": {
+        "heading": "Kaydedildi",
         "body": "Bu kurum size bir daha e-posta gönderemez."
       },
       "unsubscribe": {
