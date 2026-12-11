@@ -1,4 +1,4 @@
-import type { OutreachStepStatus } from '@prisma/client';
+import type { OutreachOutcome, OutreachStepStatus } from '@prisma/client';
 import type { TenantTx } from '@/lib/db';
 import { isPresentId } from '@/lib/required-id';
 
@@ -14,6 +14,7 @@ import { isPresentId } from '@/lib/required-id';
 export interface DraftedOutreachStep {
   id: string;
   seatId: string;
+  seriesId: string;
   organizationId: string;
   day: number;
   dueAt: Date;
@@ -36,9 +37,32 @@ export async function loadDraftedOutreachSteps(
   if (ids.length === 0) return [];
   return tx.outreachStep.findMany({
     where: { tenantId, seatId: { in: ids }, status: 'DRAFTED' },
-    select: { id: true, seatId: true, organizationId: true, day: true, dueAt: true, status: true },
+    select: { id: true, seatId: true, seriesId: true, organizationId: true, day: true, dueAt: true, status: true },
     orderBy: [{ dueAt: 'asc' }, { day: 'asc' }],
   });
+}
+
+/** One row of a series, as the closed-series rule reads it. */
+export interface SeriesStepState {
+  seriesId: string;
+  status: OutreachStepStatus;
+  outcome: OutreachOutcome | null;
+}
+
+/**
+ * NG-538: the ONE rule for when a series is closed. A series is closed when the seat answered it
+ * (a step cancelled as ACCEPTED, DECLINED or SUPERSEDED, see stopOutreachForSeat and
+ * startOutreachSeries) or when its close step ended (DONE, NO_RESPONSE). A step cancelled as MISSED
+ * does NOT close the series: the latest due reminder is still drafted, so the series stays open.
+ */
+export function closedSeriesIds(rows: readonly SeriesStepState[]): ReadonlySet<string> {
+  const closed = new Set<string>();
+  for (const row of rows) {
+    const answered =
+      row.status === 'CANCELLED' && (row.outcome === 'ACCEPTED' || row.outcome === 'DECLINED' || row.outcome === 'SUPERSEDED');
+    if (answered || row.status === 'DONE') closed.add(row.seriesId);
+  }
+  return closed;
 }
 
 /**
@@ -69,15 +93,21 @@ export interface DraftSeat {
  * seat holds now. A declined seat, or a seat reassigned to another organisation, keeps its old
  * DRAFTED row (the cancel path does not touch it yet, see outreach-schedule.ts), so the screen
  * must not offer that mail. Steps whose seat is not in the given list are dropped too.
+ *
+ * NG-538: a step of a closed series (closedSeriesIds) is dropped as well. A declined seat that was
+ * invited again to the same organisation is INVITED with the same organisation, so only the series
+ * check hides the old series' draft.
  */
 export function visibleDraftedSteps(
   steps: readonly DraftedOutreachStep[],
   seats: readonly DraftSeat[],
+  closedSeries: ReadonlySet<string>,
 ): DraftedOutreachStep[] {
   const seatById = new Map(seats.map((s) => [s.id, s] as const));
   return steps.filter((step) => {
     const seat = seatById.get(step.seatId);
     if (!seat) return false;
+    if (closedSeries.has(step.seriesId)) return false;
     return seat.status === 'INVITED' && step.organizationId === seat.organizationId;
   });
 }

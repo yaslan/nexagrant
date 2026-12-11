@@ -2,7 +2,7 @@ import type { OutreachOutcome, OutreachStepStatus } from '@prisma/client';
 import type { TenantTx } from '@/lib/db';
 import { isPresentId } from '@/lib/required-id';
 import { MAX_OUTREACH_REMINDERS, OUTREACH_DAYS, outreachStepKind, type OutreachStepKind } from './outreach-schedule';
-import { visibleDraftedSteps, type DraftSeat } from './outreach-drafts';
+import { closedSeriesIds, visibleDraftedSteps, type DraftSeat } from './outreach-drafts';
 
 /**
  * NG-19 (FE-3.3): the read side of the outreach calendar on a seat (Gün 1 / 5 / 10 / 14).
@@ -116,7 +116,9 @@ export function buildOutreachCalendars(
     }
   }
 
-  const visibleIds = new Set(visibleDraftedSteps(rows.filter((r) => r.status === 'DRAFTED'), seats).map((s) => s.id));
+  // NG-538: the same series rule as the drafts list (closedSeriesIds), so a closed series is never markable.
+  const closed = closedSeriesIds(rows);
+  const visibleIds = new Set(visibleDraftedSteps(rows.filter((r) => r.status === 'DRAFTED'), seats, closed).map((s) => s.id));
 
   const out: Record<string, OutreachCalendar> = {};
   for (const [seatId, seriesId] of latestBySeat) {
