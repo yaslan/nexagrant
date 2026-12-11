@@ -10,23 +10,44 @@
 # (docs/RELEASE_CHECKLIST.md §9.1). The guard only reports: flipping the
 # setting back silently would hide whatever wrote it.
 #
-# --path-format needs Git >= 2.31; on older git only the path in the message
-# breaks (it prints "/config"), the check itself still works.
+# Where the value is read (NG-546, NG-546-fix1):
+#   - The path comes from `git rev-parse --git-common-dir`, which exists in
+#     every git we run (no --path-format, so no Git >= 2.31 requirement).
+#     The result is made absolute so it does not depend on the hook's cwd.
+#   - The value comes from that shared file with `--includes`, so a
+#     core.bare set through an [include] is seen too.
+#   - FAIL-CLOSED: if the common dir or its config file cannot be read, the
+#     guard refuses. It does not pass, because it could not check.
+#   - An absent key passes: git's default is core.bare=false.
+#   - DELIBERATELY NOT READ: the global and system config layers. Git lets the
+#     repository value win over them, and the check is about the shared
+#     repository file only. A core.bare=true that exists only in a global or
+#     system file is therefore not reported here.
 
-# Exit status 1 and a fix-it message on stderr when core.bare=true. $1 names
-# the caller in the message.
+# Exit status 1 and a fix-it message on stderr when core.bare=true, or when the
+# shared config cannot be read. $1 names the caller in the message.
 core_bare_guard() {
-  # Read the SHARED config file itself. `git config --get` returns the
-  # effective value, which GIT_CONFIG_PARAMETERS / GIT_CONFIG_COUNT (or
-  # `git -c core.bare=false`) can override, so a shared core.bare=true was
-  # reported as false and the guard let the commit through (NG-546).
-  _cfg="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/config"
-  [ "$(git config --file "$_cfg" --get core.bare 2>/dev/null)" = "true" ] || return 0
+  _gcd="$(git rev-parse --git-common-dir 2>/dev/null)" || _gcd=""
+  [ -n "$_gcd" ] && _gcd="$(cd "$_gcd" 2>/dev/null && pwd)" || _gcd=""
+  if [ -z "$_gcd" ] || [ ! -f "$_gcd/config" ]; then
+    {
+      echo
+      echo "✗ $1: git ortak dizini ya da onun config dosyası okunamadı (${_gcd:-boş yol})."
+      echo "  core.bare kontrol edilemedi; bu kanca devam etmiyor (fail-closed)."
+      echo "  Git sürümünü ve bu dizinde \"git rev-parse --git-common-dir\" çıktısını kontrol et."
+    } >&2
+    return 1
+  fi
+  _cfg="$_gcd/config"
+  # --includes: a core.bare=true that arrives through an [include] also counts.
+  # The config is read from the file, not the effective value, so an inherited
+  # GIT_CONFIG_* or `git -c core.bare=false` cannot hide it (NG-546).
+  [ "$(git config --file "$_cfg" --includes --get core.bare 2>/dev/null)" = "true" ] || return 0
   {
     echo
     echo "✗ $1: paylaşılan git yapılandırmasında core.bare=true ($_cfg)."
     echo "  Ana checkout bu durumda çalışmaz (\"must be run in a work tree\"); bu kanca devam etmiyor."
-    echo "  Kontrol:   git config --file \"$_cfg\" --get core.bare"
+    echo "  Kontrol:   git config --file \"$_cfg\" --includes --get core.bare"
     echo "  Düzeltme:  git config --file \"$_cfg\" core.bare false"
     echo "  Sonra kim yazdığını bul: GIT_DIR set iken başka dizinde git init/config koşan"
     echo "  bir kanca, betik ya da test (docs/RELEASE_CHECKLIST.md §9.1)."
