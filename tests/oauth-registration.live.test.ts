@@ -64,6 +64,8 @@ let lib: {
   ack: typeof import('../src/lib/legal/registration-ack-cookie');
   province: typeof import('../src/lib/registration-province-cookie');
   readiness: typeof import('../src/lib/registration-readiness-cookie');
+  invitation: typeof import('../src/lib/invitations/accept-cookie');
+  token: typeof import('../src/lib/secret-token');
 };
 
 let ready = false;
@@ -201,6 +203,8 @@ beforeAll(async () => {
     ack: await import('../src/lib/legal/registration-ack-cookie'),
     province: await import('../src/lib/registration-province-cookie'),
     readiness: await import('../src/lib/registration-readiness-cookie'),
+    invitation: await import('../src/lib/invitations/accept-cookie'),
+    token: await import('../src/lib/secret-token'),
   };
   admin = lib.db.createDbClient(env.admin);
   let fnCount: number | undefined;
@@ -924,5 +928,75 @@ describe('invite-only sign-up (SIGNUP_INVITE_ONLY)', () => {
     const existing = await admin!.user.create({ data: { email, name: 'Existing' } });
 
     expect(await credentialsAuthorize()({ email })).toMatchObject({ id: existing.id });
+  });
+
+  // NG-536 (crw2 Ö-1 gap) — the invited person still gets in while the flag is on:
+  // the real readInvitationForSignIn reads the parked invitation, the signIn
+  // callback and the adapter let it through, and the invitation's own tenant
+  // is the one joined. The invitation address is stored in mixed case and
+  // Google answers in lower case (NG-536 F3): the match must not care.
+  test('invited address, flag on: the real invitation read lets the registration through into the inviting tenant', async () => {
+    const tenant = await admin!.tenant.create({
+      data: { name: `${RUN} invited`, slug: `${RUN}-invited`, country: 'TR' },
+      select: { id: true },
+    });
+    tenants.push(tenant.id);
+    const address = `${RUN}-Davetli@Example.COM`;
+    const lower = address.toLowerCase();
+    emails.push(lower);
+    const { raw, hash } = lib.token.issueSecretToken();
+    await admin!.invitation.create({
+      data: {
+        email: address,
+        tenantId: tenant.id,
+        tokenHash: hash,
+        role: 'WRITER',
+        expires: new Date(Date.now() + 7 * 86_400_000),
+        acceptedAt: null,
+      },
+    });
+    jar.set(
+      lib.invitation.INVITATION_ACCEPT_COOKIE,
+      lib.invitation.encodeParkedInvitation({ token: raw, locale: 'tr' })
+    );
+    jar.set(lib.ack.REGISTRATION_ACK_COOKIE, lib.consent.registrationAcknowledgementToken());
+
+    const res = await callback('google', { sub: `${RUN}-invited-g`, email: lower, email_verified: true });
+
+    expect(res.sessionSet).toBe(true);
+    const user = await userByEmail(lower);
+    expect(user).not.toBeNull();
+    expect(user!.memberships.map((m) => m.tenantId)).toEqual([tenant.id]);
+  });
+
+  // NG-536 F2 — the adapter refuses the plain registration by itself, even if
+  // signIn were ever loosened: no invitation, no code, flag on → throw, no row.
+  test('adapter createUser with the flag on and nothing parked: refused, no user row', async () => {
+    const email = newEmail('adapter-closed');
+
+    await expect(
+      authConfig!.adapter!.createUser!({ id: 'unused', email, emailVerified: null })
+    ).rejects.toThrow(/invite-only/);
+    expect(await userByEmail(email)).toBeNull();
+  });
+
+  // NG-536 F3 — with the flag off the adapter stores the address normalised (trim +
+  // lowercase), the same form decideOAuthSignIn matches on.
+  test('adapter createUser, flag off: the address is stored trimmed and lowercased', async () => {
+    const appEnvNow = (await import('../src/lib/env')).env;
+    appEnvNow.SIGNUP_INVITE_ONLY = 'false';
+    try {
+      const lower = newEmail('adapter-norm');
+      const created = await authConfig!.adapter!.createUser!({
+        id: 'unused',
+        email: `  ${lower.toUpperCase()} `,
+        emailVerified: null,
+      });
+
+      expect(created.email).toBe(lower);
+      expect(await userByEmail(lower)).not.toBeNull();
+    } finally {
+      appEnvNow.SIGNUP_INVITE_ONLY = 'true';
+    }
   });
 });

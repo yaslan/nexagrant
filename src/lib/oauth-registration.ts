@@ -69,15 +69,25 @@ export type OAuthSignInError = (typeof OAUTH_SIGNIN_ERROR)[keyof typeof OAUTH_SI
  * verified". Failing closed costs a person one extra step; failing open costs
  * them the account.
  */
+/**
+ * NG-536 F3 — the one place an address is normalised for a sign-up decision: the
+ * invitation match, the verified-address check, the existing-account lookup and
+ * the adapter's `createUser` all call this, so they cannot disagree about one
+ * person's address. Case and surrounding spaces only; nothing else is changed.
+ */
+export function normalizeSignupEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
 export function providerVerifiedEmail(
   provider: string,
   profile: Record<string, unknown> | undefined,
   email: string | null | undefined
 ): boolean {
   if (!profile || !email) return false;
-  const address = email.trim().toLowerCase();
+  const address = normalizeSignupEmail(email);
   if (provider === 'google') {
-    const claimed = typeof profile.email === 'string' ? profile.email.trim().toLowerCase() : null;
+    const claimed = typeof profile.email === 'string' ? normalizeSignupEmail(profile.email) : null;
     return profile.email_verified === true && claimed === address;
   }
   return false;
@@ -202,7 +212,7 @@ export async function decideOAuthSignIn(
     return { allow: true };
   }
 
-  const email = input.email?.trim().toLowerCase() || null;
+  const email = input.email ? normalizeSignupEmail(input.email) || null : null;
 
   // NG-515 — with a session on this browser Auth.js does not look the address
   // up at all: it links the new provider account to the signed-in user. On
@@ -213,7 +223,7 @@ export async function decideOAuthSignIn(
   // addresses on either side fail closed. (A provider account that is already
   // linked is decided above, by its owner.)
   if (signedIn) {
-    const signedInEmail = signedIn.email?.trim().toLowerCase() || null;
+    const signedInEmail = signedIn.email ? normalizeSignupEmail(signedIn.email) || null : null;
     if (!email || !signedInEmail || email !== signedInEmail) {
       await deps.clearInvite();
       return refuse(locale, 'giris', OAUTH_SIGNIN_ERROR.signedInAsOther);
@@ -247,7 +257,7 @@ export async function decideOAuthSignIn(
     // The address decides which invitation this account may accept, so it has
     // to be one Google vouches for (se-fb (c)).
     if (!providerVerifiedEmail(input.provider, input.profile, email)) return back(OAUTH_SIGNIN_ERROR.emailUnverified);
-    if (email !== invitation.email.trim().toLowerCase()) return back(OAUTH_SIGNIN_ERROR.emailMismatch);
+    if (email !== normalizeSignupEmail(invitation.email)) return back(OAUTH_SIGNIN_ERROR.emailMismatch);
     if (invitation.readOnly) return back(OAUTH_SIGNIN_ERROR.pilotExpired);
     if (!(await deps.readAcknowledged())) return back(OAUTH_SIGNIN_ERROR.disclosureRequired);
     return { allow: true };
