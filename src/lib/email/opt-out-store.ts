@@ -1,3 +1,4 @@
+import { prisma } from '@/lib/db';
 import { withSystemScope, type SystemTx } from '@/lib/system-scope';
 import { insertContactBlock } from './contact-block';
 import { emailOptOutHash, legacyEmailOptOutHash, type OptOutPayload, type ResubscribePayload } from './opt-out';
@@ -56,9 +57,12 @@ export function monotonicAfter(clock: Date, latest: Date | null): Date {
   return new Date(clock.getTime());
 }
 
-/** The database's clock (`clock_timestamp()`: the real time now, not the start of the transaction). */
-async function databaseNow(tx: SystemTx): Promise<Date> {
-  const rows = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+/**
+ * The database's clock (`clock_timestamp()`: the real time now, not the start of the transaction).
+ * Takes any client: a bare clock read touches no table and no tenant, so it needs no scope.
+ */
+async function databaseNow(client: Pick<typeof prisma, '$queryRaw'>): Promise<Date> {
+  const rows = await client.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
   const now = rows[0]?.now;
   if (!(now instanceof Date)) throw new Error('databaseNow: clock_timestamp() returned no time');
   return now;
@@ -138,7 +142,7 @@ export async function recordOptOut(payload: OptOutPayload): Promise<void> {
  * the verifier (fail closed), not trusted.
  */
 export async function resubscribeIssuedAt(): Promise<number> {
-  const dbNow = await withSystemScope('subject-scoped', 'email.opt-out.sign', (tx) => databaseNow(tx));
+  const dbNow = await databaseNow(prisma);
   return Math.max(Date.now(), dbNow.getTime());
 }
 

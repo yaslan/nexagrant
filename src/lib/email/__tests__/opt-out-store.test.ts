@@ -28,6 +28,7 @@ const withSystemScope = vi.hoisted(() =>
 );
 
 vi.mock('@/lib/system-scope', () => ({ withSystemScope }));
+vi.mock('@/lib/db', () => ({ prisma: { $queryRaw: async () => [{ now: new Date() }] } }));
 vi.mock('@/lib/env', () => ({ emailOptOutSecret: () => state.secret }));
 vi.mock('@/lib/email/contact-block', () => ({ insertContactBlock: vi.fn() }));
 
