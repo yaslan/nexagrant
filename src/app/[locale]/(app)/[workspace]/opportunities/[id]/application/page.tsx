@@ -28,7 +28,7 @@ export default async function ApplicationPage({
   // client only learns whether a link exists, from a filter on the hash.
   const found = await withTenant(tenantId, async (tx) => {
     const opportunity = await tx.opportunity.findFirst({
-      where: { id, tenantId },
+      where: { id, tenantId, deletedAt: null },
       include: { applicationParts: { select: { id: true, part: true, content: true } } }
     });
     if (!opportunity) return null;
