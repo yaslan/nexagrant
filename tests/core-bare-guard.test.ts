@@ -50,8 +50,9 @@ function repoWithWorktree(): { main: string; wt: string } {
   return { main, wt };
 }
 
+/** Reads the SHARED file, not the effective value: an inherited GIT_CONFIG_* / `-c core.bare=false` masks it (NG-546). */
 function bare(main: string): string {
-  return git(main, 'config', '--get', 'core.bare').stdout.trim();
+  return git(main, 'config', '--file', join(main, '.git', 'config'), '--get', 'core.bare').stdout.trim();
 }
 
 /** A `pnpm` first on PATH that leaves a marker and runs `then` (shell). */
