@@ -220,6 +220,12 @@ export const envSchema = z.object({
    * Turn on only after the lawyer's approval (spec §6). Read via {@link outreachAutoSendEnabled}.
    */
   OUTREACH_AUTO_SEND_ENABLED: blankToUndefined(z.enum(['true', 'false']).optional()),
+  /**
+   * NG-531: only invited people can open a NEW account; existing users sign in as before.
+   * Agency invite codes are closed too (owner decision 10.12: "ajans kodu da kapalı").
+   * Unset/blank/false = off. Read via {@link signupInviteOnly}.
+   */
+  SIGNUP_INVITE_ONLY: blankToUndefined(z.enum(['true', 'false']).optional()),
   NEXT_PUBLIC_APP_URL: z.string().optional(),
   /** NextAuth.js standard for proxy environments (e.g., Passenger). Provides the public origin when req.url is rewritten to localhost. */
   AUTH_URL: z.string().optional(),
@@ -733,6 +739,11 @@ export function orphanSweepSince(): Date | null {
  */
 export function leadTransferConsentEnabled(source: { LEAD_TRANSFER_CONSENT_ENABLED?: string } = env): boolean {
   return source.LEAD_TRANSFER_CONSENT_ENABLED === 'true';
+}
+
+/** NG-531: true only when SIGNUP_INVITE_ONLY is the literal `true`. Default off. */
+export function signupInviteOnly(source: { SIGNUP_INVITE_ONLY?: string } = env): boolean {
+  return source.SIGNUP_INVITE_ONLY === 'true';
 }
 
 /** NG-53: true only when OUTREACH_AUTO_SEND_ENABLED is the literal `true`. Default off. */

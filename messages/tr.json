@@ -427,6 +427,9 @@
       "assignedToast": "Fırsat {owner} kişisine atandı!",
       "assignFailed": "Atama sırasında hata oluştu.",
       "membersNotLoaded": "Kullanıcı listesi henüz yüklenmedi, lütfen tekrar deneyin.",
+      "membersLoadFailed": "Üye listesi yüklenemedi.",
+      "membersRetry": "Yeniden dene",
+      "membersNoOwnRow": "Bu çalışma alanında üye kaydınız yok, bu yüzden not ekleyemezsiniz. Çalışma alanı yöneticinizden sizi eklemesini isteyin.",
       "noteAdded": "{author} kullanıcısının notu eklendi!",
       "noteFailed": "Not kaydedilemedi. Sayfayı yenileyip tekrar deneyin.",
       "noteUnknownAuthor": "Yazarı bilinmiyor",
@@ -469,6 +472,7 @@
       "optional": "Opsiyonel",
       "topicPlaceholder": "Örn: HORIZON-CL5-2026-D3-01-01",
       "suggested": "Önerilenler:",
+      "suggestedLoadFailed": "Önerilen çağrılar yüklenemedi. Topic kodunu elle yazabilirsiniz.",
       "roleLabel": "Hedeflenen Rol",
       "roleLead": "👑 Koordinatör (Lead)",
       "roleConsortiumPartner": "🤝 Konsorsiyum Ortağı",
@@ -1045,12 +1049,14 @@
     },
     "disclosureAckAgency": "<privacy>Gizlilik Politikası ve KVKK Aydınlatma Metni</privacy>'ni ve yukarıdaki <addendum>Ajans Kanalı Aydınlatma Eki</addendum>'ni okudum; <terms>Kullanım Koşulları</terms>'nı kabul ediyorum.",
     "disclosureRequiredAgency": "Devam edebilmek için aydınlatma metnini ve ajans kanalı ekini okuduğunuzu, kullanım koşullarını kabul ettiğinizi onaylamanız gerekir.",
+    "signupClosedNotice": "Şu anda yeni hesaplar yalnız e-posta davetiyle açılıyor. Mevcut hesabınızla her zamanki gibi giriş yapabilirsiniz.",
     "signInError": {
       "invite_invalid": "Davet kodu geçersiz ya da artık kullanılamıyor.",
       "disclosure_required": "Yeni hesap açmak için önce Kayıt Ol sekmesinde aydınlatma metnini okuduğunuzu onaylamanız gerekir.",
       "email_unverified": "Bu e-posta adresiyle açılmış bir hesap var, ancak giriş yaptığınız sağlayıcı adresi doğrulanmış olarak bildirmedi. Hesabı ilk açtığınız yöntemle giriş yapın.",
       "OAuthAccountNotLinked": "Bu e-posta adresiyle başka bir giriş yöntemiyle açılmış bir hesap var. Hesabı ilk açtığınız yöntemle (e-posta ve şifre ya da diğer sağlayıcı) giriş yapın.",
       "signed_in_as_other": "Bu tarayıcıda başka bir hesapla oturum açık. Önce çıkış yapın, sonra diğer hesapla giriş yapın.",
+      "signup_closed": "Şu anda yeni hesaplar yalnız davetle açılıyor. Davetiniz varsa e-postanızdaki bağlantıyı kullanın.",
       "generic": "Giriş tamamlanamadı. Lütfen tekrar deneyin; sorun sürerse başka bir giriş yöntemi kullanın."
     }
   },
@@ -6304,7 +6310,14 @@
       "email": "E-posta",
       "phone": "Telefon",
       "website": "Web sitesi",
-      "legalName": "Ticaret unvanı"
+      "legalName": "Ticaret unvanı",
+      "hideContact": "Kişiyi kaldır",
+      "hideContactTitle": "Bu kişi kaldırılsın mı?",
+      "hideContactBody": "Kişi hemen listelerden kaldırılır. {days} gün sonra kişi ve temas kayıtları kalıcı olarak silinir. Bu işlem geri alınamaz.",
+      "hideContactConfirm": "Kişiyi kaldır",
+      "hideContactCancel": "Vazgeç",
+      "hideContactClose": "Kapat",
+      "hideContactFailed": "Kişi kaldırılamadı. Lütfen tekrar deneyin."
     },
     "deal": {
       "heading": "Yeni fırsat",

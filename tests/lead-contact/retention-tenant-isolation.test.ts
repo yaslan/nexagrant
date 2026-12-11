@@ -84,4 +84,17 @@ describe('lead contact purge: one failing tenant does not stop the others (NG-49
       partial: { deletedCount: 1, contactLogCount: 2, tenantCount: 1 },
     });
   });
+
+  test('tenantIds narrows the tenant list; the cron default asks for every tenant', async () => {
+    const { prisma } = await import('@/lib/db');
+    const findMany = vi.mocked(prisma.tenant.findMany);
+
+    findMany.mockClear();
+    await purgeHiddenLeadContacts({ retentionDays: 180, tenantIds: ['tenant-b'] }).catch(() => undefined);
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { id: { in: ['tenant-b'] } } }));
+
+    findMany.mockClear();
+    await purgeHiddenLeadContacts({ retentionDays: 180 }).catch(() => undefined);
+    expect(findMany.mock.lastCall?.[0]).not.toHaveProperty('where');
+  });
 });

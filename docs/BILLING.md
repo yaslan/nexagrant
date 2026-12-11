@@ -203,6 +203,15 @@ Bkz. `docs/agent-results/ADR-0002-geli-tirici-2.md` §6.
 
 Kredi bitince YZ özellikleri "satın al" diyaloğu açar; diğer işlevler çalışmaya devam eder.
 
+### Kesilen çağrı (CLAUDE.md kural 5 istisnası, NG-523)
+
+Toplam süre sınırı (`LLM_CALL_TOTAL_MS`, 10 dk) ya da çağıranın son tarihi bir sağlayıcı çağrısını keserse (`src/lib/llm.ts`, `generateCompletion`):
+
+- Rezervasyon iade edilir (`refund:`). Kiracıya kredi düşmez. İade akışı değişmez.
+- `AiUsageLog` satırı **yazılmaz**. Bunun yerine `llm-call-cut` SystemAlert (`level: warn`) bırakılır. Uyarının yazılamaması çağıranın sonucunu değiştirmez (en iyi çaba).
+- Gerekçe: kesilen çağrıya kullanım bilgisi dönmediği için satırın token değeri tahmin olurdu. 0 kredili satır da `countAiThisMonth` üzerinden aylık NexaGrant kotasını tüketirdi; NG-271 sözleşmesi zaman aşımına uğrayan çağrının yerini geri vermesidir. Patron kararı (10.12.2026): seçenek A.
+- **Açık risk:** sağlayıcı kesilen çağrıda token faturalamış olabilir; bu maliyet `AiUsageLog`'da görünmez, yalnız `llm-call-cut` uyarısıyla izlenir. Maliyeti kayda geçirmenin yolu (token tahmini ya da sağlayıcı tarafı kullanım raporu) ayrı bir iştir.
+
 ## 2. Yetkilendirme hesabı
 
 ```

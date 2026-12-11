@@ -427,6 +427,9 @@
       "assignedToast": "Opportunity assigned to {owner}.",
       "assignFailed": "Could not assign the opportunity.",
       "membersNotLoaded": "The user list has not loaded yet. Please try again.",
+      "membersLoadFailed": "The member list could not be loaded.",
+      "membersRetry": "Try again",
+      "membersNoOwnRow": "You have no member record in this workspace, so you cannot add notes. Ask your workspace admin to add you.",
       "noteAdded": "Note added for {author}.",
       "noteFailed": "The note was not saved. Reload the page and try again.",
       "noteUnknownAuthor": "Unknown author",
@@ -469,6 +472,7 @@
       "optional": "Optional",
       "topicPlaceholder": "e.g. HORIZON-CL5-2026-D3-01-01",
       "suggested": "Suggested:",
+      "suggestedLoadFailed": "Suggested calls could not be loaded. You can type the topic code yourself.",
       "roleLabel": "Intended role",
       "roleLead": "👑 Coordinator (Lead)",
       "roleConsortiumPartner": "🤝 Consortium partner",
@@ -1045,12 +1049,14 @@
     },
     "disclosureAckAgency": "I have read the <privacy>Privacy Policy and Data Protection Notice</privacy> and the <addendum>Agency Channel Privacy Notice Addendum</addendum> above, and I accept the <terms>Terms of Service</terms>.",
     "disclosureRequiredAgency": "To continue, please confirm that you have read the privacy notice and the agency channel addendum, and that you accept the terms of service.",
+    "signupClosedNotice": "New accounts are currently opened by e-mail invitation only. If you already have an account, sign in as usual.",
     "signInError": {
       "invite_invalid": "This invite code is invalid or can no longer be used.",
       "disclosure_required": "To open a new account, first confirm on the Sign up tab that you have read the privacy notice.",
       "email_unverified": "An account with this email already exists, but the provider you signed in with did not report the address as verified. Sign in with the method you first used.",
       "OAuthAccountNotLinked": "An account with this email was opened with a different sign-in method. Sign in with the method you first used (email and password, or the other provider).",
       "signed_in_as_other": "Another account is signed in on this browser. Sign out first, then sign in with the other account.",
+      "signup_closed": "New accounts are currently by invitation only. If you were invited, use the link in your e-mail.",
       "generic": "Sign-in could not be completed. Please try again; if the problem continues, use another sign-in method."
     }
   },
@@ -6304,7 +6310,14 @@
       "email": "Email",
       "phone": "Phone",
       "website": "Website",
-      "legalName": "Legal name"
+      "legalName": "Legal name",
+      "hideContact": "Remove person",
+      "hideContactTitle": "Remove this person?",
+      "hideContactBody": "The person is removed from lists straight away. After {days} days, the person and their contact records are permanently deleted. This cannot be undone.",
+      "hideContactConfirm": "Remove person",
+      "hideContactCancel": "Cancel",
+      "hideContactClose": "Close",
+      "hideContactFailed": "The person could not be removed. Please try again."
     },
     "deal": {
       "heading": "New deal",
