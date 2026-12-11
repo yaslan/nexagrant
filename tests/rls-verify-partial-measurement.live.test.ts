@@ -29,6 +29,12 @@ function onDatabase(url: string, database: string): string {
   return next.toString();
 }
 
+/** The probe role is cluster-wide, so a run that skips its cleanup leaves it behind. */
+async function probeRoles(): Promise<number> {
+  const r = await admin.query<{ n: number }>(`select count(*)::int as n from pg_roles where rolname = 'rls_verify_probe'`);
+  return r.rows[0]!.n;
+}
+
 const admin = new pg.Client({ connectionString: OWNER_URL ?? 'postgresql://localhost:5432/unset', connectionTimeoutMillis: 3000 });
 const HAS_DB = Boolean(OWNER_URL && RLS_URL) && (await admin.connect().then(() => true).catch(() => false));
 if (!HAS_DB) skipOrFailInCi(SUITE, 'DATABASE_URL / DATABASE_URL_RLS_TEST is not set, or Postgres is unreachable');
@@ -80,6 +86,9 @@ describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
     await admin.end();
   });
 
+  /** No app-role URL: the script has to create the probe role, then drop it again. */
+  const verifyWithProbeRole = () => run(TSX, ['scripts/check-rls-live.ts', '--require-db'], { DATABASE_URL_RLS_TEST: '' });
+
   // The cases run in order: the later ones drop AiUsageLog from this database.
   it('B: exits 1 when no table holds a tenant row', () => {
     const { status, out } = verify();
@@ -98,6 +107,28 @@ describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
     expect(out).not.toContain('✅');
     expect(status, out.slice(-3000)).toBe(0);
   }, 180_000);
+
+  it('drops the probe role after a partial measurement and after a failed one', async () => {
+    const partial = verifyWithProbeRole();
+    expect(partial.out, partial.out.slice(-3000)).toContain('geçici rol rls_verify_probe');
+    expect(partial.status).toBe(1);
+    expect(await probeRoles()).toBe(0);
+
+    const client = new pg.Client({ connectionString: onDatabase(OWNER_URL!, DB) });
+    await client.connect();
+    try {
+      // A read leak on a system_scope table: the behavioural probes must report it.
+      await client.query('CREATE POLICY ng528_leak ON "AuditEvent" FOR SELECT USING (true)');
+      const failed = verifyWithProbeRole();
+      expect(failed.out, failed.out.slice(-3000)).toContain('KİRACI İZOLASYONU UYGULANMIYOR');
+      expect(failed.out).toContain('geçici rol rls_verify_probe');
+      expect(failed.status).toBe(1);
+      expect(await probeRoles()).toBe(0);
+    } finally {
+      await client.query('DROP POLICY IF EXISTS ng528_leak ON "AuditEvent"');
+      await client.end();
+    }
+  }, 300_000);
 
   it('C: exits 1 without AiUsageLog, with read rows present, and --allow-empty does not excuse it', async () => {
     must(TSX, ['prisma/seed.ts'], { SEED_DEMO: 'true' });

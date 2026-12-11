@@ -2253,7 +2253,8 @@ async function main() {
     if (!truth) {
       console.error('\n❌ SATIR BEKLENTİSİ ÖLÇÜLEMEDİ — yeşil YAZILMIYOR.');
       console.error('   Toplam satır sayısı BYPASSRLS bir bağlantıdan (OWNER_DATABASE_URL) alınmalı; uygulama rolü 0 görür.');
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
 
     const populated = await populatedTables(truth.client, models, existing);
@@ -2325,23 +2326,25 @@ async function main() {
       console.log('   ℹ dolu kiracıya özel tablo yok — okuma sondası koşulmadı.');
     }
 
+    // exitCode + return, not exit(): the `finally` below still has to drop the probe role.
     if (checks.length === 0) {
       console.error('\n❌ KİRACI İZOLASYONU ÖLÇÜLEMEDİ — tek bir davranış sondası bile koşamadı.');
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
 
     if (failures.length > 0) {
       console.error('\n❌ KİRACI İZOLASYONU UYGULANMIYOR — bu bir ortam gürültüsü değil, güvenlik durumu.');
       for (const f of failures) console.error(`   • ${f}`);
       console.error('\n   Onarım: pnpm db:rls   (gerekirse önce pnpm db:rls-role)');
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
 
     const writeMeasured = existing.has('AiUsageLog');
     const verdict = rlsVerdict({ models: models.length, role: measurer.caps.rolname, readTables: populated.length, writeMeasured });
     console.log(`\n${verdict.text}`);
     // A partial measurement is not a pass: `ops.sh verify` decides by the exit code (NG-528 F1).
-    // exitCode, not exit(): the `finally` below still has to drop the probe role.
     if (!verdict.green && !(ALLOW_EMPTY && writeMeasured)) {
       if (writeMeasured) console.error('   Yalnız ilk kurulumda (henüz hiç kiracı yokken): --allow-empty');
       process.exitCode = 1;
