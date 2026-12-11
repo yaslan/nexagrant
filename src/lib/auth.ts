@@ -257,7 +257,8 @@ const safeAdapter: Adapter = {
       console.warn(`[AuthAdapter.createUser] DB error/fallback: ${errorMessage(e)}`);
       return {
         id: `user-oauth-${Date.now()}`,
-        email: user.email,
+        // NG-536 F3 — the fallback returns the address as it would have been stored.
+        email: normalizeSignupEmail(user.email),
         name: user.name || user.email?.split("@")[0],
         image: user.image,
         emailVerified: new Date(),
@@ -531,7 +532,8 @@ export const authConfig = {
         readiness: { label: "Readiness result", type: "text" },
       },
       async authorize(credentials) {
-        const email = (credentials?.email as string)?.trim()?.toLowerCase();
+        // NG-536 F3 — the one sign-up normaliser (see src/lib/signup-email.ts).
+        const email = typeof credentials?.email === "string" ? normalizeSignupEmail(credentials.email) : "";
         if (!email) return null;
 
         const acknowledgement = credentials?.acknowledgement;

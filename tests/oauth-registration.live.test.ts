@@ -303,6 +303,26 @@ describe('OAuth registration with an agency invite code (fake provider, fabrika_
     expect(jar.has(lib.cookie.REGISTRATION_INVITE_COOKIE)).toBe(false);
   });
 
+  // NG-536 Ö-2 — the agency-code branch (registerOAuthUserWithInvite) writes the
+  // address too. Auth.js lowercases the provider address before the adapter, but
+  // it does not trim it: a padded answer reaches the write and must be stored
+  // trimmed and lower case, the form every later lookup matches on.
+  test('Google answers padded and in mixed case with a valid code: the account is stored normalised', async () => {
+    const { code } = await makeCode();
+    const lower = newEmail('google-mixed-code');
+    const mixed = lower.toUpperCase().replace(/@EXAMPLE\.COM$/, '@Example.COM');
+    expect(mixed).not.toBe(lower);
+    parkInvite(code, lib.consent.registrationAcknowledgementToken({ agency: true }));
+
+    const res = await callback('google', { sub: `${RUN}-g5-mixed`, email: `  ${mixed}  `, email_verified: true });
+
+    expect(res.sessionSet).toBe(true);
+    const user = await userByEmail(lower);
+    expect(user).not.toBeNull();
+    expect(user!.email).toBe(lower);
+    expect(user!.memberships).toHaveLength(1);
+  });
+
   test('without the addendum in the acknowledgement: refused, no user', async () => {
     const { code } = await makeCode();
     const email = newEmail('no-addendum');
@@ -967,6 +987,91 @@ describe('invite-only sign-up (SIGNUP_INVITE_ONLY)', () => {
     const user = await userByEmail(lower);
     expect(user).not.toBeNull();
     expect(user!.memberships.map((m) => m.tenantId)).toEqual([tenant.id]);
+  });
+
+  // NG-536 Ö-2 — the invitation branch (registerInvitedOAuthUser) writes the address
+  // too. The invitation is stored lower case, Google answers in mixed case: the
+  // account must be stored lower case, or the later plain lookup finds nothing.
+  test('invited, provider answers padded and in mixed case: the account is stored normalised', async () => {
+    const tenant = await admin!.tenant.create({
+      data: { name: `${RUN} invited mixed`, slug: `${RUN}-invited-mixed`, country: 'TR' },
+      select: { id: true },
+    });
+    tenants.push(tenant.id);
+    const lower = newEmail('invite-mixed');
+    const mixed = lower.toUpperCase().replace(/@EXAMPLE\.COM$/, '@Example.COM');
+    expect(mixed).not.toBe(lower);
+    const { raw, hash } = lib.token.issueSecretToken();
+    await admin!.invitation.create({
+      data: {
+        email: lower,
+        tenantId: tenant.id,
+        tokenHash: hash,
+        role: 'WRITER',
+        expires: new Date(Date.now() + 7 * 86_400_000),
+        acceptedAt: null,
+      },
+    });
+    jar.clear();
+    jar.set(
+      lib.invitation.INVITATION_ACCEPT_COOKIE,
+      lib.invitation.encodeParkedInvitation({ token: raw, locale: 'tr' })
+    );
+    jar.set(lib.ack.REGISTRATION_ACK_COOKIE, lib.consent.registrationAcknowledgementToken());
+
+    const res = await callback('google', { sub: `${RUN}-invited-mixed-g`, email: `  ${mixed}  `, email_verified: true });
+
+    expect(res.sessionSet).toBe(true);
+    const user = await userByEmail(lower);
+    expect(user).not.toBeNull();
+    expect(user!.email).toBe(lower);
+    expect(user!.memberships.map((m) => m.tenantId)).toEqual([tenant.id]);
+  });
+
+  // NG-536 Ö-2 — the two write functions, called directly (no Auth.js in front),
+  // with a padded mixed-case address: each must store it trimmed and lower case.
+  test('registerInvitedOAuthUser and registerOAuthUserWithInvite write the address normalised', async () => {
+    const { registerInvitedOAuthUser } = await import('../src/lib/invitations/accept');
+    const { registerOAuthUserWithInvite } = await import('../src/lib/oauth-registration');
+
+    const tenant = await admin!.tenant.create({
+      data: { name: `${RUN} direct invited`, slug: `${RUN}-direct-invited`, country: 'TR' },
+      select: { id: true },
+    });
+    tenants.push(tenant.id);
+    const invitedLower = newEmail('direct-invited');
+    const invitedMixed = invitedLower.toUpperCase().replace(/@EXAMPLE\.COM$/, '@Example.COM');
+    const { raw, hash } = lib.token.issueSecretToken();
+    await admin!.invitation.create({
+      data: {
+        email: invitedLower,
+        tenantId: tenant.id,
+        tokenHash: hash,
+        role: 'WRITER',
+        expires: new Date(Date.now() + 7 * 86_400_000),
+        acceptedAt: null,
+      },
+    });
+    const invited = await registerInvitedOAuthUser(lib.db.prisma, {
+      user: { email: `  ${invitedMixed}  ` },
+      token: raw,
+      locale: 'tr',
+    });
+    expect(invited.email).toBe(invitedLower);
+    expect(await userByEmail(invitedLower)).not.toBeNull();
+
+    const { code } = await makeCode();
+    const codeLower = newEmail('direct-code');
+    const codeMixed = codeLower.toUpperCase().replace(/@EXAMPLE\.COM$/, '@Example.COM');
+    const coded = await registerOAuthUserWithInvite(lib.db.prisma, {
+      user: { email: `  ${codeMixed}  ` },
+      code,
+      locale: 'tr',
+      province: null,
+      readiness: null,
+    });
+    expect(coded.email).toBe(codeLower);
+    expect(await userByEmail(codeLower)).not.toBeNull();
   });
 
   // NG-536 F2 — the adapter refuses the plain registration by itself, even if

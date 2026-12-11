@@ -29,6 +29,10 @@ import { readinessSettings } from './readiness/account';
 import { withSystemScopeIn } from './system-scope';
 import { withNewTenantGateRules } from './gates/g1-rules';
 import { startNgTrialAtRegistration } from './billing/nexagrant/repository';
+import { normalizeSignupEmail } from './signup-email';
+
+/** NG-536 F3 — the one sign-up normaliser lives in `./signup-email`; re-exported for existing importers. */
+export { normalizeSignupEmail };
 
 /** Query values the registration screen turns into one message each. */
 export const OAUTH_SIGNIN_ERROR = {
@@ -69,16 +73,6 @@ export type OAuthSignInError = (typeof OAUTH_SIGNIN_ERROR)[keyof typeof OAUTH_SI
  * verified". Failing closed costs a person one extra step; failing open costs
  * them the account.
  */
-/**
- * NG-536 F3 — the one place an address is normalised for a sign-up decision: the
- * invitation match, the verified-address check, the existing-account lookup and
- * the adapter's `createUser` all call this, so they cannot disagree about one
- * person's address. Case and surrounding spaces only; nothing else is changed.
- */
-export function normalizeSignupEmail(email: string): string {
-  return email.trim().toLowerCase();
-}
-
 export function providerVerifiedEmail(
   provider: string,
   profile: Record<string, unknown> | undefined,
@@ -438,7 +432,8 @@ export async function registerOAuthUserWithInvite(
     const user = await withSystemScopeIn(tx, 'subject-scoped', 'oauth.registerWithInviteCode', (stx) =>
       stx.user.create({
         data: {
-          email: input.user.email,
+          // NG-536 F3 — the same normalisation as every other sign-up write.
+          email: normalizeSignupEmail(input.user.email),
           name: input.user.name ?? null,
           image: input.user.image ?? null,
           emailVerified: input.user.emailVerified ?? null,
