@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { systemRls } from './helpers/system-role';
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 
@@ -243,10 +244,10 @@ describe('cron fan-outs leave a soft-deleted tenant out', () => {
     await softDelete(gone, new Date());
 
     const tenantsSeen = async () => {
-      const searches = await lib.scope.withSystemScopeOn(rls, 'cross-tenant-job', 'alerts-daily.enabledSearches', (tx) =>
+      const searches = await lib.scope.withSystemScopeOn(systemRls(), 'cross-tenant-job', 'alerts-daily.enabledSearches', (tx) =>
         lib.alerts.alertEnabledSearches(tx)
       );
-      const actions = await lib.scope.withSystemScopeOn(rls, 'cross-tenant-job', 'm4-weekly.dueActions', (tx) =>
+      const actions = await lib.scope.withSystemScopeOn(systemRls(), 'cross-tenant-job', 'm4-weekly.dueActions', (tx) =>
         lib.m4.dueRelationshipActions(tx, new Date(Date.now() + 7 * 86_400_000))
       );
       const mine = (rows: Array<{ tenantId: string }>) =>

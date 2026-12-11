@@ -4,7 +4,7 @@ import { test, expect, type Page } from '@playwright/test';
 import enMessages from '../../messages/en.json';
 import trMessages from '../../messages/tr.json';
 import { formatMoney } from '../../src/lib/money';
-import { withSystemScope } from '../../src/lib/system-scope';
+import { ownerTx } from './helpers/owner-db';
 import { shotsDir } from './fixtures/shots';
 import { signInAs } from './fixtures/session';
 import {
@@ -156,7 +156,7 @@ test.describe('NG-11 plan and trial screen', () => {
     // A test amount on one cell, put back to "no amount" whatever happens.
     const amountMinor = 4321;
     const setAmount = (value: number | null) =>
-      withSystemScope('platform-admin', 'e2e.ng11.price', (tx) =>
+      ownerTx((tx) =>
         tx.ngPlanPrice.update({
           where: { planId_currency_interval: { planId: target!.id, currency: 'EUR', interval: 'month' } },
           data: { amountMinor: value },

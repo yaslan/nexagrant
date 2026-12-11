@@ -59,6 +59,12 @@ export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL: optionalUrl,
   /**
+   * ADR-0013 (K-591685 = A): the second pool for sealed system scopes (withSystemScope). It must
+   * log in as `fabrika_system` (prisma/rls-system-role.sql); the pool refuses any other user, so
+   * the app role can never be pointed here by mistake. Unset = withSystemScope fails closed.
+   */
+  DATABASE_URL_SYSTEM: optionalUrl,
+  /**
    * NG-496 (avukat Q4, 08.12.2026): days a soft-hidden LeadContact (`deletedAt` set) is kept
    * before the nightly purge deletes it for good, with its ContactLog rows. Counted from
    * `deletedAt`. Unset or blank: 180 (six months). Whole days, 1..3650.

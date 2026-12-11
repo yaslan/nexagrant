@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { prisma } from '../../src/lib/db';
 import { withSystemScope } from '../../src/lib/system-scope';
+import { ownerTx } from './helpers/owner-db';
 import { shotsDir } from './fixtures/shots';
 import { expectHydrated } from './fixtures/hydration';
 import { cleanupIdentity, seedIdentity, signInAs } from './fixtures/session';
@@ -31,7 +32,7 @@ const ADMIN = {
 
 /** Removes the Samsun route and its audit rows; the test starts with Samsun unmapped. */
 async function resetSamsunRoute() {
-  await withSystemScope('platform-admin', 'e2e.lead-routes.reset', async (tx) => {
+  await ownerTx(async (tx) => {
     await tx.auditEvent.deleteMany({ where: { type: { startsWith: 'lead-route.' }, target: PROVINCE } });
     await tx.provinceLeadRoute.deleteMany({ where: { province: PROVINCE } });
   });
@@ -39,7 +40,7 @@ async function resetSamsunRoute() {
 
 async function teardown() {
   await cleanupIdentity([ADMIN.userId]);
-  await withSystemScope('platform-admin', 'e2e.lead-routes.cleanup', async (tx) => {
+  await ownerTx(async (tx) => {
     await tx.publicLead.deleteMany({ where: { email: LEAD_EMAIL } });
     await tx.auditEvent.deleteMany({ where: { type: { startsWith: 'lead-route.' }, target: PROVINCE } });
     await tx.provinceLeadRoute.deleteMany({ where: { province: PROVINCE } });
@@ -68,7 +69,7 @@ test.describe.configure({ mode: 'serial' });
 test.describe('province → consultancy mapping (Admin > Lead routing)', () => {
   test.beforeAll(async () => {
     await teardown();
-    await withSystemScope('platform-admin', 'e2e.lead-routes.setup', async (tx) => {
+    await ownerTx(async (tx) => {
       // NG-205 (D-A2): a route target must be a tenant whose own people can open M18 (unsold beta: PILOT).
       await tx.tenant.create({
         data: {
@@ -150,7 +151,7 @@ test.describe('province → consultancy mapping (Admin > Lead routing)', () => {
 
   test('EN: the same screen in English shows the saved mapping and the readiness column', async ({ page }) => {
     await resetSamsunRoute();
-    await withSystemScope('platform-admin', 'e2e.lead-routes.en-setup', (tx) =>
+    await ownerTx((tx) =>
       tx.provinceLeadRoute.create({
         data: { province: PROVINCE, targetTenantId: TENANT_ID, active: true, updatedBy: ADMIN.userId },
       })
@@ -170,13 +171,13 @@ test.describe('province → consultancy mapping (Admin > Lead routing)', () => {
 
   /** Sets the consultancy's M18 status directly (fixture), as another writer would. */
   const setM18 = (status: 'OFF' | 'PILOT') =>
-    withSystemScope('platform-admin', 'e2e.lead-routes.m18', (tx) =>
+    ownerTx((tx) =>
       tx.moduleState.update({ where: { tenantId_moduleId: { tenantId: TENANT_ID, moduleId: 'M18' } }, data: { status } })
     );
 
   test('NG-215 TR: switching M18 OFF on the module console closes the province route in the same write', async ({ page }) => {
     await resetSamsunRoute();
-    await withSystemScope('platform-admin', 'e2e.lead-routes.ng215-setup', (tx) =>
+    await ownerTx((tx) =>
       tx.provinceLeadRoute.create({ data: { province: PROVINCE, targetTenantId: TENANT_ID, active: true, updatedBy: ADMIN.userId } })
     );
     try {
@@ -213,7 +214,7 @@ test.describe('province → consultancy mapping (Admin > Lead routing)', () => {
 
   test('NG-215 TR + EN: an active route whose target can no longer take leads is flagged', async ({ page }) => {
     await resetSamsunRoute();
-    await withSystemScope('platform-admin', 'e2e.lead-routes.ng215-leftover', (tx) =>
+    await ownerTx((tx) =>
       tx.provinceLeadRoute.create({ data: { province: PROVINCE, targetTenantId: TENANT_ID, active: true, updatedBy: ADMIN.userId } })
     );
     // Left behind by a writer other than the admin console (e.g. the tenant's own settings).

@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
-import { prisma } from '@/lib/db';
+import { prisma, systemDbClient } from '@/lib/db';
 import { withSystemScopeOn } from '@/lib/system-scope';
 import { EXPERTISE_AREAS, PROVINCES } from '../options';
 import { toCsv } from './csv';
@@ -71,7 +71,7 @@ export async function listExpertPreRegistrations(
   filters: ExpertPreRegFilters = {},
   options: { take?: number; db?: PrismaClient } = {}
 ): Promise<ExpertPreRegRow[]> {
-  const db = options.db ?? prisma;
+  const db = options.db ?? systemDbClient();
   // FO-45: personal data, RLS-on. Read only inside the platform-admin scope; the route has checked requirePlatformAdminApi().
   return withSystemScopeOn(db, 'platform-admin', 'expert-prereg.admin-list', (tx) =>
     tx.expertPreRegistration.findMany({

@@ -28,6 +28,8 @@ import { MIGRATION_OWNER_CHAIN_LOCK } from './helpers/test-db-lock';
 const SUITE = 'migration-owner-chain.live';
 const ADMIN_URL = envValue('DATABASE_URL');
 const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
+/** ADR-0013: the login that may seal a system scope (pnpm db:rls-role writes it). */
+const SYSTEM_URL = envValue('DATABASE_URL_SYSTEM');
 const ROOT = resolve(__dirname, '..');
 const PSQL = process.env.PSQL ?? 'psql';
 const RUN = `${Date.now().toString(36)}${randomBytes(3).toString('hex')}`;
@@ -155,6 +157,22 @@ beforeAll(async () => {
   // The owner builds the base tables, as in production (RELEASE_CHECKLIST §3.1 step 1).
   const push = run('node_modules/.bin/prisma', ['db', 'push'], ownerUrl());
   if (push.status !== 0) throw new Error(`prisma db push as owner failed:\n${push.out}`);
+  // RELEASE_CHECKLIST §3.1 step 2 (pnpm db:rls-role), as production runs it: the role file, applied by
+  // the admin with the password kept. Its step 4 makes this owner a member of fabrika_system, which
+  // db:rls needs to hand identity_create_user to it (NG-529). The role is cluster-wide: present
+  // wherever db:rls-role ran (CI, every db:setup); without it rls.sql skips the hand-over.
+  const hasSystemRole = (await admin.query(`SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_system'`)).rowCount === 1;
+  if (hasSystemRole) {
+    await withDb(adminUrl(), async (c) => {
+      await c.query(`SELECT set_config('fabrika.system_password_keep', 'on', false)`);
+      await c.query(
+        readFileSync(resolve(ROOT, 'prisma/rls-system-role.sql'), 'utf8')
+          .split('\n')
+          .filter((line) => !line.startsWith('\\'))
+          .join('\n')
+      );
+    });
+  }
   // Base tables only, no chain yet: the Supabase default-ACL suite below needs
   // the functions to be created after its default privileges are in place.
   await admin.query(`CREATE DATABASE ${DB_ACL} TEMPLATE ${DB} OWNER ${OWNER}`);
@@ -353,7 +371,25 @@ describe('apply-migrations.sh as the schema owner (not superuser, not BYPASSRLS)
           expect(await scope(), sql).not.toBe('on');
           expect(await members(), sql).toBe(0);
         }
-        // Inside a sealed system scope the caller keeps it.
+        // ADR-0013 (K-591685 = A): fabrika_app may not seal a scope at all.
+        await c.query('SAVEPOINT seal');
+        await expect(c.query(`SELECT enter_system_scope('platform-aggregate')`)).rejects.toMatchObject({ code: '42501' });
+        await c.query('ROLLBACK TO SAVEPOINT seal');
+      } finally {
+        await c.query('ROLLBACK');
+      }
+    });
+    // Inside a sealed system scope the caller keeps it. Sealing belongs to fabrika_system, which
+    // inherits fabrika_app's EXECUTE on these functions, so the same calls run on that login.
+    expect(SYSTEM_URL, 'DATABASE_URL_SYSTEM is not set; run pnpm db:rls-role (ADR-0013)').toBeTruthy();
+    const sys = new URL(SYSTEM_URL!);
+    await withDb(urlFor(ADMIN_URL!, DB, { name: sys.username, password: decodeURIComponent(sys.password) }), async (c) => {
+      const scope = async () => (await c.query(`SELECT current_setting('app.system_scope', true) AS v`)).rows[0].v ?? '';
+      const members = async () =>
+        (await c.query(`SELECT count(*)::int AS n FROM "Membership" WHERE id LIKE 'lm-%'`)).rows[0].n;
+      await c.query('BEGIN');
+      try {
+        await c.query(`SELECT set_config('app.tenant_id', 'oc-ag', true)`);
         await c.query(`SELECT enter_system_scope('platform-aggregate')`);
         expect(await members()).toBe(2);
         for (const sql of calls) {
@@ -743,9 +779,19 @@ describe('Supabase API roles (anon, authenticated) get no EXECUTE from the chain
         adminUrl(DB_ACL),
         `SELECT bool_and(has_function_privilege('fabrika_app', p.oid, 'EXECUTE')) AS ok, count(*)::int AS n
            FROM pg_proc p
-          WHERE p.proname IN ('lifetime_licence_count', 'system_scope_sealed', 'system_scope_open', 'enter_system_scope')`
+          WHERE p.proname IN ('lifetime_licence_count', 'system_scope_sealed', 'system_scope_open')`
       );
-      expect(app).toEqual({ ok: true, n: 4 });
+      expect(app).toEqual({ ok: true, n: 3 });
     }
+    // ADR-0013 (K-591685 = A): sealing is fabrika_system's alone, the app role holds no EXECUTE.
+    const seal = await one(
+      adminUrl(DB_ACL),
+      `SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_app')
+                   THEN has_function_privilege('fabrika_app', 'public.enter_system_scope(text)', 'EXECUTE') END AS app,
+              CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_system')
+                   THEN has_function_privilege('fabrika_system', 'public.enter_system_scope(text)', 'EXECUTE') END AS sys`
+    );
+    if (seal.app !== null) expect(seal.app).toBe(false);
+    if (seal.sys !== null) expect(seal.sys).toBe(true);
   }, LONG);
 });

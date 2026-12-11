@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import ts from 'typescript';
+import { isRolledBackSqlArgument } from './rolled-back-probe';
 
 /**
  * TASK-MUMSUA77J1C6Q — the scanner behind tests/teardown-where-guard.test.ts
@@ -56,21 +57,6 @@ export function sourceFiles(dir: string): string[] {
     }
   }
   return found;
-}
-
-/**
- * Raw statements a test runs on purpose to see them refused. Each runs inside a transaction that always
- * throws a sentinel, so it is rolled back even if it were accepted. Matched exactly (file and statement):
- * a changed statement is flagged again. NG-126 K5 (crw2 O-4).
- */
-const ROLLED_BACK_PROBES: Array<{ file: string; statement: string }> = [
-  { file: 'tests/identity-write-guard.live.test.ts', statement: 'TRUNCATE "Account"' },
-];
-
-/** `sqlLiteral` is the source text of the statement's string literal, quotes included. */
-function isRolledBackProbe(file: string, sqlLiteral: string): boolean {
-  const statement = sqlLiteral.slice(1, -1).trim();
-  return ROLLED_BACK_PROBES.some((p) => p.file === file && p.statement === statement);
 }
 
 /** Report every unguarded `where` value in one file, as `file:line text`. */
@@ -471,10 +457,11 @@ export function unguardedWheres(source: string, fileName: string): string[] {
   }
 
   /** A raw statement that starts as DELETE / UPDATE / TRUNCATE and carries no WHERE (İNCELEME-27 Ö-1). */
-  function checkRawSql(text: string, at: ts.Node) {
-    const body = text.replace(/^[`'"]\s*/, '');
+  function checkRawSql(sqlNode: ts.Node, at: ts.Node) {
+    const body = sqlNode.getText(sf).replace(/^[`'"]\s*/, '');
     const filterless = /^TRUNCATE\b/i.test(body) || (/^(DELETE\s+FROM|UPDATE)\b/i.test(body) && !/\bWHERE\b/i.test(body));
-    if (filterless && !isRolledBackProbe(rel(), text)) report(at, `${flat(at).slice(0, 120)} (raw write without WHERE)`);
+    // A probe that is refused on purpose passes only as the sql argument of rolledBack(...) (NG-126 Ö-1).
+    if (filterless && !isRolledBackSqlArgument(sqlNode)) report(at, `${flat(at).slice(0, 120)} (raw write without WHERE)`);
   }
 
   const methodName = (callee: ts.Expression): string | undefined => {
@@ -493,12 +480,12 @@ export function unguardedWheres(source: string, fileName: string): string[] {
       if (name === '$executeRawUnsafe' && node.arguments[0]) {
         const a = unwrap(node.arguments[0]);
         if (ts.isStringLiteral(a) || ts.isNoSubstitutionTemplateLiteral(a) || ts.isTemplateExpression(a)) {
-          checkRawSql(a.getText(sf), node);
+          checkRawSql(a, node);
         }
       }
     }
     if (ts.isTaggedTemplateExpression(node) && methodName(node.tag) === '$executeRaw') {
-      checkRawSql(node.template.getText(sf), node);
+      checkRawSql(node.template, node);
     }
     if (ts.isPropertyAssignment(node) && ts.isObjectLiteralExpression(node.parent)) {
       const key = propKey(node);

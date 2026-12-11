@@ -1,3 +1,4 @@
+import { systemRls } from './helpers/system-role';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
 /**
@@ -153,7 +154,7 @@ function gatedDb(gate: () => Promise<void>): typeof prisma {
       },
     });
   };
-  return new Proxy(prisma, {
+  return new Proxy(systemRls(), {
     get(target, prop, receiver) {
       const value: unknown = Reflect.get(target, prop, receiver);
       if (prop === '$transaction' && typeof value === 'function') {

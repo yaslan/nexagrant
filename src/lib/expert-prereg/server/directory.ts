@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import type { ExpertPoolEntry } from '@/core/contracts/expert-pool';
-import { prisma } from '@/lib/db';
+import { prisma, systemDbClient } from '@/lib/db';
 import { withSystemScopeOn } from '@/lib/system-scope';
 
 /**
@@ -41,7 +41,7 @@ interface DirectoryRow {
   languages: string[];
 }
 
-export async function listDirectoryExperts(db: PrismaClient = prisma): Promise<ExpertPoolEntry[]> {
+export async function listDirectoryExperts(db: PrismaClient = systemDbClient()): Promise<ExpertPoolEntry[]> {
   const rows = await withSystemScopeOn(db, 'expert-directory', 'expert-prereg.directory', (tx) =>
     // "listOrder" is the order the NG-52 findMany used (founderNumber, then createdAt);
     // the view numbers the rows so createdAt itself never leaves the table.

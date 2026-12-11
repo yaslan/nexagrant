@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { systemRls, systemRlsUrl } from './helpers/system-role';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { resolve } from 'node:path';
@@ -128,7 +129,7 @@ describe('withSystemScope over a NOBYPASSRLS role', () => {
     // so seeing both tenants' rows is still the cross-tenant property.
     const where = { tenantId: { in: FIXTURE_TENANTS } };
     const truth = await admin.membership.count({ where });
-    const seen = await withSystemScopeOn(rls, 'platform-aggregate', 'test.membershipCount', (tx) =>
+    const seen = await withSystemScopeOn(systemRls(), 'platform-aggregate', 'test.membershipCount', (tx) =>
       tx.membership.findMany({ where, select: { tenantId: true } })
     );
 
@@ -142,7 +143,7 @@ describe('withSystemScope over a NOBYPASSRLS role', () => {
 
   test('the scope dies with its transaction', async (ctx) => {
     if (!ready || !rls) return ctx.skip(skipReason);
-    await withSystemScopeOn(rls, 'platform-aggregate', 'test.scopeLifetime', async (tx) => {
+    await withSystemScopeOn(systemRls(), 'platform-aggregate', 'test.scopeLifetime', async (tx) => {
       expect(await tx.membership.count()).toBeGreaterThan(0);
     });
     // Same client, next statement, no scope.
@@ -152,7 +153,7 @@ describe('withSystemScope over a NOBYPASSRLS role', () => {
   test('the database refuses a purpose that is not on the list', async (ctx) => {
     if (!ready || !rls) return ctx.skip(skipReason);
     await expect(
-      rls.$transaction((tx) => tx.$executeRaw`SELECT enter_system_scope('anything-i-like')`)
+      systemRls().$transaction((tx) => tx.$executeRaw`SELECT enter_system_scope('anything-i-like')`)
     ).rejects.toThrow(/unknown purpose/i);
   });
 });
@@ -169,7 +170,7 @@ describe('the purpose list', () => {
   test('every purpose is accepted by the database', async (ctx) => {
     if (!ready || !rls) return ctx.skip(skipReason);
     for (const purpose of SYSTEM_SCOPE_PURPOSES) {
-      await withSystemScopeOn(rls, purpose, `test.${purpose}`, async (tx) => {
+      await withSystemScopeOn(systemRls(), purpose, `test.${purpose}`, async (tx) => {
         const [row] = await tx.$queryRaw<Array<{ p: string }>>`
           SELECT current_setting('app.system_scope_purpose', true) AS p`;
         expect(row?.p).toBe(purpose);
@@ -209,10 +210,27 @@ async function asApp<T>(fn: (c: pg.Client) => Promise<T>, options?: string): Pro
   }
 }
 
+/**
+ * ADR-0013 (K-591685 = A): the connection that may SEAL a scope. enter_system_scope is granted to
+ * fabrika_system alone, so every positive control below runs here; asApp is kept for the attacker's
+ * side (forged flags, PGOPTIONS, a replayed seal, writes without a seal).
+ */
+async function asSystem<T>(fn: (c: pg.Client) => Promise<T>): Promise<T> {
+  const url = systemRlsUrl();
+  if (!url) throw new Error('DATABASE_URL_SYSTEM is not set; run pnpm db:rls-role (ADR-0013).');
+  const c = new pg.Client({ connectionString: url });
+  await c.connect();
+  try {
+    return await fn(c);
+  } finally {
+    await c.end();
+  }
+}
+
 describe('a forged system scope opens nothing', () => {
   test('control: enter_system_scope sees both tenants on the same connection shape', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
-    const n = await asApp(async (c) => {
+    const n = await asSystem(async (c) => {
       await c.query('BEGIN');
       try {
         await c.query(`SELECT enter_system_scope('platform-admin')`);
@@ -252,12 +270,16 @@ describe('a forged system scope opens nothing', () => {
 
   test('a seal replayed from an earlier transaction', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
-    const n = await asApp(async (c) => {
+    // The seal is genuine: it is minted by the system role in its own, now committed, transaction.
+    const seal = await asSystem(async (c) => {
       await c.query('BEGIN');
       await c.query(`SELECT enter_system_scope('platform-admin')`);
-      const seal = (await c.query<{ t: string }>(`SELECT current_setting('app.system_scope_token') AS t`)).rows[0]!.t;
+      const t = (await c.query<{ t: string }>(`SELECT current_setting('app.system_scope_token') AS t`)).rows[0]!.t;
       await c.query('COMMIT');
-      expect(seal).toMatch(/^[0-9a-f]{64}$/);
+      return t;
+    });
+    expect(seal).toMatch(/^[0-9a-f]{64}$/);
+    const n = await asApp(async (c) => {
       await c.query('BEGIN');
       await c.query(`SELECT set_config('app.system_scope', 'on', true), set_config('app.system_scope_token', $1, true)`, [seal]);
       try {
@@ -276,7 +298,7 @@ describe('a forged system scope opens nothing', () => {
   test('a near-miss of this transaction\'s seal (first or last hex digit changed)', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     const flip = (h: string) => (h === '0' ? '1' : '0');
-    const seen = await asApp(async (c) => {
+    const seen = await asSystem(async (c) => {
       await c.query('BEGIN');
       try {
         await c.query(`SELECT enter_system_scope('platform-admin')`);
@@ -332,7 +354,7 @@ describe('a forged system scope opens nothing', () => {
  */
 describe('public-intake opens only the expert form tables', () => {
   async function inScope<T>(purpose: string, fn: (c: pg.Client) => Promise<T>): Promise<T> {
-    return asApp(async (c) => {
+    return asSystem(async (c) => {
       await c.query('BEGIN');
       try {
         await c.query('SELECT enter_system_scope($1)', [purpose]);
@@ -413,7 +435,7 @@ describe('expert pre-registrations open only for the purposes that handle them',
     const id = `epr-reverse-${RUN}`;
     // NG-285: base-table reads; same lock as the arm above, for the same reason.
     const seen = await withTestDbLocks(ADMIN_URL!, [EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK], () =>
-      asApp(async (c) => {
+      asSystem(async (c) => {
         await c.query('BEGIN');
         try {
           await c.query(`SELECT enter_system_scope('public-intake')`);
@@ -439,7 +461,7 @@ describe('expert pre-registrations open only for the purposes that handle them',
 
   test('tenant-discovery cannot write an expert row', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
-    await asApp(async (c) => {
+    await asSystem(async (c) => {
       await c.query('BEGIN');
       try {
         await c.query(`SELECT enter_system_scope('tenant-discovery')`);
@@ -485,7 +507,7 @@ describe('expert-directory reads the card of verified experts from the view and 
     const pending = `epr-dir-pending-${RUN}`;
     // rls-verify-system-scope-policy-set.live swaps the view out under this lock.
     const seen = await withTestDbLocks(ADMIN_URL!, [EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK], () =>
-      asApp(async (c) => {
+      asSystem(async (c) => {
         await c.query('BEGIN');
         try {
           await c.query(`SELECT enter_system_scope('public-intake')`);
@@ -528,7 +550,7 @@ describe('expert-directory reads the card of verified experts from the view and 
     if (!ready) return ctx.skip(skipReason);
     const verified = `epr-dir-closed-${RUN}`;
     const seen = await withTestDbLocks(ADMIN_URL!, [EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK], () =>
-      asApp(async (c) => {
+      asSystem(async (c) => {
         const viewRows = async () =>
           Number((await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM "ExpertDirectoryEntry" WHERE id = $1`, [verified])).rows[0]?.n ?? -1);
         await c.query('BEGIN');
@@ -592,7 +614,7 @@ describe('NG-187: the seal binds the purpose, a later purpose change opens nothi
     const { verified, pending } = ids('f2');
     // rls-verify-system-scope-policy-set.live swaps expert_directory out under this lock.
     const seen = await withTestDbLocks(ADMIN_URL!, [EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK], () =>
-      asApp(async (c) => {
+      asSystem(async (c) => {
         await c.query('BEGIN');
         try {
           await c.query(`SELECT enter_system_scope('public-intake')`);
@@ -627,7 +649,7 @@ describe('NG-187: the seal binds the purpose, a later purpose change opens nothi
     if (!ready) return ctx.skip(skipReason);
     const { verified, pending } = ids('all');
     const result = await withTestDbLocks(ADMIN_URL!, [EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK], () =>
-      asApp(async (c) => {
+      asSystem(async (c) => {
         await c.query('BEGIN');
         try {
           await c.query(`SELECT enter_system_scope('public-intake')`);
@@ -685,7 +707,7 @@ describe('NG-187: the seal binds the purpose, a later purpose change opens nothi
 
   test('the seal is for the purpose it was entered with: setting that purpose back, or entering another one, works', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
-    const seen = await asApp(async (c) => {
+    const seen = await asSystem(async (c) => {
       await c.query('BEGIN');
       try {
         await c.query(`SELECT enter_system_scope('platform-admin')`);

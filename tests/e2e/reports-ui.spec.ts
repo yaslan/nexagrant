@@ -5,7 +5,7 @@ import { test, expect, type Page, type BrowserContext } from '@playwright/test';
 import { encode } from 'next-auth/jwt';
 
 import { prisma, withTenant } from '../../src/lib/db';
-import { withSystemScope } from '../../src/lib/system-scope';
+import { ownerTx } from './helpers/owner-db';
 import { createInviteCodeIn, redeemInviteCode } from '../../src/lib/agency/codes';
 import { generateAgencyReports, reportPeriod } from '../../src/lib/agency/report';
 import { presentIds, requireId } from '../helpers/teardown-guard';
@@ -120,7 +120,7 @@ interface PdFixture {
 async function seedPersonDays(): Promise<PdFixture> {
   const stamp = `rpt-pd-${Date.now()}-${randomUUID().slice(0, 6)}`;
   const workspaceSlug = `${stamp}-ws`;
-  return withSystemScope('platform-admin', 'e2e.reports-ui.person-days.setup', async (tx) => {
+  return ownerTx(async (tx) => {
     const mkTenant = (suffix: string) =>
       tx.tenant.create({
         data: { name: `Reports PD ${suffix} ${stamp}`, slug: `${stamp}-${suffix}`, country: 'TR', orgType: 'SME' },
@@ -208,7 +208,7 @@ async function seedPersonDays(): Promise<PdFixture> {
 async function cleanupPersonDays(f: PdFixture | undefined) {
   if (!f) return;
   const tenants = [f.tenantId, f.foreignTenantId];
-  await withSystemScope('platform-admin', 'e2e.reports-ui.person-days.cleanup', async (tx) => {
+  await ownerTx(async (tx) => {
     await tx.effort.deleteMany({ where: { tenantId: { in: tenants } } });
     await tx.opportunity.deleteMany({ where: { tenantId: { in: tenants } } });
     await tx.membership.deleteMany({ where: { tenantId: { in: tenants } } });
@@ -350,7 +350,7 @@ async function seedAgencies(): Promise<AgencyFixture> {
   const now = new Date();
   const period = reportPeriod(now);
 
-  const { agencyA, agencyB, users } = await withSystemScope('platform-admin', 'e2e.reports-ui.agency.setup', async (tx) => {
+  const { agencyA, agencyB, users } = await ownerTx(async (tx) => {
     const mkAgency = (key: string) =>
       tx.tenant.create({
         data: { name: `Kalkınma Ajansı ${key} ${stamp}`, slug: `${stamp}-${key}`, country: 'TR', kind: 'AGENCY' },
@@ -402,7 +402,7 @@ async function seedAgencies(): Promise<AgencyFixture> {
   await link(agencyB.id, 'B', 'Bartın', 'UNIVERSITY');
 
   // A user of one of agency A's own member organisations: a normal tenant.
-  const orgUser = await withSystemScope('platform-admin', 'e2e.reports-ui.agency.setup', async (tx) => {
+  const orgUser = await ownerTx(async (tx) => {
     const u = { id: `${stamp}-org`, email: `${stamp}-org@e2e.fabrika.test`, tenantId: orgIds[0]! };
     await tx.user.create({ data: { id: u.id, email: u.email, name: 'AG org', locale: 'tr' } });
     await tx.membership.create({ data: { userId: u.id, tenantId: u.tenantId, role: 'TENANT_OWNER' } });
@@ -413,7 +413,7 @@ async function seedAgencies(): Promise<AgencyFixture> {
   const run = await generateAgencyReports(period, now, { agencies: async () => [{ id: agencyA.id }, { id: agencyB.id }] });
   expect(run).toMatchObject({ agencies: 2, generated: 2, failed: 0 });
 
-  const ids = await withSystemScope('platform-admin', 'e2e.reports-ui.agency.setup', (tx) =>
+  const ids = await ownerTx((tx) =>
     tx.auditEvent.findMany({
       where: { tenantId: { in: [agencyA.id, agencyB.id] }, type: 'agency.report.generated' },
       select: { id: true, tenantId: true },
@@ -427,7 +427,7 @@ async function seedAgencies(): Promise<AgencyFixture> {
 
 async function cleanupAgencies(f: AgencyFixture | undefined) {
   if (!f) return;
-  await withSystemScope('platform-admin', 'e2e.reports-ui.agency.cleanup', async (tx) => {
+  await ownerTx(async (tx) => {
     const tenants = [...f.orgIds, f.agencyA.id, f.agencyB.id];
     await tx.membership.deleteMany({ where: { tenantId: { in: tenants } } });
     await tx.user.deleteMany({ where: { id: { startsWith: requireId(f.stamp, 'stamp') } } });

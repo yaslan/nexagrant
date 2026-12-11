@@ -1,3 +1,4 @@
+import { systemRls } from './helpers/system-role';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
 /**
@@ -121,19 +122,19 @@ describe.skipIf(!HAS_DB)('M18 intake needs M18 open to the tenant (NG-205 / D-A2
 
   describe('route assignment (platform admin)', () => {
     test.each(CLOSED)('M18 %s: setProvinceLeadRoute answers tenant_ineligible and writes no route, no audit', async (key) => {
-      const result = await setProvinceLeadRoute({ province: PROVINCE.closed, tenantId: T[key] }, ACTOR, prisma);
+      const result = await setProvinceLeadRoute({ province: PROVINCE.closed, tenantId: T[key] }, ACTOR, systemRls());
       expect(result).toEqual({ ok: false, error: 'tenant_ineligible' });
       expect(await admin.provinceLeadRoute.count({ where: { province: PROVINCE.closed } })).toBe(0);
       expect(await admin.auditEvent.count({ where: { actorId: ACTOR, target: PROVINCE.closed } })).toBe(0);
     });
 
     test('M18 PILOT: the route is set', async () => {
-      const result = await setProvinceLeadRoute({ province: PROVINCE.open, tenantId: T.pilot }, ACTOR, prisma);
+      const result = await setProvinceLeadRoute({ province: PROVINCE.open, tenantId: T.pilot }, ACTOR, systemRls());
       expect(result.ok).toBe(true);
     });
 
     test('the picker offers the PILOT tenant and none of the closed ones', async () => {
-      const ids = new Set((await listIntakeTenantOptions(prisma)).map((o) => o.id));
+      const ids = new Set((await listIntakeTenantOptions(systemRls())).map((o) => o.id));
       expect(ids.has(T.pilot)).toBe(true);
       for (const key of CLOSED) expect(ids.has(T[key]), key).toBe(false);
     });

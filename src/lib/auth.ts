@@ -7,7 +7,7 @@ import { decode as decodeSessionJwt } from "next-auth/jwt";
 import { cookies } from "next/headers";
 import type { OrgType, Role } from "@prisma/client";
 import { prisma } from "./db";
-import { withSystemScope, withSystemScopeIn, type SystemTx } from "./system-scope";
+import { createIdentityUserIn, withSystemScope, type SystemTx } from "./system-scope";
 import { withoutOAuthTokens } from "./oauth-account-tokens";
 import { alertIdentityWriteRefused } from "./identity-guard-alert";
 import { authSessionSecret, env, signupInviteOnly } from "./env";
@@ -581,22 +581,14 @@ export const authConfig = {
 
             // Auto create user and organization
             user = await prisma.$transaction(async (tx) => {
-              // NG-126: "User" is written only in a sealed scope; entered in THIS
+              // NG-529 (ADR-0013 C): "User" is written by identity_create_user, inside THIS
               // transaction so the user stays atomic with its tenant and consent.
-              const newUser = await withSystemScopeIn(tx, "subject-scoped", "auth.credentials.register", (stx) =>
-                stx.user.create({
-                  data: {
-                    email,
-                    name: computedName,
-                    locale: "tr",
-                    // No `isPlatformAdmin` here, ever. A demo seat's admin right
-                    // is the `demoAdmin` claim (jwt callback), which dies with the
-                    // flag. Written to the row it outlived the flag, and with
-                    // `allowDangerousEmailAccountLinking` the Google account on
-                    // that address became a platform admin (TASK-MULU7GVFBTRXX K-2).
-                  },
-                })
-              );
+              // No `isPlatformAdmin` here, ever. A demo seat's admin right is the
+              // `demoAdmin` claim (jwt callback), which dies with the flag. Written to the
+              // row it outlived the flag, and with `allowDangerousEmailAccountLinking` the
+              // Google account on that address became a platform admin (TASK-MULU7GVFBTRXX K-2).
+              // The function has no parameter for it, so it cannot be set from here either.
+              const newUser = await createIdentityUserIn(tx, { email, name: computedName, locale: "tr" });
 
               // FB KAMU B1 — the code is used in THIS transaction, so a
               // registration that fails later gives the use back. Every kind

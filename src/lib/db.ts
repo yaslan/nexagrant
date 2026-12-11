@@ -163,10 +163,40 @@ const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
   lockPool: PrismaClient | undefined;
   picBudgetPool: PrismaClient | undefined;
+  systemPool: PrismaClient | undefined;
 };
 
 export const prisma: PrismaClient =
   globalForPrisma.prisma ?? (env.DATABASE_URL ? createDbClient(env.DATABASE_URL) : missingUrlClient());
+
+/**
+ * ADR-0013 (K-591685 = A): the system-scope pool. It is the only connection that can seal a
+ * scope (enter_system_scope is granted to fabrika_system alone, prisma/rls.sql), so it must log
+ * in as that role. Fail closed: no DATABASE_URL_SYSTEM, or a user other than fabrika_system,
+ * and no sealed query runs; the app role can never be substituted silently.
+ */
+export class MissingSystemDatabaseUrlError extends Error {
+  constructor(reason: string) {
+    super(`DATABASE_URL_SYSTEM ${reason}. System scopes need the fabrika_system role (pnpm db:rls-role).`);
+    this.name = 'MissingSystemDatabaseUrlError';
+  }
+}
+
+export function systemDbClient(): PrismaClient {
+  if (globalForPrisma.systemPool) return globalForPrisma.systemPool;
+  const url = env.DATABASE_URL_SYSTEM;
+  if (!url) throw new MissingSystemDatabaseUrlError('is not set');
+  let user: string;
+  try {
+    user = decodeURIComponent(new URL(url).username);
+  } catch {
+    throw new MissingSystemDatabaseUrlError('is not a valid URL');
+  }
+  if (user !== 'fabrika_system') throw new MissingSystemDatabaseUrlError(`logs in as "${user}", not fabrika_system`);
+  const client = createDbClient(url, { application_name: 'fabrika-system' });
+  if (process.env.NODE_ENV !== 'production') globalForPrisma.systemPool = client;
+  return client;
+}
 
 if (process.env.NODE_ENV !== 'production' && env.DATABASE_URL) globalForPrisma.prisma = prisma;
 

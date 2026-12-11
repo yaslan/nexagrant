@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 import { prisma } from '../../src/lib/db';
-import { withSystemScope } from '../../src/lib/system-scope';
+import { ownerTx } from './helpers/owner-db';
 import { cleanupIdentity, seedIdentity, signInAs } from './fixtures/session';
 
 /**
@@ -25,7 +25,7 @@ const CALL_ID_TEXT = 'NG449-E2E-CALL';
 const CALL_TITLE = 'NG449 e2e çağrı (üye çıkarma)';
 
 async function cleanRows() {
-  await withSystemScope('platform-admin', 'ng449.e2e.cleanup', async (tx) => {
+  await ownerTx(async (tx) => {
     await tx.expertAssignment.deleteMany({ where: { tenantId: TENANT } });
     await tx.auditEvent.deleteMany({ where: { tenantId: TENANT } });
   });
@@ -39,7 +39,7 @@ test.beforeAll(async () => {
   });
   await seedIdentity(ADMIN, WS);
   await seedIdentity(EXPERT, WS);
-  await withSystemScope('platform-admin', 'ng449.e2e.seed', async (tx) => {
+  await ownerTx(async (tx) => {
     await tx.tenantProfile.upsert({
       where: { tenantId: TENANT },
       create: { tenantId: TENANT, capabilities: 'e2e', keywords: [], trlRange: [], naceCodes: [], preferredRoles: [] },
@@ -61,7 +61,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await cleanRows();
-  await withSystemScope('platform-admin', 'ng449.e2e.cleanup', async (tx) => {
+  await ownerTx(async (tx) => {
     await tx.call.deleteMany({ where: { callIdentifier: CALL_ID_TEXT } });
     await tx.programme.deleteMany({ where: { id: PROGRAMME } });
   });
@@ -106,7 +106,7 @@ test('removing an expert member closes the seat, and a re-added expert does not 
   await expect(adminPage.getByTestId('expert-assignment-row')).toHaveCount(0);
 
   // 4. The same person is made EXPERT again (membership row; see the header note).
-  await withSystemScope('platform-admin', 'ng449.e2e.readd', async (tx) => {
+  await ownerTx(async (tx) => {
     await tx.membership.create({ data: { tenantId: TENANT, userId: EXPERT.userId, role: 'EXPERT' } });
   });
 

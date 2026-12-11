@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { systemRls } from './helpers/system-role';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
@@ -27,7 +28,7 @@ vi.mock('@/lib/system-scope', async (importOriginal) => {
   return {
     ...actual,
     withSystemScope: (p: Parameters<typeof actual.withSystemScope>[0], c: string, cb: Parameters<typeof actual.withSystemScope>[2]) =>
-      actual.withSystemScopeOn(state.rls!, p, c, cb),
+      actual.withSystemScopeOn(systemRls(), p, c, cb),
   };
 });
 
@@ -98,7 +99,7 @@ describe('Ö-4: FirstContact rows older than the 365-day window are purged', () 
     expect(arity.map((r) => r.n)).toEqual([0]);
     const cutoff = new Date(NOW.getTime() - 400 * DAY);
     await expect(
-      withSystemScopeOn(state.rls!, 'cross-tenant-job', 'test.with-argument', (tx) =>
+      withSystemScopeOn(systemRls(), 'cross-tenant-job', 'test.with-argument', (tx) =>
         tx.$queryRaw`SELECT first_contact_purge(${cutoff}::timestamptz)`
       )
     ).rejects.toThrow(/first_contact_purge/);
@@ -163,13 +164,13 @@ describe('Ö-4: FirstContact rows older than the 365-day window are purged', () 
 
   test('the function refuses any scope but cross-tenant-job', async () => {
     await expect(
-      withSystemScopeOn(state.rls!, 'platform-admin', 'test.wrong-purpose', (tx) => tx.$queryRaw`SELECT first_contact_purge()`)
+      withSystemScopeOn(systemRls(), 'platform-admin', 'test.wrong-purpose', (tx) => tx.$queryRaw`SELECT first_contact_purge()`)
     ).rejects.toThrow(/cross-tenant-job/);
   });
 
   test('fabrika_app cannot delete a FirstContact row directly (the purge is the only path)', async () => {
     await expect(
-      withSystemScopeOn(state.rls!, 'cross-tenant-job', 'test.direct-delete', (tx) =>
+      withSystemScopeOn(systemRls(), 'cross-tenant-job', 'test.direct-delete', (tx) =>
         tx.$executeRaw`DELETE FROM "FirstContact" WHERE id = ${recentId}`
       )
     ).rejects.toThrow(/permission denied/);

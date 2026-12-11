@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
-import { prisma } from '@/lib/db';
+import { prisma, systemDbClient } from '@/lib/db';
 import { withSystemScopeOn } from '@/lib/system-scope';
 import { hashSecretToken } from '@/lib/secret-token';
 import { EXPERT_PREREG_LOCK_KEY, FOUNDER_SEAT_LIMIT } from './constants';
@@ -33,7 +33,7 @@ export async function verifyExpertPreRegistration(
   if (!rawToken || !SHAPE.test(rawToken)) return { ok: false, error: 'invalid', locale: 'tr' };
 
   const now = options.now ?? new Date();
-  const db = options.db ?? prisma;
+  const db = options.db ?? systemDbClient();
   const tokenHash = hashSecretToken(rawToken);
 
   // FO-45: the table is RLS-on with the system_scope policy only, so the lookup runs in the 'public-intake' scope

@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { isRolledBackSqlArgument } from './helpers/rolled-back-probe';
 
 /**
  * FO-366 F3: tests/helpers/live-db-role.test.ts proves `usedDatabaseName` works; nothing
@@ -186,8 +187,10 @@ export function unscopedDeletes(file: string, source: string): string[] {
     }
     if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) {
       const text = ts.isTemplateExpression(node) ? [node.head.text, ...node.templateSpans.map((span) => span.literal.text)].join(' ') : node.text;
-      if (/\bTRUNCATE\s+(TABLE\s+)?["\w]/i.test(text)) hits.push(`TRUNCATE: ${text.trim().slice(0, 80)}`);
-      if (/\bDELETE\s+FROM\b/i.test(text) && !/\bWHERE\b/i.test(text)) hits.push(`DELETE without WHERE: ${text.trim().slice(0, 80)}`);
+      // A statement refused on purpose is exempt only as the sql argument of rolledBack(...) (NG-126 Ö-1).
+      const refusedOnPurpose = isRolledBackSqlArgument(node);
+      if (!refusedOnPurpose && /\bTRUNCATE\s+(TABLE\s+)?["\w]/i.test(text)) hits.push(`TRUNCATE: ${text.trim().slice(0, 80)}`);
+      if (!refusedOnPurpose && /\bDELETE\s+FROM\b/i.test(text) && !/\bWHERE\b/i.test(text)) hits.push(`DELETE without WHERE: ${text.trim().slice(0, 80)}`);
     }
     ts.forEachChild(node, visit);
   };
@@ -213,13 +216,6 @@ const UNSCOPED_ALLOWED: Array<{ file: string; hit: string; reason: string }> = [
     reason:
       'run over state.rls (fabrika_app), which has SELECT only on the rubric tables; the test asserts "permission denied" ' +
       'and then that the seeded grid is intact (se-fb D3). The statement is the thing under test, never expected to execute.',
-  },
-  {
-    file: 'tests/identity-write-guard.live.test.ts',
-    hit: 'TRUNCATE: TRUNCATE "Account"',
-    reason:
-      'run over fabrika_app, which holds no TRUNCATE grant on "Account" (42501 before the trigger is reached). The statement runs ' +
-      'inside a transaction that always throws a sentinel, so it is rolled back even if accepted (NG-126 K5); the test asserts the refusal and that the row survives.',
   },
   {
     file: 'tests/identity-write-guard.live.test.ts',
