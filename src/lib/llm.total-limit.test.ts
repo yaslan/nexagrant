@@ -217,18 +217,20 @@ describe('a slow answer is cut at the limit and its reservation is given back (N
 
 describe('the cut trace is deduplicated per module, purpose and UTC hour (NG-534)', () => {
   it('the llm-call-cut alert carries dedupeKey llm-call-cut:<module>:<purpose>:<UTC hour> and no tenant id', async () => {
-    vi.stubGlobal('fetch', trickleFetch(20));
-    const hourBefore = new Date().toISOString().slice(0, 13);
+    // Only Date is faked, so the 400 ms limit still runs on real timers; the clock is pinned, so the hour is one value.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-11T14:30:00Z'));
+    try {
+      vi.stubGlobal('fetch', trickleFetch(20));
 
-    await generateCompletion({ ...baseOptions, deadlineAt: Date.now() + 400 }).catch(() => undefined);
+      await generateCompletion({ ...baseOptions, deadlineAt: Date.now() + 400 }).catch(() => undefined);
 
-    const hourAfter = new Date().toISOString().slice(0, 13);
-    const call = mockAlert.recordAlert.mock.calls.find((c) => c[0]?.source === 'llm-call-cut');
-    expect(call).toBeDefined();
-    const key = call![0].dedupeKey as string;
-    expect(key).toMatch(/^llm-call-cut:M2:concept_note_draft:\d{4}-\d{2}-\d{2}T\d{2}$/);
-    expect([hourBefore, hourAfter]).toContain(key.slice('llm-call-cut:M2:concept_note_draft:'.length));
-    expect(key).not.toContain('tenant_1');
+      const call = mockAlert.recordAlert.mock.calls.find((c) => c[0]?.source === 'llm-call-cut');
+      expect(call).toBeDefined();
+      expect(call![0].dedupeKey).toBe('llm-call-cut:M2:concept_note_draft:2026-12-11T14');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

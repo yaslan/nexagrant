@@ -848,7 +848,9 @@ export function cutAlertDedupeKey(
  * (see docs/BILLING.md, "Kesilen çağrı"). Never throws.
  *
  * The alert is deduplicated per module, purpose and UTC hour (see cutAlertDedupeKey): a burst of cuts writes
- * one row per hour instead of one per call.
+ * one row per hour instead of one per call. The key carries no provider, so the row keeps the provider and model
+ * of the first cut call in its hour; a later cut by another provider in the same hour folds into it (NG-534 Ö-2,
+ * docs/BILLING.md "Kesilen çağrı").
  */
 async function alertCutCall(
   options: LlmGenerateOptions,

@@ -12,12 +12,19 @@ import { skipOrFailInCi } from './helpers/live-db-role';
  *
  * A burst of cut calls for one module and purpose writes one row per UTC hour, not one per call. The unit
  * test pins the key; this file asks Postgres how many rows the same key leaves behind. Only the rows this
- * run wrote are counted and removed (a unique module name), so a shared local database is left as it was.
+ * run wrote are counted and removed (unique module names), so a shared local database is left as it was.
+ *
+ * Scope: the rows are written through `recordAlert` with the key `cutAlertDedupeKey` builds. The cut path
+ * itself (generateCompletion → alertCutCall) is pinned by the unit test in llm.total-limit.test.ts; a live
+ * generateCompletion run needs a tenant with credits and a provider double, and is not wired here.
  */
 
 const ADMIN_URL = envValue('DATABASE_URL');
 const SUITE = 'llm-call-cut dedupe live test';
-const MODULE = `LIVE-CUT-${process.pid}-${Date.now()}`;
+const RUN = `LIVE-CUT-${process.pid}-${Date.now()}`;
+const MODULE = `${RUN}-A`;
+/** Five other module/purpose pairs written in between (S3): the same source, different keys. */
+const OTHERS = ['B1', 'B2', 'B3', 'B4', 'B5'].map((s) => `${RUN}-${s}`);
 const PURPOSE = 'dedupe-live';
 
 let db: PrismaClient | undefined;
@@ -39,19 +46,20 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (db && ready) {
+    // Every module this run used starts with RUN; no other run's rows match.
     await db.systemAlert.deleteMany({
-      where: { source: 'llm-call-cut', meta: { path: ['module'], equals: MODULE } },
+      where: { source: 'llm-call-cut', meta: { path: ['module'], string_starts_with: RUN } },
     });
   }
   await db?.$disconnect();
 });
 
-function alertFor(key: string) {
+function alertFor(module: string, key: string) {
   return {
     level: 'warn' as const,
     source: 'llm-call-cut',
     message: 'A provider call was cut by the total time limit; it has no AiUsageLog row',
-    meta: { module: MODULE, purpose: PURPOSE, provider: 'anthropic', model: 'live-test' },
+    meta: { module, purpose: PURPOSE, provider: 'anthropic', model: 'live-test' },
     dedupeKey: key,
   };
 }
@@ -71,17 +79,38 @@ describe('llm-call-cut → SystemAlert (real Postgres, NG-534)', () => {
     expect(hour1).toBe(hour1Late);
     expect(hour2).not.toBe(hour1);
 
-    const first = await recordAlert(alertFor(hour1), { client: alertDb });
-    const second = await recordAlert(alertFor(hour1Late), { client: alertDb });
-    const third = await recordAlert(alertFor(hour1), { client: alertDb });
+    const first = await recordAlert(alertFor(MODULE, hour1), { client: alertDb });
+    const second = await recordAlert(alertFor(MODULE, hour1Late), { client: alertDb });
+    const third = await recordAlert(alertFor(MODULE, hour1), { client: alertDb });
 
     expect(first.status).toBe('recorded');
     expect(second).toMatchObject({ deduped: true });
     expect(third).toMatchObject({ deduped: true });
     expect(await countRows(hour1)).toBe(1);
 
-    await recordAlert(alertFor(hour2), { client: alertDb });
+    await recordAlert(alertFor(MODULE, hour2), { client: alertDb });
     expect(await countRows(hour2)).toBe(1);
     expect(await countRows(hour1)).toBe(1);
+  });
+
+  test('S3: A, five other pairs in the same source, then A again still leaves one row for A', async (ctx) => {
+    if (!ready || !db) return ctx.skip();
+    const alertDb = db as unknown as AlertDbClient;
+    const at = new Date('2026-12-11T16:10:00Z');
+    const keyA = cutAlertDedupeKey({ module: MODULE, purpose: PURPOSE }, at);
+    const countA = () =>
+      db!.systemAlert.count({
+        where: { source: 'llm-call-cut', meta: { path: ['alertDedupeKey'], equals: keyA } },
+      });
+
+    await recordAlert(alertFor(MODULE, keyA), { client: alertDb });
+    for (const other of OTHERS) {
+      const key = cutAlertDedupeKey({ module: other, purpose: PURPOSE }, at);
+      await recordAlert(alertFor(other, key), { client: alertDb });
+    }
+    const again = await recordAlert(alertFor(MODULE, keyA), { client: alertDb });
+
+    expect(again).toMatchObject({ deduped: true, repeatCount: 2 });
+    expect(await countA()).toBe(1);
   });
 });
