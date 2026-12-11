@@ -1269,7 +1269,6 @@
       "compliance": "Uyum",
       "contact": "İletişim",
       "residencyBadge": "● GDPR Uyumlu",
-      "dataResidency": "🇹🇷 Veritabanı Türkiye'de barındırılır",
       "moduleCatalog": "Modül Kataloğu",
       "cookiePolicy": "Çerez Politikası"
     },
@@ -1869,8 +1868,7 @@
         "domestic": {
           "experts": "Uzman profiliniz: yalnız rehberde yayımlanmasına açık rıza vermeniz hâlinde ve rehber yayına girdikten sonra, Platform'a üye kurumlara (proje ortaklığı ve danışmanlık eşleştirmesi amacıyla)",
           "advisors": "Muhasebe, mali müşavirlik ve hukuk danışmanlığı hizmeti alınan kişiler",
-          "authorities": "Yetkili kamu kurum ve kuruluşları ile yargı mercileri (talep hâlinde, yasal yükümlülük kapsamında)",
-          "hosting": "Vulut (Türkiye): veritabanı, uygulama sunucusu ve e-posta barındırması"
+          "authorities": "Yetkili kamu kurum ve kuruluşları ile yargı mercileri (talep hâlinde, yasal yükümlülük kapsamında)"
         },
         "abroadHeading": "Yurt dışı aktarım (KVKK m.9, 7499 sayılı Kanun ile değişik):",
         "abroadBody": "Platform, aşağıdaki hizmetler için yurt dışında sunucu bulunduran hizmet sağlayıcılardan yararlanır:",
@@ -1878,6 +1876,11 @@
         "colLocation": "Konum",
         "colData": "Aktarılan veri ve amaç",
         "rows": {
+          "hostinger": {
+            "recipient": "Hostinger",
+            "location": "Hollanda",
+            "data": "Veritabanı, uygulama sunucusu ve e-posta gönderimi: Platform'da işlenen verilerin barındırılması"
+          },
           "anthropic": {
             "recipient": "Anthropic PBC",
             "location": "ABD",
@@ -1901,7 +1904,7 @@
           "cloudflare": {
             "recipient": "Cloudflare, Inc.",
             "location": "Bölge hesap ayarına bağlı",
-            "data": "Yüklenen dosya ve ekran görüntüleri"
+            "data": "Yüklenen dosya ve ekran görüntüleri ile şifrelenmiş veritabanı yedekleri"
           },
           "posthog": {
             "recipient": "PostHog Inc.",

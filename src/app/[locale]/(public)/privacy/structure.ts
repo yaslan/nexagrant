@@ -18,7 +18,7 @@ export const PRIVACY_TABLES = {
     cells: ['purpose', 'basis'],
     rows: ['account', 'matching', 'aiProcessing', 'assessment', 'expertPool', 'support', 'billing', 'trafficLogs', 'security', 'legalClaims', 'improvement', 'analytics', 'leadRequest', 'expertDirectory'],
   },
-  s5: { columns: ['colRecipient', 'colLocation', 'colData'], cells: ['recipient', 'location', 'data'], rows: ['anthropic', 'google', 'stripe', 'openai', 'cloudflare', 'posthog'] },
+  s5: { columns: ['colRecipient', 'colLocation', 'colData'], cells: ['recipient', 'location', 'data'], rows: ['hostinger', 'anthropic', 'google', 'stripe', 'openai', 'cloudflare', 'posthog'] },
   s6: { columns: ['colData', 'colPeriod'], cells: ['data', 'period'], rows: ['account', 'invoices', 'trafficLogs', 'leads', 'expertPrereg', 'teamInvites', 'notifications', 'records', 'browser'] },
   s7: { columns: ['colType', 'colPurpose', 'colConsent'], cells: ['type', 'purpose', 'consent'], rows: ['essential', 'analytics'] },
 } as const;
@@ -27,7 +27,7 @@ export type PrivacyTableSection = keyof typeof PRIVACY_TABLES;
 
 export const PRIVACY_LISTS = {
   s4: ['forms', 'uploads', 'contact', 'cookies', 'google', 'automated'],
-  s5domestic: ['experts', 'advisors', 'authorities', 'hosting'],
+  s5domestic: ['experts', 'advisors', 'authorities'],
   s8rights: ['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8', 'r9'],
   s8channels: ['post', 'kep', 'esign', 'email'],
   s9consents: ['analytics', 'lead', 'expert'],
