@@ -5951,6 +5951,32 @@
         "heading": "Block lifted",
         "body": "Email can be sent to this address again. Your earlier decline or unsubscribe choice no longer applies."
       }
+    },
+    "lift": {
+      "link": "I changed my mind, lift the block",
+      "confirm": {
+        "heading": "Lift the block",
+        "body": "Email can be sent to this address again. Your earlier decline or unsubscribe choice for this address will no longer apply.",
+        "button": "Lift the block"
+      }
+    },
+    "request": {
+      "link": "Ask for a link to lift the block",
+      "title": "Ask for a link to lift the block",
+      "intro": "Enter your email address. If it is blocked, we will send a link to it.",
+      "emailLabel": "Your email address",
+      "submit": "Request the link",
+      "sent": "If this address is blocked, we have sent a link to it. Check your inbox (and your spam folder).",
+      "invalidEmail": "Enter a valid email address.",
+      "mail": {
+        "subject": "Link to lift the block / Engel kaldırma bağlantısı",
+        "body": "You asked to lift the block on this address. The link below lifts it. It is valid for 30 days. If you did not ask for this, ignore this email.",
+        "linkLabel": "Lift the block"
+      }
+    },
+    "busy": {
+      "heading": "Too many attempts",
+      "body": "Try again in a minute."
     }
   },
   "PersonDaysReport": {

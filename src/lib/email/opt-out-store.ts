@@ -130,6 +130,45 @@ export async function recordOptOut(payload: OptOutPayload): Promise<void> {
   }
 }
 
+/**
+ * NG-502 B-1: the `iat` of a new lift link. A link signed before the newest opt-out-state row of its
+ * address is stale (see {@link liftOptOut}), and that row was stamped by the DATABASE clock. So the
+ * application clock is not enough on its own: the link takes the later of the two, and it can never
+ * be older than a row written just before it. A skew beyond RESUBSCRIBE_CLOCK_SKEW_MS is refused by
+ * the verifier (fail closed), not trusted.
+ */
+export async function resubscribeIssuedAt(): Promise<number> {
+  const dbNow = await withSystemScope('subject-scoped', 'email.opt-out.sign', (tx) => databaseNow(tx));
+  return Math.max(Date.now(), dbNow.getTime());
+}
+
+/**
+ * NG-502 B-1 (B): is the address blocked for the recipient's own request? Blocked means what a lift
+ * would undo: the ContactBlock row (the platform-wide list) or an opt-out in force on either target,
+ * for any tenant. Reads under the subject scope; the answer is only ever used to decide whether a mail
+ * goes out, never returned to the requester.
+ */
+export async function resubscribeBlocked(email: string, subject: string): Promise<boolean> {
+  const secret = emailOptOutSecret();
+  if (!secret) return false;
+  return withSystemScope('subject-scoped', 'email.opt-out.request', async (tx) => {
+    const targets = [...new Set([emailOptOutHash(email, secret), legacyEmailOptOutHash(email)])];
+    const block = await tx.contactBlock.findUnique({ where: { subjectHash: requireActionId(subject, 'subjectHash') }, select: { subjectHash: true } });
+    if (block) return true;
+    const after = afterLift(await liftedSince(tx, targets));
+    const row = await tx.auditEvent.findFirst({
+      where: {
+        OR: [
+          { tenantId: null, type: EMAIL_UNSUBSCRIBED, target: { in: targets }, ...after },
+          { type: EMAIL_DECLINED, target: { in: targets }, ...after },
+        ],
+      },
+      select: { id: true },
+    });
+    return row !== null;
+  });
+}
+
 /** What {@link liftOptOut} did: `lifted` (rows written), `nothing` (no opt-out or block to lift; nothing written), `stale` (the token is superseded). */
 export type LiftOutcome = 'lifted' | 'nothing' | 'stale';
 
@@ -149,7 +188,9 @@ export type LiftOutcome = 'lifted' | 'nothing' | 'stale';
 export async function liftOptOut(payload: ResubscribePayload): Promise<LiftOutcome> {
   return withSystemScope('subject-scoped', 'email.opt-out.resubscribe', async (tx): Promise<LiftOutcome> => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${payload.subject}, 54))`;
-    const targets = [payload.hash, payload.legacyHash];
+    // NG-502 B-1 (A): a link from the result page carries the HMAC for both fields (the address is not
+    // known there), so the targets are de-duplicated: one row per target, never two for one.
+    const targets = [...new Set([payload.hash, payload.legacyHash])];
     for (const target of targets) await lockOptOutTarget(tx, target);
 
     const newest = await newestStateAt(tx, targets);

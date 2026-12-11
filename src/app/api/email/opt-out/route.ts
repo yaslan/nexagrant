@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { internalError } from '@/lib/api-error';
 import { readCapped, ReportLimiter } from '@/lib/csp-report';
 import { invitationMailBaseUrl } from '@/lib/email/invitation-mail-policy';
-import { verifyOptOutToken } from '@/lib/email/opt-out';
-import { recordOptOut } from '@/lib/email/opt-out-store';
+import { signResubscribeToken, verifyOptOutToken } from '@/lib/email/opt-out';
+import { recordOptOut, resubscribeIssuedAt } from '@/lib/email/opt-out-store';
 import { emailOptOutSecret } from '@/lib/env';
 import { clientIpFrom, ipBucket } from '@/lib/leads/public-lead';
 import { logger } from '@/lib/logger';
@@ -84,7 +84,18 @@ export async function POST(req: NextRequest) {
 
     await recordOptOut(payload);
     if (oneClick) return NextResponse.json({ ok: true });
-    return NextResponse.redirect(pageUrl(req, localeFrom(body.get('locale')), `status=done&k=${payload.kind}`), 303);
+    const locale = localeFrom(body.get('locale'));
+    // NG-502 B-1 (A): an unsubscribe that carries the platform subject gets a lift link on the result page
+    // ("fikrimi değiştirdim"). Only this subject is known here, so the link lifts the HMAC target and the block.
+    // A decline has no subject and no block to lift: no link.
+    if (payload.kind === 'unsubscribe' && payload.subject) {
+      const lift = signResubscribeToken(
+        { hash: payload.hash, legacyHash: payload.hash, subject: payload.subject, issuedAt: await resubscribeIssuedAt() },
+        secret
+      );
+      return NextResponse.redirect(pageUrl(req, locale, `status=done&k=${payload.kind}&r=${encodeURIComponent(lift)}`), 303);
+    }
+    return NextResponse.redirect(pageUrl(req, locale, `status=done&k=${payload.kind}`), 303);
   } catch (error) {
     logger.error('email opt-out failed', { error: error instanceof Error ? error.name : 'unknown' });
     return internalError({ error: 'server' });
