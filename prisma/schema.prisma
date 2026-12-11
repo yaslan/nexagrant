@@ -2164,6 +2164,10 @@ model AuditEvent {
   createdAt DateTime @default(now())
   tenant    Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   @@index([tenantId, createdAt])
+  // NG-544: the opt-out lookups (src/lib/email/opt-out-store.ts) filter on `target`, and the
+  // table is append-only. Live builds it with CREATE INDEX CONCURRENTLY BEFORE `prisma db push`:
+  // prisma/migrations/add-audit-event-target-index.sql, docs/RELEASE_CHECKLIST.md §3.1 step 0c.
+  @@index([target, createdAt])
 }
 
 // The idempotency key of a payment-provider webhook delivery (ADR-0003).

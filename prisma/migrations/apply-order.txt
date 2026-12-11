@@ -126,3 +126,4 @@ add-cordis-project-search-vector.sql
 add-contact-log.sql
 add-first-contact-rules.sql
 add-first-contact-purge.sql
+add-audit-event-target-index.sql
