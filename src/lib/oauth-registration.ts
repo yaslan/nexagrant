@@ -45,6 +45,8 @@ export const OAUTH_SIGNIN_ERROR = {
    * another address: it would be linked to the signed-in user. Sign out first.
    */
   signedInAsOther: 'signed_in_as_other',
+  /** NG-531 — new accounts are by invitation only for now. */
+  signupClosed: 'signup_closed',
 } as const;
 
 export type OAuthSignInError = (typeof OAUTH_SIGNIN_ERROR)[keyof typeof OAUTH_SIGNIN_ERROR];
@@ -121,6 +123,8 @@ export interface OAuthSignInDeps {
    * the cookie does not decode. Optional so a caller without one behaves as before.
    */
   readSignedInUser?(): Promise<{ id: string; email: string | null } | null>;
+  /** NG-531 — true: a new account needs a tenant invitation. Optional: absent means open. */
+  signupInviteOnly?(): boolean;
 }
 
 /**
@@ -247,6 +251,14 @@ export async function decideOAuthSignIn(
     if (invitation.readOnly) return back(OAUTH_SIGNIN_ERROR.pilotExpired);
     if (!(await deps.readAcknowledged())) return back(OAUTH_SIGNIN_ERROR.disclosureRequired);
     return { allow: true };
+  }
+
+  // NG-531 — past this point nobody holds a tenant invitation. An agency code
+  // brings a new customer, so it is refused too and not consumed (owner decision
+  // 10.12: "ajans kodu da kapalı").
+  if (deps.signupInviteOnly?.()) {
+    await deps.clearInvite();
+    return refuse(locale, 'kayit', OAUTH_SIGNIN_ERROR.signupClosed);
   }
 
   if (invite.status === 'invalid') {

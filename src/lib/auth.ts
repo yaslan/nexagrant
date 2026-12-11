@@ -10,7 +10,7 @@ import { prisma } from "./db";
 import { createIdentityUserIn, withSystemScope, type SystemTx } from "./system-scope";
 import { withoutOAuthTokens } from "./oauth-account-tokens";
 import { alertIdentityWriteRefused } from "./identity-guard-alert";
-import { authSessionSecret, env } from "./env";
+import { authSessionSecret, env, signupInviteOnly } from "./env";
 import { errorMessage } from '@/lib/errors';
 import { PRODUCT_NAME } from './brand';
 import { acknowledgementMatchesCurrent } from './legal/consent-documents';
@@ -569,6 +569,9 @@ export const authConfig = {
             // With an invite code the stamp must name the agency addendum too
             // (TASK-MUM676F010E9G): a stamp from a screen that never showed it
             // cannot open an account linked to an agency.
+            // NG-531 — the same stop for the credentials (demo) registration.
+            if (signupInviteOnly()) return null;
+
             if (!acknowledgementMatchesCurrent(acknowledgement, { agency: inviteCode !== null })) {
               console.warn(
                 '[Auth.authorize] registration refused: privacy notice and terms were not acknowledged, or the version acknowledged is no longer current'
@@ -761,6 +764,7 @@ export const authConfig = {
           readInvitation: readInvitationForSignIn,
           // NG-515 — a signed-in browser must not link another person's account.
           readSignedInUser,
+          signupInviteOnly,
         }
       );
       // İNCELEME-13 B-1 — the plain acknowledgement belongs to the one

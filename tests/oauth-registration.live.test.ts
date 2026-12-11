@@ -28,6 +28,8 @@ const env = vi.hoisted(() => {
   const admin = process.env.DATABASE_URL;
   const rls = process.env.DATABASE_URL_RLS_TEST;
   if (rls) process.env.DATABASE_URL = rls;
+  // NG-531 — registers the credentials provider; `callback()` below replaces the providers anyway.
+  process.env.DEMO_LOGIN_ENABLED = 'true';
   return { admin, rls };
 });
 
@@ -847,5 +849,80 @@ describe("crw-fb M2: adapter throws after the signIn probe", () => {
     expect(await followErrorPage("/api/auth/hata?error=%3Cscript%3E")).toBe(
       "/tr/giris?error=Configuration",
     );
+  });
+});
+
+/**
+ * NG-531 — invite-only sign-up. Agency codes are closed too (owner decision 10.12:
+ * "ajans kodu da kapalı"): the code is valid, the registration is refused anyway,
+ * and the use is not consumed.
+ */
+describe('invite-only sign-up (SIGNUP_INVITE_ONLY)', () => {
+  type Authorize = (c: Record<string, string>) => Promise<unknown>;
+  let appEnv: typeof import('../src/lib/env')['env'] | undefined;
+  let before: 'true' | 'false' | undefined;
+
+  beforeAll(async () => {
+    if (!ready) return;
+    appEnv = (await import('../src/lib/env')).env;
+    before = appEnv.SIGNUP_INVITE_ONLY;
+    appEnv.SIGNUP_INVITE_ONLY = 'true';
+  });
+
+  afterAll(() => {
+    if (appEnv) appEnv.SIGNUP_INVITE_ONLY = before;
+  });
+
+  function credentialsAuthorize(): Authorize {
+    const provider = authConfig!.providers.find(
+      (p) => typeof p === 'object' && p !== null && 'id' in p && p.id === 'credentials'
+    ) as { options?: { authorize?: Authorize } } | undefined;
+    expect(provider?.options?.authorize, 'credentials provider (DEMO_LOGIN_ENABLED=true)').toBeTypeOf('function');
+    return provider!.options!.authorize!;
+  }
+
+  const usedCount = async (id: string) =>
+    (await admin!.agencyInviteCode.findUniqueOrThrow({ where: { id }, select: { usedCount: true } })).usedCount;
+
+  test('Google with a valid agency code: signup_closed, no user, the code is not consumed', async () => {
+    const { id: codeId, code } = await makeCode();
+    const email = newEmail('closed-google');
+    parkInvite(code, lib.consent.registrationAcknowledgementToken({ agency: true }));
+
+    const res = await callback('google', { sub: `${RUN}-closed-g`, email, email_verified: true });
+
+    expect(res.location).toMatch(/\/tr\/kayit\?error=signup_closed$/);
+    expect(res.sessionSet).toBe(false);
+    expect(await userByEmail(email)).toBeNull();
+    expect(await usedCount(codeId)).toBe(0);
+  });
+
+  test('credentials: a new address is refused, with or without an agency code', async () => {
+    const authorize = credentialsAuthorize();
+    const { id: codeId, code } = await makeCode();
+    const plain = newEmail('closed-creds');
+    const coded = newEmail('closed-creds-code');
+
+    expect(
+      await authorize({ email: plain, acknowledgement: lib.consent.registrationAcknowledgementToken() })
+    ).toBeNull();
+    expect(
+      await authorize({
+        email: coded,
+        inviteCode: code,
+        acknowledgement: lib.consent.registrationAcknowledgementToken({ agency: true }),
+      })
+    ).toBeNull();
+
+    expect(await userByEmail(plain)).toBeNull();
+    expect(await userByEmail(coded)).toBeNull();
+    expect(await usedCount(codeId)).toBe(0);
+  });
+
+  test('credentials: an existing address still signs in', async () => {
+    const email = newEmail('closed-existing');
+    const existing = await admin!.user.create({ data: { email, name: 'Existing' } });
+
+    expect(await credentialsAuthorize()({ email })).toMatchObject({ id: existing.id });
   });
 });

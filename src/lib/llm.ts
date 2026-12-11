@@ -827,6 +827,30 @@ async function releaseHoldQuietly(options: LlmGenerateOptions, hold: string | un
   }
 }
 
+/**
+ * NG-523: a call the total limit cut leaves a SystemAlert trace, not an AiUsageLog row. A row would count
+ * against the tenant's monthly NexaGrant allowance (countAiThisMonth counts every row, credits ignored), and
+ * a call the limit cut was never delivered: the NG-271 contract is that a timeout gives its place back
+ * (llm.total-limit / ng271 live test 4). The provider may have billed tokens before the cut; no usage figure
+ * came back, so that cost is not in AiUsageLog. This is the documented rule-5 exception for cut calls
+ * (see docs/BILLING.md, "Kesilen çağrı"). Never throws.
+ */
+async function alertCutCall(
+  options: LlmGenerateOptions,
+  call: { provider: string; model: string }
+): Promise<void> {
+  try {
+    await recordAlert({
+      level: 'warn',
+      source: 'llm-call-cut',
+      message: 'A provider call was cut by the total time limit; it has no AiUsageLog row',
+      meta: { module: options.module, purpose: options.purpose, provider: call.provider, model: call.model },
+    });
+  } catch {
+    // Best-effort: an alert that cannot be written must not replace the caller's outcome.
+  }
+}
+
 /** Gives back a reservation whose call delivered nothing (FO-288). Idempotent, see {@link releaseAiReservation}. */
 async function releaseCallCredits(options: LlmGenerateOptions, refId: string): Promise<void> {
   await withTenant(options.tenantId, async (tx) => {
@@ -963,6 +987,8 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
     deadlineAt,
     signal
   ).catch(async (e: unknown) => {
+    // NG-523: the total limit (or the caller's deadline) cut the call: leave a SystemAlert trace (see alertCutCall).
+    if (signal?.aborted === true) await alertCutCall(options, { provider, model });
     // No answer came back, so nothing was delivered: give the reservation back before rethrowing.
     // The rethrown error is the provider's, whatever happens to the refund (FO-319 Ö-3).
     if (reservation) await refundOrAlert(options, reservation);

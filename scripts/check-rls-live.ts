@@ -36,7 +36,13 @@
  *   4. Nothing. Then the measurement cannot be made, and the script says so and
  *      exits 1. It never prints a green it did not measure.
  *
- * Exit codes: 0 = isolation measured through an RLS-subject role and enforced,
+ * Expected row counts, including which tables hold rows at all, come from a
+ * BYPASSRLS connection (DATABASE_URL when exempt, else OWNER_DATABASE_URL);
+ * without one the script exits 1 (NG-528).
+ *
+ * Exit codes: 0 = isolation measured through an RLS-subject role and enforced
+ * (no tenant row anywhere, as on a fresh install: the read probe cannot run, and
+ * the last line says so instead of printing green),
  * or the database is unreachable (skipped loudly — a missing database is an
  * absent measurement, not a passing one).
  * 1 = the database is reachable and isolation is missing, partial, or could not
@@ -51,6 +57,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import pg from 'pg';
+import { rlsVerdict } from './rls-verdict';
 import {
   INTAKE_APPEND_ONLY,
   INTAKE_APPEND_ONLY_POLICIES,
@@ -69,6 +76,8 @@ const PROBE_TENANT_B = 'rls-verify-probe-b';
 
 /** `--require-db`: an unreachable or unset database fails instead of skipping. */
 const REQUIRE_DB = process.argv.includes('--require-db');
+/** `--allow-empty`: first install only. No tenant row yet, so unmeasured reads do not fail the run (NG-528). */
+const ALLOW_EMPTY = process.argv.includes('--allow-empty');
 
 function skipped(reason: string): void {
   if (REQUIRE_DB) {
@@ -292,7 +301,8 @@ async function probeAppRoleCannotSeal(m: pg.Client, caps: RoleCaps): Promise<{ f
 }
 
 /**
- * The connection the expected row counts are taken from. It must see every row:
+ * The connection the expected row counts are taken from — and the list of populated
+ * tables the probes read (NG-528: counted as fabrika_app it was empty on live). It must see every row:
  * the measured role reads 0 outside `system_scope`, so counting through it
  * expects 0 and then reports the scope's real row as a policy failure
  * (TASK-MVUPDK0P6ZT0N). DATABASE_URL serves when its role is exempt; otherwise
@@ -2284,12 +2294,12 @@ async function main() {
       process.exit(1);
     }
 
-    const needsTruth = SYSTEM_SCOPE_TABLES.some((s) => existing.has(s.table)) || existing.has(EXPERT_TABLE);
-    truth = needsTruth ? await acquireTruth(client, adminCaps, dotenv) : null;
-    if (needsTruth && !truth) {
-      console.error('\n❌ SİSTEM KAPSAMI SATIR BEKLENTİSİ ÖLÇÜLEMEDİ — yeşil YAZILMIYOR.');
+    truth = await acquireTruth(client, adminCaps, dotenv);
+    if (!truth) {
+      console.error('\n❌ SATIR BEKLENTİSİ ÖLÇÜLEMEDİ — yeşil YAZILMIYOR.');
       console.error('   Toplam satır sayısı BYPASSRLS bir bağlantıdan (OWNER_DATABASE_URL) alınmalı; uygulama rolü 0 görür.');
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
 
     sealer = await acquireSealer(dotenv);
@@ -2297,11 +2307,13 @@ async function main() {
       console.error('\n❌ SİSTEM KAPSAMI ÖLÇÜLEMEDİ — yeşil YAZILMIYOR.');
       console.error('   ADR-0013: mührü yalnız fabrika_system açar; pozitif sistem kapsamı ölçümleri DATABASE_URL_SYSTEM ister.');
       console.error('\n   Onarım: pnpm db:rls-role   (DATABASE_URL_SYSTEM üretir)');
-      process.exit(1);
+      // exitCode + return, not exit(): the `finally` below still has to drop the probe role.
+      process.exitCode = 1;
+      return;
     }
     const sys = sealer.client;
 
-    const populated = await populatedTables(client, models, existing);
+    const populated = await populatedTables(truth.client, models, existing);
     const { failures, checks } = await probeIsolation(
       measurer.client,
       populated,
@@ -2316,21 +2328,21 @@ async function main() {
     // The catalogue finding is reported with the behavioural ones, after the probes ran,
     // so one run shows both the drifted policy set and the read it leaks (NG-183).
     failures.push(...policySetDrift);
-    const probeTenantId = truth && existing.has('Tenant')
+    const probeTenantId = existing.has('Tenant')
       ? ((await truth.client.query<{ id: string }>('select id from "Tenant" order by id limit 1')).rows[0]?.id ?? null)
       : null;
     for (const spec of SYSTEM_SCOPE_TABLES) {
       if (!existing.has(spec.table)) continue;
-      const rows = Number((await truth!.client.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(spec.table)}`)).rows[0]?.n ?? 0);
+      const rows = Number((await truth.client.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(spec.table)}`)).rows[0]?.n ?? 0);
       const probe = await probeSystemScopeTable(sys, spec, rlsOn.has(spec.table), rows, probeTenantId);
       failures.push(...probe.failures);
       checks.push(...probe.checks);
     }
     if (existing.has(EXPERT_TABLE)) {
-      const purposes = await probePurposeTables(sys, truth!.client === measurer.client ? null : truth!.client);
+      const purposes = await probePurposeTables(sys, truth.client === measurer.client ? null : truth.client);
       failures.push(...purposes.failures);
       checks.push(...purposes.checks);
-      const directory = await probeExpertDirectory(sys, truth!.client === measurer.client ? null : truth!.client);
+      const directory = await probeExpertDirectory(sys, truth.client === measurer.client ? null : truth.client);
       failures.push(...directory.failures);
       checks.push(...directory.checks);
     }
@@ -2377,21 +2389,29 @@ async function main() {
       console.log('   ℹ dolu kiracıya özel tablo yok — okuma sondası koşulmadı.');
     }
 
+    // exitCode + return, not exit(): the `finally` below still has to drop the probe role.
     if (checks.length === 0) {
       console.error('\n❌ KİRACI İZOLASYONU ÖLÇÜLEMEDİ — tek bir davranış sondası bile koşamadı.');
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
 
     if (failures.length > 0) {
       console.error('\n❌ KİRACI İZOLASYONU UYGULANMIYOR — bu bir ortam gürültüsü değil, güvenlik durumu.');
       for (const f of failures) console.error(`   • ${f}`);
       console.error('\n   Onarım: pnpm db:rls   (gerekirse önce pnpm db:rls-role)');
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
 
-    console.log(
-      `\n✅ ${models.length} kiracıya özel tabloda politika yerinde ve izolasyon ${measurer.caps.rolname} rolüyle GERÇEKTEN ölçüldü: okuma ve yazma, kiracı sınırında reddedildi.`
-    );
+    const writeMeasured = existing.has('AiUsageLog');
+    const verdict = rlsVerdict({ models: models.length, role: measurer.caps.rolname, readTables: populated.length, writeMeasured });
+    console.log(`\n${verdict.text}`);
+    // A partial measurement is not a pass: `ops.sh verify` decides by the exit code (NG-528 F1).
+    if (!verdict.green && !(ALLOW_EMPTY && writeMeasured)) {
+      if (writeMeasured) console.error('   Yalnız ilk kurulumda (henüz hiç kiracı yokken): --allow-empty');
+      process.exitCode = 1;
+    }
   } finally {
     await measurer?.cleanup().catch(() => {});
     await sealer?.cleanup().catch(() => {});

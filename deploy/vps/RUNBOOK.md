@@ -203,7 +203,7 @@ docker compose -f deploy/vps/docker-compose.prod.yml --profile db ps     # postg
 
 Sıra, `docs/RELEASE_CHECKLIST.md` §3.1 ile aynıdır. Rol modeli: süper kullanıcı `fabrika` yalnız adım 0'da ve
 yedekte; şema işleri **sahip rol `fabrika_owner`** ile koşar (`ops.sh` bunu `OWNER_DATABASE_URL`'den yapar);
-uygulama rolü `fabrika_app` yalnız adım 7'de (`verify`) kullanılır.
+uygulama rolü `fabrika_app` yalnız adım 7'de (`verify-first-install`) kullanılır.
 
 ✋ 0. **Roller ve pgvector:** `deploy/vps/ops.sh bootstrap`. Tekrar koşması zararsızdır. Kanıt:
    `docker compose -f deploy/vps/docker-compose.prod.yml --profile db exec postgres psql -U fabrika -d fabrika -c '\du'`
@@ -215,7 +215,9 @@ uygulama rolü `fabrika_app` yalnız adım 7'de (`verify`) kullanılır.
    `prisma migrate deploy` **kullanılmaz** (`prisma.config.ts` reddeder).
 ✋ 5. **RLS (ikinci kez):** `deploy/vps/ops.sh rls`.
 ✋ 6. **Seed (K3):** `deploy/vps/ops.sh seed` — yalnız referans veri; demo kiracı yok. FO-251 birleşene kadar çalışmaz.
-✋ 7. **Doğrulama:** `deploy/vps/ops.sh verify`. Başarısızsa web açılmaz.
+✋ 7. **Doğrulama (ilk kurulum):** `deploy/vps/ops.sh verify-first-install` (`--allow-empty`). Henüz hiç kiracı yoktur,
+   bu yüzden okuma sondası ölçülemez: komut exit 0 verir ve son satır `⚠ KISMİ ÖLÇÜM, yeşil değil` der. Çıkış 0
+   değilse web açılmaz. İlk kiracı kaydından sonra `deploy/vps/ops.sh verify` koşulur; `✅` beklenir.
 
 ### 4-C. CANLI (DB-1) güncelleme migrasyonu
 
@@ -256,7 +258,7 @@ UFW'de 5432 açılmaz. Compose komutlarında `--profile db` kullanılır. `.env.
 
 1. Host'ta `psql` gerekir (`ops.sh migrate`): `postgresql-client-16`.
 2. Worker imajı HEAD etiketiyle derlenir: `GIT_REVISION=$(git rev-parse HEAD)` (aksi halde `ops.sh` durur).
-3. Sıra: `bootstrap` → `push` → `rls-role` → `rls` → `migrate` → `rls` → `seed` → `verify`.
+3. Sıra: `bootstrap` → `push` → `rls-role` → `rls` → `migrate` → `rls` → `seed` → `verify-first-install` (§4-B adım 7).
 4. İlk K1 (herkese açık kaynaklar; upsert, tekrar koşulabilir). Önce `--dry-run`:
 
 ```bash
