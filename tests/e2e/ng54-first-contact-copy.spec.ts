@@ -187,7 +187,7 @@ test.describe('TR', () => {
     await expect(mailPage).toHaveURL(/\/tr\/email-opt-out\?t=/);
     const confirm = mailPage.getByTestId('email-opt-out');
     await expect(confirm.getByRole('heading', { level: 1 })).toHaveText('Bu kurumdan gelecek e-postaları durdurun');
-    await expect(confirm).toContainText('Bu kurum size bir daha e-posta gönderemez. Diğer kurumlar bundan etkilenmez');
+    await expect(confirm).toContainText('Bu kurum size bir daha e-posta gönderemez. Diğer kurumlar bundan etkilenmez. Platformdaki hiçbir kurumdan e-posta almak istemiyorsanız, size gelen e-postadaki “Bir daha e-posta almak istemiyorum” bağlantısını kullanın.');
     await confirm.screenshot({ path: `${SHOTS}/02-onay-tr.png` });
 
     await mailPage.getByTestId('email-opt-out-confirm').click();
@@ -217,7 +217,7 @@ test.describe('EN', () => {
     await expect(mailPage).toHaveURL(/\/en\/email-opt-out\?t=/);
     const confirm = mailPage.getByTestId('email-opt-out');
     await expect(confirm.getByRole('heading', { level: 1 })).toHaveText('Stop emails from this organisation');
-    await expect(confirm).toContainText('This organisation will not email you again.');
+    await expect(confirm).toContainText('This organisation will not email you again. Other organisations are not affected. To stop emails from every organisation on the platform, use the “Stop emailing me” link in the email you received.');
     await confirm.screenshot({ path: `${SHOTS}/05-onay-en.png` });
 
     await mailPage.getByTestId('email-opt-out-confirm').click();

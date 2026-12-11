@@ -5935,7 +5935,7 @@
       },
       "stopOrg": {
         "heading": "Bu kurumdan gelecek e-postaları durdurun",
-        "body": "Bu kurum size bir daha e-posta gönderemez. Diğer kurumlar bundan etkilenmez; onlardan da almak istemiyorsanız alttaki bağlantıyı kullanın.",
+        "body": "Bu kurum size bir daha e-posta gönderemez. Diğer kurumlar bundan etkilenmez. Platformdaki hiçbir kurumdan e-posta almak istemiyorsanız, size gelen e-postadaki “Bir daha e-posta almak istemiyorum” bağlantısını kullanın.",
         "button": "E-postaları durdur"
       },
       "unsubscribe": {

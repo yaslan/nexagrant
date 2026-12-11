@@ -5935,7 +5935,7 @@
       },
       "stopOrg": {
         "heading": "Stop emails from this organisation",
-        "body": "This organisation will not email you again. Other organisations are not affected; use the link below to stop them too.",
+        "body": "This organisation will not email you again. Other organisations are not affected. To stop emails from every organisation on the platform, use the “Stop emailing me” link in the email you received.",
         "button": "Stop emails"
       },
       "unsubscribe": {
