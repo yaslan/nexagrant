@@ -21,6 +21,9 @@ const WORKSPACE = `ng19-cal-ws-${RUN}`;
 const SLUG = `ng19-cal-${RUN}`;
 const USER = `ng19-cal-user-${RUN}`;
 const EMAIL = `ng19-cal-${RUN}@fabrika.test`;
+// B-1: a PIPELINE_MANAGER sees the calendar (view_proposal) but may not mark a draft (send_first_message).
+const PM_USER = `ng19-cal-pm-${RUN}`;
+const PM_EMAIL = `ng19-cal-pm-${RUN}@fabrika.test`;
 const OPP = `ng19-cal-opp-${RUN}`;
 const SEAT = `ng19-cal-seat-${RUN}`;
 const SERIES = `ng19-cal-series-${RUN}`;
@@ -37,7 +40,7 @@ async function rollback() {
   await prisma.moduleState.deleteMany({ where: { tenantId: TENANT } });
   await prisma.subscription.deleteMany({ where: { tenantId: TENANT } });
   await prisma.membership.deleteMany({ where: { tenantId: TENANT } });
-  await prisma.user.deleteMany({ where: { id: USER } });
+  await prisma.user.deleteMany({ where: { id: { in: [USER, PM_USER] } } });
   await prisma.workspace.deleteMany({ where: { tenantId: TENANT } });
   await prisma.tenant.deleteMany({ where: { id: TENANT } });
   await prisma.cordisOrganization.deleteMany({ where: { organisationId: PIC } });
@@ -52,6 +55,8 @@ test.beforeAll(async () => {
   await prisma.workspace.create({ data: { id: WORKSPACE, tenantId: TENANT, name: SLUG, slug: SLUG } });
   await prisma.user.create({ data: { id: USER, email: EMAIL, name: SLUG, locale: 'tr' } });
   await prisma.membership.create({ data: { userId: USER, tenantId: TENANT, role: 'TENANT_OWNER', workspaceIds: [WORKSPACE] } });
+  await prisma.user.create({ data: { id: PM_USER, email: PM_EMAIL, name: `${SLUG}-pm`, locale: 'tr' } });
+  await prisma.membership.create({ data: { userId: PM_USER, tenantId: TENANT, role: 'PIPELINE_MANAGER', workspaceIds: [WORKSPACE] } });
   await prisma.subscription.create({ data: { tenantId: TENANT, planId: 'pro', status: 'ACTIVE' } });
   await prisma.moduleState.create({ data: { tenantId: TENANT, moduleId: 'M8', status: 'ON', changedBy: 'ng19-calendar-e2e' } });
   await prisma.cordisOrganization.create({ data: { organisationId: PIC, name: ORG_NAME, country: 'DE' } });
@@ -166,4 +171,22 @@ test('NG-19 FE-3.3 (mobile 390px): the calendar stays readable and the mark is r
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
   await page.screenshot({ path: `${SHOTS}/NG-19-takvim-mobil-tr.png`, fullPage: false });
+});
+
+test('NG-19 B-1: a PIPELINE_MANAGER sees the calendar but no "Gönderdim" button', async ({ page }) => {
+  test.setTimeout(180_000);
+  await prisma.outreachStep.updateMany({ where: { seatId: SEAT, day: 1 }, data: { status: 'DRAFTED', doneAt: null } });
+  await page.setViewportSize({ width: 1440, height: 2000 });
+  await signInAs(page, { id: PM_USER, email: PM_EMAIL, role: 'PIPELINE_MANAGER', tenantId: TENANT });
+  await page.goto(`/tr/${SLUG}/pipeline/${OPP}/consortium`);
+
+  const calendar = page.getByTestId('m8-builder-seat-research').getByTestId('seat-outreach-calendar');
+  await expect(calendar).toBeVisible({ timeout: 30_000 });
+  await expect(calendar.getByTestId('outreach-calendar-day').nth(0)).toHaveAttribute('data-line', 'DRAFT_READY');
+  await expect(calendar.getByTestId('outreach-mark-sent')).toHaveCount(0);
+  await expect(calendar.getByTestId('outreach-mark-sent-failed')).toHaveCount(0);
+
+  // The refusal is not reachable from the screen, so the row stays DRAFTED.
+  const row = await prisma.outreachStep.findFirst({ where: { seatId: SEAT, day: 1 }, select: { status: true } });
+  expect(row?.status).toBe('DRAFTED');
 });

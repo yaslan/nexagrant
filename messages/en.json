@@ -819,7 +819,7 @@
       "noteMailto": "Nothing is sent automatically. The app's own sending is off: open each draft in your e-mail program, add the recipient there and send it yourself.",
       "calendar": {
         "title": "Follow-up calendar",
-        "rule": "At most two reminders after the invitation; if there is no answer by day 14 the series closes. An accept or a decline stops the remaining steps.",
+        "rule": "At most {max} reminders after the invitation; if there is no answer by day {closeDay} the series closes. An accept or a decline stops the remaining steps.",
         "day": "Day {day}",
         "line": {
           "PLANNED": "Planned",
@@ -827,7 +827,7 @@
           "MARKED_SENT": "Sent (marked by you)",
           "ACCEPTED": "Organisation accepted",
           "DECLINED": "Organisation declined",
-          "SUPERSEDED": "Replaced by another invitation; series stopped",
+          "SUPERSEDED": "Seat changed; series stopped",
           "MISSED": "Skipped, not sent",
           "NO_RESPONSE": "No response; series closed"
         },

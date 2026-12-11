@@ -14,10 +14,11 @@ interface FakeStep {
   status: 'PENDING' | 'DRAFTED' | 'SENT' | 'CANCELLED' | 'DONE';
 }
 
-function fakeTx(opts: { step: FakeStep | null; seat: { status: string; organizationId: string | null } | null }) {
+function fakeTx(opts: { step: FakeStep | null; seat: { status: string; organizationId: string | null } | null; updateCount?: number }) {
   const stepFindFirst = vi.fn(async () => opts.step);
   const seatFindFirst = vi.fn(async () => (opts.seat ? { id: opts.step?.seatId ?? 'seat-1', ...opts.seat } : null));
-  const updateMany = vi.fn(async () => ({ count: opts.step?.status === 'DRAFTED' ? 1 : 0 }));
+  // `updateCount` is what the database answers for the conditional write; by default it follows the step's status.
+  const updateMany = vi.fn(async () => ({ count: opts.updateCount ?? (opts.step?.status === 'DRAFTED' ? 1 : 0) }));
   const tx = {
     outreachStep: { findFirst: stepFindFirst, updateMany },
     consortiumSeat: { findFirst: seatFindFirst },
@@ -48,6 +49,17 @@ describe('markOutreachStepSent (NG-19 FE-3.3 "Gönderdim")', () => {
       where: { id: 'st-1', tenantId: TENANT, status: 'DRAFTED' },
       data: { status: 'SENT', doneAt: NOW },
     });
+  });
+
+  it('race: the step was visible and DRAFTED on read, but the conditional write matches no row → not_markable', async () => {
+    // Another request (a second tab, the scheduler, a seat change) moved the row between the read and the write.
+    const { tx, updateMany } = fakeTx({
+      step: drafted(),
+      seat: { status: 'INVITED', organizationId: 'org-1' },
+      updateCount: 0,
+    });
+    expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', now: NOW })).toBe('not_markable');
+    expect(updateMany).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a step whose seat was declined: no write', async () => {

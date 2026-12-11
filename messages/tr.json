@@ -819,7 +819,7 @@
       "noteMailto": "Kendiliğinden hiçbir şey gönderilmez. Uygulamadan gönderim kapalı: her taslağı e-posta programınızda açın, alıcıyı orada yazıp kendiniz gönderin.",
       "calendar": {
         "title": "Takip takvimi",
-        "rule": "Davetten sonra en fazla iki hatırlatma gönderilir; 14. günde yanıt yoksa seri kapanır. Kabul veya ret gelirse kalan adımlar durur.",
+        "rule": "Davetten sonra en fazla {max} hatırlatma gönderilir; {closeDay}. günde yanıt yoksa seri kapanır. Kabul veya ret gelirse kalan adımlar durur.",
         "day": "Gün {day}",
         "line": {
           "PLANNED": "Planlandı",
@@ -827,7 +827,7 @@
           "MARKED_SENT": "Gönderildi (siz işaretlediniz)",
           "ACCEPTED": "Kuruluş kabul etti",
           "DECLINED": "Kuruluş reddetti",
-          "SUPERSEDED": "Davet yerine geçti, seri durdu",
+          "SUPERSEDED": "Koltuk değişti, seri durdu",
           "MISSED": "Atlandı, gönderilmedi",
           "NO_RESPONSE": "Yanıt gelmedi, seri kapandı"
         },

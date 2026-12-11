@@ -1,7 +1,7 @@
 import type { OutreachOutcome, OutreachStepStatus } from '@prisma/client';
 import type { TenantTx } from '@/lib/db';
 import { isPresentId } from '@/lib/required-id';
-import { OUTREACH_DAYS, outreachStepKind, type OutreachStepKind } from './outreach-schedule';
+import { MAX_OUTREACH_REMINDERS, OUTREACH_DAYS, outreachStepKind, type OutreachStepKind } from './outreach-schedule';
 import { visibleDraftedSteps, type DraftSeat } from './outreach-drafts';
 
 /**
@@ -49,6 +49,8 @@ export interface OutreachCalendar {
   seatId: string;
   seriesId: string;
   days: OutreachCalendarDay[];
+  /** The numbers the rule line names (NG-19 O-4), read from the scheduler's constants, not typed in the copy. */
+  rule: { maxReminders: number; closeDay: number };
 }
 
 export interface CalendarStepRow {
@@ -81,6 +83,13 @@ export function calendarLine(row: Pick<CalendarStepRow, 'status' | 'outcome'>): 
       if (row.outcome === 'MISSED') return 'MISSED';
       return 'SUPERSEDED';
   }
+}
+
+/** The last day of the series (day 14 today), the day the series closes. */
+function closeDay(): number {
+  const last = OUTREACH_DAYS.at(-1);
+  if (last === undefined) throw new Error('OUTREACH_DAYS is empty');
+  return last;
 }
 
 /**
@@ -125,7 +134,7 @@ export function buildOutreachCalendars(
         markable: line === 'DRAFT_READY' && visibleIds.has(row.id),
       });
     }
-    out[seatId] = { seatId, seriesId, days };
+    out[seatId] = { seatId, seriesId, days, rule: { maxReminders: MAX_OUTREACH_REMINDERS, closeDay: closeDay() } };
   }
   return out;
 }

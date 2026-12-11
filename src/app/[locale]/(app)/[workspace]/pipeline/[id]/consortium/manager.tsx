@@ -72,6 +72,8 @@ interface Props {
   drafts?: Record<string, SeatDraftView[]>;
   /** NG-19 (FE-3.3): the Gün 1/5/10/14 calendar per seat id (latest series). Read-only except "Gönderdim". */
   calendars?: Record<string, OutreachCalendar>;
+  /** NG-19 B-1: the viewer's role may mark a draft sent (`send_first_message`), decided on the server. */
+  canMarkOutreachSent?: boolean;
   /**
    * NG-97: the app's own first-message send. `enabled` = the switch `first_message_send_enabled`
    * is on (the page reads it on the server); `fields`/`missing` = lawyer Q7 from the tenant
@@ -126,17 +128,18 @@ function DueTime({ iso }: { iso: string }) {
  * records that the user sent it from their own mail program. Nothing is sent here, and the rules
  * (reminder cap, close on day 14) are not repeated on screen beyond the one line of text.
  */
-function OutreachCalendarView({ calendar }: { calendar: OutreachCalendar }) {
+function OutreachCalendarView({ calendar, canMark }: { calendar: OutreachCalendar; canMark: boolean }) {
   const t = useTranslations('Consortium');
+  const errorText = useActionErrorText();
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [marked, setMarked] = useState<Record<string, true>>({});
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
   const lineOf = (d: OutreachCalendarDay) => (marked[d.stepId] ? 'MARKED_SENT' : d.line);
 
   const markSent = (stepId: string) => {
-    setFailed(false);
+    setFailed(null);
     startTransition(async () => {
       try {
         const result = await markOutreachStepSentAction(stepId);
@@ -144,10 +147,11 @@ function OutreachCalendarView({ calendar }: { calendar: OutreachCalendar }) {
           setMarked((m) => ({ ...m, [stepId]: true }));
           router.refresh();
         } else {
-          setFailed(true);
+          setFailed(t('outreach.calendar.markFailed'));
         }
-      } catch {
-        setFailed(true);
+      } catch (e) {
+        // A role refusal and a pilot refusal get their own sentence (useActionErrorText); the rest keeps the line.
+        setFailed(errorText(e, t('outreach.calendar.markFailed')));
       }
     });
   };
@@ -157,7 +161,9 @@ function OutreachCalendarView({ calendar }: { calendar: OutreachCalendar }) {
       <h3 id={`${calendar.seatId}-calendar`} className="text-muted font-semibold mb-1">
         {t('outreach.calendar.title')}
       </h3>
-      <p className="text-muted mb-2">{t('outreach.calendar.rule')}</p>
+      <p className="text-muted mb-2">
+        {t('outreach.calendar.rule', { max: calendar.rule.maxReminders, closeDay: calendar.rule.closeDay })}
+      </p>
       <ol className="space-y-1.5">
         {calendar.days.map((d) => {
           const line = lineOf(d);
@@ -170,7 +176,7 @@ function OutreachCalendarView({ calendar }: { calendar: OutreachCalendar }) {
                   {t('outreach.dueLabel')}: <DueTime iso={d.dueAt} />
                 </div>
               </div>
-              {d.markable && line === 'DRAFT_READY' && (
+              {canMark && d.markable && line === 'DRAFT_READY' && (
                 <button
                   type="button"
                   onClick={() => markSent(d.stepId)}
@@ -188,7 +194,7 @@ function OutreachCalendarView({ calendar }: { calendar: OutreachCalendar }) {
       </ol>
       {failed && (
         <p role="alert" data-testid="outreach-mark-sent-failed" className="mt-2 text-amber-ink">
-          {t('outreach.calendar.markFailed')}
+          {failed}
         </p>
       )}
     </section>
@@ -475,7 +481,7 @@ function G1Band({
   );
 }
 
-export default function ConsortiumManager({ opportunityId, seats: initSeats, candidates: initCandidates, orgMap, canConfirm = false, liveDemandOrgIds = [], g1 = null, budgetShares = [], drafts = {}, calendars = {}, firstMessage, isPlatformAdmin = false, opportunityHref }: Props) {
+export default function ConsortiumManager({ opportunityId, seats: initSeats, candidates: initCandidates, orgMap, canConfirm = false, liveDemandOrgIds = [], g1 = null, budgetShares = [], drafts = {}, calendars = {}, canMarkOutreachSent = false, firstMessage, isPlatformAdmin = false, opportunityHref }: Props) {
   const liveDemand = new Set(liveDemandOrgIds);
   const t = useTranslations('Consortium');
   const format = useFormatter();
@@ -985,7 +991,7 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                 </section>
               )}
 
-              {calendars[seat.id] && <OutreachCalendarView calendar={calendars[seat.id]!} />}
+              {calendars[seat.id] && <OutreachCalendarView calendar={calendars[seat.id]!} canMark={canMarkOutreachSent} />}
 
               {/* NG-457: the last "Aday Bul" of this seat found nobody, and why. Before, an
                   empty answer changed nothing on screen. */}

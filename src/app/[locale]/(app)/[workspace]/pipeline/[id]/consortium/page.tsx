@@ -17,7 +17,7 @@ import { loadG1ConsortiumInputs, type G1ConsortiumInputs } from '@/lib/gates/g1-
 import { groupDraftedStepsBySeat, loadDraftedOutreachSteps, visibleDraftedSteps } from '@/modules/m8/server/outreach-drafts';
 import { buildOutreachCalendars, loadOutreachSeriesRows, type OutreachCalendar } from '@/modules/m8/server/outreach-calendar';
 import { buildSeatDrafts, type OutreachTemplateSet, type SeatDraftView } from './seat-drafts';
-import { loadFirstMessageControl } from './first-message-control';
+import { canSendFirstMessage, loadFirstMessageControl } from './first-message-control';
 
 /** `CordisOrganization` columns this page maps onto the manager's `OrgInfo`. */
 interface CordisOrgRow {
@@ -337,6 +337,7 @@ export default async function ConsortiumPage({
         budgetShares={budgetSharesFailed ? null : budgetShares}
         drafts={drafts}
         calendars={calendars}
+        canMarkOutreachSent={canSendFirstMessage(role)}
         firstMessage={firstMessage}
       />
     </div>

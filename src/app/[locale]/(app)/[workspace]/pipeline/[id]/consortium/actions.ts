@@ -6,6 +6,7 @@ import { isPresentId } from '@/lib/required-id';
 import { detectConflicts } from '@/lib/scoring/consortium';
 import { emptySeatMatchReason, generateSeatCandidates, type SeatMatchEmptyReason } from '@/modules/m8/server/matching';
 import { revalidatePath } from 'next/cache';
+import { z } from 'zod';
 import { errorMessage } from '@/lib/errors';
 import {
   CONFIRM_SEAT_PERMISSION,
@@ -100,6 +101,9 @@ export type MarkOutreachSentResult = { ok: true } | { ok: false; code: typeof OU
 export async function markOutreachStepSentAction(stepId: string): Promise<MarkOutreachSentResult> {
   const { tenantId, role } = await requireTenantAction();
   if (!can(asRole(role), 'send_first_message')) throw new ForbiddenRoleError('send_first_message');
+  // Input check (CLAUDE.md: Zod at the server action). A malformed id is "not markable", not a thrown error.
+  const id = z.string().min(1).max(64).safeParse(stepId);
+  if (!id.success) return { ok: false, code: OUTREACH_NOT_MARKABLE_CODE };
   const result = await withTenant(tenantId, (tx) =>
     markOutreachStepSentRow(tx, { tenantId, stepId, now: new Date() }),
   );
