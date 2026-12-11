@@ -817,6 +817,23 @@
       "title": "Takip e-postası taslakları",
       "note": "Kendiliğinden hiçbir şey gönderilmez. Metni okuyup alıcı adresini girersiniz, her mesajı siz onaylarsınız; uygulama gönderir.",
       "noteMailto": "Kendiliğinden hiçbir şey gönderilmez. Uygulamadan gönderim kapalı: her taslağı e-posta programınızda açın, alıcıyı orada yazıp kendiniz gönderin.",
+      "calendar": {
+        "title": "Takip takvimi",
+        "rule": "Davetten sonra en fazla {max} hatırlatma gönderilir; {closeDay}. günde yanıt yoksa seri kapanır. Kabul veya ret gelirse kalan adımlar durur.",
+        "day": "Gün {day}",
+        "line": {
+          "PLANNED": "Planlandı",
+          "DRAFT_READY": "Taslak hazır",
+          "MARKED_SENT": "Gönderildi (siz işaretlediniz)",
+          "ACCEPTED": "Kuruluş kabul etti",
+          "DECLINED": "Kuruluş reddetti",
+          "SUPERSEDED": "Koltuk değişti, seri durdu",
+          "MISSED": "Atlandı, gönderilmedi",
+          "NO_RESPONSE": "Yanıt gelmedi, seri kapandı"
+        },
+        "markSent": "Gönderdim",
+        "markFailed": "İşaretlenemedi. Sayfayı yenileyip tekrar deneyin."
+      },
       "send": {
         "button": "Onayla ve gönder",
         "sending": "Gönderiliyor…",
