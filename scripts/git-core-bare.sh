@@ -16,8 +16,12 @@
 # Exit status 1 and a fix-it message on stderr when core.bare=true. $1 names
 # the caller in the message.
 core_bare_guard() {
-  [ "$(git config --get core.bare 2>/dev/null)" = "true" ] || return 0
+  # Read the SHARED config file itself. `git config --get` returns the
+  # effective value, which GIT_CONFIG_PARAMETERS / GIT_CONFIG_COUNT (or
+  # `git -c core.bare=false`) can override, so a shared core.bare=true was
+  # reported as false and the guard let the commit through (NG-546).
   _cfg="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/config"
+  [ "$(git config --file "$_cfg" --get core.bare 2>/dev/null)" = "true" ] || return 0
   {
     echo
     echo "✗ $1: paylaşılan git yapılandırmasında core.bare=true ($_cfg)."

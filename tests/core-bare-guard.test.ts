@@ -91,6 +91,23 @@ describe('githooks/pre-commit', () => {
     expect(git(wt, 'commit', '-qm', 'note').status).toBe(0);
     expect(git(wt, 'log', '-1', '--format=%s').stdout.trim()).toBe('note');
   });
+
+  test('an injected core.bare=false (env override) does not hide core.bare=true in the shared config', () => {
+    const { main, wt } = repoWithWorktree();
+    writeFileSync(join(wt, 'note.txt'), 'x\n');
+    git(wt, 'add', 'note.txt');
+    git(main, 'config', 'core.bare', 'true');
+    // git 2.43 `config --get` honours these; the guard must read the shared file instead (NG-546).
+    const injected = { ...env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.bare', GIT_CONFIG_VALUE_0: 'false' };
+    const refused = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'note'], {
+      cwd: wt,
+      env: injected,
+      encoding: 'utf8',
+    });
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('pre-commit: paylaşılan git yapılandırmasında core.bare=true');
+    expect(bare(main)).toBe('true');
+  });
 });
 
 describe('githooks/pre-push', () => {
