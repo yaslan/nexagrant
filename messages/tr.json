@@ -817,6 +817,23 @@
       "title": "Takip e-postası taslakları",
       "note": "Kendiliğinden hiçbir şey gönderilmez. Metni okuyup alıcı adresini girersiniz, her mesajı siz onaylarsınız; uygulama gönderir.",
       "noteMailto": "Kendiliğinden hiçbir şey gönderilmez. Uygulamadan gönderim kapalı: her taslağı e-posta programınızda açın, alıcıyı orada yazıp kendiniz gönderin.",
+      "calendar": {
+        "title": "Takip takvimi",
+        "rule": "Davetten sonra en fazla {max} hatırlatma gönderilir; {closeDay}. günde yanıt yoksa seri kapanır. Kabul veya ret gelirse kalan adımlar durur.",
+        "day": "Gün {day}",
+        "line": {
+          "PLANNED": "Planlandı",
+          "DRAFT_READY": "Taslak hazır",
+          "MARKED_SENT": "Gönderildi (siz işaretlediniz)",
+          "ACCEPTED": "Kuruluş kabul etti",
+          "DECLINED": "Kuruluş reddetti",
+          "SUPERSEDED": "Koltuk değişti, seri durdu",
+          "MISSED": "Atlandı, gönderilmedi",
+          "NO_RESPONSE": "Yanıt gelmedi, seri kapandı"
+        },
+        "markSent": "Gönderdim",
+        "markFailed": "İşaretlenemedi. Sayfayı yenileyip tekrar deneyin."
+      },
       "send": {
         "button": "Onayla ve gönder",
         "sending": "Gönderiliyor…",
@@ -1032,12 +1049,14 @@
     },
     "disclosureAckAgency": "<privacy>Gizlilik Politikası ve KVKK Aydınlatma Metni</privacy>'ni ve yukarıdaki <addendum>Ajans Kanalı Aydınlatma Eki</addendum>'ni okudum; <terms>Kullanım Koşulları</terms>'nı kabul ediyorum.",
     "disclosureRequiredAgency": "Devam edebilmek için aydınlatma metnini ve ajans kanalı ekini okuduğunuzu, kullanım koşullarını kabul ettiğinizi onaylamanız gerekir.",
+    "signupClosedNotice": "Şu anda yeni hesaplar yalnız e-posta davetiyle açılıyor. Mevcut hesabınızla her zamanki gibi giriş yapabilirsiniz.",
     "signInError": {
       "invite_invalid": "Davet kodu geçersiz ya da artık kullanılamıyor.",
       "disclosure_required": "Yeni hesap açmak için önce Kayıt Ol sekmesinde aydınlatma metnini okuduğunuzu onaylamanız gerekir.",
       "email_unverified": "Bu e-posta adresiyle açılmış bir hesap var, ancak giriş yaptığınız sağlayıcı adresi doğrulanmış olarak bildirmedi. Hesabı ilk açtığınız yöntemle giriş yapın.",
       "OAuthAccountNotLinked": "Bu e-posta adresiyle başka bir giriş yöntemiyle açılmış bir hesap var. Hesabı ilk açtığınız yöntemle (e-posta ve şifre ya da diğer sağlayıcı) giriş yapın.",
       "signed_in_as_other": "Bu tarayıcıda başka bir hesapla oturum açık. Önce çıkış yapın, sonra diğer hesapla giriş yapın.",
+      "signup_closed": "Şu anda yeni hesaplar yalnız davetle açılıyor. Davetiniz varsa e-postanızdaki bağlantıyı kullanın.",
       "generic": "Giriş tamamlanamadı. Lütfen tekrar deneyin; sorun sürerse başka bir giriş yöntemi kullanın."
     }
   },
@@ -5924,6 +5943,7 @@
     "invalidBody": "Bağlantı bozulmuş ya da eksik kopyalanmış olabilir. E-postadaki bağlantıyı yeniden açın.",
     "footer": {
       "decline": "Bu daveti reddediyorum",
+      "stopOrg": "Bu kurumdan e-posta almak istemiyorum",
       "unsubscribe": "Bir daha e-posta almak istemiyorum"
     },
     "confirm": {
@@ -5931,6 +5951,11 @@
         "heading": "Bu kurumun davetini reddedin",
         "body": "Bu kurum size bir daha e-posta gönderemez. Başka kurumların davetleri bundan etkilenmez.",
         "button": "Daveti reddet"
+      },
+      "stopOrg": {
+        "heading": "Bu kurumdan gelecek e-postaları durdurun",
+        "body": "Bu kurum size bir daha e-posta gönderemez. Diğer kurumlar bundan etkilenmez. Platformdaki hiçbir kurumdan e-posta almak istemiyorsanız, size gelen e-postadaki “Bir daha e-posta almak istemiyorum” bağlantısını kullanın.",
+        "button": "E-postaları durdur"
       },
       "unsubscribe": {
         "heading": "E-posta listesinden çıkın",
@@ -5941,6 +5966,10 @@
     "done": {
       "decline": {
         "heading": "Ret kaydedildi",
+        "body": "Bu kurum size bir daha e-posta gönderemez."
+      },
+      "stopOrg": {
+        "heading": "Kaydedildi",
         "body": "Bu kurum size bir daha e-posta gönderemez."
       },
       "unsubscribe": {

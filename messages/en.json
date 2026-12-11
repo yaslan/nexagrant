@@ -817,6 +817,23 @@
       "title": "Follow-up e-mail drafts",
       "note": "Nothing is sent automatically. You read the text, enter the recipient address and approve each message; the app sends it.",
       "noteMailto": "Nothing is sent automatically. The app's own sending is off: open each draft in your e-mail program, add the recipient there and send it yourself.",
+      "calendar": {
+        "title": "Follow-up calendar",
+        "rule": "At most {max} reminders after the invitation; if there is no answer by day {closeDay} the series closes. An accept or a decline stops the remaining steps.",
+        "day": "Day {day}",
+        "line": {
+          "PLANNED": "Planned",
+          "DRAFT_READY": "Draft ready",
+          "MARKED_SENT": "Sent (marked by you)",
+          "ACCEPTED": "Organisation accepted",
+          "DECLINED": "Organisation declined",
+          "SUPERSEDED": "Seat changed; series stopped",
+          "MISSED": "Skipped, not sent",
+          "NO_RESPONSE": "No response; series closed"
+        },
+        "markSent": "I sent it",
+        "markFailed": "Could not be marked. Reload the page and try again."
+      },
       "send": {
         "button": "Approve and send",
         "sending": "Sending…",
@@ -1032,12 +1049,14 @@
     },
     "disclosureAckAgency": "I have read the <privacy>Privacy Policy and Data Protection Notice</privacy> and the <addendum>Agency Channel Privacy Notice Addendum</addendum> above, and I accept the <terms>Terms of Service</terms>.",
     "disclosureRequiredAgency": "To continue, please confirm that you have read the privacy notice and the agency channel addendum, and that you accept the terms of service.",
+    "signupClosedNotice": "New accounts are currently opened by e-mail invitation only. If you already have an account, sign in as usual.",
     "signInError": {
       "invite_invalid": "This invite code is invalid or can no longer be used.",
       "disclosure_required": "To open a new account, first confirm on the Sign up tab that you have read the privacy notice.",
       "email_unverified": "An account with this email already exists, but the provider you signed in with did not report the address as verified. Sign in with the method you first used.",
       "OAuthAccountNotLinked": "An account with this email was opened with a different sign-in method. Sign in with the method you first used (email and password, or the other provider).",
       "signed_in_as_other": "Another account is signed in on this browser. Sign out first, then sign in with the other account.",
+      "signup_closed": "New accounts are currently by invitation only. If you were invited, use the link in your e-mail.",
       "generic": "Sign-in could not be completed. Please try again; if the problem continues, use another sign-in method."
     }
   },
@@ -5924,6 +5943,7 @@
     "invalidBody": "The link may be damaged or incompletely copied. Open the link in the email again.",
     "footer": {
       "decline": "Decline this invitation",
+      "stopOrg": "Stop emails from this organisation",
       "unsubscribe": "Stop emailing me"
     },
     "confirm": {
@@ -5931,6 +5951,11 @@
         "heading": "Decline this organisation's invitation",
         "body": "This organisation will not be able to email you again. Invitations from other organisations are not affected.",
         "button": "Decline invitation"
+      },
+      "stopOrg": {
+        "heading": "Stop emails from this organisation",
+        "body": "This organisation will not email you again. Other organisations are not affected. To stop emails from every organisation on the platform, use the “Stop emailing me” link in the email you received.",
+        "button": "Stop emails"
       },
       "unsubscribe": {
         "heading": "Leave the email list",
@@ -5942,6 +5967,10 @@
       "decline": {
         "heading": "Your decline was recorded",
         "body": "This organisation will not be able to email you again."
+      },
+      "stopOrg": {
+        "heading": "Saved",
+        "body": "This organisation will not email you again."
       },
       "unsubscribe": {
         "heading": "You are unsubscribed",

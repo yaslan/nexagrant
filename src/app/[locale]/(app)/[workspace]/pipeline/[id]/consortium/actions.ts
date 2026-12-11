@@ -6,6 +6,7 @@ import { isPresentId } from '@/lib/required-id';
 import { detectConflicts } from '@/lib/scoring/consortium';
 import { emptySeatMatchReason, generateSeatCandidates, type SeatMatchEmptyReason } from '@/modules/m8/server/matching';
 import { revalidatePath } from 'next/cache';
+import { z } from 'zod';
 import { errorMessage } from '@/lib/errors';
 import {
   CONFIRM_SEAT_PERMISSION,
@@ -20,6 +21,8 @@ import {
   withdrawSeatMemberAction,
   type SeatMemberRecordResult,
 } from '@/modules/m8/server/actions';
+import { markOutreachStepSent as markOutreachStepSentRow } from '@/modules/m8/server/outreach-sent';
+import { asRole, can } from '@/lib/rbac';
 import {
   SEAT_CONFIRM_CONFLICT_CODE,
   SEAT_NOT_CONFIRMABLE_CODE,
@@ -80,6 +83,31 @@ export async function declineSeat(seatId: string, opportunityId: string, organiz
   if (!canDeclineSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
   const answer = await declineSeatInvitation({ seatId, opportunityId, expectedOrganizationId: organizationId });
   if (!answer.ok) return { ok: false, code: SEAT_NOT_DECLINABLE_CODE };
+  revalidatePath(PIPELINE_PATH, 'page');
+  return { ok: true };
+}
+
+/**
+ * NG-19 (FE-3.3): the "Gönderdim" button on a DRAFTED follow-up. The user sent the mail from their
+ * own program; this records it (DRAFTED → SENT) and sends nothing. The door is the same role that may
+ * send a first message (`canSendFirstMessage`, rbac `send_first_message`): a role outside it gets a
+ * refusal, not a silent no-op. A step that is no longer markable (seat moved, already marked) gets
+ * one code on screen.
+ */
+const OUTREACH_NOT_MARKABLE_CODE = 'outreachNotMarkable' as const;
+
+export type MarkOutreachSentResult = { ok: true } | { ok: false; code: typeof OUTREACH_NOT_MARKABLE_CODE };
+
+export async function markOutreachStepSentAction(stepId: string): Promise<MarkOutreachSentResult> {
+  const { tenantId, role } = await requireTenantAction();
+  if (!can(asRole(role), 'send_first_message')) throw new ForbiddenRoleError('send_first_message');
+  // Input check (CLAUDE.md: Zod at the server action). A malformed id is "not markable", not a thrown error.
+  const id = z.string().min(1).max(64).safeParse(stepId);
+  if (!id.success) return { ok: false, code: OUTREACH_NOT_MARKABLE_CODE };
+  const result = await withTenant(tenantId, (tx) =>
+    markOutreachStepSentRow(tx, { tenantId, stepId, now: new Date() }),
+  );
+  if (result !== 'marked') return { ok: false, code: OUTREACH_NOT_MARKABLE_CODE };
   revalidatePath(PIPELINE_PATH, 'page');
   return { ok: true };
 }

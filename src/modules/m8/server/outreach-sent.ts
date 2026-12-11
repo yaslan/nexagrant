@@ -1,0 +1,46 @@
+import type { TenantTx } from '@/lib/db';
+import { isPresentId } from '@/lib/required-id';
+import { visibleDraftedSteps } from './outreach-drafts';
+
+/**
+ * NG-19 (FE-3.3): the "Gönderdim" mark. The user copied a DRAFTED follow-up, sent it from their own
+ * mail program (mailto, NG-512), and records it here. The app sends nothing.
+ *
+ * The write is DRAFTED → SENT on one row, conditional on DRAFTED and on the seat rule of
+ * visibleDraftedSteps (the seat is still INVITED for that organisation). The scheduler acts only on
+ * PENDING rows, so a marked step is never drafted or sent again, and the reminders of the series
+ * keep their own due dates.
+ *
+ * SENT here means "the user confirms this mail went out"; the app's own send (NG-97) writes the same
+ * status after it sends. The two are told apart by the audit trail of the send route, not by the row.
+ */
+
+export type MarkOutreachSentResult = 'marked' | 'not_found' | 'not_markable';
+
+export async function markOutreachStepSent(
+  tx: TenantTx,
+  args: { tenantId: string; stepId: string; now: Date },
+): Promise<MarkOutreachSentResult> {
+  const { tenantId, stepId, now } = args;
+  if (!isPresentId(tenantId) || !isPresentId(stepId)) {
+    throw new Error('markOutreachStepSent: tenantId and stepId are required');
+  }
+  const step = await tx.outreachStep.findFirst({
+    where: { id: stepId, tenantId },
+    select: { id: true, seatId: true, organizationId: true, day: true, dueAt: true, status: true },
+  });
+  if (!step) return 'not_found';
+
+  const seat = await tx.consortiumSeat.findFirst({
+    where: { id: step.seatId, tenantId },
+    select: { id: true, status: true, organizationId: true },
+  });
+  const visible = seat !== null && visibleDraftedSteps([step], [seat]).length === 1;
+  if (step.status !== 'DRAFTED' || !visible) return 'not_markable';
+
+  const result = await tx.outreachStep.updateMany({
+    where: { id: stepId, tenantId, status: 'DRAFTED' },
+    data: { status: 'SENT', doneAt: now },
+  });
+  return result.count === 1 ? 'marked' : 'not_markable';
+}

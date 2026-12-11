@@ -15,8 +15,9 @@ import { findOpportunityTopic } from '@/modules/m8/server/matching';
 import { listBudgetShares, type BudgetShareView } from '@/lib/gates/readiness-records';
 import { loadG1ConsortiumInputs, type G1ConsortiumInputs } from '@/lib/gates/g1-consortium';
 import { groupDraftedStepsBySeat, loadDraftedOutreachSteps, visibleDraftedSteps } from '@/modules/m8/server/outreach-drafts';
+import { buildOutreachCalendars, loadOutreachSeriesRows, type OutreachCalendar } from '@/modules/m8/server/outreach-calendar';
 import { buildSeatDrafts, type OutreachTemplateSet, type SeatDraftView } from './seat-drafts';
-import { loadFirstMessageControl } from './first-message-control';
+import { canSendFirstMessage, loadFirstMessageControl } from './first-message-control';
 
 /** `CordisOrganization` columns this page maps onto the manager's `OrgInfo`. */
 interface CordisOrgRow {
@@ -88,6 +89,7 @@ export default async function ConsortiumPage({
   let budgetShares: BudgetShareView[] = [];
   let budgetSharesFailed = false;
   let drafts: Record<string, SeatDraftView[]> = {};
+  let calendars: Record<string, OutreachCalendar> = {};
 
   try {
     opportunity = await withTenant<ConsortiumOpportunity | null>(tenantId, (tx) =>
@@ -242,6 +244,18 @@ export default async function ConsortiumPage({
         drafts = {};
       }
     }
+
+    // NG-19 (FE-3.3): the Gün 1/5/10/14 calendar of each seat, read from the same OutreachStep rows.
+    // A failed read empties only the calendars; the rest of the screen stays.
+    try {
+      const seriesRows = await withTenant(tenantId, (tx) =>
+        loadOutreachSeriesRows(tx, tenantId, seats.map((s) => s.id))
+      );
+      calendars = buildOutreachCalendars(seriesRows, seats);
+    } catch (e) {
+      console.error(`[ConsortiumPage] outreach calendars failed for ${id}: ${errorMessage(e)}`);
+      calendars = {};
+    }
   } catch (e) {
     // Reported, not replaced with an invented opportunity (CLAUDE.md rule 6).
     // The old catch only warned to the console and fell through to the demo map,
@@ -322,6 +336,8 @@ export default async function ConsortiumPage({
         g1={g1}
         budgetShares={budgetSharesFailed ? null : budgetShares}
         drafts={drafts}
+        calendars={calendars}
+        canMarkOutreachSent={canSendFirstMessage(role)}
         firstMessage={firstMessage}
       />
     </div>

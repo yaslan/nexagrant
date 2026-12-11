@@ -223,6 +223,19 @@ export function verifyResubscribeToken(raw: unknown, secret: string, now: number
 }
 
 /**
+ * Which copy a link shows (NG-54 Soru 2). The first-contact mail is not an invitation, so its
+ * decline link says "Stop emails from this organisation" and its confirm and done pages match.
+ * The invitation keeps the invitation copy. The source is read from the SIGNED token, never
+ * from a URL parameter, so the copy cannot be switched by editing a link.
+ */
+export type OptOutCopyKey = 'decline' | 'stopOrg' | 'unsubscribe';
+
+export function optOutCopyKey(kind: OptOutKind, source: OptOutSource): OptOutCopyKey {
+  if (kind === 'unsubscribe') return 'unsubscribe';
+  return source === 'first-message' ? 'stopOrg' : 'decline';
+}
+
+/**
  * `message` with the opt-out added: the header for the mail client's own
  * button, and a decline and an unsubscribe link in both bodies. Turkish first,
  * English below, like the invitation it goes on: the recipient has no locale
@@ -249,11 +262,14 @@ export function withOptOut(
   const subject = subjectHashKey ? contactSubjectHash(message.to, subjectHashKey) : undefined;
   const unsubscribe = optOutUrl(baseUrl, { kind: 'unsubscribe', hash, source, tenantId, ...(subject ? { subject } : {}) }, secret);
   const decline = optOutUrl(baseUrl, { kind: 'decline', hash, source, tenantId }, secret);
+  const declineKey = optOutCopyKey('decline', source);
   const tr = trMessages.EmailOptOut.footer;
   const en = enMessages.EmailOptOut.footer;
+  const trDecline = tr[declineKey];
+  const enDecline = en[declineKey];
 
   const text = [
-    `${tr.decline} / ${en.decline}: ${decline}`,
+    `${trDecline} / ${enDecline}: ${decline}`,
     `${tr.unsubscribe} / ${en.unsubscribe}: ${unsubscribe}`,
   ].join('\n');
   const link = (href: string, label: string) => `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`;
@@ -264,8 +280,8 @@ export function withOptOut(
     text: `${message.text ? `${message.text}\n\n` : ''}${text}`,
     html: `${message.html}
 <hr/>
-<p style="font-size:12px;color:#666">${link(decline, tr.decline)} · ${link(unsubscribe, tr.unsubscribe)}</p>
-<p style="font-size:12px;color:#666">${link(decline, en.decline)} · ${link(unsubscribe, en.unsubscribe)}</p>
+<p style="font-size:12px;color:#666">${link(decline, trDecline)} · ${link(unsubscribe, tr.unsubscribe)}</p>
+<p style="font-size:12px;color:#666">${link(decline, enDecline)} · ${link(unsubscribe, en.unsubscribe)}</p>
 `,
   };
 }

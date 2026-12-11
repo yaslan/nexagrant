@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import { buildOutreachCalendars, calendarLine, type CalendarStepRow } from './outreach-calendar';
+
+const DAY = 86_400_000;
+const INVITED = new Date('2026-12-01T09:00:00Z');
+
+const row = (over: Partial<CalendarStepRow>): CalendarStepRow => ({
+  id: 'st',
+  seatId: 'seat-1',
+  seriesId: 'series-1',
+  organizationId: 'org-1',
+  day: 1,
+  dueAt: INVITED,
+  status: 'PENDING',
+  outcome: null,
+  createdAt: INVITED,
+  ...over,
+});
+
+/** One full series of four steps, day 1 drafted, the rest planned. */
+function series(seriesId: string, createdAt: Date, over: Partial<CalendarStepRow> = {}): CalendarStepRow[] {
+  return [1, 5, 10, 14].map((day) =>
+    row({
+      id: `${seriesId}-d${day}`,
+      seriesId,
+      day,
+      dueAt: new Date(createdAt.getTime() + (day - 1) * DAY),
+      createdAt,
+      status: day === 1 ? 'DRAFTED' : 'PENDING',
+      ...over,
+    }),
+  );
+}
+
+describe('calendarLine (NG-19 FE-3.3)', () => {
+  it('names every status and outcome the calendar shows', () => {
+    expect(calendarLine({ status: 'PENDING', outcome: null })).toBe('PLANNED');
+    expect(calendarLine({ status: 'DRAFTED', outcome: null })).toBe('DRAFT_READY');
+    expect(calendarLine({ status: 'SENT', outcome: null })).toBe('MARKED_SENT');
+    expect(calendarLine({ status: 'DONE', outcome: 'NO_RESPONSE' })).toBe('NO_RESPONSE');
+    expect(calendarLine({ status: 'CANCELLED', outcome: 'ACCEPTED' })).toBe('ACCEPTED');
+    expect(calendarLine({ status: 'CANCELLED', outcome: 'DECLINED' })).toBe('DECLINED');
+    expect(calendarLine({ status: 'CANCELLED', outcome: 'MISSED' })).toBe('MISSED');
+    expect(calendarLine({ status: 'CANCELLED', outcome: 'SUPERSEDED' })).toBe('SUPERSEDED');
+  });
+});
+
+describe('buildOutreachCalendars (NG-19 FE-3.3)', () => {
+  const seat = { id: 'seat-1', status: 'INVITED', organizationId: 'org-1' };
+
+  it('shows the four days in order, day 1 ready and markable on an invited seat', () => {
+    const cal = buildOutreachCalendars(series('series-1', INVITED), [seat])['seat-1']!;
+    expect(cal.days.map((d) => d.day)).toEqual([1, 5, 10, 14]);
+    expect(cal.days[0]).toMatchObject({ line: 'DRAFT_READY', markable: true, kind: 'INVITE' });
+    expect(cal.days[1]).toMatchObject({ line: 'PLANNED', markable: false, kind: 'REMINDER' });
+    expect(cal.days[3]).toMatchObject({ kind: 'CLOSE' });
+    expect(cal.days[0]!.dueAt).toBe(INVITED.toISOString());
+  });
+
+  it('marks no draft as markable once the seat was declined, but keeps the line readable', () => {
+    const declined = { ...seat, status: 'DECLINED' };
+    const cal = buildOutreachCalendars(series('series-1', INVITED), [declined])['seat-1']!;
+    expect(cal.days[0]).toMatchObject({ line: 'DRAFT_READY', markable: false });
+  });
+
+  it('shows the latest series of a seat only (a re-invitation opens a new one)', () => {
+    const old = series('series-old', new Date('2026-11-01T09:00:00Z'), { status: 'CANCELLED', outcome: 'DECLINED' });
+    const fresh = series('series-new', INVITED);
+    const cal = buildOutreachCalendars([...old, ...fresh], [seat])['seat-1']!;
+    expect(cal.seriesId).toBe('series-new');
+    expect(cal.days.every((d) => d.stepId.startsWith('series-new'))).toBe(true);
+  });
+
+  it('gives no calendar to a seat with no rows', () => {
+    expect(buildOutreachCalendars([], [seat])).toEqual({});
+  });
+
+  it('a marked step (SENT) is shown as marked and is not markable again', () => {
+    const rows = series('series-1', INVITED, { status: 'SENT' });
+    const cal = buildOutreachCalendars(rows.map((r) => (r.day === 1 ? { ...r, status: 'SENT' as const } : r)), [seat])['seat-1']!;
+    expect(cal.days[0]).toMatchObject({ line: 'MARKED_SENT', markable: false });
+  });
+});

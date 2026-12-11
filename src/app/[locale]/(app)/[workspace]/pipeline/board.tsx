@@ -20,6 +20,7 @@ import { useGateReasonText } from '@/lib/hooks/use-gate-reason-text';
 import type { OpportunityPrefill } from '@/lib/calls/opportunity-prefill';
 import { formatMinorWhole } from '@/lib/money';
 import { ZonedDateTime } from '@/components/calls/ZonedDateTime';
+import { getWorkspaceRoute } from '@/lib/routes';
 
 interface KanbanBoardProps {
   /**
@@ -1344,7 +1345,7 @@ export default function KanbanBoard({
                                   <div className="text-xs font-bold text-ink">{t('modal.modulesTitle')}</div>
                                   <div className="grid grid-cols-1 gap-1.5">
                                     <Link
-                                      href={`/${locale}/${workspace}/pipeline/${opp.id}/concept-note`}
+                                      href={getWorkspaceRoute('opportunityConceptNote', locale, workspace, opp.id)}
                                       className="text-xs bg-surface border border-border hover:border-accent hover:text-accent-ink rounded-lg p-2.5 flex items-center justify-between transition font-medium"
                                     >
                                       <span className="flex items-center gap-2">
@@ -1354,7 +1355,7 @@ export default function KanbanBoard({
                                       <span>→</span>
                                     </Link>
                                     <Link
-                                      href={`/${locale}/${workspace}/pipeline/${opp.id}/consortium`}
+                                      href={getWorkspaceRoute('opportunityConsortium', locale, workspace, opp.id)}
                                       className="text-xs bg-surface border border-border hover:border-accent hover:text-accent-ink rounded-lg p-2.5 flex items-center justify-between transition font-medium"
                                     >
                                       <span className="flex items-center gap-2">
@@ -1364,7 +1365,7 @@ export default function KanbanBoard({
                                       <span>→</span>
                                     </Link>
                                     <Link
-                                      href={`/${locale}/${workspace}/pipeline/${opp.id}/evaluations`}
+                                      href={getWorkspaceRoute('opportunityEvaluations', locale, workspace, opp.id)}
                                       className="text-xs bg-surface border border-border hover:border-accent hover:text-accent-ink rounded-lg p-2.5 flex items-center justify-between transition font-medium"
                                     >
                                       <span className="flex items-center gap-2">
@@ -1374,7 +1375,7 @@ export default function KanbanBoard({
                                       <span>→</span>
                                     </Link>
                                     <Link
-                                      href={`/${locale}/${workspace}/pipeline/${opp.id}/documents`}
+                                      href={getWorkspaceRoute('opportunityDocuments', locale, workspace, opp.id)}
                                       className="text-xs bg-surface border border-border hover:border-accent hover:text-accent-ink rounded-lg p-2.5 flex items-center justify-between transition font-medium"
                                     >
                                       <span className="flex items-center gap-2">
@@ -1384,7 +1385,7 @@ export default function KanbanBoard({
                                       <span>→</span>
                                     </Link>
                                     <Link
-                                      href={`/${locale}/${workspace}/pipeline/${opp.id}/application`}
+                                      href={getWorkspaceRoute('opportunityApplication', locale, workspace, opp.id)}
                                       className="text-xs bg-surface border border-border hover:border-accent hover:text-accent-ink rounded-lg p-2.5 flex items-center justify-between transition font-medium"
                                     >
                                       <span className="flex items-center gap-2">
