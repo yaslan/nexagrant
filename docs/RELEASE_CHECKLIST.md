@@ -143,6 +143,11 @@ Canlı DB'de sıra (CI'daki `Prepare database` adımıyla aynı, `.github/workfl
 
 - [ ] 0. **Önce yedek** (§4.1) — geri dönüşün tek güvenli yolu.
 - [ ] 0b. **Yetim AI rezervasyonu (NG-510 B-1):** genel modüller (M2/M6/M7/M9/M10) için `pnpm jobs:ai-reserve-reconcile -- --apply` yalnız `GENERIC_SETTLE_FLOOR` canlı deploy zamanına ayarlandıktan sonra koşulur. Taban `null` iken genel modüller fail-closed reddedilir; bu madde o ayarın PR'ından önce `--apply` yasağını hatırlatır (`docs/INNGEST_SETUP.md`, "Yetim AI kredi rezervasyonları").
+- [ ] 0c. **`AuditEvent(target, createdAt)` indeksi, `db push`'tan önce (NG-544).** 1. adımdan **önce**, sahip rolüyle:
+  ```bash
+  psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f prisma/migrations/add-audit-event-target-index.sql
+  ```
+  Sıra önemli. Bu adım atlanırsa 1. adımdaki `db push` aynı indeksi CONCURRENTLY olmadan kurar ve kurulum boyunca `AuditEvent`'e her yazma (uygulamadaki bütün denetim izleri) bekler. Dosya CONCURRENTLY kurar: yazmalar sürer (ölçüldü, kurulum sırasında INSERT 30 ms). Bu yüzden `-1`/`--single-transaction` ile koşmayın. `CONCURRENTLY cannot run inside a transaction block` hatası alırsanız bağlantı bir işlem içindedir. Düz psql burada güvenlidir: dosya satır okumaz ve yazmaz, indeks kurulumu RLS'ten etkilenmez. Açık kalmış eski bir işlem varsa kurulum `waiting for old snapshots` aşamasında bekler (`SELECT pid, state, xact_start FROM pg_stat_activity WHERE state LIKE 'idle in transaction%';`). Yarıda kesilirse dosyayı yeniden koşun: geride kalan INVALID indeksi düşürüp yeniden kurar. Son satır `DO` ise indeks geçerlidir. 3. adım dosyayı yeniden koşar ve `already exists, skipping` yazar.
 - [ ] 0a. **Go-live ön kontrolü R-1** (TASK-MUOG51GJ3PUOG; kaynak `docs/agent-results/TASK-MUOEY2GBFHY7U-crw2-fb.md` §Riskler R-1). 1. adımdan (`db push`) **önce**, sahip rolüyle:
   ```bash
   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/golive/r1-topicmatch-check.sql
