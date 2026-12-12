@@ -163,6 +163,7 @@ afterAll(async () => {
     await admin.contactBlock.deleteMany({ where: { subjectHash: { in: presentIds(emails.map(subjectOf)) } } });
   }
   await state.rls?.$disconnect();
+  await state.sys?.$disconnect();
   await admin?.$disconnect();
 });
 
