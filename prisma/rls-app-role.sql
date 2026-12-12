@@ -82,6 +82,10 @@ BEGIN
   IF to_regclass('public."PicLookupBudget"') IS NOT NULL THEN
     EXECUTE format('REVOKE DELETE, TRUNCATE ON public."PicLookupBudget" FROM %I', app_role);
   END IF;
+  --     Same for the shared request windows: a deleted row would reset a window (NG-543).
+  IF to_regclass('public."RateLimitWindow"') IS NOT NULL THEN
+    EXECUTE format('REVOKE DELETE, TRUNCATE ON public."RateLimitWindow" FROM %I', app_role);
+  END IF;
   --     NG-54: the first-contact ledger is append-only (a deleted row reopens the
   --     cross-tenant cooldown) and a contact block is deleted, never edited.
   IF to_regclass('public."FirstContact"') IS NOT NULL THEN

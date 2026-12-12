@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { internalError } from '@/lib/api-error';
-import { readCapped, ReportLimiter } from '@/lib/csp-report';
+import { readCapped } from '@/lib/csp-report';
 import { invitationMailBaseUrl } from '@/lib/email/invitation-mail-policy';
 import { verifyResubscribeToken } from '@/lib/email/opt-out';
 import { liftOptOut } from '@/lib/email/opt-out-store';
+import { takeResubscribeLift } from '@/lib/email/resubscribe-limit';
 import { emailOptOutSecret } from '@/lib/env';
 import { logger } from '@/lib/logger';
 
@@ -19,11 +20,14 @@ import { logger } from '@/lib/logger';
  * NG-502 B-1: the confirmation page (src/app/[locale]/(public)/email-resubscribe) submits this
  * form from a browser. A browser (`Accept: text/html`) is sent to the result page, never shown
  * JSON; an API caller keeps the JSON answer.
+ *
+ * NG-543: the limit (20 a minute per token) is counted in the database (`RateLimitWindow`), so every
+ * app process shares one budget and a restart does not reset it. Order: signature, body cap, form,
+ * then the limit; only a request that passed all three spends it.
  */
 
 /** `confirm=1&locale=tr`; nothing near this long. */
 const MAX_BODY_BYTES = 1024;
-const limiter = new ReportLimiter();
 
 const ResubscribeForm = z.object({
   confirm: z.literal('1'),
@@ -71,7 +75,7 @@ export async function POST(req: NextRequest) {
     if (!form.success) return refuse(req, locale, 'invalid');
 
     // Per token: one recipient's replays cannot spend another's budget.
-    if (!limiter.take(`resubscribe:${payload.hash}`)) return refuse(req, locale, 'busy');
+    if (!(await takeResubscribeLift(payload.hash))) return refuse(req, locale, 'busy');
 
     // A superseded token (already used, or older than a later opt-out) is refused like a forged one.
     // `nothing` (no opt-out to lift) is still ok: the address is in the state the recipient asked for.

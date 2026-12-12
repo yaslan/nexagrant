@@ -586,6 +586,8 @@ describe('Supabase ensure_rls — policy-less tables are DISABLEd explicitly (TA
       // FO-60: prisma/migrations/add-platform-setting.sql (RLS DISABLEd in the same file)
       'PlatformSetting',
       'PublicLead',
+      // NG-543: prisma/migrations/add-rate-limit-window.sql (RLS DISABLEd in the same file)
+      'RateLimitWindow',
       'UnmatchedOrganization',
     ]);
   });
