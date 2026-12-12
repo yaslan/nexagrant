@@ -80,4 +80,29 @@ describe('buildOutreachCalendars (NG-19 FE-3.3)', () => {
     const cal = buildOutreachCalendars(rows.map((r) => (r.day === 1 ? { ...r, status: 'SENT' as const } : r)), [seat])['seat-1']!;
     expect(cal.days[0]).toMatchObject({ line: 'MARKED_SENT', markable: false });
   });
+
+  // NG-538: a closed series is never markable, even on an INVITED seat of the same organisation.
+  it('NG-538: a draft of a closed series (its reminder cancelled as DECLINED) is not markable on an INVITED seat', () => {
+    const closed = series('series-1', INVITED).map((r) =>
+      r.day === 5 ? { ...r, status: 'CANCELLED' as const, outcome: 'DECLINED' as const } : r,
+    );
+    const cal = buildOutreachCalendars(closed, [seat])['seat-1']!;
+    expect(cal.days[0]).toMatchObject({ line: 'DRAFT_READY', markable: false });
+  });
+
+  it('NG-538: a series closed by its close step (DONE, NO_RESPONSE) is not markable', () => {
+    const closed = series('series-1', INVITED).map((r) =>
+      r.day === 14 ? { ...r, status: 'DONE' as const, outcome: 'NO_RESPONSE' as const } : r,
+    );
+    const cal = buildOutreachCalendars(closed, [seat])['seat-1']!;
+    expect(cal.days[0]).toMatchObject({ line: 'DRAFT_READY', markable: false });
+  });
+
+  it('NG-538: a series with only MISSED reminders stays open, its draft stays markable', () => {
+    const open = series('series-1', INVITED).map((r) =>
+      r.day === 5 ? { ...r, status: 'CANCELLED' as const, outcome: 'MISSED' as const } : r,
+    );
+    const cal = buildOutreachCalendars(open, [seat])['seat-1']!;
+    expect(cal.days[0]).toMatchObject({ line: 'DRAFT_READY', markable: true });
+  });
 });

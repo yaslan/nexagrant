@@ -1,12 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TenantTx } from '@/lib/db';
 import {
+  closedSeriesIds,
   groupDraftedStepsBySeat,
   loadDraftedOutreachSteps,
   visibleDraftedSteps,
   type DraftedOutreachStep,
   type DraftSeat,
+  type SeriesStepState,
 } from './outreach-drafts';
+
+const NO_CLOSED = new Set<string>();
 
 const seat = (over: Partial<DraftSeat> = {}): DraftSeat => ({
   id: 'seat-a',
@@ -18,6 +22,7 @@ const seat = (over: Partial<DraftSeat> = {}): DraftSeat => ({
 const step = (over: Partial<DraftedOutreachStep>): DraftedOutreachStep => ({
   id: 'st-1',
   seatId: 'seat-a',
+  seriesId: 'series-1',
   organizationId: 'org-1',
   day: 1,
   dueAt: new Date('2026-12-01T09:00:00Z'),
@@ -52,28 +57,28 @@ describe('groupDraftedStepsBySeat (NG-422 K2-3)', () => {
   });
 });
 
-describe('visibleDraftedSteps (NG-422 K1-1)', () => {
+describe('visibleDraftedSteps (NG-422 K1-1, NG-538)', () => {
   it('keeps a DRAFTED step of an INVITED seat that still holds the step organisation', () => {
-    expect(visibleDraftedSteps([step({ id: 'ok' })], [seat()]).map((s) => s.id)).toEqual(['ok']);
+    expect(visibleDraftedSteps([step({ id: 'ok' })], [seat()], NO_CLOSED).map((s) => s.id)).toEqual(['ok']);
   });
 
   it('drops the draft of a DECLINED seat (the invite row was DRAFTED before the decline)', () => {
-    expect(visibleDraftedSteps([step({ id: 'x' })], [seat({ status: 'DECLINED' })])).toEqual([]);
+    expect(visibleDraftedSteps([step({ id: 'x' })], [seat({ status: 'DECLINED' })], NO_CLOSED)).toEqual([]);
   });
 
   it('drops the draft of a seat that is no longer INVITED (CONFIRMED, OPEN, CANDIDATE)', () => {
     for (const status of ['CONFIRMED', 'OPEN', 'CANDIDATE']) {
-      expect(visibleDraftedSteps([step({ id: 'x' })], [seat({ status })])).toEqual([]);
+      expect(visibleDraftedSteps([step({ id: 'x' })], [seat({ status })], NO_CLOSED)).toEqual([]);
     }
   });
 
   it('drops the old organisation draft of a reassigned seat (step org ≠ seat org)', () => {
     const steps = [step({ id: 'old', organizationId: 'org-old' })];
-    expect(visibleDraftedSteps(steps, [seat({ organizationId: 'org-new' })])).toEqual([]);
+    expect(visibleDraftedSteps(steps, [seat({ organizationId: 'org-new' })], NO_CLOSED)).toEqual([]);
   });
 
   it('drops a draft whose seat is not in the given list', () => {
-    expect(visibleDraftedSteps([step({ seatId: 'seat-z' })], [seat()])).toEqual([]);
+    expect(visibleDraftedSteps([step({ seatId: 'seat-z' })], [seat()], NO_CLOSED)).toEqual([]);
   });
 
   it('keeps only the matching steps of a mixed list', () => {
@@ -87,7 +92,51 @@ describe('visibleDraftedSteps (NG-422 K1-1)', () => {
       seat({ id: 'seat-b', organizationId: 'org-new' }),
       seat({ id: 'seat-c', status: 'DECLINED' }),
     ];
-    expect(visibleDraftedSteps(steps, seats).map((s) => s.id)).toEqual(['keep']);
+    expect(visibleDraftedSteps(steps, seats, NO_CLOSED).map((s) => s.id)).toEqual(['keep']);
+  });
+
+  it('NG-538: drops the draft of a closed series even when the seat is INVITED to the same organisation (re-invitation)', () => {
+    const old = step({ id: 'old-day1', seriesId: 'series-old' });
+    expect(visibleDraftedSteps([old], [seat()], new Set(['series-old']))).toEqual([]);
+  });
+
+  it('NG-538: keeps the draft of an open series when another series of the seat is closed', () => {
+    const steps = [step({ id: 'new-day1', seriesId: 'series-new' })];
+    expect(visibleDraftedSteps(steps, [seat()], new Set(['series-old'])).map((s) => s.id)).toEqual(['new-day1']);
+  });
+});
+
+describe('closedSeriesIds (NG-538)', () => {
+  const row = (over: Partial<SeriesStepState>): SeriesStepState => ({
+    seriesId: 'series-1',
+    status: 'PENDING',
+    outcome: null,
+    ...over,
+  });
+
+  it.each([
+    ['ACCEPTED', row({ status: 'CANCELLED', outcome: 'ACCEPTED' })],
+    ['DECLINED', row({ status: 'CANCELLED', outcome: 'DECLINED' })],
+    ['SUPERSEDED', row({ status: 'CANCELLED', outcome: 'SUPERSEDED' })],
+    ['the close step ended (DONE, NO_RESPONSE)', row({ status: 'DONE', outcome: 'NO_RESPONSE' })],
+  ])('a series with %s is closed', (_name, r) => {
+    expect([...closedSeriesIds([r])]).toEqual(['series-1']);
+  });
+
+  it('a series whose reminders were only cancelled as MISSED stays open (the latest due step is still drafted)', () => {
+    expect(closedSeriesIds([row({ status: 'CANCELLED', outcome: 'MISSED' }), row({ status: 'DRAFTED' })]).size).toBe(0);
+  });
+
+  it('a series with only PENDING, DRAFTED or SENT steps is open', () => {
+    expect(closedSeriesIds([row({}), row({ status: 'DRAFTED' }), row({ status: 'SENT' })]).size).toBe(0);
+  });
+
+  it('the closed set is per series: another series of the same seat stays open', () => {
+    const closed = closedSeriesIds([
+      row({ seriesId: 'series-old', status: 'CANCELLED', outcome: 'DECLINED' }),
+      row({ seriesId: 'series-new', status: 'DRAFTED' }),
+    ]);
+    expect([...closed]).toEqual(['series-old']);
   });
 });
 
@@ -105,6 +154,7 @@ describe('loadDraftedOutreachSteps (NG-422 K2-3)', () => {
     const args = findMany.mock.calls[0]?.[0];
     expect(args.where).toEqual({ tenantId: 'tenant-1', seatId: { in: ['seat-a', 'seat-b'] }, status: 'DRAFTED' });
     expect(args.orderBy).toEqual([{ dueAt: 'asc' }, { day: 'asc' }]);
+    expect(args.select).toMatchObject({ seriesId: true });
   });
 
   it('refuses an empty tenant id: the tenant filter must never drop out', async () => {
