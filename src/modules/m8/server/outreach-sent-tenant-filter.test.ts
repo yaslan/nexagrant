@@ -35,6 +35,7 @@ function makeDb() {
       id: 'st-a',
       tenantId: TENANT_A,
       seatId: 'seat-a',
+      seriesId: 'series-a',
       organizationId: 'org-a',
       day: 1,
       dueAt: new Date('2026-12-09T09:00:00Z'),
@@ -46,6 +47,7 @@ function makeDb() {
       id: 'st-b-bad-seat',
       tenantId: TENANT_B,
       seatId: 'seat-a',
+      seriesId: 'series-b',
       // Same organisation as the seat, so only the tenant scope of the seat lookup can refuse it.
       organizationId: 'org-a',
       day: 1,
@@ -58,6 +60,9 @@ function makeDb() {
 
   const outreachStep = {
     findFirst: vi.fn(async ({ where }: { where: Where }) => steps.find((r) => matches(r, where)) ?? null),
+    // NG-538: the series state is read with findMany({ where: { tenantId, seriesId } }). Same rule as
+    // findFirst: every key in `where` must match, so dropping tenantId here widens the read.
+    findMany: vi.fn(async ({ where }: { where: Where }) => steps.filter((r) => matches(r, where))),
     updateMany: vi.fn(async ({ where, data }: { where: Where; data: Row }) => {
       const hit = steps.filter((r) => matches(r, where));
       for (const r of hit) Object.assign(r, data);
