@@ -3,17 +3,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * NG-552 Ö-R1: a blocked and an unblocked address get the same work from the route: the same
- * database reads, the same helper calls, the same answer. The only difference is the mail itself,
- * which goes out only for a blocked address. `reportMailNotConfigured` runs after the answer is
- * built and is never awaited, so a slow report cannot make the blocked answer slower.
- * The database, SMTP and the system alert are replaced; the route code is real.
+ * database reads, the same helper calls, the same mail rendering, the same answer. The only
+ * difference is the send itself, which goes out only for a blocked address. `reportMailNotConfigured`
+ * runs after the answer is built and is never awaited, and at most once a minute per reason
+ * (NG-552 Ö-3). The database, SMTP and the system alert are replaced; the route code is real.
+ *
+ * Secrets are built at run time (a repeated 'x'), so no literal secret-looking value sits in the file.
  */
 
-const SECRET = 'unit-test-route-secret-at-least-32-chars';
+const SECRET = 'x'.repeat(40);
+const SUBJECT_KEY = 'x'.repeat(40);
+const T0 = 1_800_000_000_000;
 
 const state = vi.hoisted(() => ({
   blocked: false,
-  subjectKey: 'unit-test-subject-key-at-least-32-characters' as string | null,
+  subjectKey: null as string | null,
   base: 'https://app.example.invalid' as string | null,
   smtpConfigured: true,
 }));
@@ -24,13 +28,12 @@ const smtpSend = vi.hoisted(() => vi.fn(async (_message: unknown) => ({ messageI
 const smtpMailer = vi.hoisted(() => vi.fn(() => (state.smtpConfigured ? smtpSend : null)));
 const reportMailNotConfigured = vi.hoisted(() => vi.fn(async (_caller: string, _reason?: string) => undefined));
 const invitationMailBaseUrl = vi.hoisted(() => vi.fn(() => state.base));
+const renderMail = vi.hoisted(() => vi.fn((to: string, link: string) => ({ to, subject: 's', html: `<a href="${link}">l</a>` })));
 
 vi.mock('@/lib/email/opt-out-store', () => ({ resubscribeBlocked, resubscribeIssuedAt }));
 vi.mock('@/lib/email/mailer', () => ({ smtpMailer, reportMailNotConfigured }));
 vi.mock('@/lib/email/invitation-mail-policy', () => ({ invitationMailBaseUrl }));
-vi.mock('@/lib/email/resubscribe-request-mail', () => ({
-  renderResubscribeRequestMail: (to: string, link: string) => ({ to, subject: 's', html: `<a href="${link}">l</a>` }),
-}));
+vi.mock('@/lib/email/resubscribe-request-mail', () => ({ renderResubscribeRequestMail: renderMail }));
 vi.mock('@/lib/env', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/env')>();
   return {
@@ -60,20 +63,22 @@ function workDone() {
     resubscribeIssuedAt: resubscribeIssuedAt.mock.calls.length,
     smtpMailer: smtpMailer.mock.calls.length,
     invitationMailBaseUrl: invitationMailBaseUrl.mock.calls.length,
+    renderMail: renderMail.mock.calls.length,
     reportMailNotConfigured: reportMailNotConfigured.mock.calls.length,
   };
 }
 
 beforeEach(() => {
   state.blocked = false;
-  state.subjectKey = 'unit-test-subject-key-at-least-32-characters';
+  state.subjectKey = SUBJECT_KEY;
   state.base = 'https://app.example.invalid';
   state.smtpConfigured = true;
-  for (const m of [resubscribeBlocked, resubscribeIssuedAt, smtpSend, smtpMailer, reportMailNotConfigured, invitationMailBaseUrl]) m.mockClear();
+  reportMailNotConfigured.mockImplementation(async () => undefined);
+  for (const m of [resubscribeBlocked, resubscribeIssuedAt, smtpSend, smtpMailer, reportMailNotConfigured, invitationMailBaseUrl, renderMail]) m.mockClear();
 });
 
 describe('NG-552 Ö-R1: blocked and unblocked addresses do the same work', () => {
-  it('the same helper calls, the same answer, and only a blocked address gets a mail', async () => {
+  it('the same helper calls and the same mail rendering; the same answer; only a blocked address gets a mail', async () => {
     const address = 'blocked.person@example.invalid';
     const other = 'clean.person@example.invalid';
 
@@ -92,28 +97,39 @@ describe('NG-552 Ö-R1: blocked and unblocked addresses do the same work', () =>
     expect(await blockedRes.json()).toEqual(await cleanRes.json());
     expect(blockedWork).toEqual(cleanWork);
     expect(blockedWork.resubscribeIssuedAt).toBe(1);
+    expect(blockedWork.renderMail).toBe(1);
     expect(blockedMails).toBe(1);
     expect(cleanMails).toBe(0);
   });
+});
 
-  it('with SMTP not configured, the report runs once for both answers and does not hold the answer back', async () => {
+describe('NG-552 Ö-3: the mail-not-configured report is at most once a minute per reason', () => {
+  it('blocked and unblocked share one report in the window, never hold the answer back, and report again after a minute', async () => {
     state.smtpConfigured = false;
     // A report that never settles: if the route awaited it, the POST below would never resolve.
     reportMailNotConfigured.mockImplementation(() => new Promise<undefined>(() => {}));
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(T0);
+    try {
+      state.blocked = true;
+      const blockedRes = await POST(request('blocked2.person@example.invalid'));
+      const blockedReports = reportMailNotConfigured.mock.calls.length;
 
-    state.blocked = true;
-    const blockedRes = await POST(request('blocked2.person@example.invalid'));
-    const blockedWork = workDone();
+      state.blocked = false;
+      const cleanRes = await POST(request('clean2.person@example.invalid'));
+      const cleanReports = reportMailNotConfigured.mock.calls.length - blockedReports;
 
-    vi.clearAllMocks();
-    state.blocked = false;
-    const cleanRes = await POST(request('clean2.person@example.invalid'));
-    const cleanWork = workDone();
+      expect(blockedRes.status).toBe(200);
+      expect(cleanRes.status).toBe(200);
+      expect(blockedReports).toBe(1);
+      expect(cleanReports).toBe(0);
+      expect(smtpSend).not.toHaveBeenCalled();
 
-    expect(blockedRes.status).toBe(200);
-    expect(cleanRes.status).toBe(200);
-    expect(blockedWork).toEqual(cleanWork);
-    expect(blockedWork.reportMailNotConfigured).toBe(1);
-    expect(smtpSend).not.toHaveBeenCalled();
+      clock.mockReturnValue(T0 + 60_000);
+      const laterRes = await POST(request('clean3.person@example.invalid'));
+      expect(laterRes.status).toBe(200);
+      expect(reportMailNotConfigured.mock.calls.length).toBe(2);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

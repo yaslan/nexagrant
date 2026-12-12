@@ -7,6 +7,7 @@ import { invitationMailBaseUrl } from '@/lib/email/invitation-mail-policy';
 import { emailOptOutHash, legacyEmailOptOutHash, signResubscribeToken } from '@/lib/email/opt-out';
 import { resubscribeBlocked, resubscribeIssuedAt } from '@/lib/email/opt-out-store';
 import { reportMailNotConfigured, smtpMailer, type MailNotConfiguredReason } from '@/lib/email/mailer';
+import { oncePerWindow } from '@/lib/email/once-per-window';
 import { renderResubscribeRequestMail } from '@/lib/email/resubscribe-request-mail';
 import { contactSubjectHashKey, emailOptOutSecret } from '@/lib/env';
 import { clientIpFrom, ipBucket } from '@/lib/leads/public-lead';
@@ -29,6 +30,7 @@ import { logger } from '@/lib/logger';
 const MAX_BODY_BYTES = 1024;
 const ipLimiter = new ReportLimiter();
 const addressLimiter = new ReportLimiter();
+const mailConfigReports = oncePerWindow(60_000);
 
 const RequestForm = z.object({
   email: z.string().trim().min(3).max(254).email(),
@@ -92,9 +94,11 @@ export async function POST(req: NextRequest) {
       const token = signResubscribeToken({ hash, legacyHash: legacyEmailOptOutHash(address), subject, issuedAt }, secret);
       const link = base ? `${base}/${locale}/email-resubscribe?t=${encodeURIComponent(token)}` : null;
       notConfigured = !base ? 'app_url' : !send ? 'smtp' : null;
-      if (blocked && link && send) {
+      // NG-552 Ö-2: the mail is rendered for both addresses (the same CPU work); only a blocked one is sent.
+      const mail = link && send ? renderResubscribeRequestMail(address, link) : null;
+      if (blocked && mail && send) {
         // Not awaited: the answer must not depend on whether the address is blocked.
-        void send(renderResubscribeRequestMail(address, link)).catch((error: unknown) => {
+        void send(mail).catch((error: unknown) => {
           logger.error('resubscribe request mail failed', { error: error instanceof Error ? error.name : 'unknown' });
         });
       }
@@ -106,7 +110,8 @@ export async function POST(req: NextRequest) {
     const answer = wantsPage(req)
       ? NextResponse.redirect(pageUrl(req, locale, 'status=sent'), 303)
       : NextResponse.json({ ok: true, code: 'RESUBSCRIBE_REQUEST_ACCEPTED' });
-    if (notConfigured) {
+    // NG-552 Ö-3: at most one report a minute per reason (a public endpoint must not write one per request).
+    if (notConfigured && mailConfigReports.take(`resubscribe-request:${notConfigured}`)) {
       // After the answer is built, and not awaited: a slow report cannot make the answer slower.
       void reportMailNotConfigured('resubscribe-request', notConfigured).catch((error: unknown) => {
         logger.error('resubscribe request: mail-not-configured report failed', { error: error instanceof Error ? error.name : 'unknown' });
