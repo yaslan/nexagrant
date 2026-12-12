@@ -297,9 +297,11 @@ export interface AlertDbClient {
 }
 
 /**
- * How many open alerts from the same source, with the same level and message,
- * are examined before giving up and writing a new row. In practice this is 0 or
- * 1 — the only way to get more is a race between two writers.
+ * How many open candidates are examined before giving up and writing a new row.
+ * The database already narrows them to the same identity (same message, or same
+ * dedupe key — NG-534 Ö-1), so in practice this is 0 or 1; the only way to get
+ * more is a race between two writers. A source that carries many keys is safe
+ * because the key filter is in the query, not in this limit.
  */
 const DEDUPE_CANDIDATE_LIMIT = 5;
 
@@ -369,11 +371,14 @@ async function findOpenDuplicate(
       level: row.level,
       source: row.source,
       resolvedAt: null,
-      // A dedupe key is allowed to outlive a change in `message` (that is the
-      // point of it), so only the default identity may narrow the query on it
-      // too — narrowing here for a dedupeKey row would miss the very rows it
-      // is meant to fold into.
-      ...(hasDedupeKey ? {} : { message: row.message }),
+      // A dedupe key may outlive a change in `message` (that is the point of
+      // it), so the default identity narrows on `message` and a dedupe key
+      // narrows on the key itself, in the database. NG-534 Ö-1: with a shared
+      // source such as `llm-call-cut`, the newest candidates of the source can
+      // all be other keys, and the row this occurrence repeats is never read.
+      ...(hasDedupeKey
+        ? { meta: { path: [ALERT_DEDUPE_KEY_KEY], equals: dedupeKeyOf(asObject(row.meta)) } }
+        : { message: row.message }),
     },
     orderBy: { createdAt: 'desc' },
     take: DEDUPE_CANDIDATE_LIMIT,
