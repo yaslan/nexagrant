@@ -57,7 +57,7 @@ export default async function EvaluationPanelPage({
 
     // Tenant-matched, not `findUnique`: the id is guessable and must not cross tenants.
     const opportunity = await tx.opportunity.findFirst({
-      where: { id, tenantId },
+      where: { id, tenantId, deletedAt: null },
       select: { id: true },
     });
     if (!opportunity) return { opportunity: null, proposal: null };

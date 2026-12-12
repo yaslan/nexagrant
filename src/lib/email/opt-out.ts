@@ -148,6 +148,94 @@ function optOutUrl(baseUrl: string, payload: OptOutPayload, secret: string): str
 }
 
 /**
+ * NG-502 Ö-1 (patron K-591715 = C, "all paths"): the recipient lifts their own
+ * opt-out. The token names BOTH targets of the address (the HMAC and the legacy
+ * SHA-256, so a record written under either is lifted) and the ContactBlock key.
+ * `k: 'r'` keeps it apart from the opt-out tokens: each verifier rejects the other's kind.
+ */
+export interface ResubscribePayload {
+  /** {@link emailOptOutHash} of the recipient. */
+  hash: string;
+  /** {@link legacyEmailOptOutHash} of the recipient: an NG-42 opt-out is lifted too. */
+  legacyHash: string;
+  /** The recipient's contact HMAC (ContactBlock.subjectHash). Required: a lift that cannot reach the block list is refused. */
+  subject: string;
+  /** NG-502 D-3: when the token was signed, epoch milliseconds (the app clock). */
+  issuedAt: number;
+}
+
+interface ResubscribeWire {
+  v: 1;
+  k: 'r';
+  h: string;
+  l: string;
+  b: string;
+  /** `issuedAt`, epoch milliseconds. */
+  i: number;
+}
+
+/** NG-502 D-3: a lift token is valid for 30 days after it was signed. */
+export const RESUBSCRIBE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+/** A token signed on a host whose clock runs this far ahead is refused, not trusted. */
+export const RESUBSCRIBE_CLOCK_SKEW_MS = 5 * 60 * 1000;
+
+export function resubscribePayloadFor(recipient: string, subject: string, secret: string, issuedAt: number = Date.now()): ResubscribePayload {
+  return { hash: emailOptOutHash(recipient, secret), legacyHash: legacyEmailOptOutHash(recipient), subject, issuedAt };
+}
+
+export function signResubscribeToken(payload: ResubscribePayload, secret: string): string {
+  const wire: ResubscribeWire = { v: 1, k: 'r', h: payload.hash, l: payload.legacyHash, b: payload.subject, i: payload.issuedAt };
+  const body = Buffer.from(JSON.stringify(wire), 'utf8').toString('base64url');
+  return `${body}.${mac(body, secret).toString('base64url')}`;
+}
+
+/**
+ * Anything but an intact `r` token of the right shape, or one older than
+ * {@link RESUBSCRIBE_MAX_AGE_MS} (or signed in the future), is `null`. Whether a
+ * newer lift or opt-out has made it stale is decided in the database, by liftOptOut.
+ */
+export function verifyResubscribeToken(raw: unknown, secret: string, now: number = Date.now()): ResubscribePayload | null {
+  if (typeof raw !== 'string' || raw.length > MAX_TOKEN_LENGTH) return null;
+  const dot = raw.indexOf('.');
+  if (dot <= 0) return null;
+  const body = raw.slice(0, dot);
+  const sig = raw.slice(dot + 1);
+  if (!BASE64URL.test(body) || sig.length !== SIG_LENGTH || !BASE64URL.test(sig)) return null;
+  const given = Buffer.from(sig, 'base64url');
+  const expected = mac(body, secret);
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+
+  let wire: Partial<ResubscribeWire>;
+  try {
+    wire = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Partial<ResubscribeWire>;
+  } catch {
+    return null;
+  }
+  if (wire.v !== 1 || wire.k !== 'r') return null;
+  if (typeof wire.h !== 'string' || !HEX64.test(wire.h)) return null;
+  if (typeof wire.l !== 'string' || !HEX64.test(wire.l)) return null;
+  if (typeof wire.b !== 'string' || !HEX64.test(wire.b)) return null;
+  if (!Number.isSafeInteger(wire.i) || (wire.i as number) <= 0) return null;
+  const issuedAt = wire.i as number;
+  if (issuedAt > now + RESUBSCRIBE_CLOCK_SKEW_MS) return null;
+  if (now - issuedAt > RESUBSCRIBE_MAX_AGE_MS) return null;
+  return { hash: wire.h, legacyHash: wire.l, subject: wire.b, issuedAt };
+}
+
+/**
+ * Which copy a link shows (NG-54 Soru 2). The first-contact mail is not an invitation, so its
+ * decline link says "Stop emails from this organisation" and its confirm and done pages match.
+ * The invitation keeps the invitation copy. The source is read from the SIGNED token, never
+ * from a URL parameter, so the copy cannot be switched by editing a link.
+ */
+export type OptOutCopyKey = 'decline' | 'stopOrg' | 'unsubscribe';
+
+export function optOutCopyKey(kind: OptOutKind, source: OptOutSource): OptOutCopyKey {
+  if (kind === 'unsubscribe') return 'unsubscribe';
+  return source === 'first-message' ? 'stopOrg' : 'decline';
+}
+
+/**
  * `message` with the opt-out added: the header for the mail client's own
  * button, and a decline and an unsubscribe link in both bodies. Turkish first,
  * English below, like the invitation it goes on: the recipient has no locale
@@ -174,11 +262,14 @@ export function withOptOut(
   const subject = subjectHashKey ? contactSubjectHash(message.to, subjectHashKey) : undefined;
   const unsubscribe = optOutUrl(baseUrl, { kind: 'unsubscribe', hash, source, tenantId, ...(subject ? { subject } : {}) }, secret);
   const decline = optOutUrl(baseUrl, { kind: 'decline', hash, source, tenantId }, secret);
+  const declineKey = optOutCopyKey('decline', source);
   const tr = trMessages.EmailOptOut.footer;
   const en = enMessages.EmailOptOut.footer;
+  const trDecline = tr[declineKey];
+  const enDecline = en[declineKey];
 
   const text = [
-    `${tr.decline} / ${en.decline}: ${decline}`,
+    `${trDecline} / ${enDecline}: ${decline}`,
     `${tr.unsubscribe} / ${en.unsubscribe}: ${unsubscribe}`,
   ].join('\n');
   const link = (href: string, label: string) => `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`;
@@ -189,8 +280,8 @@ export function withOptOut(
     text: `${message.text ? `${message.text}\n\n` : ''}${text}`,
     html: `${message.html}
 <hr/>
-<p style="font-size:12px;color:#666">${link(decline, tr.decline)} · ${link(unsubscribe, tr.unsubscribe)}</p>
-<p style="font-size:12px;color:#666">${link(decline, en.decline)} · ${link(unsubscribe, en.unsubscribe)}</p>
+<p style="font-size:12px;color:#666">${link(decline, trDecline)} · ${link(unsubscribe, tr.unsubscribe)}</p>
+<p style="font-size:12px;color:#666">${link(decline, enDecline)} · ${link(unsubscribe, en.unsubscribe)}</p>
 `,
   };
 }

@@ -29,6 +29,10 @@ import { readinessSettings } from './readiness/account';
 import { createIdentityUserIn } from './system-scope';
 import { withNewTenantGateRules } from './gates/g1-rules';
 import { startNgTrialAtRegistration } from './billing/nexagrant/repository';
+import { normalizeSignupEmail } from './signup-email';
+
+/** NG-536 F3 — the one sign-up normaliser lives in `./signup-email`; re-exported for existing importers. */
+export { normalizeSignupEmail };
 
 /** Query values the registration screen turns into one message each. */
 export const OAUTH_SIGNIN_ERROR = {
@@ -75,9 +79,9 @@ export function providerVerifiedEmail(
   email: string | null | undefined
 ): boolean {
   if (!profile || !email) return false;
-  const address = email.trim().toLowerCase();
+  const address = normalizeSignupEmail(email);
   if (provider === 'google') {
-    const claimed = typeof profile.email === 'string' ? profile.email.trim().toLowerCase() : null;
+    const claimed = typeof profile.email === 'string' ? normalizeSignupEmail(profile.email) : null;
     return profile.email_verified === true && claimed === address;
   }
   return false;
@@ -202,7 +206,7 @@ export async function decideOAuthSignIn(
     return { allow: true };
   }
 
-  const email = input.email?.trim().toLowerCase() || null;
+  const email = input.email ? normalizeSignupEmail(input.email) || null : null;
 
   // NG-515 — with a session on this browser Auth.js does not look the address
   // up at all: it links the new provider account to the signed-in user. On
@@ -213,7 +217,7 @@ export async function decideOAuthSignIn(
   // addresses on either side fail closed. (A provider account that is already
   // linked is decided above, by its owner.)
   if (signedIn) {
-    const signedInEmail = signedIn.email?.trim().toLowerCase() || null;
+    const signedInEmail = signedIn.email ? normalizeSignupEmail(signedIn.email) || null : null;
     if (!email || !signedInEmail || email !== signedInEmail) {
       await deps.clearInvite();
       return refuse(locale, 'giris', OAUTH_SIGNIN_ERROR.signedInAsOther);
@@ -247,7 +251,7 @@ export async function decideOAuthSignIn(
     // The address decides which invitation this account may accept, so it has
     // to be one Google vouches for (se-fb (c)).
     if (!providerVerifiedEmail(input.provider, input.profile, email)) return back(OAUTH_SIGNIN_ERROR.emailUnverified);
-    if (email !== invitation.email.trim().toLowerCase()) return back(OAUTH_SIGNIN_ERROR.emailMismatch);
+    if (email !== normalizeSignupEmail(invitation.email)) return back(OAUTH_SIGNIN_ERROR.emailMismatch);
     if (invitation.readOnly) return back(OAUTH_SIGNIN_ERROR.pilotExpired);
     if (!(await deps.readAcknowledged())) return back(OAUTH_SIGNIN_ERROR.disclosureRequired);
     return { allow: true };
@@ -424,8 +428,9 @@ export async function registerOAuthUserWithInvite(
   return client.$transaction(async (tx) => {
     // NG-529 (ADR-0013 C): "User" is written by identity_create_user, inside THIS
     // transaction, so the user stays atomic with the redemption and bootstrap that follow.
+    // NG-536 F3: the same address normalisation as every other sign-up write (dev).
     const user = await createIdentityUserIn(tx, {
-      email: input.user.email,
+      email: normalizeSignupEmail(input.user.email),
       name: input.user.name ?? null,
       image: input.user.image ?? null,
       emailVerified: input.user.emailVerified ?? null,

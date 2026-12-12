@@ -30,7 +30,7 @@ export default async function MeetingBriefsPage({
   // invent content.
   const opp = await withTenant<{ id: string; title: string } | null>(tenantId, (tx) =>
     tx.opportunity.findFirst({
-      where: { id, tenantId },
+      where: { id, tenantId, deletedAt: null },
       select: { id: true, title: true },
     }),
   );

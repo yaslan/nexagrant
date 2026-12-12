@@ -209,6 +209,10 @@ Toplam süre sınırı (`LLM_CALL_TOTAL_MS`, 10 dk) ya da çağıranın son tari
 
 - Rezervasyon iade edilir (`refund:`). Kiracıya kredi düşmez. İade akışı değişmez.
 - `AiUsageLog` satırı **yazılmaz**. Bunun yerine `llm-call-cut` SystemAlert (`level: warn`) bırakılır. Uyarının yazılamaması çağıranın sonucunu değiştirmez (en iyi çaba).
+- Uyarı `dedupeKey = llm-call-cut:<module>:<purpose>:<UTC saat>` ile saatlik tekilleştirilir (NG-534): yoğun kesintide her çağrı için değil, modül+amaç başına saatte bir satır yazılır. `tenantId` alarma eklenmez; `SystemAlert` kiracı kapsamı dışındadır ve `llm-refund` ile aynı gerekçeyle kiracı kimliği taşımaz.
+- **Açık satır birikimi:** tekilleştirme yalnız açık (çözülmemiş) satırı sayar. Kesinti sürerken satır saatte bir birikir: modül+amaç çifti başına günde ≈24 satır. Sınırsız değildir, ama her kesilen çağrıya bir satır da değildir.
+- **Sağlayıcı ve model anahtarda değildir (NG-534 Ö-2):** bir satır, kendi saat penceresinde ilk kesilen çağrının `meta.provider` ve `meta.model` değerini taşır. Aynı saatte başka bir sağlayıcının kesilmesi aynı satıra katlanır ve `repeatCount` artar; satırdaki sağlayıcı o saatteki tek sağlayıcı olmayabilir. Sağlayıcı bazlı sayım gerekirse `AiUsageLog`'a değil, uyarı kaynağına bakın.
+- **Kapsam notu (NG-534 Ö-3):** dedupe `recordAlert` düzeyinde canlı Postgres'te ölçülür (`tests/llm-call-cut-dedupe.live.test.ts`). Cut yolunun (`generateCompletion` → `alertCutCall`) doğru anahtarı üretmesi birim testte ölçülür (`src/lib/llm.total-limit.test.ts`); cut yolunun canlı DB'de uçtan uca koşturulması bu işte yapılmadı.
 - Gerekçe: kesilen çağrıya kullanım bilgisi dönmediği için satırın token değeri tahmin olurdu. 0 kredili satır da `countAiThisMonth` üzerinden aylık NexaGrant kotasını tüketirdi; NG-271 sözleşmesi zaman aşımına uğrayan çağrının yerini geri vermesidir. Patron kararı (10.12.2026): seçenek A.
 - **Açık risk:** sağlayıcı kesilen çağrıda token faturalamış olabilir; bu maliyet `AiUsageLog`'da görünmez, yalnız `llm-call-cut` uyarısıyla izlenir. Maliyeti kayda geçirmenin yolu (token tahmini ya da sağlayıcı tarafı kullanım raporu) ayrı bir iştir.
 

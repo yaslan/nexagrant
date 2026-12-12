@@ -828,12 +828,29 @@ async function releaseHoldQuietly(options: LlmGenerateOptions, hold: string | un
 }
 
 /**
+ * NG-534: the dedupe key of the cut alert, per module, purpose and UTC hour. The key has no tenantId: the
+ * SystemAlert table has no tenant scope, the same as `llm-refund` (docs/BILLING.md, "Kesilen çağrı").
+ */
+export function cutAlertDedupeKey(
+  options: { module: string; purpose: string },
+  at: Date = new Date()
+): string {
+  return `llm-call-cut:${options.module}:${options.purpose}:${at.toISOString().slice(0, 13)}`;
+}
+
+/**
  * NG-523: a call the total limit cut leaves a SystemAlert trace, not an AiUsageLog row. A row would count
- * against the tenant's monthly NexaGrant allowance (countAiThisMonth counts every row, credits ignored), and
+ * against the tenant's monthly NexaGrant allowance (countAiThisMonth counts every generation row, whatever its
+ * credits; only embedding rows are excluded, src/lib/billing/nexagrant/usage.ts:124), and
  * a call the limit cut was never delivered: the NG-271 contract is that a timeout gives its place back
  * (llm.total-limit / ng271 live test 4). The provider may have billed tokens before the cut; no usage figure
  * came back, so that cost is not in AiUsageLog. This is the documented rule-5 exception for cut calls
  * (see docs/BILLING.md, "Kesilen çağrı"). Never throws.
+ *
+ * The alert is deduplicated per module, purpose and UTC hour (see cutAlertDedupeKey): a burst of cuts writes
+ * one row per hour instead of one per call. The key carries no provider, so the row keeps the provider and model
+ * of the first cut call in its hour; a later cut by another provider in the same hour folds into it (NG-534 Ö-2,
+ * docs/BILLING.md "Kesilen çağrı").
  */
 async function alertCutCall(
   options: LlmGenerateOptions,
@@ -845,6 +862,7 @@ async function alertCutCall(
       source: 'llm-call-cut',
       message: 'A provider call was cut by the total time limit; it has no AiUsageLog row',
       meta: { module: options.module, purpose: options.purpose, provider: call.provider, model: call.model },
+      dedupeKey: cutAlertDedupeKey(options),
     });
   } catch {
     // Best-effort: an alert that cannot be written must not replace the caller's outcome.

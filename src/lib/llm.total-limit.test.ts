@@ -215,6 +215,25 @@ describe('a slow answer is cut at the limit and its reservation is given back (N
   });
 });
 
+describe('the cut trace is deduplicated per module, purpose and UTC hour (NG-534)', () => {
+  it('the llm-call-cut alert carries dedupeKey llm-call-cut:<module>:<purpose>:<UTC hour> and no tenant id', async () => {
+    // Only Date is faked, so the 400 ms limit still runs on real timers; the clock is pinned, so the hour is one value.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-11T14:30:00Z'));
+    try {
+      vi.stubGlobal('fetch', trickleFetch(20));
+
+      await generateCompletion({ ...baseOptions, deadlineAt: Date.now() + 400 }).catch(() => undefined);
+
+      const call = mockAlert.recordAlert.mock.calls.find((c) => c[0]?.source === 'llm-call-cut');
+      expect(call).toBeDefined();
+      expect(call![0].dedupeKey).toBe('llm-call-cut:M2:concept_note_draft:2026-12-11T14');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('behaviour on the fake clock: no caller deadline, the limit still applies (NG-510 Ö-5)', () => {
   it('a call with no deadline and a trickling answer is cut at LLM_CALL_TOTAL_MS (about 10 min), one refund, no settle', async () => {
     vi.useFakeTimers();

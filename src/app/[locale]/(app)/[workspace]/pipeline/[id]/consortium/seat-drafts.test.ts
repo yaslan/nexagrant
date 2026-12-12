@@ -23,6 +23,7 @@ const values = {
 const step = (day: number, over: Partial<DraftedOutreachStep> = {}): DraftedOutreachStep => ({
   id: `step-${day}`,
   seatId: 'seat-a',
+  seriesId: 'series-1',
   organizationId: 'org-1',
   day,
   dueAt: new Date('2026-12-05T08:00:00Z'),

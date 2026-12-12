@@ -817,6 +817,23 @@
       "title": "Takip e-postası taslakları",
       "note": "Kendiliğinden hiçbir şey gönderilmez. Metni okuyup alıcı adresini girersiniz, her mesajı siz onaylarsınız; uygulama gönderir.",
       "noteMailto": "Kendiliğinden hiçbir şey gönderilmez. Uygulamadan gönderim kapalı: her taslağı e-posta programınızda açın, alıcıyı orada yazıp kendiniz gönderin.",
+      "calendar": {
+        "title": "Takip takvimi",
+        "rule": "Davetten sonra en fazla {max} hatırlatma gönderilir; {closeDay}. günde yanıt yoksa seri kapanır. Kabul veya ret gelirse kalan adımlar durur.",
+        "day": "Gün {day}",
+        "line": {
+          "PLANNED": "Planlandı",
+          "DRAFT_READY": "Taslak hazır",
+          "MARKED_SENT": "Gönderildi (siz işaretlediniz)",
+          "ACCEPTED": "Kuruluş kabul etti",
+          "DECLINED": "Kuruluş reddetti",
+          "SUPERSEDED": "Koltuk değişti, seri durdu",
+          "MISSED": "Atlandı, gönderilmedi",
+          "NO_RESPONSE": "Yanıt gelmedi, seri kapandı"
+        },
+        "markSent": "Gönderdim",
+        "markFailed": "İşaretlenemedi. Sayfayı yenileyip tekrar deneyin."
+      },
       "send": {
         "button": "Onayla ve gönder",
         "sending": "Gönderiliyor…",
@@ -5926,6 +5943,7 @@
     "invalidBody": "Bağlantı bozulmuş ya da eksik kopyalanmış olabilir. E-postadaki bağlantıyı yeniden açın.",
     "footer": {
       "decline": "Bu daveti reddediyorum",
+      "stopOrg": "Bu kurumdan e-posta almak istemiyorum",
       "unsubscribe": "Bir daha e-posta almak istemiyorum"
     },
     "confirm": {
@@ -5933,6 +5951,11 @@
         "heading": "Bu kurumun davetini reddedin",
         "body": "Bu kurum size bir daha e-posta gönderemez. Başka kurumların davetleri bundan etkilenmez.",
         "button": "Daveti reddet"
+      },
+      "stopOrg": {
+        "heading": "Bu kurumdan gelecek e-postaları durdurun",
+        "body": "Bu kurum size bir daha e-posta gönderemez. Diğer kurumlar bundan etkilenmez. Platformdaki hiçbir kurumdan e-posta almak istemiyorsanız, size gelen e-postadaki “Bir daha e-posta almak istemiyorum” bağlantısını kullanın.",
+        "button": "E-postaları durdur"
       },
       "unsubscribe": {
         "heading": "E-posta listesinden çıkın",
@@ -5945,10 +5968,44 @@
         "heading": "Ret kaydedildi",
         "body": "Bu kurum size bir daha e-posta gönderemez."
       },
+      "stopOrg": {
+        "heading": "Kaydedildi",
+        "body": "Bu kurum size bir daha e-posta gönderemez."
+      },
       "unsubscribe": {
         "heading": "Abonelikten çıktınız",
         "body": "Bu adrese artık ilk iletişim e-postası gönderilmeyecek."
+      },
+      "resubscribe": {
+        "heading": "Engel kaldırıldı",
+        "body": "Bu adrese artık e-posta gönderilebilir. Daha önce verdiğiniz ret ya da abonelikten çıkma tercihiniz geçersiz sayıldı."
       }
+    },
+    "lift": {
+      "link": "Fikrimi değiştirdim, engeli kaldır",
+      "confirm": {
+        "heading": "Engeli kaldırın",
+        "body": "Bu adrese yeniden e-posta gönderilebilir hale gelecek. Bu adres için verdiğiniz ret ya da abonelikten çıkma tercihi geçersiz sayılacak.",
+        "button": "Engeli kaldır"
+      }
+    },
+    "request": {
+      "link": "Engeli kaldırmak için bağlantı isteyin",
+      "title": "Engeli kaldırma bağlantısı isteyin",
+      "intro": "E-posta adresinizi girin. Bu adres engelliyse adresinize bir bağlantı göndereceğiz.",
+      "emailLabel": "E-posta adresiniz",
+      "submit": "Bağlantı iste",
+      "sent": "Bu adres engelliyse adresinize bir bağlantı gönderdik. Gelen kutunuzu (ve spam klasörünü) kontrol edin.",
+      "invalidEmail": "Geçerli bir e-posta adresi girin.",
+      "mail": {
+        "subject": "Engel kaldırma bağlantısı / Link to lift the block",
+        "body": "Bu adresteki engelin kaldırılmasını istediniz. Aşağıdaki bağlantı engeli kaldırır. 30 gün geçerlidir. Bu isteği siz yapmadıysanız bu e-postayı yok sayın.",
+        "linkLabel": "Engeli kaldır"
+      }
+    },
+    "busy": {
+      "heading": "Çok fazla deneme",
+      "body": "Bir dakika sonra yeniden deneyin."
     }
   },
   "PersonDaysReport": {

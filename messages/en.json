@@ -817,6 +817,23 @@
       "title": "Follow-up e-mail drafts",
       "note": "Nothing is sent automatically. You read the text, enter the recipient address and approve each message; the app sends it.",
       "noteMailto": "Nothing is sent automatically. The app's own sending is off: open each draft in your e-mail program, add the recipient there and send it yourself.",
+      "calendar": {
+        "title": "Follow-up calendar",
+        "rule": "At most {max} reminders after the invitation; if there is no answer by day {closeDay} the series closes. An accept or a decline stops the remaining steps.",
+        "day": "Day {day}",
+        "line": {
+          "PLANNED": "Planned",
+          "DRAFT_READY": "Draft ready",
+          "MARKED_SENT": "Sent (marked by you)",
+          "ACCEPTED": "Organisation accepted",
+          "DECLINED": "Organisation declined",
+          "SUPERSEDED": "Seat changed; series stopped",
+          "MISSED": "Skipped, not sent",
+          "NO_RESPONSE": "No response; series closed"
+        },
+        "markSent": "I sent it",
+        "markFailed": "Could not be marked. Reload the page and try again."
+      },
       "send": {
         "button": "Approve and send",
         "sending": "Sending…",
@@ -5926,6 +5943,7 @@
     "invalidBody": "The link may be damaged or incompletely copied. Open the link in the email again.",
     "footer": {
       "decline": "Decline this invitation",
+      "stopOrg": "Stop emails from this organisation",
       "unsubscribe": "Stop emailing me"
     },
     "confirm": {
@@ -5933,6 +5951,11 @@
         "heading": "Decline this organisation's invitation",
         "body": "This organisation will not be able to email you again. Invitations from other organisations are not affected.",
         "button": "Decline invitation"
+      },
+      "stopOrg": {
+        "heading": "Stop emails from this organisation",
+        "body": "This organisation will not email you again. Other organisations are not affected. To stop emails from every organisation on the platform, use the “Stop emailing me” link in the email you received.",
+        "button": "Stop emails"
       },
       "unsubscribe": {
         "heading": "Leave the email list",
@@ -5945,10 +5968,44 @@
         "heading": "Your decline was recorded",
         "body": "This organisation will not be able to email you again."
       },
+      "stopOrg": {
+        "heading": "Saved",
+        "body": "This organisation will not email you again."
+      },
       "unsubscribe": {
         "heading": "You are unsubscribed",
         "body": "First-contact emails will no longer be sent to this address."
+      },
+      "resubscribe": {
+        "heading": "Block lifted",
+        "body": "Email can be sent to this address again. Your earlier decline or unsubscribe choice no longer applies."
       }
+    },
+    "lift": {
+      "link": "I changed my mind, lift the block",
+      "confirm": {
+        "heading": "Lift the block",
+        "body": "Email can be sent to this address again. Your earlier decline or unsubscribe choice for this address will no longer apply.",
+        "button": "Lift the block"
+      }
+    },
+    "request": {
+      "link": "Ask for a link to lift the block",
+      "title": "Ask for a link to lift the block",
+      "intro": "Enter your email address. If it is blocked, we will send a link to it.",
+      "emailLabel": "Your email address",
+      "submit": "Request the link",
+      "sent": "If this address is blocked, we have sent a link to it. Check your inbox (and your spam folder).",
+      "invalidEmail": "Enter a valid email address.",
+      "mail": {
+        "subject": "Link to lift the block / Engel kaldırma bağlantısı",
+        "body": "You asked to lift the block on this address. The link below lifts it. It is valid for 30 days. If you did not ask for this, ignore this email.",
+        "linkLabel": "Lift the block"
+      }
+    },
+    "busy": {
+      "heading": "Too many attempts",
+      "body": "Try again in a minute."
     }
   },
   "PersonDaysReport": {

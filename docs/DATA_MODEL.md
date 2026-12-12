@@ -173,6 +173,7 @@ sütunları düşürmek her abonenin katılım oranını siler ve geri hesaplana
 ## 6. İndeks ve performans notları
 
 - `Topic(nextDeadlineAt)`, `TopicMatch(tenantId, g0Score)`, `TopicMatch(tenantId, opportunityId)` (pano rozetinin toplu okuması), `OrgTopicStat(topicPrefix, coordinatorCount)`, `Relationship(tenantId, lastContactAt)`.
+- **`AuditEvent(target, createdAt)` (NG-544):** e-posta opt-out okumaları `target` ile süzer (`src/lib/email/opt-out-store.ts` `optedOutIn`; NG-502 Ö-1 ile gelen `newestStateAt` ve tekrar kontrolü). Tablo yalnız büyür (saklama yok, §7), indeks yokken her okuma tam tarama yapıyordu. 200 bin satırda ölçüldü: Parallel Seq Scan, 3993 blok, 10–16 ms → Index Scan, 7–10 blok, < 0,1 ms. Uygulama rolüyle (`fabrika_app`, RLS altında) plan aynı. Migration `prisma/migrations/add-audit-event-target-index.sql` (`CREATE INDEX CONCURRENTLY`, yarıda kalmış INVALID indeksi onarır, additive, idempotent). Geri alma `.down.sql` (yalnız indeksi düşürür, veri değişmez). Canlıda bu dosya `prisma db push`'tan **önce** koşar (`docs/RELEASE_CHECKLIST.md` §3.1 0c), yoksa db push indeksi CONCURRENTLY olmadan kurar ve kurulum boyunca `AuditEvent` yazmalarını bekletir. RLS değişmedi.
 - Embedding sorguları için `CREATE INDEX ... USING hnsw (embedding vector_cosine_ops)` (migration'da ham SQL).
 - CORDIS yükleme: worker Parquet → `COPY` ile geçici tabloya → upsert; ORM ile satır satır değil.
 

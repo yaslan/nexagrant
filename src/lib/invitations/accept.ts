@@ -37,6 +37,7 @@ import { lockTenantSeats, readSeatUsage } from '@/lib/billing/seat-limit';
 import { writeRegistrationConsent } from '@/lib/legal/registration-consent';
 import { hashSecretToken, secretTokenMatches } from '@/lib/secret-token';
 import { createIdentityUserIn, withSystemScope } from '@/lib/system-scope';
+import { normalizeSignupEmail } from '@/lib/signup-email';
 
 import { readParkedInvitation, type InvitationLocale } from './accept-cookie';
 
@@ -125,7 +126,7 @@ export async function lookupInvitation(token: string | null, now: Date = new Dat
 /** Pure: the two addresses name the same mailbox (case and outer spaces aside). */
 export function sameEmail(a: string | null | undefined, b: string | null | undefined): boolean {
   if (!a || !b) return false;
-  return a.trim().toLowerCase() === b.trim().toLowerCase();
+  return normalizeSignupEmail(a) === normalizeSignupEmail(b);
 }
 
 /**
@@ -352,8 +353,9 @@ export async function registerInvitedOAuthUser(
   return withTenantOn(client, invitation.tenantId, async (tx) => {
     // NG-529 (ADR-0013 C): "User" is written by identity_create_user, inside THIS
     // transaction, so the user stays atomic with the membership that follows.
+    // NG-536 F3: the same address normalisation as every other sign-up write (dev).
     const user = await createIdentityUserIn(tx, {
-      email: input.user.email,
+      email: normalizeSignupEmail(input.user.email),
       name: input.user.name ?? null,
       image: input.user.image ?? null,
       emailVerified: input.user.emailVerified ?? null,
