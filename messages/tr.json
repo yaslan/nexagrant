@@ -5975,7 +5975,37 @@
       "unsubscribe": {
         "heading": "Abonelikten çıktınız",
         "body": "Bu adrese artık ilk iletişim e-postası gönderilmeyecek."
+      },
+      "resubscribe": {
+        "heading": "Engel kaldırıldı",
+        "body": "Bu adrese artık e-posta gönderilebilir. Daha önce verdiğiniz ret ya da abonelikten çıkma tercihiniz geçersiz sayıldı."
       }
+    },
+    "lift": {
+      "link": "Fikrimi değiştirdim, engeli kaldır",
+      "confirm": {
+        "heading": "Engeli kaldırın",
+        "body": "Bu adrese yeniden e-posta gönderilebilir hale gelecek. Bu adres için verdiğiniz ret ya da abonelikten çıkma tercihi geçersiz sayılacak.",
+        "button": "Engeli kaldır"
+      }
+    },
+    "request": {
+      "link": "Engeli kaldırmak için bağlantı isteyin",
+      "title": "Engeli kaldırma bağlantısı isteyin",
+      "intro": "E-posta adresinizi girin. Bu adres engelliyse adresinize bir bağlantı göndereceğiz.",
+      "emailLabel": "E-posta adresiniz",
+      "submit": "Bağlantı iste",
+      "sent": "Bu adres engelliyse adresinize bir bağlantı gönderdik. Gelen kutunuzu (ve spam klasörünü) kontrol edin.",
+      "invalidEmail": "Geçerli bir e-posta adresi girin.",
+      "mail": {
+        "subject": "Engel kaldırma bağlantısı / Link to lift the block",
+        "body": "Bu adresteki engelin kaldırılmasını istediniz. Aşağıdaki bağlantı engeli kaldırır. 30 gün geçerlidir. Bu isteği siz yapmadıysanız bu e-postayı yok sayın.",
+        "linkLabel": "Engeli kaldır"
+      }
+    },
+    "busy": {
+      "heading": "Çok fazla deneme",
+      "body": "Bir dakika sonra yeniden deneyin."
     }
   },
   "PersonDaysReport": {

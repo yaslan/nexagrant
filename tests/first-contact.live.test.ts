@@ -44,8 +44,8 @@ vi.mock('@/lib/env', async (importOriginal) => {
 const { createDbClient, withTenantOn } = await import('@/lib/db');
 const store = await import('@/lib/email/first-contact-store');
 const { contactSubjectHash } = await import('@/lib/email/first-contact');
-const { withOptOut, emailOptOutHash, legacyEmailOptOutHash } = await import('@/lib/email/opt-out');
-const { EMAIL_UNSUBSCRIBED, EMAIL_DECLINED, OPT_OUT_TARGET_LOCK_NAMESPACE, recordOptOut } = await import('@/lib/email/opt-out-store');
+const { withOptOut, emailOptOutHash, legacyEmailOptOutHash, resubscribePayloadFor } = await import('@/lib/email/opt-out');
+const { EMAIL_UNSUBSCRIBED, EMAIL_DECLINED, OPT_OUT_TARGET_LOCK_NAMESPACE, liftOptOut, recordOptOut } = await import('@/lib/email/opt-out-store');
 const optOut = await import('@/app/api/email/opt-out/route');
 const { NextRequest } = await import('next/server');
 
@@ -313,7 +313,8 @@ describe('lawyer Q6: platform-wide block, stored as an HMAC', () => {
     expect(await store.claimFirstContact({ tenantId: tenantA, email })).toEqual({ ok: false, reason: 'blocked' });
     expect(await store.claimFirstContact({ tenantId: tenantB, email })).toEqual({ ok: false, reason: 'blocked' });
     expect(await admin!.contactBlock.count({ where: { subjectHash: hashOf(email) } })).toBe(1);
-    await store.unblockContactBySubject(hashOf(email));
+    // NG-502 D-5: the lift goes through liftOptOut (the block row and the AuditEvent opt-outs), not the deprecated unblockContactBySubject.
+    expect(await liftOptOut(resubscribePayloadFor(email, hashOf(email), SECRET, Date.now()))).toBe('lifted');
     expect(await store.claimFirstContact({ tenantId: tenantB, email })).toEqual({ ok: true });
   });
 

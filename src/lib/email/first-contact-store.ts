@@ -126,8 +126,12 @@ export async function blockContact(email: string, source: ContactBlockSource): P
 }
 
 /**
- * Lawyer Q6: the person lifts their own block. Takes the HMAC, not the address: the caller is
- * the signed link sent to that address (follow-up), which carries the HMAC and nothing else.
+ * Lawyer Q6: removes the ContactBlock row ONLY. A person's own lift goes through
+ * `liftOptOut` (src/lib/email/opt-out-store.ts, NG-502 Ö-1): it also voids the AuditEvent opt-outs,
+ * which this function cannot reach. Calling this alone leaves an address opted out.
+ *
+ * @deprecated NG-502 D-5: a lift is `liftOptOut` (src/lib/email/opt-out-store.ts). This removes only
+ * the block row; an AuditEvent opt-out stays in force, so the address remains opted out. Do not add a caller.
  */
 export async function unblockContactBySubject(subjectHash: string): Promise<void> {
   if (!/^[0-9a-f]{64}$/.test(subjectHash)) throw new Error('unblockContactBySubject: subjectHash is not an HMAC-SHA256 hex digest');
