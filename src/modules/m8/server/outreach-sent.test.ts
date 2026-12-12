@@ -31,7 +31,10 @@ function fakeTx(opts: {
 }) {
   const stepFindFirst = vi.fn(async () => opts.step);
   const seatFindFirst = vi.fn(async () => (opts.seat ? { id: opts.step?.seatId ?? 'seat-1', ...opts.seat } : null));
-  const seriesFindMany = vi.fn(async () => opts.seriesRows ?? []);
+  // The series read returns the step's own row too, as the database does: NG-553 B3 takes the step's
+  // status from this read (after the lock), not from the first findFirst.
+  const ownRow = opts.step ? [{ id: opts.step.id, seriesId: opts.step.seriesId, status: opts.step.status, outcome: null }] : [];
+  const seriesFindMany = vi.fn(async () => [...ownRow, ...(opts.seriesRows ?? [])]);
   // `updateCount` is what the database answers for the conditional write; by default it follows the step's status.
   const updateMany = vi.fn(async () => ({ count: opts.updateCount ?? (opts.step?.status === 'DRAFTED' ? 1 : 0) }));
   const auditCreate = vi.fn(async () => ({ id: 'ae-1' }));

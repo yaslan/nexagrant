@@ -59,6 +59,8 @@ function fakeTx(dueDay: number) {
     return [{ id: SEAT, status: 'INVITED', organizationId: ORG }];
   });
   const tx = {
+    // NG-553: the run locks the page's series rows (`SELECT … FOR UPDATE`) before it writes.
+    $queryRaw: vi.fn(async () => []),
     outreachStep: { findMany, updateMany },
     consortiumSeat: { findMany: vi.fn(async () => [{ id: SEAT, status: 'INVITED', organizationId: ORG }]) },
   };
