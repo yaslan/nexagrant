@@ -6006,6 +6006,10 @@
     "busy": {
       "heading": "Too many attempts",
       "body": "Try again in a minute."
+    },
+    "error": {
+      "heading": "Something went wrong",
+      "body": "The block was not lifted. Try again in a few minutes."
     }
   },
   "PersonDaysReport": {

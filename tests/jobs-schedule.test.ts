@@ -61,6 +61,8 @@ describe('schedule (ADR-0008 §2)', () => {
       'expert-prereg-cleanup': '55 3 * * *',
       // NG-502 Ö-4: new job, added to the frozen map so its slot is pinned too.
       'first-contact-cleanup': '25 3 * * *',
+      // NG-556 Ö-1: new job, pinned like the others.
+      'rate-limit-window-cleanup': '10 3 * * *',
       'k1-topic-match': '30 2 * * *',
       'k1-embeddings': '15 2 * * *',
       'm4-stale-relationships': '0 7 * * *',
@@ -92,6 +94,7 @@ describe('schedule (ADR-0008 §2)', () => {
     expect(lines).toContain('*/15 * * * * public-lead-stuck ?id=public-lead-stuck&max=3&queue=public-lead-stuck');
     expect(lines).toContain('*/15 * * * * ai-reservation-orphans ?id=ai-reservation-orphans&max=3&queue=ai-reservation-orphans');
     expect(lines).toContain('55 3 * * * expert-prereg-cleanup ?id=expert-prereg-cleanup&max=5&fill=6h');
+    expect(lines).toContain('10 3 * * * rate-limit-window-cleanup ?id=rate-limit-window-cleanup&max=5&fill=6h');
     expect(lines).toContain('35 3 * * * m17-text-retention ?id=m17-text-retention&max=5&fill=6h');
     expect(lines).toContain('50 3 * * * notifications-retention ?id=notifications-retention&max=5&fill=6h');
     expect(lines).toContain('*/5 * * * * notification-email-instant ?id=notification-email-instant&max=3&queue=notification-email');

@@ -11,13 +11,19 @@
 -- scripts/rls-models.ts, RLS DISABLEd right after CREATE (Supabase ensure_rls;
 -- CHECK 4c). Policy-less on purpose: a row is a SHA-256 of the caller's bucket
 -- name (never the bucket name itself, never an address or an IP), a window start
--- and a count. No tenant data and nothing a reader can turn back into a person.
+-- and a count. No tenant data.
+-- Not anonymous (NG-556 Ö-1, crw5): the lift bucket is built from the address
+-- HMAC, so whoever holds EMAIL_OPTOUT_SECRET can recompute it from a candidate
+-- address and find that address's row, and "windowStartedAt" is its last lift
+-- time. That is pseudonymous personal data, so the rows are kept for 1 day only
+-- (add-rate-limit-window-purge.sql).
 --
 -- Written only by src/lib/rate-limit-window.ts, in one atomic upsert on the
 -- database clock:
 --   INSERT … ON CONFLICT ("bucket") DO UPDATE SET count = 1 | count + 1 … RETURNING count
--- Rows stay (one per bucket); the app role cannot DELETE them, since a deleted
--- row would reset a window.
+-- One row per bucket; the app role cannot DELETE them, since a deleted row would
+-- reset a window. The owner-run rate_limit_window_purge() removes rows older than
+-- 1 day, nightly (NG-556).
 --
 -- Idempotent: IF NOT EXISTS, DISABLE RLS, guarded GRANT/REVOKE. Running it twice
 -- is safe.

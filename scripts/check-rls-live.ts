@@ -1946,11 +1946,32 @@ async function probeOwnRouteClose(admin: pg.Client, m: pg.Client): Promise<{ fai
  * argument (Ö-2), SECURITY DEFINER, search_path fixed, EXECUTE not held by PUBLIC / anon /
  * authenticated, held by fabrika_app. No behaviour probe: calling it deletes rows, and the purge's
  * own live test (tests/first-contact-purge.live.test.ts) covers the behaviour.
+ *
+ * NG-556 Ö-1: `rate_limit_window_purge()` is the same kind of door for RateLimitWindow and gets the
+ * same catalogue check (its live test: tests/rate-limit-window-purge.live.test.ts).
  */
-async function probeFirstContactPurgeCatalog(admin: pg.Client): Promise<{ failures: string[]; checks: string[] }> {
+interface PurgeCatalogSpec {
+  fn: string;
+  label: string;
+  migration: string;
+}
+const FIRST_CONTACT_PURGE: PurgeCatalogSpec = {
+  fn: 'public.first_contact_purge()',
+  label: 'ilk-temas-temizliği',
+  migration: 'prisma/migrations/add-first-contact-purge.sql uygulanmamış, NG-502 Ö-4',
+};
+const RATE_LIMIT_WINDOW_PURGE: PurgeCatalogSpec = {
+  fn: 'public.rate_limit_window_purge()',
+  label: 'istek-penceresi-temizliği',
+  migration: 'prisma/migrations/add-rate-limit-window-purge.sql uygulanmamış, NG-556 Ö-1',
+};
+async function probePurgeFunctionCatalog(
+  admin: pg.Client,
+  spec: PurgeCatalogSpec
+): Promise<{ failures: string[]; checks: string[] }> {
   const failures: string[] = [];
   const checks: string[] = [];
-  const fn = 'public.first_contact_purge()';
+  const { fn, label } = spec;
   const cat = (
     await admin.query<{ present: boolean; definer: boolean | null; config: string[] | null; pub: boolean | null; api: string[] | null; app: boolean | null; nargs: number | null }>(
       `select p.oid is not null as present, p.prosecdef as definer, p.proconfig as config, p.pronargs as nargs,
@@ -1962,7 +1983,7 @@ async function probeFirstContactPurgeCatalog(admin: pg.Client): Promise<{ failur
     )
   ).rows[0];
   if (!cat?.present) {
-    failures.push(`ilk-temas-temizliği: ${fn} yok (prisma/migrations/add-first-contact-purge.sql uygulanmamış, NG-502 Ö-4)`);
+    failures.push(`${label}: ${fn} yok (${spec.migration})`);
     return { failures, checks };
   }
   const bad: string[] = [];
@@ -1973,10 +1994,10 @@ async function probeFirstContactPurgeCatalog(admin: pg.Client): Promise<{ failur
   if ((cat.api ?? []).length > 0) bad.push(`Supabase API rolleri EXECUTE tutuyor: ${(cat.api ?? []).join(', ')}`);
   if (cat.app === false) bad.push('fabrika_app EXECUTE tutmuyor (gece temizliği çalışmaz)');
   if (bad.length > 0) {
-    failures.push(`ilk-temas-temizliği: ${bad.join('; ')}`);
+    failures.push(`${label}: ${bad.join('; ')}`);
     return { failures, checks };
   }
-  checks.push('ilk-temas-temizliği: katalog doğru (argümansız, DEFINER, search_path, PUBLIC/anon/authenticated yok, fabrika_app EXECUTE)');
+  checks.push(`${label}: katalog doğru (argümansız, DEFINER, search_path, PUBLIC/anon/authenticated yok, fabrika_app EXECUTE)`);
   return { failures, checks };
 }
 
@@ -2315,7 +2336,12 @@ async function main() {
       checks.push(...ownRoute.checks);
     }
     if (existing.has('FirstContact')) {
-      const purge = await probeFirstContactPurgeCatalog(client);
+      const purge = await probePurgeFunctionCatalog(client, FIRST_CONTACT_PURGE);
+      failures.push(...purge.failures);
+      checks.push(...purge.checks);
+    }
+    if (existing.has('RateLimitWindow')) {
+      const purge = await probePurgeFunctionCatalog(client, RATE_LIMIT_WINDOW_PURGE);
       failures.push(...purge.failures);
       checks.push(...purge.checks);
     }

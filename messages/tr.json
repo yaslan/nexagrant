@@ -6006,6 +6006,10 @@
     "busy": {
       "heading": "Çok fazla deneme",
       "body": "Bir dakika sonra yeniden deneyin."
+    },
+    "error": {
+      "heading": "Bir sorun oluştu",
+      "body": "Engel kaldırılamadı. Birkaç dakika sonra yeniden deneyin."
     }
   },
   "PersonDaysReport": {
