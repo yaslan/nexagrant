@@ -58,6 +58,8 @@ export type ConfirmSeatResult = { ok: true } | { ok: false; code: SeatConfirmErr
 export async function confirmSeat(seatId: string, opportunityId: string, organizationId: string): Promise<ConfirmSeatResult> {
   const { role } = await requireTenantAction();
   if (!canConfirmSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the seat is confirmed.
+  await assertModuleWrite('M8');
   try {
     await confirmSeatAssignment(seatId, opportunityId, organizationId);
   } catch (err) {
@@ -82,6 +84,8 @@ export type DeclineSeatResult = { ok: true } | { ok: false; code: typeof SEAT_NO
 export async function declineSeat(seatId: string, opportunityId: string, organizationId: string): Promise<DeclineSeatResult> {
   const { role } = await requireTenantAction();
   if (!canDeclineSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the invitation is declined.
+  await assertModuleWrite('M8');
   const answer = await declineSeatInvitation({ seatId, opportunityId, expectedOrganizationId: organizationId });
   if (!answer.ok) return { ok: false, code: SEAT_NOT_DECLINABLE_CODE };
   revalidatePath(PIPELINE_PATH, 'page');
@@ -117,6 +121,8 @@ export async function markOutreachStepSentAction(stepId: string): Promise<MarkOu
 
 export async function addSeat(opportunityId: string, roleKey: string, required: boolean = true) {
   const { tenantId } = await requireTenantAction({ can: 'manage_workspaces' });
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the seat is created.
+  await assertModuleWrite('M8');
 
   const seat = await withTenant(tenantId, async (tx) => {
     // The opportunity must belong to this tenant; an id is guessable.
@@ -167,6 +173,8 @@ export async function findCandidates(seatId: string): Promise<FindCandidatesResu
   // refused here, before anything is read or deleted (TASK-MUN3W76B4XEJE; the
   // M8 twin is İNCELEME-30 B-1).
   const { tenantId } = await requireTenantAction({ can: 'manage_workspaces' });
+  // NG-555 (Ö-4, same class): M8 off refuses before the seat's candidates are deleted and rewritten.
+  await assertModuleWrite('M8');
   // Client-supplied: with `seatId` missing the lookup finds any seat and the
   // scorer's clear wipes every seat's candidates (TASK-MUN2KUHP1BP18).
   if (!isPresentId(seatId)) return { candidates: [], reason: null };
@@ -208,6 +216,8 @@ export async function findCandidates(seatId: string): Promise<FindCandidatesResu
 
 export async function assignSeat(seatId: string, organizationId: string) {
   const { tenantId } = await requireTenantAction({ can: 'manage_workspaces' });
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the candidate is invited.
+  await assertModuleWrite('M8');
   // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18).
   if (!isPresentId(seatId)) return { success: false };
 
@@ -253,6 +263,8 @@ export async function recordNdaForSeat(
 ): Promise<SeatMemberRecordResult> {
   const { role } = await requireTenantAction();
   if (!canConfirmSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the NDA is recorded.
+  await assertModuleWrite('M8');
   return recordSeatNdaAction({ seatId, opportunityId, expectedOrganizationId: organizationId });
 }
 
@@ -268,6 +280,8 @@ export async function withdrawMemberFromSeat(
 ): Promise<SeatMemberRecordResult> {
   const { role } = await requireTenantAction();
   if (!canConfirmSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the withdrawal is recorded.
+  await assertModuleWrite('M8');
   const answer = await withdrawSeatMemberAction({ seatId, opportunityId, expectedOrganizationId: organizationId, reason });
   if (answer.ok) revalidatePath(PIPELINE_PATH, 'page');
   return answer;
