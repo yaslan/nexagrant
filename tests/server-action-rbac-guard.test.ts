@@ -170,6 +170,8 @@ const BOOLEAN_CHECKS = new Set([
   'canConfirmSeat',
   // NG-420: the same manage_approvals rule, for refusing an invitation (seat-transitions.ts).
   'canDeclineSeat',
+  // NG-539 Ö-1: send_first_message, the door of "Gönderdim" and of the page that shows it.
+  'canSendFirstMessage',
 ]);
 
 /**
@@ -186,6 +188,7 @@ const CHECK_SOURCES: Record<string, string> = {
   canArchiveOpportunity: 'lib/pipeline/archive',
   canConfirmSeat: 'modules/m8/server/seat-transitions',
   canDeclineSeat: 'modules/m8/server/seat-transitions',
+  canSendFirstMessage: 'app/[locale]/(app)/[workspace]/pipeline/[id]/consortium/first-message-control',
 };
 
 /**

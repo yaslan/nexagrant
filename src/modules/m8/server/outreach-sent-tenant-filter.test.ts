@@ -27,6 +27,7 @@ function matches(row: Row, where: Where): boolean {
 
 const TENANT_A = 'tenant-a';
 const TENANT_B = 'tenant-b';
+const ACTOR = 'user-1';
 const NOW = new Date('2026-12-10T09:00:00Z');
 
 function makeDb() {
@@ -85,14 +86,16 @@ function makeDb() {
   const consortiumSeat = {
     findFirst: vi.fn(async ({ where }: { where: Where }) => seats.find((r) => matches(r, where)) ?? null),
   };
-  const tx = { outreachStep, consortiumSeat } as unknown as TenantTx;
+  // NG-539: the mark writes one AuditEvent row in the same transaction; the fake accepts it.
+  const auditEvent = { create: vi.fn(async () => ({})) };
+  const tx = { outreachStep, consortiumSeat, auditEvent } as unknown as TenantTx;
   return { tx, steps, outreachStep, consortiumSeat };
 }
 
 describe('markOutreachStepSent tenant filter, RLS-independent (NG-541)', () => {
   it('control: tenant A marks its own step; every query names tenant A', async () => {
     const { tx, steps, outreachStep, consortiumSeat } = makeDb();
-    const result = await markOutreachStepSent(tx, { tenantId: TENANT_A, stepId: 'st-a', now: NOW });
+    const result = await markOutreachStepSent(tx, { tenantId: TENANT_A, stepId: 'st-a', actorId: ACTOR, now: NOW });
     expect(result).toBe('marked');
     expect(steps[0]?.status).toBe('SENT');
 
@@ -107,7 +110,7 @@ describe('markOutreachStepSent tenant filter, RLS-independent (NG-541)', () => {
 
   it('tenant B cannot mark tenant A\'s step: not_found, row stays DRAFTED, no write', async () => {
     const { tx, steps, outreachStep } = makeDb();
-    const result = await markOutreachStepSent(tx, { tenantId: TENANT_B, stepId: 'st-a', now: NOW });
+    const result = await markOutreachStepSent(tx, { tenantId: TENANT_B, stepId: 'st-a', actorId: ACTOR, now: NOW });
     expect(result).toBe('not_found');
     expect(steps[0]).toMatchObject({ status: 'DRAFTED', doneAt: null });
     expect(outreachStep.updateMany).not.toHaveBeenCalled();
@@ -115,7 +118,7 @@ describe('markOutreachStepSent tenant filter, RLS-independent (NG-541)', () => {
 
   it('the seat lookup is tenant-scoped: tenant B\'s step pointing at tenant A\'s seat is not markable', async () => {
     const { tx, steps, outreachStep } = makeDb();
-    const result = await markOutreachStepSent(tx, { tenantId: TENANT_B, stepId: 'st-b-bad-seat', now: NOW });
+    const result = await markOutreachStepSent(tx, { tenantId: TENANT_B, stepId: 'st-b-bad-seat', actorId: ACTOR, now: NOW });
     expect(result).toBe('not_markable');
     expect(steps[1]).toMatchObject({ status: 'DRAFTED', doneAt: null });
     expect(outreachStep.updateMany).not.toHaveBeenCalled();
@@ -123,7 +126,7 @@ describe('markOutreachStepSent tenant filter, RLS-independent (NG-541)', () => {
 
   it('the write carries tenantId even after the reads passed (the conditional update is scoped)', async () => {
     const { tx, outreachStep } = makeDb();
-    await markOutreachStepSent(tx, { tenantId: TENANT_A, stepId: 'st-a', now: NOW });
+    await markOutreachStepSent(tx, { tenantId: TENANT_A, stepId: 'st-a', actorId: ACTOR, now: NOW });
     for (const [args] of outreachStep.updateMany.mock.calls) {
       expect(args.where).toHaveProperty('tenantId', TENANT_A);
     }

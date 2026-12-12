@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
 import { prisma } from '../../src/lib/db';
 import {
@@ -11,12 +11,16 @@ import {
 } from './fixtures/notfound-tenant';
 
 /**
- * NG-533 — a soft-deleted opportunity (`deletedAt` set) must answer 404 on every
- * `opportunities/[id]/*` page, exactly like an unknown id. A live one must still open.
+ * NG-533 + NG-549 — a soft-deleted opportunity (`deletedAt` set) must answer 404 on every
+ * `opportunities/[id]/*` page and on `pipeline/[id]/consortium`, exactly like an unknown id.
+ * A live one must still open.
  *
  * Before the fix, the `findFirst` of these pages filtered only `{ id, tenantId }`, so a
  * deleted row rendered normally. `pipeline/[id]` and `pipeline/[id]/gates/[gate]` already
- * filter `deletedAt: null`; this spec pins the `opportunities/[id]/*` pages to the same rule.
+ * filter `deletedAt: null`; this spec pins the other pages to the same rule.
+ *
+ * The 404 text is checked on every deleted route, whatever its status (NG-549 Ö-3 / REVIEW-NG533):
+ * a 200 that renders the not-found screen fails, and so does a 404 without it.
  *
  * Measured signed IN (signed out, `(app)` redirects to /giris and proves nothing).
  */
@@ -35,7 +39,48 @@ const SUB_PAGES = [
   'matching',
 ] as const;
 
-test.describe('soft-deleted opportunity is 404 on every opportunities/[id] page (NG-533)', () => {
+/** The shared not-found screen (src/app/not-found.tsx), title per locale (messages/*.json NotFound.title). */
+const NOT_FOUND_TITLE = { tr: 'Sayfa Bulunamadı', en: 'Page Not Found' } as const;
+
+type Locale = keyof typeof NOT_FOUND_TITLE;
+
+interface MatrixRow {
+  route: string;
+  expected: number;
+  got: number | null;
+  /** Only for deleted routes: does the not-found title appear on the page? */
+  notFoundTextShown: boolean | null;
+}
+
+/** One real navigation: HTTP status plus, for a deleted route, whether the not-found title is rendered. */
+async function probe(page: Page, route: string, expected: number, locale: Locale): Promise<MatrixRow> {
+  const res = await page.goto(route);
+  const got = res?.status() ?? null;
+  let notFoundTextShown: boolean | null = null;
+  if (expected === 404) {
+    // A streamed not-found screen can land after `goto` resolves: wait up to 5 s for the title,
+    // then record whether it is there. A page that never shows it still fails.
+    const title = page.getByText(NOT_FOUND_TITLE[locale], { exact: true }).first();
+    await title.waitFor({ state: 'attached', timeout: 5_000 }).catch(() => undefined);
+    notFoundTextShown = (await title.count()) > 0;
+  }
+  return { route, expected, got, notFoundTextShown };
+}
+
+function formatMatrix(rows: MatrixRow[]): string {
+  return rows
+    .map((r) => {
+      const text = r.notFoundTextShown === null ? '' : `  notFoundText=${r.notFoundTextShown}`;
+      return `${r.got} (want ${r.expected})  ${r.route}${text}`;
+    })
+    .join('\n');
+}
+
+function failingRows(rows: MatrixRow[]): MatrixRow[] {
+  return rows.filter((r) => r.got !== r.expected || (r.expected === 404 && r.notFoundTextShown !== true));
+}
+
+test.describe('soft-deleted opportunity is 404 on every opportunity page (NG-533, NG-549)', () => {
   test.beforeAll(async () => {
     await setupNotFoundTenant();
     await prisma.opportunity.upsert({
@@ -73,29 +118,36 @@ test.describe('soft-deleted opportunity is 404 on every opportunities/[id] page 
     await signInAsNotFoundUser(page, `/tr/${NF_WORKSPACE}/dashboard`);
 
     // Collect every status first, then assert: one run shows the whole matrix, not just the first page.
-    const rows: { route: string; expected: number; got: number | null }[] = [];
+    const rows: MatrixRow[] = [];
 
     for (const sub of SUB_PAGES) {
-      const deleted = `/tr/${NF_WORKSPACE}/opportunities/${DELETED_OPP}/${sub}`;
-      const live = `/tr/${NF_WORKSPACE}/opportunities/${LIVE_OPP}/${sub}`;
-
-      const deletedRes = await page.goto(deleted);
-      rows.push({ route: deleted, expected: 404, got: deletedRes?.status() ?? null });
-      if (deletedRes?.status() === 404) {
-        await expect(page.getByText('Sayfa Bulunamadı')).toBeVisible();
-      }
-
-      const liveRes = await page.goto(live);
-      rows.push({ route: live, expected: 200, got: liveRes?.status() ?? null });
+      rows.push(await probe(page, `/tr/${NF_WORKSPACE}/opportunities/${DELETED_OPP}/${sub}`, 404, 'tr'));
+      rows.push(await probe(page, `/tr/${NF_WORKSPACE}/opportunities/${LIVE_OPP}/${sub}`, 200, 'tr'));
     }
 
     // Raw evidence: one real HTTP status per request, printed for the report.
-    const table = rows
-      .map((r) => `${r.got} (want ${r.expected})  ${r.route}`)
-      .join('\n');
+    const table = formatMatrix(rows);
     console.log(`NG-533 HTTP matrix:\n${table}`);
 
-    const failing = rows.filter((r) => r.got !== r.expected);
-    expect(failing, `status mismatches:\n${table}`).toEqual([]);
+    expect(failingRows(rows), `status mismatches:\n${table}`).toEqual([]);
+  });
+
+  test('pipeline/[id]/consortium: deleted 404 and live 200, in tr and en', async ({ page }) => {
+    test.setTimeout(120_000);
+
+    await signInAsNotFoundUser(page, `/tr/${NF_WORKSPACE}/dashboard`);
+
+    const rows: MatrixRow[] = [];
+    for (const locale of ['tr', 'en'] as const) {
+      const base = `/${locale}/${NF_WORKSPACE}/pipeline`;
+      rows.push(await probe(page, `${base}/${DELETED_OPP}/consortium`, 404, locale));
+      rows.push(await probe(page, `${base}/${LIVE_OPP}/consortium`, 200, locale));
+    }
+
+    // Raw evidence for the report (NG-549 DoD: fail -> pass).
+    const table = formatMatrix(rows);
+    console.log(`NG-549 consortium HTTP matrix:\n${table}`);
+
+    expect(failingRows(rows), `consortium status mismatches:\n${table}`).toEqual([]);
   });
 });

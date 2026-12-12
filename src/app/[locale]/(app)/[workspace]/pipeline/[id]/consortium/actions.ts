@@ -22,7 +22,7 @@ import {
   type SeatMemberRecordResult,
 } from '@/modules/m8/server/actions';
 import { markOutreachStepSent as markOutreachStepSentRow } from '@/modules/m8/server/outreach-sent';
-import { asRole, can } from '@/lib/rbac';
+import { canSendFirstMessage } from './first-message-control';
 import { assertModuleWrite } from '@/lib/modules/access';
 import {
   SEAT_CONFIRM_CONFLICT_CODE,
@@ -93,22 +93,23 @@ export async function declineSeat(seatId: string, opportunityId: string, organiz
  * own program; this records it (DRAFTED → SENT) and sends nothing. The door is the same role that may
  * send a first message (`canSendFirstMessage`, rbac `send_first_message`): a role outside it gets a
  * refusal, not a silent no-op. A step that is no longer markable (seat moved, already marked) gets
- * one code on screen.
+ * one code on screen. The role line asks the same `canSendFirstMessage` the page asks (NG-539 Ö-1), and
+ * the signed-in user is the actor of the audit row the mark writes (NG-539).
  */
 const OUTREACH_NOT_MARKABLE_CODE = 'outreachNotMarkable' as const;
 
 export type MarkOutreachSentResult = { ok: true } | { ok: false; code: typeof OUTREACH_NOT_MARKABLE_CODE };
 
 export async function markOutreachStepSentAction(stepId: string): Promise<MarkOutreachSentResult> {
-  const { tenantId, role } = await requireTenantAction();
-  if (!can(asRole(role), 'send_first_message')) throw new ForbiddenRoleError('send_first_message');
+  const { tenantId, userId, role } = await requireTenantAction();
+  if (!canSendFirstMessage(role)) throw new ForbiddenRoleError('send_first_message');
   // Module gate (CLAUDE.md §3-4; FO-41 write): M8 off, or outside the plan, refuses before the row is touched.
   await assertModuleWrite('M8');
   // Input check (CLAUDE.md: Zod at the server action). A malformed id is "not markable", not a thrown error.
   const id = z.string().min(1).max(64).safeParse(stepId);
   if (!id.success) return { ok: false, code: OUTREACH_NOT_MARKABLE_CODE };
   const result = await withTenant(tenantId, (tx) =>
-    markOutreachStepSentRow(tx, { tenantId, stepId, now: new Date() }),
+    markOutreachStepSentRow(tx, { tenantId, stepId, actorId: userId, now: new Date() }),
   );
   if (result !== 'marked') return { ok: false, code: OUTREACH_NOT_MARKABLE_CODE };
   revalidatePath(PIPELINE_PATH, 'page');

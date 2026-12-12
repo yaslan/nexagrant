@@ -68,6 +68,9 @@ export const SYSTEM_WIDE: ReadonlySet<string> = new Set([
   // FO-389: the daily shared budget of unsolicited PIC lookups. A count per UTC day, no tenant data.
   // See prisma/migrations/add-pic-lookup-budget.sql.
   'PicLookupBudget',
+  // NG-543: shared request windows (the opt-out lift POST). A SHA-256 of a bucket name, a time and a
+  // count; no tenant, no person. See prisma/migrations/add-rate-limit-window.sql.
+  'RateLimitWindow',
   // NG-167: province -> consultancy tenant map for readiness leads. Platform data managed by the platform
   // admin; its tenantId is a TARGET, not an owner. RLS on with system_scope only (SYSTEM_SCOPE_POLICY).
   'ProvinceLeadRoute',
