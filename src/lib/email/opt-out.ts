@@ -148,6 +148,17 @@ function optOutUrl(baseUrl: string, payload: OptOutPayload, secret: string): str
 }
 
 /**
+ * NG-542: the result page's kind comes from the SIGNED token only. The `k` query parameter is
+ * not signed, so it is ignored: editing it cannot change the copy. Old links keep working (they
+ * carry the token too). `null` when the page is not a result page or the token does not verify.
+ */
+export function optOutDoneKind(query: Record<string, string | string[] | undefined>, secret: string | null): OptOutKind | null {
+  if (query.status !== 'done' || !secret) return null;
+  const token = typeof query.t === 'string' ? query.t : '';
+  return verifyOptOutToken(token, secret)?.kind ?? null;
+}
+
+/**
  * NG-502 Ö-1 (patron K-591715 = C, "all paths"): the recipient lifts their own
  * opt-out. The token names BOTH targets of the address (the HMAC and the legacy
  * SHA-256, so a record written under either is lifted) and the ContactBlock key.

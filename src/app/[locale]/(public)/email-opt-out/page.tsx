@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { CircleAlert, CircleCheck } from 'lucide-react';
 import { emailOptOutSecret } from '@/lib/env';
-import { optOutCopyKey, verifyOptOutToken, verifyResubscribeToken, type OptOutKind } from '@/lib/email/opt-out';
+import { optOutCopyKey, optOutDoneKind, verifyOptOutToken, verifyResubscribeToken, type OptOutKind } from '@/lib/email/opt-out';
 
 type PageProps = {
   params: Promise<{ locale: string }>;
@@ -26,9 +26,9 @@ export default async function EmailOptOutPage({ params, searchParams }: PageProp
   const query = await searchParams;
   const t = await getTranslations({ locale, namespace: 'EmailOptOut' });
 
-  const doneKind: OptOutKind | null =
-    query.status === 'done' ? (query.k === 'decline' ? 'decline' : 'unsubscribe') : null;
   const secret = emailOptOutSecret();
+  // NG-542: the result kind is read from the signed token (`k` is ignored), see optOutDoneKind.
+  const doneKind: OptOutKind | null = optOutDoneKind(query, secret);
   const token = typeof query.t === 'string' ? query.t : '';
   // The copy (NG-54 Soru 2) follows the SIGNED token's source. The done redirect carries the same
   // token, so the result page can tell the first-contact mail from the invitation without trusting
