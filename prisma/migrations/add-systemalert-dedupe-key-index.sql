@@ -6,17 +6,18 @@
 -- `meta.alertDedupeKey` (e.g. `llm-call-cut:<module>:<purpose>:<UTC hour>`), the
 -- lookup filters open rows of the source on that key. The first lookup of a new key
 -- finds nothing, and without this index the planner walked SystemAlert_createdAt_idx
--- backwards through every row: measured on 100k rows, 100 000 rows removed by
--- filter, 6657 buffers, 36–40 ms, and linear in the table size. With it: Index Scan
--- on this index, 3 buffers, < 0.1 ms (docs/agent-results/NG-551-de-gnd.md).
+-- backwards through every row: measured on 100k rows, 100 040 rows removed by
+-- filter, 2554 buffers, 48.9 ms, and linear in the table size. With it: Index Scan
+-- on this index, 3 buffers, 0.044 ms (raw EXPLAIN in
+-- docs/agent-results/REVIEW-NG551-crw-gnd.md, "Doğrulama maddeleri" 1).
 --
 -- Why `meta #> '{alertDedupeKey}'` (jsonb) and not `meta ->> 'alertDedupeKey'` (text):
 -- the index expression has to be the one in the query, and the query is Prisma's.
 -- `meta: { path: ['alertDedupeKey'], equals: key }` is sent as
 --   ("meta" #> ARRAY[$3]::text[])::jsonb::jsonb = $4
 -- which the planner folds to `(meta #> '{alertDedupeKey}'::text[]) = '"<key>"'::jsonb`.
--- A `->>` index is never chosen for it (measured: same 6657-buffer scan as without
--- an index). The folding needs the parameters at plan time: @prisma/adapter-pg sends
+-- A `->>` index is never chosen for it (measured: the same backward scan of
+-- SystemAlert_createdAt_idx as without an index, 46 ms). The folding needs the parameters at plan time: @prisma/adapter-pg sends
 -- unnamed statements (src/lib/db.ts gives it no statementNameGenerator), so every
 -- execution is planned with its values. Named statements would allow a generic plan
 -- in which ARRAY[$3] is not a constant and this index does not match.
@@ -27,7 +28,8 @@
 --
 -- Not in schema.prisma: Prisma cannot express an expression index or a partial
 -- index. `prisma db push` leaves it in place (it does not drop indexes it cannot
--- represent; checked with a second `pnpm db:setup`, see the result file).
+-- represent; `prisma migrate diff` shows no DROP for it, see
+-- docs/agent-results/REVIEW-NG551-crw-gnd.md).
 --
 -- CONCURRENTLY: the build takes SHARE UPDATE EXCLUSIVE, so SystemAlert writes go on
 -- while it builds. scripts/apply-migrations.sh runs each file with plain `psql -f`:
