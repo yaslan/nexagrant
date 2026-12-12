@@ -55,6 +55,19 @@ function makeDb() {
       status: 'DRAFTED',
       doneAt: null,
     },
+    // Tenant B's closing row (NG-538 closedSeriesIds: DONE closes the series) on tenant A's seriesId.
+    // Only the tenantId in the series read keeps it out; without it tenant A's step turns not_markable.
+    {
+      id: 'st-b-closer',
+      tenantId: TENANT_B,
+      seatId: 'seat-b-other',
+      seriesId: 'series-a',
+      organizationId: 'org-b',
+      day: 3,
+      dueAt: new Date('2026-12-09T09:00:00Z'),
+      status: 'DONE',
+      doneAt: NOW,
+    },
   ];
   const seats: Row[] = [{ id: 'seat-a', tenantId: TENANT_A, status: 'INVITED', organizationId: 'org-a' }];
 
