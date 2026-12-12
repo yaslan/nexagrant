@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { CircleAlert, CircleCheck } from 'lucide-react';
 import { emailOptOutSecret } from '@/lib/env';
-import { optOutCopyKey, verifyOptOutToken, verifyResubscribeToken, type OptOutKind } from '@/lib/email/opt-out';
+import { optOutCopyKey, optOutDoneKindOf, verifyOptOutToken, verifyResubscribeToken, type OptOutKind } from '@/lib/email/opt-out';
 
 type PageProps = {
   params: Promise<{ locale: string }>;
@@ -26,14 +26,14 @@ export default async function EmailOptOutPage({ params, searchParams }: PageProp
   const query = await searchParams;
   const t = await getTranslations({ locale, namespace: 'EmailOptOut' });
 
-  const doneKind: OptOutKind | null =
-    query.status === 'done' ? (query.k === 'decline' ? 'decline' : 'unsubscribe') : null;
   const secret = emailOptOutSecret();
   const token = typeof query.t === 'string' ? query.t : '';
-  // The copy (NG-54 Soru 2) follows the SIGNED token's source. The done redirect carries the same
-  // token, so the result page can tell the first-contact mail from the invitation without trusting
-  // any plain URL parameter. No valid token → the invitation copy.
+  // One verification serves both. NG-542: the result kind comes from the signed token (`k` is ignored),
+  // see optOutDoneKindOf. The copy (NG-54 Soru 2) follows the SIGNED token's source too: the done
+  // redirect carries the same token, so the result page can tell the first-contact mail from the
+  // invitation without trusting any plain URL parameter. No valid token → the invitation copy.
   const verified = secret ? verifyOptOutToken(token, secret) : null;
+  const doneKind: OptOutKind | null = optOutDoneKindOf(query, verified);
   const copySource = verified?.source ?? 'invitation';
   const payload = !doneKind ? verified : null;
   const invalid = !doneKind && !payload;
