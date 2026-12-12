@@ -531,28 +531,10 @@
       "check": "D",
       "file": "src/lib/auth.ts",
       "subject": "system-scope:subject-scoped",
-      "count": 2,
+      "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
       "reason": "NG-126: inIdentityScope, the one wrapper every Auth.js adapter write to \"User\"/\"Account\" goes through (createUser without a code, linkAccount with the OAuth tokens dropped, updateUser, deleteUser, unlinkAccount). Each touches only the signing-in person's own identity row; User and Account have no tenant, and identity_write_guard (prisma/rls.sql) refuses their writes outside a sealed system scope. Second site: the credentials registration's user insert goes through createIdentityUserIn (NG-529 C), which calls public.identity_create_user: a SECURITY DEFINER function owned by fabrika_system that seals subject-scoped for its own INSERT only and restores the caller's settings; inside the bare transaction bound to the new tenant later by bindTransactionToTenant."
-    },
-    {
-      "check": "D",
-      "file": "src/lib/invitations/accept.ts",
-      "subject": "system-scope:subject-scoped",
-      "count": 1,
-      "kind": "system-scope",
-      "class": "subject-scoped",
-      "reason": "NG-126 / NG-529 C: the one user insert of registerInvitedOAuthUser goes through createIdentityUserIn, which calls public.identity_create_user (SECURITY DEFINER, owned by fabrika_system; seals subject-scoped for its own INSERT and restores the caller's settings). It stays atomic with the invitation's membership inside its withTenantOn transaction. User has no tenant; identity_write_guard (prisma/rls.sql) needs the sealed scope."
-    },
-    {
-      "check": "D",
-      "file": "src/lib/oauth-registration.ts",
-      "subject": "system-scope:subject-scoped",
-      "count": 1,
-      "kind": "system-scope",
-      "class": "subject-scoped",
-      "reason": "NG-126 / NG-529 C: the one user insert of registerOAuthUserWithInvite goes through createIdentityUserIn, which calls public.identity_create_user (SECURITY DEFINER, owned by fabrika_system; seals subject-scoped for its own INSERT and restores the caller's settings). Same bare transaction as the invite-code redemption and the tenant bootstrap, which binds the tenant later (bindTransactionToTenant). User has no tenant; identity_write_guard (prisma/rls.sql) needs the sealed scope."
     },
     {
       "check": "D",

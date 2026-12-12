@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
-import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
+import { assertRlsSubjectRole, assertSystemScopeRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { presentIds } from './helpers/teardown-guard';
 
 /**
@@ -130,6 +130,7 @@ beforeAll(async () => {
   }
   await assertRlsSubjectRole(state.rls, SUITE);
   await assertRlsSubjectRole(instanceB, SUITE);
+  await assertSystemScopeRole(state.sys, SUITE);
   ready = true;
 });
 

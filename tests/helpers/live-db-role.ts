@@ -263,6 +263,26 @@ export async function assertRlsSubjectRole(
 }
 
 /**
+ * Throws unless the connection is fabrika_system, the one role that may open the sealed system
+ * scope (ADR-0013). A suite that stands in for `systemDbClient()` with its own client must hold
+ * it to the same rule `systemDbClient()` does (src/lib/db.ts): pointed at the owner or a
+ * superuser, the suite would still pass and the role boundary would go untested (REVIEW-NG529 B-4).
+ */
+export async function assertSystemScopeRole(
+  client: RawQueryable,
+  suite: string,
+): Promise<RoleFacts> {
+  const role = await readRole(client);
+  if (role.user !== 'fabrika_system' || role.rolsuper || role.rolbypassrls) {
+    throw new Error(
+      `${suite}: DATABASE_URL_SYSTEM connected as "${role.user}" (rolsuper=${role.rolsuper}, ` +
+        `rolbypassrls=${role.rolbypassrls}), not fabrika_system. Run \`pnpm db:rls-role\`.`,
+    );
+  }
+  return role;
+}
+
+/**
  * Throws unless the connection bypasses RLS, for suites that measure the app's
  * own guards and would be vacuous if the policies did the refusing instead.
  */
