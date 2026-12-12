@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TenantTx } from '@/lib/db';
-import { markOutreachStepSent } from './outreach-sent';
+import { OUTREACH_STEP_MARKED_SENT, markOutreachStepSent } from './outreach-sent';
 
 const TENANT = 'tenant-1';
+const ACTOR = 'user-1';
 const NOW = new Date('2026-12-10T09:00:00Z');
 
 interface FakeStep {
@@ -33,11 +34,13 @@ function fakeTx(opts: {
   const seriesFindMany = vi.fn(async () => opts.seriesRows ?? []);
   // `updateCount` is what the database answers for the conditional write; by default it follows the step's status.
   const updateMany = vi.fn(async () => ({ count: opts.updateCount ?? (opts.step?.status === 'DRAFTED' ? 1 : 0) }));
+  const auditCreate = vi.fn(async () => ({ id: 'ae-1' }));
   const tx = {
     outreachStep: { findFirst: stepFindFirst, findMany: seriesFindMany, updateMany },
     consortiumSeat: { findFirst: seatFindFirst },
+    auditEvent: { create: auditCreate },
   };
-  return { tx: tx as unknown as TenantTx, updateMany };
+  return { tx: tx as unknown as TenantTx, updateMany, auditCreate };
 }
 
 const drafted = (over: Partial<FakeStep> = {}): FakeStep => ({
@@ -53,12 +56,25 @@ const drafted = (over: Partial<FakeStep> = {}): FakeStep => ({
 
 describe('markOutreachStepSent (NG-19 FE-3.3 "Gönderdim")', () => {
   it('moves a visible DRAFTED step to SENT, scoped to the tenant and to DRAFTED', async () => {
-    const { tx, updateMany } = fakeTx({
+    const { tx, updateMany, auditCreate } = fakeTx({
       step: drafted(),
       seat: { status: 'INVITED', organizationId: 'org-1' },
     });
-    const result = await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', now: NOW });
+    const result = await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', actorId: ACTOR, now: NOW });
     expect(result).toBe('marked');
+    // NG-539: who and when — exactly one audit row, written through the same transaction client.
+    expect(auditCreate).toHaveBeenCalledTimes(1);
+    expect(auditCreate).toHaveBeenCalledWith({
+      data: {
+        tenantId: TENANT,
+        actorId: ACTOR,
+        type: OUTREACH_STEP_MARKED_SENT,
+        target: 'st-1',
+        createdAt: NOW,
+        data: { from: 'DRAFTED', to: 'SENT', seatId: 'seat-1', day: 1 },
+      },
+    });
+    expect(updateMany.mock.invocationCallOrder[0]!).toBeLessThan(auditCreate.mock.invocationCallOrder[0]!);
     expect(updateMany).toHaveBeenCalledTimes(1);
     expect(updateMany).toHaveBeenCalledWith({
       where: { id: 'st-1', tenantId: TENANT, status: 'DRAFTED' },
@@ -68,41 +84,46 @@ describe('markOutreachStepSent (NG-19 FE-3.3 "Gönderdim")', () => {
 
   it('race: the step was visible and DRAFTED on read, but the conditional write matches no row → not_markable', async () => {
     // Another request (a second tab, the scheduler, a seat change) moved the row between the read and the write.
-    const { tx, updateMany } = fakeTx({
+    const { tx, updateMany, auditCreate } = fakeTx({
       step: drafted(),
       seat: { status: 'INVITED', organizationId: 'org-1' },
       updateCount: 0,
     });
-    expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', now: NOW })).toBe('not_markable');
+    expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', actorId: ACTOR, now: NOW })).toBe('not_markable');
     expect(updateMany).toHaveBeenCalledTimes(1);
+    // NG-539: the lost write is not a mark, so nobody is recorded as having sent it.
+    expect(auditCreate).not.toHaveBeenCalled();
   });
 
   it('refuses a step whose seat was declined: no write', async () => {
-    const { tx, updateMany } = fakeTx({
+    const { tx, updateMany, auditCreate } = fakeTx({
       step: drafted(),
       seat: { status: 'DECLINED', organizationId: 'org-1' },
     });
-    expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', now: NOW })).toBe('not_markable');
+    expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', actorId: ACTOR, now: NOW })).toBe('not_markable');
     expect(updateMany).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
   });
 
   it('refuses a seat reassigned to another organisation: no write', async () => {
-    const { tx, updateMany } = fakeTx({
+    const { tx, updateMany, auditCreate } = fakeTx({
       step: drafted(),
       seat: { status: 'INVITED', organizationId: 'org-2' },
     });
-    expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', now: NOW })).toBe('not_markable');
+    expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', actorId: ACTOR, now: NOW })).toBe('not_markable');
     expect(updateMany).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
   });
 
   it('refuses a step that is not DRAFTED (already marked, or still PENDING): no write', async () => {
     for (const status of ['SENT', 'PENDING'] as const) {
-      const { tx, updateMany } = fakeTx({
+      const { tx, updateMany, auditCreate } = fakeTx({
         step: drafted({ status }),
         seat: { status: 'INVITED', organizationId: 'org-1' },
       });
-      expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', now: NOW })).toBe('not_markable');
+      expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', actorId: ACTOR, now: NOW })).toBe('not_markable');
       expect(updateMany).not.toHaveBeenCalled();
+      expect(auditCreate).not.toHaveBeenCalled();
     }
   });
 
@@ -122,7 +143,7 @@ describe('markOutreachStepSent (NG-19 FE-3.3 "Gönderdim")', () => {
         seat: { status: 'INVITED', organizationId: 'org-1' },
         seriesRows: [closingRow, { seriesId: 'series-1', status: 'DRAFTED', outcome: null }],
       });
-      expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', now: NOW })).toBe('not_markable');
+      expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', actorId: ACTOR, now: NOW })).toBe('not_markable');
       expect(updateMany).not.toHaveBeenCalled();
     });
 
@@ -132,7 +153,7 @@ describe('markOutreachStepSent (NG-19 FE-3.3 "Gönderdim")', () => {
         seat: { status: 'INVITED', organizationId: 'org-1' },
         seriesRows: [{ seriesId: 'series-1', status: 'CANCELLED', outcome: 'DECLINED' }],
       });
-      expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', now: NOW })).toBe('not_markable');
+      expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', actorId: ACTOR, now: NOW })).toBe('not_markable');
       expect(updateMany).not.toHaveBeenCalled();
     });
 
@@ -145,20 +166,35 @@ describe('markOutreachStepSent (NG-19 FE-3.3 "Gönderdim")', () => {
           { seriesId: 'series-1', status: 'DRAFTED', outcome: null },
         ],
       });
-      expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', now: NOW })).toBe('marked');
+      expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', actorId: ACTOR, now: NOW })).toBe('marked');
       expect(updateMany).toHaveBeenCalledTimes(1);
     });
   });
 
   it('reports not_found for a step outside the tenant (the lookup carries the tenant)', async () => {
-    const { tx, updateMany } = fakeTx({ step: null, seat: null });
-    expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', now: NOW })).toBe('not_found');
+    const { tx, updateMany, auditCreate } = fakeTx({ step: null, seat: null });
+    expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', actorId: ACTOR, now: NOW })).toBe('not_found');
     expect(updateMany).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
   });
 
   it('throws on an empty tenant id instead of writing without a tenant filter', async () => {
-    const { tx, updateMany } = fakeTx({ step: drafted(), seat: { status: 'INVITED', organizationId: 'org-1' } });
-    await expect(markOutreachStepSent(tx, { tenantId: '', stepId: 'st-1', now: NOW })).rejects.toThrow(/required/);
+    const { tx, updateMany, auditCreate } = fakeTx({ step: drafted(), seat: { status: 'INVITED', organizationId: 'org-1' } });
+    await expect(markOutreachStepSent(tx, { tenantId: '', stepId: 'st-1', actorId: ACTOR, now: NOW })).rejects.toThrow(/required/);
     expect(updateMany).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('NG-539: throws on an empty actor id before any write: a mark without "who" is not recorded', async () => {
+    const { tx, updateMany, auditCreate } = fakeTx({ step: drafted(), seat: { status: 'INVITED', organizationId: 'org-1' } });
+    await expect(markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', actorId: '', now: NOW })).rejects.toThrow(/actorId/);
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('NG-539: a failed audit write fails the mark (the transaction then rolls the status back)', async () => {
+    const { tx, auditCreate } = fakeTx({ step: drafted(), seat: { status: 'INVITED', organizationId: 'org-1' } });
+    auditCreate.mockRejectedValueOnce(new Error('audit down'));
+    await expect(markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', actorId: ACTOR, now: NOW })).rejects.toThrow('audit down');
   });
 });

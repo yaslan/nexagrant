@@ -14,17 +14,24 @@ import { closedSeriesIds, visibleDraftedSteps } from './outreach-drafts';
  *
  * SENT here means "the user confirms this mail went out"; the app's own send (NG-97) writes the same
  * status after it sends. The two are told apart by the audit trail of the send route, not by the row.
+ *
+ * NG-539: the mark is the only record that a first-contact mail went out, so it says who and when.
+ * A mark writes one AuditEvent (`outreach.step.marked_sent`, actor = the user, target = the step) in
+ * the same transaction as the status change, and only when the conditional write moved the row: a
+ * refused or lost mark leaves no audit row, and a failed audit write rolls the status back.
  */
 
 export type MarkOutreachSentResult = 'marked' | 'not_found' | 'not_markable';
 
+export const OUTREACH_STEP_MARKED_SENT = 'outreach.step.marked_sent' as const;
+
 export async function markOutreachStepSent(
   tx: TenantTx,
-  args: { tenantId: string; stepId: string; now: Date },
+  args: { tenantId: string; stepId: string; actorId: string; now: Date },
 ): Promise<MarkOutreachSentResult> {
-  const { tenantId, stepId, now } = args;
-  if (!isPresentId(tenantId) || !isPresentId(stepId)) {
-    throw new Error('markOutreachStepSent: tenantId and stepId are required');
+  const { tenantId, stepId, actorId, now } = args;
+  if (!isPresentId(tenantId) || !isPresentId(stepId) || !isPresentId(actorId)) {
+    throw new Error('markOutreachStepSent: tenantId, stepId and actorId are required');
   }
   const step = await tx.outreachStep.findFirst({
     where: { id: stepId, tenantId },
@@ -49,5 +56,16 @@ export async function markOutreachStepSent(
     where: { id: stepId, tenantId, status: 'DRAFTED' },
     data: { status: 'SENT', doneAt: now },
   });
-  return result.count === 1 ? 'marked' : 'not_markable';
+  if (result.count !== 1) return 'not_markable';
+  await tx.auditEvent.create({
+    data: {
+      tenantId,
+      actorId,
+      type: OUTREACH_STEP_MARKED_SENT,
+      target: stepId,
+      createdAt: now,
+      data: { from: 'DRAFTED', to: 'SENT', seatId: step.seatId, day: step.day },
+    },
+  });
+  return 'marked';
 }
