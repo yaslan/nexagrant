@@ -37,6 +37,7 @@ import { lockTenantSeats, readSeatUsage } from '@/lib/billing/seat-limit';
 import { writeRegistrationConsent } from '@/lib/legal/registration-consent';
 import { hashSecretToken, secretTokenMatches } from '@/lib/secret-token';
 import { withSystemScope, withSystemScopeIn } from '@/lib/system-scope';
+import { normalizeSignupEmail } from '@/lib/signup-email';
 
 import { readParkedInvitation, type InvitationLocale } from './accept-cookie';
 
@@ -125,7 +126,7 @@ export async function lookupInvitation(token: string | null, now: Date = new Dat
 /** Pure: the two addresses name the same mailbox (case and outer spaces aside). */
 export function sameEmail(a: string | null | undefined, b: string | null | undefined): boolean {
   if (!a || !b) return false;
-  return a.trim().toLowerCase() === b.trim().toLowerCase();
+  return normalizeSignupEmail(a) === normalizeSignupEmail(b);
 }
 
 /**
@@ -356,7 +357,8 @@ export async function registerInvitedOAuthUser(
     const user = await withSystemScopeIn(tx, 'subject-scoped', 'invitations.registerInvitedOAuthUser', (stx) =>
       stx.user.create({
         data: {
-          email: input.user.email,
+          // NG-536 F3 — the same normalisation as every other sign-up write.
+          email: normalizeSignupEmail(input.user.email),
           name: input.user.name ?? null,
           image: input.user.image ?? null,
           emailVerified: input.user.emailVerified ?? null,
