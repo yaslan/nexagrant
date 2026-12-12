@@ -51,6 +51,9 @@ function fakeDb(steps: Plain[], seats: Plain[]) {
     return { count: hit.length };
   });
   const tx = {
+    // NG-553: the run locks the page's series rows (`SELECT … FOR UPDATE`) before it writes; a lock
+    // writes nothing, so the fake only answers it.
+    $queryRaw: vi.fn(async () => []),
     outreachStep: {
       findMany: vi.fn(async (args: { where: Where; distinct?: string[]; take?: number }) => {
         let hit = steps.filter((r) => matches(r, args.where));
