@@ -1,5 +1,7 @@
 # NG-534 — llm-call-cut uyarısı saatlik dedupe + kesilen çağrıda hold testi (coe-gnd)
 
+> **Güncel içerik: [NG-534-coe-gnd-2.md](NG-534-coe-gnd-2.md).** Bu dosya ilk sürümdür; PR #602 inceleme düzeltmeleri (Ö-1..Ö-5) orada. (NG-551 Ö-5 notu; aşağıdaki metin değiştirilmedi.)
+
 **Hüküm:** KOD TAMAM, GATE YEŞİL (11/11 adım çıkış 0). Push ve dev'e taslak PR henüz yapılmadı: push öncesi kanca tam gate'i yeniden koşturur ve ortak gate kilidi kuyruğunda (sıra #4, tahmini ≈06:41) bekliyor. PR numarası, SHA (push sonrası) ve CI sonucu bu dosyanın sonraki sürümünde (`-2.md`) eklenecek.
 
 **Platform beyanı:** Sunucu tarafı iş. Doğrulama Windows 11 Pro ana makinede, WSL Ubuntu-24.04 içinde yapıldı (Linux, Node 26, pnpm 11.25.0, Postgres pgvector pg16 Docker konteyneri). Windows-yerel koşu yapılmadı.
