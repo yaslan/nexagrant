@@ -849,6 +849,8 @@
           "incomplete": "Mesajın zorunlu bir parçası eksik. Gönderen bilgilerini ayarlardan kontrol edin.",
           "notConfigured": "İlk mesaj kuralları yapılandırılmamış; gönderim kapalı.",
           "smtpRefused": "E-posta sunucusu mesajı reddetti. Gönderildi olarak kaydedilmedi.",
+          "moduleOff": "Bu modül bu çalışma alanında kapalı ya da planınız kapsamında değil; mesaj gönderilmedi. Yöneticinizle konuşun ya da planınızı kontrol edin.",
+          "readOnlyPlan": "Planınız bu modülde yalnızca okuma izni veriyor; mesaj gönderilmedi. Gönderebilmek için planınızı yükseltin.",
           "generic": "Mesaj gönderilemedi. Daha sonra yeniden deneyin."
         }
       },
@@ -927,6 +929,8 @@
     "candidatesReady": "{count} aday hesaplandı.",
     "computeFailed": "Adaylar hesaplanamadı.",
     "seatNotFound": "Bu koltuk ya da fırsat bu çalışma alanında bulunamadı. Sayfayı yenileyip tekrar deneyin.",
+    "moduleOff": "Bu modül bu çalışma alanında kapalı ya da planınız kapsamında değil; adaylar hesaplanmadı.",
+    "readOnlyPlan": "Planınız bu modülde yalnızca okuma izni veriyor; adaylar hesaplanmadı. Hesaplamak için planınızı yükseltin.",
     "noCandidatesYet": "Bu koltuk için henüz aday hesaplanmadı. \"Aday Bul\"a basın.",
     "partnerDataMissing": "Ortak veritabanı (CORDIS) henüz içe aktarılmadı, bu yüzden aday üretilemiyor. Yöneticinizden K2 içe aktarımını çalıştırmasını isteyin.",
     "emptyState": {

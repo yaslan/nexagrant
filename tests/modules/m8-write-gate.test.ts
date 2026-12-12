@@ -64,6 +64,19 @@ vi.mock('@/lib/db', async (importOriginal) => ({
   withTenant: async (_tenantId: string, cb: (tx: unknown) => unknown) => cb(h.tx),
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+// NG-555 (Ö-1): the four inner M8 actions the consortium wrappers call are spies that run the real
+// function. The direct cases still reach the real gate; a wrapper that loses its own gate lets the
+// call through to a spy, which the wrapper cases below catch with "the inner action was never called".
+vi.mock('@/modules/m8/server/actions', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/modules/m8/server/actions')>();
+  return {
+    ...real,
+    confirmSeatAssignment: vi.fn(real.confirmSeatAssignment),
+    declineSeatInvitation: vi.fn(real.declineSeatInvitation),
+    recordSeatNdaAction: vi.fn(real.recordSeatNdaAction),
+    withdrawSeatMemberAction: vi.fn(real.withdrawSeatMemberAction),
+  };
+});
 
 const { ModuleAccessError } = await import('@/lib/modules/access');
 const consortium = await import('@/app/[locale]/(app)/[workspace]/pipeline/[id]/consortium/actions');
@@ -132,6 +145,30 @@ const WRITE_PATHS: Array<{ name: string; run: () => Promise<unknown> }> = [
   { name: 'm8.computeSeatCandidates', run: () => m8.computeSeatCandidates(OPP, SEAT) },
 ];
 
+/** The consortium wrappers (Ö-1) and the inner M8 action each one calls, with the wrapper's arguments. */
+const WRAPPER_PATHS: Array<{ name: string; run: () => Promise<unknown>; inner: unknown }> = [
+  {
+    name: 'consortium.confirmSeat → m8.confirmSeatAssignment',
+    run: () => consortium.confirmSeat(SEAT, OPP, ORG),
+    inner: m8.confirmSeatAssignment,
+  },
+  {
+    name: 'consortium.declineSeat → m8.declineSeatInvitation',
+    run: () => consortium.declineSeat(SEAT, OPP, ORG),
+    inner: m8.declineSeatInvitation,
+  },
+  {
+    name: 'consortium.recordNdaForSeat → m8.recordSeatNdaAction',
+    run: () => consortium.recordNdaForSeat(SEAT, OPP, ORG),
+    inner: m8.recordSeatNdaAction,
+  },
+  {
+    name: 'consortium.withdrawMemberFromSeat → m8.withdrawSeatMemberAction',
+    run: () => consortium.withdrawMemberFromSeat(SEAT, OPP, ORG, 'reason'),
+    inner: m8.withdrawSeatMemberAction,
+  },
+];
+
 beforeEach(() => {
   h.touches.length = 0;
   h.auth.mockReset();
@@ -139,6 +176,7 @@ beforeEach(() => {
   h.moduleStateFindMany.mockReset();
   h.requireTenantAction.mockReset();
   h.requireTenantAction.mockResolvedValue(TENANT_OWNER);
+  for (const { inner } of WRAPPER_PATHS) vi.mocked(inner as () => unknown).mockClear();
 });
 
 describe('NG-555: M8 OFF refuses every M8 write before any database call', () => {
@@ -150,6 +188,20 @@ describe('NG-555: M8 OFF refuses every M8 write before any database call', () =>
     );
     expect(err).toBeInstanceOf(ModuleAccessError);
     expect((err as InstanceType<typeof ModuleAccessError>).reason).toBe('MODULE_OFF');
+    expect(h.touches).toEqual([]);
+  });
+});
+
+describe('NG-555 (Ö-1): each consortium wrapper refuses on its own gate, before its inner M8 action', () => {
+  it.each(WRAPPER_PATHS)('$name → MODULE_OFF, inner action never called, nothing written', async ({ run, inner }) => {
+    arrangeM8('OFF');
+    const err = await run().then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(ModuleAccessError);
+    expect((err as InstanceType<typeof ModuleAccessError>).reason).toBe('MODULE_OFF');
+    expect(vi.mocked(inner as () => unknown)).not.toHaveBeenCalled();
     expect(h.touches).toEqual([]);
   });
 });

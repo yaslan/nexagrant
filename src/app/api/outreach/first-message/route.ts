@@ -35,8 +35,8 @@ export async function POST(req: Request) {
   }
 
   // NG-555 (Ö-5): this route mails a real partner, so the M1 module gate (state AND plan, and
-  // read-only plans refused) runs before any body parsing, config check or send. Same answer shape
-  // as src/lib/calls/call-detail-api.ts: 403 with the refusal code and the module id.
+  // read-only plans refused) runs before any body parsing, config check or send. The 403 follows this
+  // route's own refusal shape: `success: false`, `reason` (the deny reason), `module` (the module id).
   try {
     await assertModuleWrite('M1');
   } catch (error) {

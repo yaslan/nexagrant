@@ -2,7 +2,7 @@
 
 import { withTenant } from '@/lib/db';
 import { ForbiddenRoleError, requireTenantAction } from '@/lib/tenant';
-import { assertModuleWrite } from '@/lib/modules/access';
+import { assertModuleWrite, ModuleAccessError } from '@/lib/modules/access';
 import { isPresentId } from '@/lib/required-id';
 import { PILOT_EXPIRED_CODE, isPilotExpired, type PilotExpiredCode } from '@/lib/pilot-expired';
 import { FORBIDDEN_ROLE_CODE, isForbiddenRole, type ForbiddenRoleCode } from '@/lib/forbidden-role';
@@ -24,6 +24,8 @@ import {
   SeatConfirmConflictError,
   SeatNotConfirmableError,
   COMPUTE_FAILED_CODE,
+  MODULE_OFF_CODE,
+  READ_ONLY_PLAN_CODE,
   SEAT_NOT_FOUND_CODE,
   SeatNotFoundError,
   type SeatCandidateErrorCode,
@@ -436,6 +438,10 @@ export async function computeSeatCandidatesForm(
     if (isPilotExpired(e)) return { status: 'error', code: PILOT_EXPIRED_CODE };
     if (isForbiddenRole(e)) return { status: 'error', code: FORBIDDEN_ROLE_CODE };
     if (e instanceof SeatNotFoundError) return { status: 'error', code: SEAT_NOT_FOUND_CODE };
+    // NG-555 (Ö-4): a module refusal is an answer, not a failure: no server log line, its own code.
+    if (e instanceof ModuleAccessError) {
+      return { status: 'error', code: e.reason === 'READ_ONLY_PLAN' ? READ_ONLY_PLAN_CODE : MODULE_OFF_CODE };
+    }
     console.error('[m8] computeSeatCandidatesForm failed', e);
     return { status: 'error', code: COMPUTE_FAILED_CODE };
   }

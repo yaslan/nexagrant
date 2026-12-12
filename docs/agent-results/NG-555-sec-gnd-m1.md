@@ -13,7 +13,7 @@ platform: Linux (WSL Ubuntu-24.04). Değişen kod platforma bağlı değil (HTTP
 
 - Ö-5 kapsamında `POST /api/outreach/first-message` (gerçek SMTP ile e-posta gönderen uç nokta) yalnızca rol kontrolü yapıyordu; modül kapısı yoktu. Patronun K-0016 kararı (A): uç nokta **M1** modülüne aittir ve M1 kapalıyken çalışmamalı.
 - `src/app/api/outreach/first-message/route.ts`: rol kontrolünden sonra, gövde ayrıştırma / yapılandırma kontrolü / gönderimden önce `assertModuleWrite('M1')` çağrılır. Tek kaynak `src/lib/modules/access.ts`; mantık kopyalanmadı.
-- Hata yanıtı: `ModuleAccessError` → `403 { success:false, reason, module }`. Desen `src/lib/calls/call-detail-api.ts` (`postSummary`, 403 + code + module) ile aynıdır. `assertModuleWrite` salt-okunur plan (Discover) için de `READ_ONLY_PLAN` döner; bu da 403 alır.
+- Hata yanıtı: `ModuleAccessError` → `403 { success:false, reason, module }`. Biçim, route'un kendi 403 deseniyle (`{ success:false, reason }`, ör. `forbidden_role`, `disabled`) tutarlıdır. `src/lib/calls/call-detail-api.ts:147` ise `{ error:'forbidden', code, module }` döner: aynı biçim DEĞİL (NG-555 fix1, Ö-3 düzeltmesi; önceki "aynı biçim" iddiası yanlıştı). `assertModuleWrite` salt-okunur plan (Discover) için de `READ_ONLY_PLAN` döner; bu da 403 alır.
 - `tests/first-message-route.test.ts`: `@/lib/modules/access` mock'u (durum: open / off / read-only) ve 3 yeni senaryo eklendi.
 - Ö-6 (`m8-outreach-steps`) ve Ö-4 (consortium/m8 aksiyonları) bu rapor kapsamında değiştirilmedi. Ö-4 aksiyonları için kapılar önceki commit `37c10aa6` ile branch'te zaten var; bu oturumda yeniden doğrulanmadı (tam unit suite'te geçti).
 
