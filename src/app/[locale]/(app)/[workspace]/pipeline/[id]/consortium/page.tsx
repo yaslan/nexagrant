@@ -94,7 +94,7 @@ export default async function ConsortiumPage({
   try {
     opportunity = await withTenant<ConsortiumOpportunity | null>(tenantId, (tx) =>
       tx.opportunity.findFirst({
-        where: { id, tenantId },
+        where: { id, tenantId, deletedAt: null },
       })
     );
 
