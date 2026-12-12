@@ -20,6 +20,8 @@ const BASE = 'https://app.example.invalid';
 
 const state = vi.hoisted(() => ({
   rls: undefined as PrismaClient | undefined,
+  /** fabrika_system: the sealed system scope opens only here (ADR-0013). */
+  sys: undefined as PrismaClient | undefined,
   subjectKey: 'live-subject-key-at-least-32-characters-long' as string | null,
 }));
 const send = vi.hoisted(() =>
@@ -36,7 +38,8 @@ vi.mock('@/lib/system-scope', async (importOriginal) => {
   return {
     ...actual,
     withSystemScope: (p: Parameters<typeof actual.withSystemScope>[0], c: string, cb: Parameters<typeof actual.withSystemScope>[2]) =>
-      actual.withSystemScopeOn(state.rls!, p, c, cb),
+      // ADR-0013: a sealed scope is opened by fabrika_system only (the app role gets 42501).
+      actual.withSystemScopeOn(state.sys!, p, c, cb),
   };
 });
 vi.mock('@/lib/email/mailer', async (importOriginal) => {
@@ -126,6 +129,13 @@ beforeAll(async () => {
   }
   const { createDbClient: make } = await import('@/lib/db');
   state.rls = make(rlsUrl);
+  const sysUrl = envValue('DATABASE_URL_SYSTEM');
+  if (!sysUrl) {
+    skipReason = 'DATABASE_URL_SYSTEM not set. Run `pnpm db:rls-role` (ADR-0013).';
+    skipOrFailInCi(SUITE, skipReason);
+    return;
+  }
+  state.sys = make(sysUrl);
   admin = make(ADMIN_URL);
   try {
     await state.rls.$connect();
