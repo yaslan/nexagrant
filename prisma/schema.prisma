@@ -835,6 +835,9 @@ model SystemAlert {
   @@index([createdAt])
   @@index([source, createdAt])
   @@index([resolvedAt, createdAt])
+  // NG-551: one more index that Prisma cannot express (expression + partial), so it lives
+  // only in prisma/migrations/add-systemalert-dedupe-key-index.sql and `db push` leaves it alone:
+  // "SystemAlert_dedupeKey_open_idx" ON ((meta #> '{alertDedupeKey}'), "createdAt") WHERE "resolvedAt" IS NULL.
 }
 
 /// AKTAR-MURBCJ0A-1 — a post on the public blog (/tr/blog, landing BlogSection).

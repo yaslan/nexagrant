@@ -309,9 +309,18 @@ const DEDUPE_CANDIDATE_LIMIT = 5;
  * Write one alert, or fold it into the open alert that already says exactly the
  * same thing.
  *
- * The candidate query filters on `source` first so it rides the existing
- * `[source, createdAt]` index; `meta` is compared in JS, because two metas that
- * are equal as values are not necessarily equal as stored JSON text.
+ * The candidate query (`findOpenDuplicate`) does not ride `[source, createdAt]`:
+ * measured on 100k rows, the planner picks `SystemAlert_createdAt_idx` or a seq
+ * scan instead. A lookup by
+ * dedupe key uses the partial index `SystemAlert_dedupeKey_open_idx` on
+ * `(meta #> '{alertDedupeKey}', createdAt) WHERE resolvedAt IS NULL`
+ * (prisma/migrations/add-systemalert-dedupe-key-index.sql, NG-551), so even the
+ * first lookup of a new key is an index probe and not a walk of the open history.
+ * That index matches the SQL Prisma renders for `meta: { path, equals }`; filter
+ * on the key some other way (e.g. `->>`) and it is no longer used. A lookup by
+ * message (no dedupe key) has no index of its own; on 100k rows it is a seq scan.
+ * The final identity check compares `meta` in JS, because two metas that are
+ * equal as values are not necessarily equal as stored JSON text.
  *
  * `client` exists so a job running under a different database role, or a test,
  * can supply its own connection; production uses the singleton.
