@@ -6,7 +6,7 @@ import { contactSubjectHash } from '@/lib/email/first-contact';
 import { invitationMailBaseUrl } from '@/lib/email/invitation-mail-policy';
 import { emailOptOutHash, legacyEmailOptOutHash, signResubscribeToken } from '@/lib/email/opt-out';
 import { resubscribeBlocked, resubscribeIssuedAt } from '@/lib/email/opt-out-store';
-import { reportMailNotConfigured, smtpMailer } from '@/lib/email/mailer';
+import { reportMailNotConfigured, smtpMailer, type MailNotConfiguredReason } from '@/lib/email/mailer';
 import { renderResubscribeRequestMail } from '@/lib/email/resubscribe-request-mail';
 import { contactSubjectHashKey, emailOptOutSecret } from '@/lib/env';
 import { clientIpFrom, ipBucket } from '@/lib/leads/public-lead';
@@ -79,35 +79,40 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'too_many_requests', code: 'RESUBSCRIBE_REQUEST_RATE_LIMITED' }, { status: 429, headers: { 'Retry-After': '60' } });
     }
 
+    // NG-552 Ö-R1: a blocked and an unblocked address do the same work (the same reads, the same
+    // signing, the same config checks, the same report); only a blocked address gets a mail.
+    let notConfigured: MailNotConfiguredReason | null = null;
     const subjectKey = contactSubjectHashKey();
     if (subjectKey) {
       const subject = contactSubjectHash(address, subjectKey);
-      if (await resubscribeBlocked(address, subject)) {
-        const base = invitationMailBaseUrl();
-        const send = smtpMailer();
-        if (!base) {
-          await reportMailNotConfigured('resubscribe-request', 'app_url');
-        } else if (!send) {
-          await reportMailNotConfigured('resubscribe-request');
-        } else {
-          const token = signResubscribeToken(
-            { hash, legacyHash: legacyEmailOptOutHash(address), subject, issuedAt: await resubscribeIssuedAt() },
-            secret
-          );
-          const link = `${base}/${locale}/email-resubscribe?t=${encodeURIComponent(token)}`;
-          // Not awaited: the answer must not depend on whether the address is blocked.
-          void send(renderResubscribeRequestMail(address, link)).catch((error: unknown) => {
-            logger.error('resubscribe request mail failed', { error: error instanceof Error ? error.name : 'unknown' });
-          });
-        }
+      const blocked = await resubscribeBlocked(address, subject);
+      const issuedAt = await resubscribeIssuedAt();
+      const base = invitationMailBaseUrl();
+      const send = smtpMailer();
+      const token = signResubscribeToken({ hash, legacyHash: legacyEmailOptOutHash(address), subject, issuedAt }, secret);
+      const link = base ? `${base}/${locale}/email-resubscribe?t=${encodeURIComponent(token)}` : null;
+      notConfigured = !base ? 'app_url' : !send ? 'smtp' : null;
+      if (blocked && link && send) {
+        // Not awaited: the answer must not depend on whether the address is blocked.
+        void send(renderResubscribeRequestMail(address, link)).catch((error: unknown) => {
+          logger.error('resubscribe request mail failed', { error: error instanceof Error ? error.name : 'unknown' });
+        });
       }
     } else {
       // Without the key no lift can reach the block list (the lift refuses it), so no link is sent.
       logger.error('resubscribe request: CONTACT_SUBJECT_HASH_KEY is not set; no link sent');
     }
 
-    if (wantsPage(req)) return NextResponse.redirect(pageUrl(req, locale, 'status=sent'), 303);
-    return NextResponse.json({ ok: true, code: 'RESUBSCRIBE_REQUEST_ACCEPTED' });
+    const answer = wantsPage(req)
+      ? NextResponse.redirect(pageUrl(req, locale, 'status=sent'), 303)
+      : NextResponse.json({ ok: true, code: 'RESUBSCRIBE_REQUEST_ACCEPTED' });
+    if (notConfigured) {
+      // After the answer is built, and not awaited: a slow report cannot make the answer slower.
+      void reportMailNotConfigured('resubscribe-request', notConfigured).catch((error: unknown) => {
+        logger.error('resubscribe request: mail-not-configured report failed', { error: error instanceof Error ? error.name : 'unknown' });
+      });
+    }
+    return answer;
   } catch (error) {
     logger.error('email resubscribe request failed', { error: error instanceof Error ? error.name : 'unknown' });
     return internalError({ error: 'server' });
