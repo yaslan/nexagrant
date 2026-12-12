@@ -33,7 +33,7 @@ describe('optOutDoneKind (NG-542)', () => {
     expect(optOutDoneKind({ status: 'done', k: 'unsubscribe', t }, secret)).toBe('decline');
   });
 
-  it('ignores a hand-edited k: unsubscribe token with k=d still shows the unsubscribe kind (mutation guard)', () => {
+  it('function-level guard: optOutDoneKind ignores a hand-edited k (unsubscribe token with k=d stays unsubscribe)', () => {
     const t = tokenOf('unsubscribe');
     expect(optOutDoneKind({ status: 'done', k: 'decline', t }, secret)).toBe('unsubscribe');
     expect(optOutDoneKind({ status: 'done', k: 'd', t }, secret)).toBe('unsubscribe');

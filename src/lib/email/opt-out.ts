@@ -153,9 +153,21 @@ function optOutUrl(baseUrl: string, payload: OptOutPayload, secret: string): str
  * carry the token too). `null` when the page is not a result page or the token does not verify.
  */
 export function optOutDoneKind(query: Record<string, string | string[] | undefined>, secret: string | null): OptOutKind | null {
-  if (query.status !== 'done' || !secret) return null;
+  if (!secret) return null;
   const token = typeof query.t === 'string' ? query.t : '';
-  return verifyOptOutToken(token, secret)?.kind ?? null;
+  return optOutDoneKindOf(query, verifyOptOutToken(token, secret));
+}
+
+/**
+ * NG-542 Ö-3: {@link optOutDoneKind} for a caller that already verified the token (the result page
+ * verifies once and reuses it). Same rule: only `status=done` counts, and the kind is the token's.
+ */
+export function optOutDoneKindOf(
+  query: Record<string, string | string[] | undefined>,
+  verified: OptOutPayload | null,
+): OptOutKind | null {
+  if (query.status !== 'done') return null;
+  return verified?.kind ?? null;
 }
 
 /**
