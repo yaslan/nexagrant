@@ -137,6 +137,7 @@ BEGIN
     'CordisOrganization','CordisParticipation','CordisPartnerProfile','CordisProject',
     'CordisProjectSciVoc','CordisProjectTopic','ModuleCatalog','PartnerProfileSnapshot',
     'PartnerSearchAnnouncement','PartnerSearchIngestionRun','PartnerSearchTopicStat','PicLookupBudget','PlatformSetting','Programme',
+    'RateLimitWindow',
     'RawFetch','Session','SystemAlert','Tenant','Topic','TopicStat',
     'UnmatchedOrganization','User','VerificationToken'
   ] LOOP
