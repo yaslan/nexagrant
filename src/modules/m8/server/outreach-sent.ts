@@ -39,6 +39,12 @@ export async function markOutreachStepSent(
   });
   if (!step) return 'not_found';
 
+  // NG-553: the seat and every row of the series are locked before they are read. A close that commits
+  // while this mark runs has to wait for it, and this mark waits for a close that is still open; either
+  // way the reads below see the committed state, so a closed series can never be marked SENT.
+  await tx.$queryRaw`SELECT "id" FROM "ConsortiumSeat" WHERE "tenantId" = ${tenantId} AND "id" = ${step.seatId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT "id" FROM "OutreachStep" WHERE "tenantId" = ${tenantId} AND "seriesId" = ${step.seriesId} ORDER BY "id" FOR UPDATE`;
+
   const seat = await tx.consortiumSeat.findFirst({
     where: { id: step.seatId, tenantId },
     select: { id: true, status: true, organizationId: true },
