@@ -9,20 +9,34 @@ const NOW = new Date('2026-12-10T09:00:00Z');
 interface FakeStep {
   id: string;
   seatId: string;
+  seriesId: string;
   organizationId: string;
   day: number;
   dueAt: Date;
   status: 'PENDING' | 'DRAFTED' | 'SENT' | 'CANCELLED' | 'DONE';
 }
 
-function fakeTx(opts: { step: FakeStep | null; seat: { status: string; organizationId: string | null } | null; updateCount?: number }) {
+interface FakeSeriesRow {
+  seriesId: string;
+  status: FakeStep['status'];
+  outcome: 'ACCEPTED' | 'DECLINED' | 'SUPERSEDED' | 'MISSED' | 'NO_RESPONSE' | null;
+}
+
+function fakeTx(opts: {
+  step: FakeStep | null;
+  seat: { status: string; organizationId: string | null } | null;
+  /** The rows of the step's series (all statuses). Default: none, which is an open series. */
+  seriesRows?: FakeSeriesRow[];
+  updateCount?: number;
+}) {
   const stepFindFirst = vi.fn(async () => opts.step);
   const seatFindFirst = vi.fn(async () => (opts.seat ? { id: opts.step?.seatId ?? 'seat-1', ...opts.seat } : null));
+  const seriesFindMany = vi.fn(async () => opts.seriesRows ?? []);
   // `updateCount` is what the database answers for the conditional write; by default it follows the step's status.
   const updateMany = vi.fn(async () => ({ count: opts.updateCount ?? (opts.step?.status === 'DRAFTED' ? 1 : 0) }));
   const auditCreate = vi.fn(async () => ({ id: 'ae-1' }));
   const tx = {
-    outreachStep: { findFirst: stepFindFirst, updateMany },
+    outreachStep: { findFirst: stepFindFirst, findMany: seriesFindMany, updateMany },
     consortiumSeat: { findFirst: seatFindFirst },
     auditEvent: { create: auditCreate },
   };
@@ -32,6 +46,7 @@ function fakeTx(opts: { step: FakeStep | null; seat: { status: string; organizat
 const drafted = (over: Partial<FakeStep> = {}): FakeStep => ({
   id: 'st-1',
   seatId: 'seat-1',
+  seriesId: 'series-1',
   organizationId: 'org-1',
   day: 1,
   dueAt: new Date('2026-12-09T09:00:00Z'),
@@ -110,6 +125,50 @@ describe('markOutreachStepSent (NG-19 FE-3.3 "Gönderdim")', () => {
       expect(updateMany).not.toHaveBeenCalled();
       expect(auditCreate).not.toHaveBeenCalled();
     }
+  });
+
+  // NG-538: a closed series is not markable, whatever the seat says. The re-invitation case is the
+  // one the seat check alone misses: the seat is INVITED again to the same organisation.
+  describe('NG-538: a step of a closed series', () => {
+    const closing: Array<[string, FakeSeriesRow]> = [
+      ['was ACCEPTED (the reminders cancelled as ACCEPTED)', { seriesId: 'series-1', status: 'CANCELLED', outcome: 'ACCEPTED' }],
+      ['was DECLINED (the reminders cancelled as DECLINED)', { seriesId: 'series-1', status: 'CANCELLED', outcome: 'DECLINED' }],
+      ['was SUPERSEDED (another series took the seat)', { seriesId: 'series-1', status: 'CANCELLED', outcome: 'SUPERSEDED' }],
+      ['ended with NO_RESPONSE (the close step is DONE)', { seriesId: 'series-1', status: 'DONE', outcome: 'NO_RESPONSE' }],
+    ];
+
+    it.each(closing)('a series that %s → not_markable, the row is not written', async (_name, closingRow) => {
+      const { tx, updateMany } = fakeTx({
+        step: drafted(),
+        seat: { status: 'INVITED', organizationId: 'org-1' },
+        seriesRows: [closingRow, { seriesId: 'series-1', status: 'DRAFTED', outcome: null }],
+      });
+      expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', actorId: ACTOR, now: NOW })).toBe('not_markable');
+      expect(updateMany).not.toHaveBeenCalled();
+    });
+
+    it('a declined series whose seat was invited again to the same organisation → not_markable (the old draft)', async () => {
+      const { tx, updateMany } = fakeTx({
+        step: drafted(),
+        seat: { status: 'INVITED', organizationId: 'org-1' },
+        seriesRows: [{ seriesId: 'series-1', status: 'CANCELLED', outcome: 'DECLINED' }],
+      });
+      expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', actorId: ACTOR, now: NOW })).toBe('not_markable');
+      expect(updateMany).not.toHaveBeenCalled();
+    });
+
+    it('a series whose reminders were only cancelled as MISSED stays open → marked', async () => {
+      const { tx, updateMany } = fakeTx({
+        step: drafted({ day: 10 }),
+        seat: { status: 'INVITED', organizationId: 'org-1' },
+        seriesRows: [
+          { seriesId: 'series-1', status: 'CANCELLED', outcome: 'MISSED' },
+          { seriesId: 'series-1', status: 'DRAFTED', outcome: null },
+        ],
+      });
+      expect(await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', actorId: ACTOR, now: NOW })).toBe('marked');
+      expect(updateMany).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('reports not_found for a step outside the tenant (the lookup carries the tenant)', async () => {

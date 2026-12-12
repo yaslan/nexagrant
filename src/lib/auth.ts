@@ -38,6 +38,7 @@ import {
 import {
   bootstrapOAuthTenant,
   decideOAuthSignIn,
+  normalizeSignupEmail,
   probeInviteCode,
   registerOAuthUserWithInvite,
 } from './oauth-registration';
@@ -230,11 +231,20 @@ const safeAdapter: Adapter = {
         await clearRegistrationAcknowledgementCookie();
       }
     }
+    // NG-536 F2 — the plain registration (no invitation, no code) is the only
+    // write on this path that needs nothing from the person. signIn already
+    // refuses it while SIGNUP_INVITE_ONLY is on; this is the same rule at the
+    // write itself. It sits outside the try below, whose catch turns a DB error
+    // into a fake user: a refusal must never become one.
+    if (signupInviteOnly()) {
+      throw new Error('registration refused: sign-up is invite-only (SIGNUP_INVITE_ONLY)');
+    }
     try {
       const created = await inIdentityScope('auth.adapter.createUser', (tx) =>
         tx.user.create({
           data: {
-            email: user.email,
+            // NG-536 F3 — the same normalisation as decideOAuthSignIn.
+            email: normalizeSignupEmail(user.email),
             name: user.name ?? null,
             image: user.image ?? null,
             emailVerified: user.emailVerified ?? null,
@@ -247,7 +257,8 @@ const safeAdapter: Adapter = {
       console.warn(`[AuthAdapter.createUser] DB error/fallback: ${errorMessage(e)}`);
       return {
         id: `user-oauth-${Date.now()}`,
-        email: user.email,
+        // NG-536 F3 — the fallback returns the address as it would have been stored.
+        email: normalizeSignupEmail(user.email),
         name: user.name || user.email?.split("@")[0],
         image: user.image,
         emailVerified: new Date(),
@@ -521,7 +532,8 @@ export const authConfig = {
         readiness: { label: "Readiness result", type: "text" },
       },
       async authorize(credentials) {
-        const email = (credentials?.email as string)?.trim()?.toLowerCase();
+        // NG-536 F3 — the one sign-up normaliser (see src/lib/signup-email.ts).
+        const email = typeof credentials?.email === "string" ? normalizeSignupEmail(credentials.email) : "";
         if (!email) return null;
 
         const acknowledgement = credentials?.acknowledgement;

@@ -14,7 +14,7 @@ import { visibleSeatCandidates } from '@/lib/scoring/seat-candidate-view';
 import { findOpportunityTopic } from '@/modules/m8/server/matching';
 import { listBudgetShares, type BudgetShareView } from '@/lib/gates/readiness-records';
 import { loadG1ConsortiumInputs, type G1ConsortiumInputs } from '@/lib/gates/g1-consortium';
-import { groupDraftedStepsBySeat, loadDraftedOutreachSteps, visibleDraftedSteps } from '@/modules/m8/server/outreach-drafts';
+import { closedSeriesIds, groupDraftedStepsBySeat, loadDraftedOutreachSteps, visibleDraftedSteps } from '@/modules/m8/server/outreach-drafts';
 import { buildOutreachCalendars, loadOutreachSeriesRows, type OutreachCalendar } from '@/modules/m8/server/outreach-calendar';
 import { buildSeatDrafts, type OutreachTemplateSet, type SeatDraftView } from './seat-drafts';
 import { canSendFirstMessage, loadFirstMessageControl } from './first-message-control';
@@ -232,7 +232,11 @@ export default async function ConsortiumPage({
           const projectTitle = opportunity.title;
           // NG-422 (K1-1): the visibility rule lives in visibleDraftedSteps (one place). The
           // institution is the step's own organisation, not the seat's current one.
-          const shown = visibleDraftedSteps(draftedSteps, seats);
+          // NG-538: the closed-series set comes from the rows of the same seats (closedSeriesIds).
+          const seriesRows = await withTenant(tenantId, (tx) =>
+            loadOutreachSeriesRows(tx, tenantId, seats.map((s) => s.id))
+          );
+          const shown = visibleDraftedSteps(draftedSteps, seats, closedSeriesIds(seriesRows));
           drafts = buildSeatDrafts(groupDraftedStepsBySeat(shown), templates, (step) => ({
             institution: orgs.find((o) => o.id === step.organizationId)?.name ?? '',
             callCode: topic?.identifier ?? '',

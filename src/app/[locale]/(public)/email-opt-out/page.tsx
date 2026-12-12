@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { CircleAlert, CircleCheck } from 'lucide-react';
 import { emailOptOutSecret } from '@/lib/env';
-import { optOutCopyKey, verifyOptOutToken, type OptOutKind } from '@/lib/email/opt-out';
+import { optOutCopyKey, verifyOptOutToken, verifyResubscribeToken, type OptOutKind } from '@/lib/email/opt-out';
 
 type PageProps = {
   params: Promise<{ locale: string }>;
@@ -37,6 +37,9 @@ export default async function EmailOptOutPage({ params, searchParams }: PageProp
   const copySource = verified?.source ?? 'invitation';
   const payload = !doneKind ? verified : null;
   const invalid = !doneKind && !payload;
+  // NG-502 B-1 (A): the result page of an unsubscribe carries a lift link when the route signed one.
+  const liftToken = doneKind && typeof query.r === 'string' && secret ? query.r : '';
+  const liftable = liftToken !== '' && verifyResubscribeToken(liftToken, secret ?? '') !== null;
 
   return (
     <div className="flex-1 flex flex-col bg-background text-ink">
@@ -56,6 +59,18 @@ export default async function EmailOptOutPage({ params, searchParams }: PageProp
             <>
               <h1 className="mt-3 text-xl font-semibold">{t(`done.${optOutCopyKey(doneKind, copySource)}.heading`)}</h1>
               <p className="mt-2">{t(`done.${optOutCopyKey(doneKind, copySource)}.body`)}</p>
+              {liftable ? (
+                <p className="mt-4">
+                  <a href={`/${locale}/email-resubscribe?t=${encodeURIComponent(liftToken)}`} data-testid="email-opt-out-lift" className="underline">
+                    {t('lift.link')}
+                  </a>
+                </p>
+              ) : null}
+              <p className="mt-2">
+                <a href={`/${locale}/email-resubscribe-request`} data-testid="email-opt-out-request" className="underline">
+                  {t('request.link')}
+                </a>
+              </p>
             </>
           ) : payload ? (
             <form method="post" action={`/api/email/opt-out?t=${encodeURIComponent(token)}`}>

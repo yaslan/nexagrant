@@ -50,8 +50,33 @@ function repoWithWorktree(): { main: string; wt: string } {
   return { main, wt };
 }
 
+/** Reads the SHARED file, not the effective value: an inherited GIT_CONFIG_* / `-c core.bare=false` masks it (NG-546). */
 function bare(main: string): string {
-  return git(main, 'config', '--get', 'core.bare').stdout.trim();
+  return git(main, 'config', '--file', join(main, '.git', 'config'), '--get', 'core.bare').stdout.trim();
+}
+
+const GUARD = join(ROOT, 'scripts', 'git-core-bare.sh');
+
+/**
+ * Runs core_bare_guard in `cwd` with a `git` shell function in front of real git
+ * (NG-546-fix1). `--path-format` fails the way git < 2.31 does (no stdout, exit
+ * 129). With `commonDir` given, `rev-parse --git-common-dir` prints that value
+ * (empty = a rev-parse that printed nothing). Every other call is real git.
+ */
+function runGuard(cwd: string, commonDir?: string) {
+  const script = [
+    '. "$GUARD"',
+    'git() {',
+    '  case "$*" in *--path-format*) echo "unknown option: --path-format" >&2; return 129;; esac',
+    '  if [ "$1" = rev-parse ] && [ "$2" = --git-common-dir ] && [ -n "${SHIM_GCD+x}" ]; then printf "%s\\n" "$SHIM_GCD"; return 0; fi',
+    '  command git "$@"',
+    '}',
+    'core_bare_guard pre-commit',
+  ].join('\n');
+  const guardEnv: NodeJS.ProcessEnv = { ...env, GUARD };
+  delete guardEnv.SHIM_GCD;
+  if (commonDir !== undefined) guardEnv.SHIM_GCD = commonDir;
+  return spawnSync('sh', ['-c', script], { cwd, env: guardEnv, encoding: 'utf8' });
 }
 
 /** A `pnpm` first on PATH that leaves a marker and runs `then` (shell). */
@@ -90,6 +115,62 @@ describe('githooks/pre-commit', () => {
     git(main, 'config', 'core.bare', 'false');
     expect(git(wt, 'commit', '-qm', 'note').status).toBe(0);
     expect(git(wt, 'log', '-1', '--format=%s').stdout.trim()).toBe('note');
+  });
+
+  test('an injected core.bare=false (env override) does not hide core.bare=true in the shared config', () => {
+    const { main, wt } = repoWithWorktree();
+    writeFileSync(join(wt, 'note.txt'), 'x\n');
+    git(wt, 'add', 'note.txt');
+    git(main, 'config', 'core.bare', 'true');
+    // git 2.43 `config --get` honours these; the guard must read the shared file instead (NG-546).
+    const injected = { ...env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.bare', GIT_CONFIG_VALUE_0: 'false' };
+    const refused = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'note'], {
+      cwd: wt,
+      env: injected,
+      encoding: 'utf8',
+    });
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('pre-commit: paylaşılan git yapılandırmasında core.bare=true');
+    expect(bare(main)).toBe('true');
+  });
+
+  test('a core.bare=true that arrives through an [include] of the shared config is refused (NG-546-fix1)', () => {
+    const { main, wt } = repoWithWorktree();
+    writeFileSync(join(wt, 'note.txt'), 'x\n');
+    git(wt, 'add', 'note.txt');
+    // The key sits only in the included file; the shared config reaches it through [include].
+    writeFileSync(join(main, '.git', 'inc.cfg'), '[core]\n\tbare = true\n');
+    git(main, 'config', 'include.path', 'inc.cfg');
+
+    const refused = git(wt, 'commit', '-qm', 'note');
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('pre-commit: paylaşılan git yapılandırmasında core.bare=true');
+    // Only the include carries it: git init wrote `bare = false` into the shared file itself.
+    expect(bare(main)).toBe('false');
+  });
+
+  test('an unreadable common dir is refused, not passed (fail-closed, NG-546-fix1)', () => {
+    const { main, wt } = repoWithWorktree();
+
+    // rev-parse prints nothing: the guard cannot locate the shared config.
+    const empty = runGuard(wt, '');
+    expect(empty.status).toBe(1);
+    expect(empty.stderr).toContain('git ortak dizini ya da onun config dosyası okunamadı');
+
+    // rev-parse prints a path with no config file behind it.
+    const missing = runGuard(wt, join(main, 'no-such-dir'));
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain('okunamadı');
+  });
+
+  test('old git (no --path-format) still refuses while core.bare=true in the shared config', () => {
+    const { main, wt } = repoWithWorktree();
+    git(main, 'config', 'core.bare', 'true');
+
+    // The wrapper rejects --path-format as git < 2.31 does; the guard must not depend on it.
+    const refused = runGuard(wt);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('pre-commit: paylaşılan git yapılandırmasında core.bare=true');
   });
 });
 

@@ -66,6 +66,12 @@ const { legacyEmailOptOutHash } = await import('@/lib/email/opt-out');
 const { INVITATION_MAIL_ACCEPTED, INVITATION_MAIL_FAILED } = await import('@/lib/email/invitation-mail-policy');
 const { MailSendError } = await import('@/lib/email/mailer');
 const { NextRequest } = await import('next/server');
+const resubscribeRoute = await import('@/app/api/email/resubscribe/route');
+const { resubscribePayloadFor, signResubscribeToken } = await import('@/lib/email/opt-out');
+const { EMAIL_RESUBSCRIBED } = await import('@/lib/email/opt-out-store');
+const { contactSubjectHash } = await import('@/lib/email/first-contact');
+const SUBJECT_KEY = 'live-subject-key-at-least-32-characters-long';
+const subjectOf = (email: string) => contactSubjectHash(email, SUBJECT_KEY);
 
 let admin: PrismaClient | undefined;
 let ready = false;
@@ -286,5 +292,146 @@ describe('POST /api/invitations and the opt-out', () => {
     state.scope = { ...state.scope, tenantId: otherTenantId };
     expect((await invite(email)).body).toMatchObject({ emailSent: true });
     expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** An opt-out link carrying the ContactBlock key, as the mail of a first message does. */
+function subjectToken(email: string, kind: 'unsubscribe' | 'decline', tenant: string = tenantId) {
+  return signOptOutToken({ kind, hash: emailOptOutHash(email, SECRET), source: 'invitation', tenantId: tenant, subject: subjectOf(email) }, SECRET);
+}
+const liftToken = (email: string) => signResubscribeToken(resubscribePayloadFor(email, subjectOf(email), SECRET), SECRET);
+const lift = (t: string, body = 'confirm=1') =>
+  resubscribeRoute.POST(
+    new NextRequest(`http://localhost/api/email/resubscribe?t=${encodeURIComponent(t)}`, {
+      method: 'POST',
+      body,
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    })
+  );
+const blockRows = (email: string) => admin!.contactBlock.count({ where: { subjectHash: subjectOf(email) } });
+const liftRows = (email: string) =>
+  admin!.auditEvent.count({
+    where: { tenantId: null, type: EMAIL_RESUBSCRIBED, target: { in: [emailOptOutHash(email, SECRET), legacyEmailOptOutHash(email)] } },
+  });
+
+describe('NG-502 Ö-1: the recipient lifts their own opt-out (every path)', () => {
+  const liftedEmails: string[] = [];
+  const fresh = () => {
+    const e = nextEmail();
+    liftedEmails.push(e);
+    return e;
+  };
+
+  afterAll(async () => {
+    if (!admin || liftedEmails.length === 0) return;
+    const targets = liftedEmails.flatMap((e) => [emailOptOutHash(e, SECRET), legacyEmailOptOutHash(e)]);
+    await admin.auditEvent.deleteMany({ where: { tenantId: null, type: requireId(EMAIL_RESUBSCRIBED, 'type'), target: { in: presentIds(targets) } } });
+    await admin.contactBlock.deleteMany({ where: { subjectHash: { in: presentIds(liftedEmails.map(subjectOf)) } } });
+  });
+
+  test('a lift clears the unsubscribe on every path: the invitation mail goes out again, the block row is gone, the opt-out row stays', async () => {
+    const email = fresh();
+    expect((await oneClick(subjectToken(email, 'unsubscribe'))).status).toBe(200);
+    expect(await blockRows(email)).toBe(1);
+    expect((await invite(email)).body).toMatchObject({ emailSent: false, reason: 'opted_out' });
+
+    const res = await lift(liftToken(email));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, code: 'RESUBSCRIBED' });
+
+    expect(await blockRows(email)).toBe(0);
+    expect(await rows(EMAIL_UNSUBSCRIBED, email)).toBe(1);
+    expect(await liftRows(email)).toBe(2);
+    expect(await isEmailOptedOut(email, tenantId)).toBe(false);
+    expect(await isEmailOptedOut(email, otherTenantId)).toBe(false);
+    send.mockClear();
+    expect((await invite(email)).body).toMatchObject({ emailSent: true });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  test('a lift also clears a decline, for every tenant it was given to', async () => {
+    const email = fresh();
+    await confirm(subjectToken(email, 'decline', otherTenantId));
+    expect(await isEmailOptedOut(email, otherTenantId)).toBe(true);
+    expect(await lift(liftToken(email))).toMatchObject({ status: 200 });
+    expect(await isEmailOptedOut(email, otherTenantId)).toBe(false);
+  });
+
+  test('a lift clears an NG-42 SHA-256 opt-out too (the target written before NG-502)', async () => {
+    const email = fresh();
+    expect((await oneClick(legacyToken(email, 'unsubscribe'))).status).toBe(200);
+    expect(await isEmailOptedOut(email, otherTenantId)).toBe(true);
+    expect(await lift(liftToken(email))).toMatchObject({ status: 200 });
+    expect(await isEmailOptedOut(email, otherTenantId)).toBe(false);
+  });
+
+  test('an opt-out clicked after the lift counts again', async () => {
+    const email = fresh();
+    await oneClick(subjectToken(email, 'unsubscribe'));
+    await lift(liftToken(email));
+    expect(await isEmailOptedOut(email, tenantId)).toBe(false);
+    expect((await oneClick(subjectToken(email, 'unsubscribe'))).status).toBe(200);
+    expect(await isEmailOptedOut(email, tenantId)).toBe(true);
+    expect(await blockRows(email)).toBe(1);
+  });
+
+  test('a broken or wrong-kind token is refused and changes nothing', async () => {
+    const email = fresh();
+    await oneClick(subjectToken(email, 'unsubscribe'));
+    const before = await blockRows(email);
+    const forged = signResubscribeToken(resubscribePayloadFor(email, subjectOf(email), SECRET), 'another-secret-another-secret-another');
+    expect((await lift(forged)).status).toBe(400);
+    expect((await lift(subjectToken(email, 'unsubscribe'))).status).toBe(400);
+    expect((await lift('not-a-token')).status).toBe(400);
+    expect((await lift(liftToken(email), 'x=1')).status).toBe(400);
+    expect(await blockRows(email)).toBe(before);
+    expect(await liftRows(email)).toBe(0);
+    expect(await isEmailOptedOut(email, tenantId)).toBe(true);
+  });
+
+  test('NG-502 D-3: a lift token works once; the same token again is refused and changes nothing', async () => {
+    const email = fresh();
+    await oneClick(subjectToken(email, 'unsubscribe'));
+    const t = liftToken(email);
+    expect((await lift(t)).status).toBe(200);
+    expect(await liftRows(email)).toBe(2);
+    expect((await lift(t)).status).toBe(400);
+    expect(await liftRows(email)).toBe(2);
+    expect(await isEmailOptedOut(email, tenantId)).toBe(false);
+  });
+
+  test('NG-502 D-3: a token signed before a later opt-out cannot lift that opt-out', async () => {
+    const email = fresh();
+    await oneClick(subjectToken(email, 'unsubscribe'));
+    expect((await lift(liftToken(email))).status).toBe(200);
+    const older = liftToken(email);
+    await new Promise((r) => setTimeout(r, 5));
+    expect((await oneClick(subjectToken(email, 'unsubscribe'))).status).toBe(200);
+    expect((await lift(older)).status).toBe(400);
+    expect(await isEmailOptedOut(email, tenantId)).toBe(true);
+    expect(await blockRows(email)).toBe(1);
+  });
+
+  test('NG-502 D-4: a lift with nothing to lift is ok and writes no AuditEvent row', async () => {
+    const email = fresh();
+    expect(await lift(liftToken(email))).toMatchObject({ status: 200 });
+    expect(await liftRows(email)).toBe(0);
+  });
+
+  test('NG-502 D-6: a body over 1 KB is refused with 413 before anything is lifted', async () => {
+    const email = fresh();
+    await oneClick(subjectToken(email, 'unsubscribe'));
+    expect((await lift(liftToken(email), `confirm=1&locale=${'x'.repeat(2000)}`)).status).toBe(413);
+    expect(await blockRows(email)).toBe(1);
+    expect(await liftRows(email)).toBe(0);
+  });
+
+  test('NG-502 D-6: each POST that passes the token check spends the token budget; the 21st is 429', async () => {
+    const email = fresh();
+    const t = liftToken(email);
+    const statuses: number[] = [];
+    for (let i = 0; i < 21; i += 1) statuses.push((await lift(t)).status);
+    expect(statuses.slice(0, 20).every((s) => s === 200)).toBe(true);
+    expect(statuses[20]).toBe(429);
   });
 });

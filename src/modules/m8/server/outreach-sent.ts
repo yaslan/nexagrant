@@ -1,13 +1,14 @@
 import type { TenantTx } from '@/lib/db';
 import { isPresentId } from '@/lib/required-id';
-import { visibleDraftedSteps } from './outreach-drafts';
+import { closedSeriesIds, visibleDraftedSteps } from './outreach-drafts';
 
 /**
  * NG-19 (FE-3.3): the "Gönderdim" mark. The user copied a DRAFTED follow-up, sent it from their own
  * mail program (mailto, NG-512), and records it here. The app sends nothing.
  *
- * The write is DRAFTED → SENT on one row, conditional on DRAFTED and on the seat rule of
- * visibleDraftedSteps (the seat is still INVITED for that organisation). The scheduler acts only on
+ * The write is DRAFTED → SENT on one row, conditional on DRAFTED and on the visibility rule of
+ * visibleDraftedSteps (the seat is still INVITED for that organisation, and the series is not closed:
+ * NG-538). A step of a closed series is not_markable and nothing is written. The scheduler acts only on
  * PENDING rows, so a marked step is never drafted or sent again, and the reminders of the series
  * keep their own due dates.
  *
@@ -34,7 +35,7 @@ export async function markOutreachStepSent(
   }
   const step = await tx.outreachStep.findFirst({
     where: { id: stepId, tenantId },
-    select: { id: true, seatId: true, organizationId: true, day: true, dueAt: true, status: true },
+    select: { id: true, seatId: true, seriesId: true, organizationId: true, day: true, dueAt: true, status: true },
   });
   if (!step) return 'not_found';
 
@@ -42,7 +43,13 @@ export async function markOutreachStepSent(
     where: { id: step.seatId, tenantId },
     select: { id: true, status: true, organizationId: true },
   });
-  const visible = seat !== null && visibleDraftedSteps([step], [seat]).length === 1;
+  // NG-538: the series state is read from the rows of the same series (the close and cancel steps).
+  const seriesRows = await tx.outreachStep.findMany({
+    where: { tenantId, seriesId: step.seriesId },
+    select: { seriesId: true, status: true, outcome: true },
+  });
+  const closed = closedSeriesIds(seriesRows);
+  const visible = seat !== null && visibleDraftedSteps([step], [seat], closed).length === 1;
   if (step.status !== 'DRAFTED' || !visible) return 'not_markable';
 
   const result = await tx.outreachStep.updateMany({

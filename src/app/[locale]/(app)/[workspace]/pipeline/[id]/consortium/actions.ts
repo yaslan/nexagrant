@@ -23,6 +23,7 @@ import {
 } from '@/modules/m8/server/actions';
 import { markOutreachStepSent as markOutreachStepSentRow } from '@/modules/m8/server/outreach-sent';
 import { canSendFirstMessage } from './first-message-control';
+import { assertModuleWrite } from '@/lib/modules/access';
 import {
   SEAT_CONFIRM_CONFLICT_CODE,
   SEAT_NOT_CONFIRMABLE_CODE,
@@ -102,6 +103,8 @@ export type MarkOutreachSentResult = { ok: true } | { ok: false; code: typeof OU
 export async function markOutreachStepSentAction(stepId: string): Promise<MarkOutreachSentResult> {
   const { tenantId, userId, role } = await requireTenantAction();
   if (!canSendFirstMessage(role)) throw new ForbiddenRoleError('send_first_message');
+  // Module gate (CLAUDE.md §3-4; FO-41 write): M8 off, or outside the plan, refuses before the row is touched.
+  await assertModuleWrite('M8');
   // Input check (CLAUDE.md: Zod at the server action). A malformed id is "not markable", not a thrown error.
   const id = z.string().min(1).max(64).safeParse(stepId);
   if (!id.success) return { ok: false, code: OUTREACH_NOT_MARKABLE_CODE };
