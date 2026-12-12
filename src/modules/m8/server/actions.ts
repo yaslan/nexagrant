@@ -2,6 +2,7 @@
 
 import { withTenant } from '@/lib/db';
 import { ForbiddenRoleError, requireTenantAction } from '@/lib/tenant';
+import { assertModuleWrite } from '@/lib/modules/access';
 import { isPresentId } from '@/lib/required-id';
 import { PILOT_EXPIRED_CODE, isPilotExpired, type PilotExpiredCode } from '@/lib/pilot-expired';
 import { FORBIDDEN_ROLE_CODE, isForbiddenRole, type ForbiddenRoleCode } from '@/lib/forbidden-role';
@@ -47,6 +48,8 @@ export async function computeSeatCandidates(opportunityId: string, seatId: strin
   // ones (`runSeatMatch`), so an expired pilot is refused here, before anything
   // is read or deleted (İNCELEME-30 B-1, TASK-MUN39FIAKFY2R).
   const { tenantId } = await requireTenantAction({ can: 'manage_workspaces' });
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the candidates are deleted and rewritten.
+  await assertModuleWrite('M8');
   // Client-supplied: with `seatId` undefined the lookup below matches any seat
   // and the rewrite clears every seat's candidates (TASK-MUMSUA77J1C6Q).
   if (!isPresentId(seatId) || !isPresentId(opportunityId)) {
@@ -79,6 +82,8 @@ export async function inviteCandidateToSeat(
   opportunityId: string
 ) {
   const { tenantId } = await requireTenantAction({ can: 'manage_workspaces' });
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the seat is offered.
+  await assertModuleWrite('M8');
   // Client-supplied: with either id missing the write below would reassign every
   // seat of the opportunity, or of the tenant (TASK-MUN2KUHP1BP18).
   if (!isPresentId(seatId) || !isPresentId(opportunityId)) {
@@ -107,6 +112,8 @@ export async function confirmSeatAssignment(seatId: string, opportunityId: strin
   if (!canConfirmSeat(role)) {
     throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
   }
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the seat is confirmed.
+  await assertModuleWrite('M8');
   if (!isPresentId(seatId) || !isPresentId(opportunityId)) {
     throw new Error('Seat not found in this workspace.');
   }
@@ -206,6 +213,8 @@ export type DeclineSeatResult =
 export async function declineSeatInvitation(input: unknown): Promise<DeclineSeatResult> {
   const { tenantId, role } = await requireTenantAction();
   if (!canDeclineSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the invitation is declined.
+  await assertModuleWrite('M8');
   const parsed = DeclineSeatInput.safeParse(input);
   if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
   const { seatId, opportunityId, expectedOrganizationId } = parsed.data;
@@ -267,6 +276,8 @@ export type SetSeatMemberStageResult =
  */
 export async function setSeatMemberStage(input: unknown): Promise<SetSeatMemberStageResult> {
   const { tenantId } = await requireTenantAction({ can: 'manage_workspaces' });
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the member stage is written.
+  await assertModuleWrite('M8');
   const parsed = MemberStageInput.safeParse(input);
   if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
   const { seatId, opportunityId, stage, loiReceivedAt, loiDocumentUrl } = parsed.data;
@@ -321,6 +332,8 @@ export type SeatMemberRecordResult =
 export async function recordSeatNdaAction(input: unknown): Promise<SeatMemberRecordResult> {
   const { tenantId, userId, role } = await requireTenantAction();
   if (!canConfirmSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the NDA is recorded.
+  await assertModuleWrite('M8');
   const parsed = SeatMemberInput.safeParse(input);
   if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
   const { seatId, opportunityId, expectedOrganizationId } = parsed.data;
@@ -353,6 +366,8 @@ export async function recordSeatNdaAction(input: unknown): Promise<SeatMemberRec
 export async function withdrawSeatMemberAction(input: unknown): Promise<SeatMemberRecordResult> {
   const { tenantId, userId, role } = await requireTenantAction();
   if (!canConfirmSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the withdrawal is recorded.
+  await assertModuleWrite('M8');
   const parsed = WithdrawSeatMemberInput.safeParse(input);
   if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
   const { seatId, opportunityId, expectedOrganizationId, reason } = parsed.data;

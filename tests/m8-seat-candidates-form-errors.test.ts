@@ -27,6 +27,8 @@ vi.mock('@/lib/db', () => ({
 }));
 vi.mock('@/modules/m8/server/matching', () => ({ generateSeatCandidates: m.match }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+// NG-555: the M8 write gate is covered by tests/modules/m8-write-gate.test.ts; here it lets writes through.
+vi.mock('@/lib/modules/access', () => ({ assertModuleWrite: async () => undefined }));
 
 import { computeSeatCandidatesForm } from '@/modules/m8/server/actions';
 import { SeatNotFoundError } from '@/modules/m8/server/errors';

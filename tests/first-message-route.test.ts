@@ -9,7 +9,31 @@ import { FirstMessageBody } from '@/lib/email/first-message-request';
  * The route is driven directly with its collaborators mocked, so no database or SMTP is needed.
  */
 
-const state = vi.hoisted(() => ({ role: 'TENANT_OWNER' as string }));
+const state = vi.hoisted(() => ({
+  role: 'TENANT_OWNER' as string,
+  /** NG-555 (Ö-5): the M1 gate. 'open' | 'off' | 'read-only'. */
+  m1: 'open' as 'open' | 'off' | 'read-only',
+}));
+
+vi.mock('@/lib/modules/access', () => {
+  class ModuleAccessError extends Error {
+    constructor(
+      readonly moduleId: string,
+      readonly status: string,
+      readonly reason: string
+    ) {
+      super(`Module ${moduleId} is not available (${status}/${reason}).`);
+      this.name = 'ModuleAccessError';
+    }
+  }
+  return {
+    ModuleAccessError,
+    assertModuleWrite: vi.fn(async (moduleId: string) => {
+      if (state.m1 === 'off') throw new ModuleAccessError(moduleId, 'OFF', 'MODULE_OFF');
+      if (state.m1 === 'read-only') throw new ModuleAccessError(moduleId, 'ON', 'READ_ONLY_PLAN');
+    }),
+  };
+});
 
 vi.mock('@/lib/tenant', () => ({
   requireTenantApi: vi.fn(async () => ({
@@ -68,6 +92,32 @@ const send = vi.mocked(sendFirstMessage);
 beforeEach(() => {
   send.mockClear();
   state.role = 'TENANT_OWNER';
+  state.m1 = 'open';
+});
+
+describe('POST /api/outreach/first-message M1 module gate (NG-555 Ö-5)', () => {
+  it('M1 OFF → 403 MODULE_OFF, and no mail is sent', async () => {
+    state.m1 = 'off';
+    const res = await POST(request(VALID));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ success: false, reason: 'MODULE_OFF', module: 'M1' });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('M1 read-only plan (Discover) → 403 READ_ONLY_PLAN, and no mail is sent', async () => {
+    state.m1 = 'read-only';
+    const res = await POST(request(VALID));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ success: false, reason: 'READ_ONLY_PLAN', module: 'M1' });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('M1 ON → the send runs as before (200)', async () => {
+    state.m1 = 'open';
+    const res = await POST(request(VALID));
+    expect(res.status).toBe(200);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('rbac: send_first_message (NG-97 review B1)', () => {

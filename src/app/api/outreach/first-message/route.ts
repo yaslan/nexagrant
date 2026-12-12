@@ -10,6 +10,7 @@ import { sendFirstMessage } from '@/lib/email/first-message-send';
 import { FirstMessageBody } from '@/lib/email/first-message-request';
 import { readFirstMessageSendEnabled } from '@/lib/email/first-message-send-setting';
 import { smtpMailer } from '@/lib/email/mailer';
+import { assertModuleWrite, ModuleAccessError } from '@/lib/modules/access';
 import { requireTenantApi } from '@/lib/tenant';
 
 /**
@@ -31,6 +32,18 @@ export async function POST(req: Request) {
   // NG-97 review B1: the write gate alone lets any member mail a third party. Owner and admin only.
   if (!can(asRole(role), 'send_first_message')) {
     return NextResponse.json({ success: false, reason: 'forbidden_role' }, { status: 403 });
+  }
+
+  // NG-555 (Ö-5): this route mails a real partner, so the M1 module gate (state AND plan, and
+  // read-only plans refused) runs before any body parsing, config check or send. Same answer shape
+  // as src/lib/calls/call-detail-api.ts: 403 with the refusal code and the module id.
+  try {
+    await assertModuleWrite('M1');
+  } catch (error) {
+    if (error instanceof ModuleAccessError) {
+      return NextResponse.json({ success: false, reason: error.reason, module: error.moduleId }, { status: 403 });
+    }
+    throw error;
   }
 
   const raw = await req.json().catch(() => null);
