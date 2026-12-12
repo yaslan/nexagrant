@@ -671,6 +671,15 @@ model PicLookupBudget {
   updatedAt DateTime @updatedAt
 }
 
+// NG-543: a fixed request window that every app process shares (the lift POST of an e-mail opt-out).
+// `bucket` is a SHA-256 of the caller's bucket name, never the name. Global (no tenantId), policy-less like
+// PicLookupBudget. Written only by src/lib/rate-limit-window.ts. See prisma/migrations/add-rate-limit-window.sql.
+model RateLimitWindow {
+  bucket          String   @id
+  windowStartedAt DateTime
+  count           Int      @default(0)
+}
+
 model Programme {
   id        String @id          // "HE", "DEP", "EUROSTARS", "CETP", "DUT", "ERASMUS", "EIT", "EUREKA", "TUBITAK"
   name      String
