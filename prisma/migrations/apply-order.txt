@@ -129,3 +129,4 @@ add-first-contact-purge.sql
 add-audit-event-target-index.sql
 add-rate-limit-window.sql
 add-rate-limit-window-purge.sql
+add-systemalert-dedupe-key-index.sql
