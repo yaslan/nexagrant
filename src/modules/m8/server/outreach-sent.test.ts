@@ -31,16 +31,22 @@ function fakeTx(opts: {
 }) {
   const stepFindFirst = vi.fn(async () => opts.step);
   const seatFindFirst = vi.fn(async () => (opts.seat ? { id: opts.step?.seatId ?? 'seat-1', ...opts.seat } : null));
-  const seriesFindMany = vi.fn(async () => opts.seriesRows ?? []);
+  // The series read returns the step's own row too, as the database does: NG-553 B3 takes the step's
+  // status from this read (after the lock), not from the first findFirst.
+  const ownRow = opts.step ? [{ id: opts.step.id, seriesId: opts.step.seriesId, status: opts.step.status, outcome: null }] : [];
+  const seriesFindMany = vi.fn(async () => [...ownRow, ...(opts.seriesRows ?? [])]);
   // `updateCount` is what the database answers for the conditional write; by default it follows the step's status.
   const updateMany = vi.fn(async () => ({ count: opts.updateCount ?? (opts.step?.status === 'DRAFTED' ? 1 : 0) }));
   const auditCreate = vi.fn(async () => ({ id: 'ae-1' }));
+  // NG-553: the seat and the series rows are locked (`SELECT … FOR UPDATE`) before they are read.
+  const lockRaw = vi.fn(async () => []);
   const tx = {
     outreachStep: { findFirst: stepFindFirst, findMany: seriesFindMany, updateMany },
     consortiumSeat: { findFirst: seatFindFirst },
     auditEvent: { create: auditCreate },
+    $queryRaw: lockRaw,
   };
-  return { tx: tx as unknown as TenantTx, updateMany, auditCreate };
+  return { tx: tx as unknown as TenantTx, updateMany, auditCreate, lockRaw, seatFindFirst, seriesFindMany };
 }
 
 const drafted = (over: Partial<FakeStep> = {}): FakeStep => ({
@@ -93,6 +99,20 @@ describe('markOutreachStepSent (NG-19 FE-3.3 "Gönderdim")', () => {
     expect(updateMany).toHaveBeenCalledTimes(1);
     // NG-539: the lost write is not a mark, so nobody is recorded as having sent it.
     expect(auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('NG-553: locks the seat and the series rows before reading them, and both before the conditional write', async () => {
+    const { tx, lockRaw, seatFindFirst, seriesFindMany, updateMany } = fakeTx({
+      step: drafted(),
+      seat: { status: 'INVITED', organizationId: 'org-1' },
+    });
+    await markOutreachStepSent(tx, { tenantId: TENANT, stepId: 'st-1', actorId: ACTOR, now: NOW });
+    // Two locks: the seat, then the series rows (the step row is among them).
+    expect(lockRaw).toHaveBeenCalledTimes(2);
+    const lockOrder = lockRaw.mock.invocationCallOrder;
+    expect(lockOrder[0]!).toBeLessThan(seatFindFirst.mock.invocationCallOrder[0]!);
+    expect(lockOrder[1]!).toBeLessThan(seriesFindMany.mock.invocationCallOrder[0]!);
+    expect(seriesFindMany.mock.invocationCallOrder[0]!).toBeLessThan(updateMany.mock.invocationCallOrder[0]!);
   });
 
   it('refuses a step whose seat was declined: no write', async () => {

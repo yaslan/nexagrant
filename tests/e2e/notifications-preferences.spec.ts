@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { withSystemScope } from '@/lib/system-scope';
+import { ownerTx } from './helpers/owner-db';
 import { seedIdentity, cleanupIdentity, signInAs } from './fixtures/session';
 import { shotsDir } from './fixtures/shots';
 import { requireId } from '../helpers/teardown-guard';
@@ -44,7 +45,7 @@ function emailSelect(page: Page) {
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async () => {
-  await withSystemScope('platform-admin', 'e2e.ng8.seed', async (tx) => {
+  await ownerTx(async (tx) => {
     await tx.tenant.create({
       data: { id: OWNER.tenantId, name: `NG-8 E2E ${OWNER.tenantId}`, slug: OWNER.tenantId, country: 'TR', orgType: 'SME' },
     });
@@ -55,7 +56,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await cleanupIdentity([OWNER.userId, MEMBER.userId]);
-  await withSystemScope('platform-admin', 'e2e.ng8.cleanup', async (tx) => {
+  await ownerTx(async (tx) => {
     const tenantId = requireId(OWNER.tenantId, 'tenantId');
     await tx.notificationPreference.deleteMany({ where: { tenantId } });
     await tx.workspace.deleteMany({ where: { tenantId } });
@@ -103,7 +104,7 @@ test.describe('Notification preferences — NG-8', () => {
   test('e-mail OFF drops the queued mails of that event; sent mails stay (K-584554 A)', async ({ page }) => {
     const queuedId = `e2e-ng8-q-${RUN}`;
     const sentId = `e2e-ng8-s-${RUN}`;
-    await withSystemScope('platform-admin', 'e2e.ng8.queue', async (tx) => {
+    await ownerTx(async (tx) => {
       await tx.notificationEmailItem.createMany({
         data: [
           { id: queuedId, tenantId: OWNER.tenantId, userId: OWNER.userId, type: 'SAVED_SEARCH_MATCH', payload: {}, frequency: 'WEEKLY', sentAt: null },
@@ -141,13 +142,13 @@ test.describe('Notification preferences — read failure warning (NG-330 B-2)', 
   const HIDDEN = 'NotificationPreference_ng330_hidden';
 
   async function withPreferenceTableHidden<T>(run: () => Promise<T>): Promise<T> {
-    await withSystemScope('platform-admin', 'e2e.ng330.hide', (tx) =>
+    await ownerTx((tx) =>
       tx.$executeRawUnsafe(`ALTER TABLE "${TABLE}" RENAME TO "${HIDDEN}"`)
     );
     try {
       return await run();
     } finally {
-      await withSystemScope('platform-admin', 'e2e.ng330.show', (tx) =>
+      await ownerTx((tx) =>
         tx.$executeRawUnsafe(`ALTER TABLE "${HIDDEN}" RENAME TO "${TABLE}"`)
       );
     }

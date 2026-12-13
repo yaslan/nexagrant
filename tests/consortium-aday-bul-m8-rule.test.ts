@@ -22,7 +22,11 @@ vi.mock('@/lib/tenant', () => ({
   requireTenantAction: async () => ({ tenantId: 't1', role: 'owner' }),
 }));
 vi.mock('next/cache', () => ({ revalidatePath: () => undefined }));
-vi.mock('@/lib/modules/access', () => ({ checkModuleAccess: async () => ({ allowed: true }) }));
+// NG-555: the M8 write gate is covered by tests/modules/m8-write-gate.test.ts; here it lets writes through.
+vi.mock('@/lib/modules/access', () => ({
+  checkModuleAccess: async () => ({ allowed: true }),
+  assertModuleWrite: async () => undefined,
+}));
 vi.mock('@/lib/scoring/consortium', () => ({
   detectConflicts: async () => [],
   scoreCandidatesForSeat: (...args: unknown[]) => h.scoreCandidatesForSeat(...args),

@@ -88,7 +88,9 @@ function makeDb() {
   };
   // NG-539: the mark writes one AuditEvent row in the same transaction; the fake accepts it.
   const auditEvent = { create: vi.fn(async () => ({})) };
-  const tx = { outreachStep, consortiumSeat, auditEvent } as unknown as TenantTx;
+  // NG-553: the seat and the series rows are locked with a tagged raw query before they are read.
+  const $queryRaw = vi.fn(async () => []);
+  const tx = { outreachStep, consortiumSeat, auditEvent, $queryRaw } as unknown as TenantTx;
   return { tx, steps, outreachStep, consortiumSeat };
 }
 

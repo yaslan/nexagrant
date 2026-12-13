@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { prisma } from '../../src/lib/db';
 import { withSystemScope } from '../../src/lib/system-scope';
+import { ownerTx } from './helpers/owner-db';
 import { shotsDir } from './fixtures/shots';
 import { expectHydrated } from './fixtures/hydration';
 import { cleanupIdentity, seedIdentity, signInAs } from './fixtures/session';
@@ -38,7 +39,7 @@ const DETAIL_URL = `/tr/admin/tenants/${TENANT}`;
 // Tenant tables sit behind RLS, so the fixture reads and writes them in the system scope.
 async function teardown() {
   await cleanupIdentity([OWNER.userId, ADMIN.userId]);
-  await withSystemScope('platform-admin', 'e2e.internal-plan.cleanup', async (tx) => {
+  await ownerTx(async (tx) => {
     await tx.auditEvent.deleteMany({ where: { tenantId: TENANT } });
     await tx.planAssignment.deleteMany({ where: { tenantId: TENANT } });
     await tx.subscription.deleteMany({ where: { tenantId: TENANT } });
@@ -83,7 +84,7 @@ test.describe.configure({ mode: 'serial' });
 test.describe('internal plan assignment from Admin > Tenants', () => {
   test.beforeAll(async () => {
     await teardown();
-    await withSystemScope('platform-admin', 'e2e.internal-plan.setup', async (tx) => {
+    await ownerTx(async (tx) => {
       await tx.tenant.create({
         data: { id: TENANT, name: 'Internal Plan E2E', slug: TENANT, country: 'TR', orgType: 'SME' },
       });

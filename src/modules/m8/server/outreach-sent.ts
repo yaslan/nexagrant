@@ -35,9 +35,20 @@ export async function markOutreachStepSent(
   }
   const step = await tx.outreachStep.findFirst({
     where: { id: stepId, tenantId },
-    select: { id: true, seatId: true, seriesId: true, organizationId: true, day: true, dueAt: true, status: true },
+    // Only fields that never change after the step is created. Its status is read again after the
+    // lock below (NG-553 B3), so the check never runs on a value read before another writer committed.
+    select: { id: true, seatId: true, seriesId: true, organizationId: true, day: true, dueAt: true },
   });
   if (!step) return 'not_found';
+
+  // NG-553: the seat and every row of the series are locked before they are read. A close that commits
+  // while this mark runs has to wait for it, and this mark waits for a close that is still open; either
+  // way the reads below see the committed state, so a closed series can never be marked SENT.
+  // The seat lock alone is not enough: the m8-outreach-steps job closes a series (close and cancel
+  // steps) without touching the seat, so the series rows are locked too. Order: seat, then the steps
+  // by ascending id, as every other writer of the steps (outreach-schedule.ts).
+  await tx.$queryRaw`SELECT "id" FROM "ConsortiumSeat" WHERE "tenantId" = ${tenantId} AND "id" = ${step.seatId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT "id" FROM "OutreachStep" WHERE "tenantId" = ${tenantId} AND "seriesId" = ${step.seriesId} ORDER BY "id" FOR UPDATE`;
 
   const seat = await tx.consortiumSeat.findFirst({
     where: { id: step.seatId, tenantId },
@@ -46,11 +57,13 @@ export async function markOutreachStepSent(
   // NG-538: the series state is read from the rows of the same series (the close and cancel steps).
   const seriesRows = await tx.outreachStep.findMany({
     where: { tenantId, seriesId: step.seriesId },
-    select: { seriesId: true, status: true, outcome: true },
+    select: { id: true, seriesId: true, status: true, outcome: true },
   });
+  const current = seriesRows.find((r) => r.id === stepId);
+  if (!current) return 'not_found';
   const closed = closedSeriesIds(seriesRows);
-  const visible = seat !== null && visibleDraftedSteps([step], [seat], closed).length === 1;
-  if (step.status !== 'DRAFTED' || !visible) return 'not_markable';
+  const visible = seat !== null && visibleDraftedSteps([{ ...step, status: current.status }], [seat], closed).length === 1;
+  if (current.status !== 'DRAFTED' || !visible) return 'not_markable';
 
   const result = await tx.outreachStep.updateMany({
     where: { id: stepId, tenantId, status: 'DRAFTED' },

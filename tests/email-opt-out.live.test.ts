@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { systemRls } from './helpers/system-role';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
@@ -39,7 +40,7 @@ vi.mock('@/lib/system-scope', async (importOriginal) => {
   return {
     ...actual,
     withSystemScope: (p: Parameters<typeof actual.withSystemScope>[0], c: string, cb: Parameters<typeof actual.withSystemScope>[2]) =>
-      actual.withSystemScopeOn(state.rls!, p, c, cb),
+      actual.withSystemScopeOn(systemRls(), p, c, cb),
   };
 });
 vi.mock('@/lib/email/mailer', async (importOriginal) => {

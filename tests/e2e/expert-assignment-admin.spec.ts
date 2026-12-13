@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 import { prisma } from '../../src/lib/db';
 import { withSystemScope } from '../../src/lib/system-scope';
+import { ownerTx } from './helpers/owner-db';
 import { cleanupIdentity, seedIdentity, signInAs } from './fixtures/session';
 
 /**
@@ -25,7 +26,7 @@ const CALL_TITLE = 'NG439 e2e atanacak çağrı';
 let callId = '';
 
 async function cleanRows() {
-  await withSystemScope('platform-admin', 'ng439.e2e.cleanup', async (tx) => {
+  await ownerTx(async (tx) => {
     await tx.expertAssignment.deleteMany({ where: { tenantId: TENANT } });
     await tx.auditEvent.deleteMany({ where: { tenantId: TENANT } });
   });
@@ -39,7 +40,7 @@ test.beforeAll(async () => {
   });
   await seedIdentity(ADMIN, WS);
   await seedIdentity(EXPERT, WS);
-  await withSystemScope('platform-admin', 'ng439.e2e.seed', async (tx) => {
+  await ownerTx(async (tx) => {
     await tx.tenantProfile.upsert({
       where: { tenantId: TENANT },
       create: { tenantId: TENANT, capabilities: 'e2e', keywords: [], trlRange: [], naceCodes: [], preferredRoles: [] },
@@ -62,7 +63,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await cleanRows();
-  await withSystemScope('platform-admin', 'ng439.e2e.cleanup', async (tx) => {
+  await ownerTx(async (tx) => {
     await tx.call.deleteMany({ where: { callIdentifier: CALL_ID_TEXT } });
     await tx.programme.deleteMany({ where: { id: PROGRAMME } });
   });

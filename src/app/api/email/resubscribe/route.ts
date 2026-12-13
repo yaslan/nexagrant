@@ -21,7 +21,8 @@ import { logger } from '@/lib/logger';
  * form from a browser. A browser (`Accept: text/html`) is sent to the result page, never shown
  * JSON; an API caller keeps the JSON answer.
  *
- * NG-543: the limit (20 a minute per token) is counted in the database (`RateLimitWindow`), so every
+ * NG-543: the limit (20 a minute per address — the address HMAC the token carries, so every token
+ * of one address shares it) is counted in the database (`RateLimitWindow`), so every
  * app process shares one budget and a restart does not reset it. Order: signature, body cap, form,
  * then the limit; only a request that passed all three spends it.
  */
@@ -42,11 +43,14 @@ function wantsPage(req: NextRequest): boolean {
   return (req.headers.get('accept') ?? '').includes('text/html');
 }
 
+/** The result page a browser is sent to (303: the form POST becomes a GET of the page). */
+function resultPage(req: NextRequest, locale: 'tr' | 'en', status: 'invalid' | 'busy' | 'done' | 'error'): NextResponse {
+  return NextResponse.redirect(new URL(`/${locale}/email-resubscribe?status=${status}`, invitationMailBaseUrl() ?? req.nextUrl.origin), 303);
+}
+
 /** A refusal: the result page for a browser, the JSON code for an API caller. */
 function refuse(req: NextRequest, locale: 'tr' | 'en', status: 'invalid' | 'busy'): NextResponse {
-  if (wantsPage(req)) {
-    return NextResponse.redirect(new URL(`/${locale}/email-resubscribe?status=${status}`, invitationMailBaseUrl() ?? req.nextUrl.origin), 303);
-  }
+  if (wantsPage(req)) return resultPage(req, locale, status);
   if (status === 'busy') {
     return NextResponse.json({ error: 'too_many_requests', code: 'RESUBSCRIBE_RATE_LIMITED' }, { status: 429, headers: { 'Retry-After': '60' } });
   }
@@ -58,11 +62,13 @@ function bodyTooLarge(): NextResponse {
 }
 
 export async function POST(req: NextRequest) {
+  // The page language of every answer; the form's `locale` replaces it once the body is read.
+  let locale = localeFrom(req.headers.get('accept-language'));
   try {
     const secret = emailOptOutSecret();
     if (!secret) throw new Error('EMAIL_OPTOUT_SECRET and AUTH_SECRET are not set');
     const payload = verifyResubscribeToken(req.nextUrl.searchParams.get('t'), secret);
-    if (!payload) return refuse(req, localeFrom(req.headers.get('accept-language')), 'invalid');
+    if (!payload) return refuse(req, locale, 'invalid');
 
     const declared = Number(req.headers.get('content-length') ?? '0');
     if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return bodyTooLarge();
@@ -70,22 +76,23 @@ export async function POST(req: NextRequest) {
     const text = await readCapped(req.body, MAX_BODY_BYTES);
     if (text === null) return bodyTooLarge();
     const raw = Object.fromEntries(new URLSearchParams(text));
-    const locale = localeFrom(raw.locale ?? req.headers.get('accept-language'));
+    locale = localeFrom(raw.locale ?? req.headers.get('accept-language'));
     const form = ResubscribeForm.safeParse(raw);
     if (!form.success) return refuse(req, locale, 'invalid');
 
-    // Per token: one recipient's replays cannot spend another's budget.
+    // Per address (the address HMAC in the token): one recipient's replays cannot spend another's budget.
     if (!(await takeResubscribeLift(payload.hash))) return refuse(req, locale, 'busy');
 
     // A superseded token (already used, or older than a later opt-out) is refused like a forged one.
     // `nothing` (no opt-out to lift) is still ok: the address is in the state the recipient asked for.
     if ((await liftOptOut(payload)) === 'stale') return refuse(req, locale, 'invalid');
-    if (wantsPage(req)) {
-      return NextResponse.redirect(new URL(`/${locale}/email-resubscribe?status=done`, invitationMailBaseUrl() ?? req.nextUrl.origin), 303);
-    }
+    if (wantsPage(req)) return resultPage(req, locale, 'done');
     return NextResponse.json({ ok: true, code: 'RESUBSCRIBED' });
   } catch (error) {
     logger.error('email resubscribe failed', { error: error instanceof Error ? error.name : 'unknown' });
+    // NG-556 Ö-3: a browser gets the result page like every other answer, never a JSON 500. Still
+    // fail closed: nothing was lifted (the limit or the lift threw before or instead of the write).
+    if (wantsPage(req)) return resultPage(req, locale, 'error');
     return internalError({ error: 'server' });
   }
 }

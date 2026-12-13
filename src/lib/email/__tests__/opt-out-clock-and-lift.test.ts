@@ -42,11 +42,11 @@ const withSystemScope = vi.hoisted(() =>
 );
 
 vi.mock('@/lib/system-scope', () => ({ withSystemScope }));
-vi.mock('@/lib/db', () => ({ prisma: { $queryRaw: async () => [{ now: new Date() }] } }));
+vi.mock('@/lib/db', () => ({ prisma: { $queryRaw: async () => [{ now: state.clock }] } }));
 vi.mock('@/lib/env', () => ({ emailOptOutSecret: () => SECRET }));
 vi.mock('@/lib/email/contact-block', () => ({ insertContactBlock: vi.fn() }));
 
-const { liftOptOut, monotonicAfter, recordOptOut } = await import('../opt-out-store');
+const { liftOptOut, monotonicAfter, recordOptOut, resubscribeIssuedAt } = await import('../opt-out-store');
 const { emailOptOutHash, legacyEmailOptOutHash, resubscribePayloadFor, signOptOutToken, signResubscribeToken, verifyResubscribeToken, RESUBSCRIBE_MAX_AGE_MS, RESUBSCRIBE_CLOCK_SKEW_MS } =
   await import('../opt-out');
 
@@ -175,5 +175,34 @@ describe('NG-502 D-3: a lift token is single-use and cannot undo a later opt-out
     expect(verifyResubscribeToken(optOutToken, SECRET, T.getTime())).toBeNull();
     const lift = signResubscribeToken(resubscribePayloadFor(EMAIL, SUBJECT, SECRET, T.getTime()), SECRET);
     expect(verifyResubscribeToken(lift, SECRET, T.getTime())).toMatchObject({ hash: HASH, legacyHash: LEGACY });
+  });
+});
+
+describe('NG-552 Ö-R2: a lift token is never issued before the database clock', () => {
+  it('the application clock behind the database clock: the issuance time is at least the database time', async () => {
+    state.clock = T;
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T.getTime() - 60_000));
+    try {
+      const issuedAt = await resubscribeIssuedAt();
+      expect(issuedAt).toBeGreaterThanOrEqual(T.getTime());
+      const payload = resubscribePayloadFor(EMAIL, SUBJECT, SECRET, issuedAt);
+      expect(payload.issuedAt).toBeGreaterThanOrEqual(T.getTime());
+      // The token is valid at the database instant (not stale by its own clock).
+      expect(verifyResubscribeToken(signResubscribeToken(payload, SECRET), SECRET, T.getTime())).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the application clock ahead of the database clock: the application time is kept (no earlier value)', async () => {
+    state.clock = T;
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T.getTime() + 60_000));
+    try {
+      expect(await resubscribeIssuedAt()).toBe(T.getTime() + 60_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

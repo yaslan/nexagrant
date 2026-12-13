@@ -32,6 +32,8 @@ vi.mock("@/lib/tenant", () => ({
   requireTenantAction: async () => ({ tenantId: "t1", role: "owner" }),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
+// NG-555: the M8 write gate is covered by tests/modules/m8-write-gate.test.ts; here it lets writes through.
+vi.mock("@/lib/modules/access", () => ({ assertModuleWrite: async () => undefined }));
 vi.mock("@/lib/scoring/consortium", () => ({ detectConflicts: async () => [] }));
 vi.mock("@/modules/m8/server/matching", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/modules/m8/server/matching")>()),

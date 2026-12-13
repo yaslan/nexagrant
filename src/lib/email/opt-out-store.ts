@@ -157,8 +157,9 @@ export async function resubscribeBlocked(email: string, subject: string): Promis
   if (!secret) return false;
   return withSystemScope('subject-scoped', 'email.opt-out.request', async (tx) => {
     const targets = [...new Set([emailOptOutHash(email, secret), legacyEmailOptOutHash(email)])];
+    // NG-552 Ö-1: no early return on a block. A blocked and an unblocked address run the same three
+    // reads (block, lift, opt-out), so the time the answer takes does not reveal the block list.
     const block = await tx.contactBlock.findUnique({ where: { subjectHash: requireActionId(subject, 'subjectHash') }, select: { subjectHash: true } });
-    if (block) return true;
     const after = afterLift(await liftedSince(tx, targets));
     const row = await tx.auditEvent.findFirst({
       where: {
@@ -169,7 +170,7 @@ export async function resubscribeBlocked(email: string, subject: string): Promis
       },
       select: { id: true },
     });
-    return row !== null;
+    return block !== null || row !== null;
   });
 }
 

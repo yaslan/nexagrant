@@ -51,6 +51,13 @@ export default async function EmailResubscribePage({ params, searchParams }: Pag
               <h1 className="mt-3 text-xl font-semibold">{t('busy.heading')}</h1>
               <p className="mt-2">{t('busy.body')}</p>
             </>
+          ) : status === 'error' ? (
+            // NG-556 Ö-3: the lift POST failed on the server (e.g. the database); nothing was lifted.
+            <>
+              <CircleAlert className="h-8 w-8 text-bad" aria-hidden="true" />
+              <h1 className="mt-3 text-xl font-semibold">{t('error.heading')}</h1>
+              <p className="mt-2">{t('error.body')}</p>
+            </>
           ) : invalid || status === 'invalid' ? (
             <>
               <CircleAlert className="h-8 w-8 text-bad" aria-hidden="true" />
