@@ -2002,6 +2002,35 @@ async function probePurgeFunctionCatalog(
 }
 
 /**
+ * NG-566 (review NG-556 Ö-A): RateLimitWindow rows leave only through `rate_limit_window_purge()`
+ * (SECURITY DEFINER, owner rights). The purge's live test catches a DELETE grant to fabrika_app
+ * (mutant M8) only as a side effect of its own run; this measures the privilege on the table itself
+ * so `rls:verify` fails on it directly. A DELETE grant would let the app reset a live window.
+ * Repair: `pnpm db:rls-role` (prisma/rls-app-role.sql revokes DELETE, TRUNCATE on RateLimitWindow).
+ */
+async function probeRateLimitWindowNoDelete(client: pg.Client): Promise<{ failures: string[]; checks: string[] }> {
+  const failures: string[] = [];
+  const checks: string[] = [];
+  const exists = (await client.query<{ n: number }>("select count(*)::int as n from pg_roles where rolname = 'fabrika_app'")).rows[0]?.n ?? 0;
+  if (exists === 0) {
+    checks.push('RateLimitWindow DELETE: fabrika_app yok — ölçüm atlandı');
+    return { failures, checks };
+  }
+  const { rows } = await client.query<{ d: boolean }>(
+    `select has_table_privilege('fabrika_app', 'public."RateLimitWindow"', 'DELETE') as d`
+  );
+  if (rows[0]?.d !== false) {
+    failures.push(
+      'RateLimitWindow DELETE: fabrika_app DELETE yetkisi tutuyor (NG-556 Ö-1: satır yalnız rate_limit_window_purge() ile silinir; yetki bir pencereyi sıfırlayabilir). ' +
+        'Onarım: `pnpm db:rls-role` (prisma/rls-app-role.sql DELETE, TRUNCATE yetkisini geri alır), sonra `pnpm rls:verify --require-db`'
+    );
+  } else {
+    checks.push('RateLimitWindow DELETE: fabrika_app DELETE yetkisi yok (silme yalnız rate_limit_window_purge() üzerinden)');
+  }
+  return { failures, checks };
+}
+
+/**
  * NG-126 O-3. identity_write_guard lets the table OWNER through: `pg_has_role(current_user, relowner, 'USAGE')`.
  * That exemption is safe only while the application role owns no public table and is a member of no role
  * that does. The rule is measured on the catalogue here, not assumed from the migration's comment.
@@ -2344,6 +2373,9 @@ async function main() {
       const purge = await probePurgeFunctionCatalog(client, RATE_LIMIT_WINDOW_PURGE);
       failures.push(...purge.failures);
       checks.push(...purge.checks);
+      const noDelete = await probeRateLimitWindowNoDelete(client);
+      failures.push(...noDelete.failures);
+      checks.push(...noDelete.checks);
     }
 
     console.log(`\nÖlçüm rolü: ${describeCaps(measurer.caps)} — kaynak: ${measurer.source}`);
