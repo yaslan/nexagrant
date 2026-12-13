@@ -3,6 +3,7 @@ import { internalError } from '@/lib/api-error';
 import { withTenant } from '@/lib/db';
 import { requireTenantApi } from '@/lib/tenant';
 import { issueSecretToken } from '@/lib/secret-token';
+import { normalizeSignupEmail } from '@/lib/signup-email';
 import type { InvitationRow } from '@/types/db-rows';
 import { assertSeatAvailable, SeatLimitReachedError, type SeatUsage } from '@/lib/billing/seat-limit';
 import { assertNgSeatAvailable, NG_PLAN_LIMIT_REACHED, NgPlanLimitError } from '@/lib/billing/nexagrant/usage';
@@ -98,7 +99,8 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
-    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    // NG-554 N1 — the one sign-up normaliser (see src/lib/signup-email.ts).
+    const email = typeof body?.email === 'string' ? normalizeSignupEmail(body.email) : '';
     const requestedRole = typeof body?.role === 'string' ? body.role : 'MEMBER';
 
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {

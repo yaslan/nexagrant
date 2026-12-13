@@ -258,7 +258,9 @@ const safeAdapter: Adapter = {
       return {
         id: `user-oauth-${Date.now()}`,
         // NG-536 F3 — the fallback returns the address as it would have been stored.
-        email: normalizeSignupEmail(user.email),
+        // NG-554 N5 — no address in, no address out: `normalizeSignupEmail` is
+        // not called on undefined (it would throw inside this catch).
+        email: user.email ? normalizeSignupEmail(user.email) : user.email,
         name: user.name || user.email?.split("@")[0],
         image: user.image,
         emailVerified: new Date(),
