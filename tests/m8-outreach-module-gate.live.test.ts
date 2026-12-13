@@ -41,6 +41,8 @@ let skipReason = '';
 let tenantId = '';
 let seatId = '';
 let organizationId = '';
+let otherTenantId = '';
+let otherSeatId = '';
 
 const runTenant = <T>(id: string, cb: (tx: import('@/lib/db').TenantTx) => Promise<T>) =>
   withTenantOn(state.rls!, id, cb);
@@ -85,29 +87,43 @@ beforeAll(async () => {
   await admin.subscription.create({ data: { tenantId, planId: 'pro', status: 'ACTIVE' } });
   await admin.moduleState.create({ data: { tenantId, moduleId: 'M8', status: 'OFF' } });
 
-  const ws = await admin.workspace.create({ data: { tenantId, name: RUN, slug: RUN } });
-  const opp = await admin.opportunity.create({ data: { tenantId, workspaceId: ws.id, title: RUN, stage: 'G0' } });
   organizationId = `${RUN}-org`;
-  const seat = await admin.consortiumSeat.create({
-    data: { tenantId, opportunityId: opp.id, roleKey: 'research', status: 'INVITED', organizationId },
-  });
-  seatId = seat.id;
+  seatId = await invitedSeatWithSteps(tenantId, organizationId, RUN);
 
-  // Invited five days ago: day 1 and day 5 are due now, day 10 and day 14 are not.
+  // A second tenant with M8 ON. The error test fails the first tenant's gate read and checks that
+  // this one is still worked.
+  const t2 = await admin.tenant.create({
+    data: { name: `${RUN} u`, slug: `${RUN}-u`, country: 'TR', kind: 'ORGANIZATION' },
+    select: { id: true },
+  });
+  otherTenantId = t2.id;
+  await admin.subscription.create({ data: { tenantId: otherTenantId, planId: 'pro', status: 'ACTIVE' } });
+  await admin.moduleState.create({ data: { tenantId: otherTenantId, moduleId: 'M8', status: 'ON' } });
+  otherSeatId = await invitedSeatWithSteps(otherTenantId, `${RUN}-org-u`, `${RUN}-u`);
+  ready = true;
+});
+
+/** One INVITED seat with its four follow-up steps: day 1 and day 5 due now, day 10 and day 14 not. */
+async function invitedSeatWithSteps(tenant: string, org: string, label: string): Promise<string> {
+  const ws = await admin!.workspace.create({ data: { tenantId: tenant, name: label, slug: label } });
+  const opp = await admin!.opportunity.create({ data: { tenantId: tenant, workspaceId: ws.id, title: label, stage: 'G0' } });
+  const seat = await admin!.consortiumSeat.create({
+    data: { tenantId: tenant, opportunityId: opp.id, roleKey: 'research', status: 'INVITED', organizationId: org },
+  });
   const invitedAt = Date.now() - 5 * DAY;
-  const seriesId = `${RUN}-series`;
-  await admin.outreachStep.createMany({
+  const seriesId = `${label}-series`;
+  await admin!.outreachStep.createMany({
     data: [1, 5, 10, 14].map((day) => ({
-      tenantId,
-      seatId,
-      organizationId,
+      tenantId: tenant,
+      seatId: seat.id,
+      organizationId: org,
       seriesId,
       day,
       dueAt: new Date(invitedAt + (day - 1) * DAY),
     })),
   });
-  ready = true;
-});
+  return seat.id;
+}
 
 beforeEach((ctx) => {
   if (!ready) ctx.skip(skipReason);
@@ -115,7 +131,7 @@ beforeEach((ctx) => {
 
 afterAll(async () => {
   if (admin) {
-    const ids = presentIds([tenantId]);
+    const ids = presentIds([tenantId, otherTenantId]);
     await admin.outreachStep.deleteMany({ where: { tenantId: { in: ids } } }).catch(() => {});
     await admin.consortiumSeat.deleteMany({ where: { tenantId: { in: ids } } }).catch(() => {});
     await admin.moduleState.deleteMany({ where: { tenantId: { in: ids } } }).catch(() => {});
@@ -166,5 +182,32 @@ describe('m8-outreach-steps respects the M8 module gate per tenant (NG-557, live
     expect(byDay[1]).toBe('CANCELLED');
     expect(byDay[10]).toBe('PENDING');
     expect(byDay[14]).toBe('PENDING');
+  });
+
+  test('a gate read that throws counts the tenant as failed, leaves its steps alone, and the other tenant still runs', async () => {
+    const before = await stepRows();
+    const send = vi.fn(async () => {});
+    const result = await runOutreachSteps({
+      now: new Date(),
+      autoSend: true,
+      send,
+      runTenant,
+      tenantIds: [tenantId, otherTenantId],
+      // Only the first tenant's access read fails; the second is allowed, so this checks the job
+      // carries on after one tenant's failure (fail-closed for that tenant, not for the run).
+      moduleAccess: async (id) => {
+        if (id === tenantId) throw new Error('gate read failed');
+        return { allowed: true };
+      },
+    });
+
+    expect(result.tenantsFailed).toBe(1);
+    expect(result.errors).toEqual(['gate read failed']);
+    expect(result.tenantsSkipped).toBe(0);
+    // Only the other tenant's step may reach the sender; nothing of the failed tenant does.
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ seatId }));
+    expect(await stepRows()).toEqual(before);
+    const otherRows = await admin!.outreachStep.findMany({ where: { seatId: otherSeatId }, select: { status: true } });
+    expect(otherRows.some((r) => r.status !== 'PENDING')).toBe(true);
   });
 });

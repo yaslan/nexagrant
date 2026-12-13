@@ -104,6 +104,10 @@ beforeAll(async () => {
       select: { id: true },
     });
     tenants.push(t.id);
+    // NG-557: the job acts only for tenants whose M8 is ON and in plan; without these rows the
+    // gate skips the tenant and the job runs as a no-op over this fixture.
+    await admin.subscription.create({ data: { tenantId: t.id, planId: 'pro', status: 'ACTIVE' } });
+    await admin.moduleState.create({ data: { tenantId: t.id, moduleId: 'M8', status: 'ON' } });
     const ws = await admin.workspace.create({ data: { tenantId: t.id, name: `${RUN}-${key}`, slug: `${RUN}-${key}` } });
     const opp = await admin.opportunity.create({
       data: { tenantId: t.id, workspaceId: ws.id, title: `${RUN} ${key}`, stage: 'G0' },
@@ -123,6 +127,8 @@ afterAll(async () => {
     await admin.outreachStep.deleteMany({ where: { tenantId: { in: ids } } }).catch(() => {});
     await admin.seatCandidate.deleteMany({ where: { tenantId: { in: ids } } }).catch(() => {});
     await admin.consortiumSeat.deleteMany({ where: { tenantId: { in: ids } } }).catch(() => {});
+    await admin.moduleState.deleteMany({ where: { tenantId: { in: ids } } }).catch(() => {});
+    await admin.subscription.deleteMany({ where: { tenantId: { in: ids } } }).catch(() => {});
     for (const id of ids) await admin.tenant.delete({ where: { id } }).catch(() => {});
   }
   await Promise.all([state.rls, admin].map((c) => c?.$disconnect().catch(() => {})));
@@ -163,18 +169,23 @@ describe('seat refusal → DECLINED and the follow-up calendar stops (NG-420, li
     const { seat, org } = await invitedSeat('a');
     as('a');
     await m8.declineSeatInvitation({ seatId: seat, opportunityId: ctx.a.opp, expectedOrganizationId: org });
+    // A second seat of the same tenant stays INVITED. The run must work it: that is the proof the
+    // tenant was not skipped (NG-557 gate), so the job really ran over this fixture.
+    const live = await invitedSeat('a');
 
     const send = vi.fn(async () => {});
-    await runOutreachSteps({
+    const result = await runOutreachSteps({
       now: new Date(Date.now() + 20 * DAY),
       autoSend: true,
       runTenant,
       tenantIds: presentIds(tenants),
       send,
     });
+    expect(result.tenantsSkipped).toBe(0);
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ seatId: seat }));
     const rows = await stepRows(seat);
     expect(rows.every((r) => r.status === 'CANCELLED' && r.outcome === 'DECLINED')).toBe(true);
+    expect((await stepRows(live.seat)).some((r) => r.status !== 'PENDING')).toBe(true);
   });
 
   test('a seat that is not invited (OPEN) is refused and left alone', async () => {
