@@ -1,9 +1,9 @@
 import { spawnSync } from 'child_process';
-import { existsSync, mkdtempSync, mkdirSync, rmSync } from 'fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { checkDatabaseUrl, checkGitDir, checkRemote, checkSchemaDrift, describeDbTarget, missingSchemaParts, readDatabaseUrl, runPreflight } from '../scripts/gate-preflight.mjs';
+import { checkDatabaseUrl, checkGitDir, checkMaxConnections, checkMigrationsApplied, checkRemote, checkSchemaDrift, describeDbTarget, formatReport, missingSchemaParts, parseApplyOrder, readDatabaseUrl, runPreflight } from '../scripts/gate-preflight.mjs';
 
 // NG-477 (A): push ön koşul kontrolü. Her kontrol önce kırık girdiyle (fail), sonra sağlam girdiyle (pass) denenir.
 
@@ -234,6 +234,119 @@ describe('runPreflight şema kontrolü', () => {
     });
     expect(r.ok).toBe(false);
     expect(r.checks[3]?.message).toContain('şema karşılaştırması yapılamadı');
+  });
+});
+
+// NG-560: DB'nin geçtiği migration listesi apply-order.txt'i kapsıyor mu; max_connections uyarısı.
+describe('parseApplyOrder', () => {
+  it('yorum ve boş satırları atar, boşlukları siler', () => {
+    expect(parseApplyOrder('# baş\na.sql\n\n  b.sql  # not\nc/migration.sql\n')).toEqual(['a.sql', 'b.sql', 'c/migration.sql']);
+  });
+
+  it('gerçek apply-order.txt için apply-migrations.sh --list ile aynı listeyi verir', () => {
+    const repo = path.join(import.meta.dirname, '..');
+    const res = spawnSync('bash', ['scripts/apply-migrations.sh', '--list'], { cwd: repo, encoding: 'utf8' });
+    expect(res.status).toBe(0);
+    const fromScript = res.stdout.split('\n').filter(Boolean);
+    const fromParser = parseApplyOrder(readFileSync(path.join(repo, 'prisma', 'migrations', 'apply-order.txt'), 'utf8'));
+    expect(fromParser).toEqual(fromScript);
+    expect(fromParser.length).toBeGreaterThan(100);
+  });
+});
+
+describe('checkMigrationsApplied', () => {
+  const LIST = ['a.sql', 'b.sql', 'add-rate-limit-window.sql', 'add-rate-limit-window-purge.sql'];
+
+  it('kayıt listeyi kapsıyorsa geçer ve son migration adını yazar', () => {
+    const r = checkMigrationsApplied(LIST, { applied: [...LIST], maxConnections: 300 });
+    expect(r.ok).toBe(true);
+    expect(r.message).toContain('4 migration uygulanmış');
+    expect(r.message).toContain('add-rate-limit-window-purge.sql');
+  });
+
+  it('DB\'de fazladan (daha yeni daldan) migration olması sorun değil', () => {
+    expect(checkMigrationsApplied(LIST, { applied: [...LIST, 'z-newer.sql'] }).ok).toBe(true);
+  });
+
+  it('son migration uygulanmamışsa durur, adını ve "pnpm db:setup" yazar', () => {
+    const r = checkMigrationsApplied(LIST, { applied: LIST.slice(0, 3) });
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain('uygulanmamış: add-rate-limit-window-purge.sql');
+    expect(r.message).toContain('pnpm db:setup');
+  });
+
+  it('ortadaki bir migration eksikse de yakalar', () => {
+    const r = checkMigrationsApplied(LIST, { applied: ['a.sql', 'add-rate-limit-window.sql', 'add-rate-limit-window-purge.sql'] });
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain('uygulanmamış: b.sql');
+  });
+
+  it('çok eksikte son beşi gösterir, kalanı sayar', () => {
+    const many = Array.from({ length: 8 }, (_, i) => `m${i}.sql`);
+    const r = checkMigrationsApplied(many, { applied: [] });
+    expect(r.message).toContain('m3.sql, m4.sql, m5.sql, m6.sql, m7.sql (ve 3 tane daha)');
+  });
+
+  it('kayıt fonksiyonu yoksa (eski kurulum) durur ve db:setup ister', () => {
+    const r = checkMigrationsApplied(LIST, { applied: null, maxConnections: 300 });
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain('migration kaydı yok');
+    expect(r.message).toContain('pnpm db:setup');
+  });
+
+  it('DB okunamazsa durur', () => {
+    const r = checkMigrationsApplied(LIST, { error: 'ECONNREFUSED' });
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain('ECONNREFUSED');
+  });
+});
+
+describe('checkMaxConnections', () => {
+  it('100 ise uyarır (durdurmaz) ve düzeltme komutunu yazar', () => {
+    const r = checkMaxConnections({ maxConnections: 100 });
+    expect(r.ok).toBe(true);
+    expect(r.warn).toBe(true);
+    expect(r.message).toContain('100 (< 300)');
+    expect(r.message).toContain('ALTER SYSTEM SET max_connections = 300');
+    expect(r.message).toContain('docker restart');
+    expect(formatReport({ ok: true, checks: [r] })).toContain('⚠ max_connections');
+  });
+
+  it('300 ise uyarısız geçer', () => {
+    const r = checkMaxConnections({ maxConnections: 300 });
+    expect(r).toMatchObject({ ok: true });
+    expect(r.warn).toBeUndefined();
+  });
+});
+
+describe('runPreflight migration kontrolü', () => {
+  const base = {
+    cwd: '/',
+    env: { DATABASE_URL: GOOD_URL },
+    dotenvText: undefined,
+    gitDirFn: () => '/',
+    lsRemoteFn: () => ({ status: 0, stderr: '' }),
+  };
+
+  it('eksik migration tüm koşuyu düşürür; max_connections uyarısı tek başına düşürmez', () => {
+    const behind = runPreflight({ ...base, applyOrder: ['a.sql', 'b.sql'], dbStateFn: () => ({ applied: ['a.sql'], maxConnections: 300 }) });
+    expect(behind.ok).toBe(false);
+    expect(behind.checks.map((c) => c.name)).toEqual(expect.arrayContaining(["izole DB migration'ları", 'max_connections']));
+    const lowConn = runPreflight({ ...base, applyOrder: ['a.sql'], dbStateFn: () => ({ applied: ['a.sql'], maxConnections: 100 }) });
+    expect(lowConn.ok).toBe(true);
+    expect(formatReport(lowConn)).toContain('⚠ max_connections: 100');
+  });
+
+  it('dbStateFn URL\'i alır, tek kez çağrılır', () => {
+    const calls: string[] = [];
+    runPreflight({ ...base, applyOrder: ['a.sql'], dbStateFn: (u: string) => { calls.push(u); return { applied: ['a.sql'], maxConnections: 300 }; } });
+    expect(calls).toEqual([GOOD_URL]);
+  });
+
+  it('URL yoksa migration kontrolü durdurur', () => {
+    const r = runPreflight({ ...base, env: {}, applyOrder: ['a.sql'], dbStateFn: () => ({ applied: ['a.sql'] }) });
+    expect(r.ok).toBe(false);
+    expect(r.checks.at(-1)?.message).toContain('migration kaydı okunamadı');
   });
 });
 
