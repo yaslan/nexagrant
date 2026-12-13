@@ -49,4 +49,14 @@ export type SeatConfirmErrorCode = typeof SEAT_CONFIRM_CONFLICT_CODE | typeof SE
 /** The codes `computeSeatCandidatesForm` answers besides the pilot and role refusals. */
 export const SEAT_NOT_FOUND_CODE = 'seatNotFound';
 export const COMPUTE_FAILED_CODE = 'computeFailed';
-export type SeatCandidateErrorCode = typeof SEAT_NOT_FOUND_CODE | typeof COMPUTE_FAILED_CODE;
+/**
+ * NG-555 (Ö-4, Ö-2 family): the module gate refused the write. `MODULE_OFF_CODE` covers a closed
+ * module and a plan outside the module; `READ_ONLY_PLAN_CODE` a plan that only reads it (FO-41).
+ */
+export const MODULE_OFF_CODE = 'moduleOff';
+export const READ_ONLY_PLAN_CODE = 'readOnlyPlan';
+export type SeatCandidateErrorCode =
+  | typeof SEAT_NOT_FOUND_CODE
+  | typeof COMPUTE_FAILED_CODE
+  | typeof MODULE_OFF_CODE
+  | typeof READ_ONLY_PLAN_CODE;
