@@ -1,3 +1,4 @@
+import { systemRls } from './helpers/system-role';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
 /**
@@ -149,7 +150,7 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
     });
 
     test('the platform-admin scope sees it', async () => {
-      const rows = await listProvinceLeadRoutes(prisma);
+      const rows = await listProvinceLeadRoutes(systemRls());
       expect(rows.map((r) => r.province)).toContain('Bolu');
       await admin.provinceLeadRoute.deleteMany({ where: { province: 'Bolu' } });
     });
@@ -157,29 +158,29 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
 
   describe('admin management + audit', () => {
     test('invalid province and ineligible / unknown tenant are refused, nothing written', async () => {
-      expect(await setProvinceLeadRoute({ province: 'Atlantis', tenantId: T.a }, ACTOR, prisma)).toEqual({ ok: false, error: 'invalid_province' });
-      expect(await setProvinceLeadRoute({ province: 'rize', tenantId: T.a }, ACTOR, prisma)).toEqual({ ok: false, error: 'invalid_province' });
-      expect(await setProvinceLeadRoute({ province: 'Van', tenantId: T.sme }, ACTOR, prisma)).toEqual({ ok: false, error: 'tenant_ineligible' });
-      expect(await setProvinceLeadRoute({ province: 'Van', tenantId: `ghost-${RUN}` }, ACTOR, prisma)).toEqual({ ok: false, error: 'tenant_not_found' });
+      expect(await setProvinceLeadRoute({ province: 'Atlantis', tenantId: T.a }, ACTOR, systemRls())).toEqual({ ok: false, error: 'invalid_province' });
+      expect(await setProvinceLeadRoute({ province: 'rize', tenantId: T.a }, ACTOR, systemRls())).toEqual({ ok: false, error: 'invalid_province' });
+      expect(await setProvinceLeadRoute({ province: 'Van', tenantId: T.sme }, ACTOR, systemRls())).toEqual({ ok: false, error: 'tenant_ineligible' });
+      expect(await setProvinceLeadRoute({ province: 'Van', tenantId: `ghost-${RUN}` }, ACTOR, systemRls())).toEqual({ ok: false, error: 'tenant_not_found' });
       expect(await admin.provinceLeadRoute.count({ where: { province: { in: ['Van', 'Rize'] } } })).toBe(0);
       expect(await admin.auditEvent.count({ where: { actorId: ACTOR } })).toBe(0);
     });
 
     test('set / same-again / move / deactivate write one audit row each (same again writes none)', async () => {
-      const created = await setProvinceLeadRoute({ province: 'Van', tenantId: T.a }, ACTOR, prisma);
+      const created = await setProvinceLeadRoute({ province: 'Van', tenantId: T.a }, ACTOR, systemRls());
       expect(created.ok && created.route).toMatchObject({ province: 'Van', tenantId: T.a, active: true, updatedBy: ACTOR });
 
-      const again = await setProvinceLeadRoute({ province: 'Van', tenantId: T.a }, ACTOR, prisma);
+      const again = await setProvinceLeadRoute({ province: 'Van', tenantId: T.a }, ACTOR, systemRls());
       expect(again.ok).toBe(true);
       expect(await admin.provinceLeadRoute.count({ where: { province: 'Van' } })).toBe(1);
 
-      const moved = await setProvinceLeadRoute({ province: 'Van', tenantId: T.b }, ACTOR, prisma);
+      const moved = await setProvinceLeadRoute({ province: 'Van', tenantId: T.b }, ACTOR, systemRls());
       expect(moved.ok && moved.route.tenantId).toBe(T.b);
       expect(await admin.provinceLeadRoute.count({ where: { province: 'Van', active: true } })).toBe(1);
 
-      const off = await deactivateProvinceLeadRoute({ province: 'Van' }, ACTOR, prisma);
+      const off = await deactivateProvinceLeadRoute({ province: 'Van' }, ACTOR, systemRls());
       expect(off.ok && off.route.active).toBe(false);
-      expect(await deactivateProvinceLeadRoute({ province: 'Van' }, ACTOR, prisma)).toEqual({ ok: false, error: 'route_not_found' });
+      expect(await deactivateProvinceLeadRoute({ province: 'Van' }, ACTOR, systemRls())).toEqual({ ok: false, error: 'route_not_found' });
 
       const audit = await admin.auditEvent.findMany({ where: { actorId: ACTOR }, orderBy: { createdAt: 'asc' } });
       expect(audit.map((a) => a.type)).toEqual([PROVINCE_ROUTE_AUDIT.set, PROVINCE_ROUTE_AUDIT.moved, PROVINCE_ROUTE_AUDIT.deactivated]);
@@ -199,10 +200,10 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
 
   describe('forwardPublicLead picks the target from the map', () => {
     test('mapped province: lands in THAT tenant only (1 deal), lead marked routed', async () => {
-      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.a }, ACTOR, prisma);
+      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.a }, ACTOR, systemRls());
       const lead = await mkLead('mapped', { province: 'Rize' });
       const [a0, b0] = [await dealsIn(T.a), await dealsIn(T.b)];
-      const result = await forwardPublicLead(lead.id, port, prisma);
+      const result = await forwardPublicLead(lead.id, port, systemRls());
       expect(result.status).toBe('created');
       expect((await dealsIn(T.a)) - a0).toBe(1);
       expect((await dealsIn(T.b)) - b0).toBe(0);
@@ -214,7 +215,7 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
       // Consented to B, whose mapping was removed after the submit; restored below (NG-204).
       const lead = await mkLead('unmapped', { province: 'Sinop' }, T.b);
       const [a0, b0] = [await dealsIn(T.a), await dealsIn(T.b)];
-      const result = await forwardPublicLead(lead.id, port, prisma);
+      const result = await forwardPublicLead(lead.id, port, systemRls());
       expect(result).toEqual({ status: 'skipped', reason: 'unmatched', unmatchedReason: 'province_unmapped' });
       expect(await dealsIn(T.a)).toBe(a0);
       expect(await dealsIn(T.b)).toBe(b0);
@@ -226,7 +227,7 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
       for (const [key, province] of [['null', null], ['junk', 'Atlantis']] as const) {
         const lead = await mkLead(`empty-${key}`, { province });
         const [a0, b0] = [await dealsIn(T.a), await dealsIn(T.b)];
-        expect(await forwardPublicLead(lead.id, port, prisma)).toEqual({ status: 'skipped', reason: 'unmatched', unmatchedReason: 'province_missing' });
+        expect(await forwardPublicLead(lead.id, port, systemRls())).toEqual({ status: 'skipped', reason: 'unmatched', unmatchedReason: 'province_missing' });
         expect(await dealsIn(T.a)).toBe(a0);
         expect(await dealsIn(T.b)).toBe(b0);
         expect((await admin.publicLead.findUniqueOrThrow({ where: { id: lead.id } })).routeStatus).toBe('unmatched');
@@ -234,18 +235,18 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
     });
 
     test('a deactivated mapping no longer routes', async () => {
-      await setProvinceLeadRoute({ province: 'Sinop', tenantId: T.b }, ACTOR, prisma);
-      await deactivateProvinceLeadRoute({ province: 'Sinop' }, ACTOR, prisma);
+      await setProvinceLeadRoute({ province: 'Sinop', tenantId: T.b }, ACTOR, systemRls());
+      await deactivateProvinceLeadRoute({ province: 'Sinop' }, ACTOR, systemRls());
       const lead = await mkLead('deactivated', { province: 'Sinop' });
       const b0 = await dealsIn(T.b);
-      expect((await forwardPublicLead(lead.id, port, prisma)).status).toBe('skipped');
+      expect((await forwardPublicLead(lead.id, port, systemRls())).status).toBe('skipped');
       expect(await dealsIn(T.b)).toBe(b0);
     });
 
     test('no transfer consent: nothing at all, not even a mark', async () => {
       const lead = await mkLead('noconsent', { province: 'Rize', transferConsent: false, transferConsentVersion: null, transferConsentAt: null });
       const a0 = await dealsIn(T.a);
-      expect(await forwardPublicLead(lead.id, port, prisma)).toEqual({ status: 'skipped', reason: 'transfer_consent_off' });
+      expect(await forwardPublicLead(lead.id, port, systemRls())).toEqual({ status: 'skipped', reason: 'transfer_consent_off' });
       expect(await dealsIn(T.a)).toBe(a0);
       expect((await admin.publicLead.findUniqueOrThrow({ where: { id: lead.id } })).routeStatus).toBeNull();
     });
@@ -255,23 +256,23 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
       await admin.provinceLeadRoute.create({ data: { province: 'Yalova', targetTenantId: gone.id, active: true } });
       await admin.tenant.update({ where: { id: gone.id }, data: { deletedAt: new Date() } });
       const lead = await mkLead('refused', { province: 'Yalova' });
-      expect(await forwardPublicLead(lead.id, port, prisma)).toEqual({ status: 'refused', reason: 'tenant_ineligible' });
+      expect(await forwardPublicLead(lead.id, port, systemRls())).toEqual({ status: 'refused', reason: 'tenant_ineligible' });
       expect(await admin.publicLead.findUniqueOrThrow({ where: { id: lead.id } })).toMatchObject({ routeStatus: 'unmatched', routeReason: 'tenant_refused' });
     });
 
     test('the worklist lists unmatched leads; mapping the province and forwarding again routes it', async () => {
-      const page = await listUnmatchedLeads({ limit: 200 }, prisma);
+      const page = await listUnmatchedLeads({ limit: 200 }, systemRls());
       const mine = page.rows.filter((r) => r.email.endsWith(`-${RUN}@example.test`));
       expect(mine.map((r) => r.reason).sort()).toEqual(['province_missing', 'province_missing', 'province_unmapped', 'province_unmapped', 'tenant_refused'].sort());
       expect(page.total).toBeGreaterThanOrEqual(mine.length);
 
-      await setProvinceLeadRoute({ province: 'Sinop', tenantId: T.b }, ACTOR, prisma);
+      await setProvinceLeadRoute({ province: 'Sinop', tenantId: T.b }, ACTOR, systemRls());
       const lead = await admin.publicLead.findFirstOrThrow({ where: { email: `unmapped-${RUN}@example.test` } });
       const b0 = await dealsIn(T.b);
-      expect((await forwardPublicLead(lead.id, port, prisma)).status).toBe('created');
+      expect((await forwardPublicLead(lead.id, port, systemRls())).status).toBe('created');
       expect((await dealsIn(T.b)) - b0).toBe(1);
       expect(await admin.publicLead.findUniqueOrThrow({ where: { id: lead.id } })).toMatchObject({ routeStatus: 'routed', routedTenantId: T.b, routeReason: null });
-      const after = await listUnmatchedLeads({ limit: 200 }, prisma);
+      const after = await listUnmatchedLeads({ limit: 200 }, systemRls());
       expect(after.rows.some((r) => r.publicLeadId === lead.id)).toBe(false);
     });
   });
@@ -281,7 +282,7 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
       const noLevel = await mkLead('level-none', { province: 'Van' });
       const unmatched = { routeStatus: 'unmatched', routeReason: 'province_unmapped', routedAt: NOW } as const;
       await admin.publicLead.updateMany({ where: { id: { in: [withLevel.id, noLevel.id] } }, data: unmatched });
-      const page = await listUnmatchedLeads({ limit: 200 }, prisma);
+      const page = await listUnmatchedLeads({ limit: 200 }, systemRls());
       expect(page.rows.find((r) => r.publicLeadId === withLevel.id)?.readinessLevel).toBe('L3');
       expect(page.rows.find((r) => r.publicLeadId === noLevel.id)?.readinessLevel).toBeNull();
     });
@@ -293,7 +294,7 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
       const ag = await mk('b-agency', { orgType: 'SME', kind: 'AGENCY' });
       await mk('c-sme', { orgType: 'SME', kind: 'ORGANIZATION' });
       await mk('d-deleted', { orgType: 'CONSULTANCY', kind: 'ORGANIZATION', deletedAt: new Date() });
-      const options = await listIntakeTenantOptions(prisma);
+      const options = await listIntakeTenantOptions(systemRls());
       const mine = options.filter((o) => o.name.endsWith(`-${RUN}`) && o.name.startsWith('opt-'));
       expect(mine).toEqual([{ id: ag.id, name: `opt-b-agency-${RUN}` }, { id: z.id, name: `opt-z-consult-${RUN}` }]);
       expect(options.some((o) => o.id === T.sme)).toBe(false);
@@ -304,16 +305,16 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
     test('route list: updatedByName is the admin display name, null for unknown/nameless actors, never an e-mail', async () => {
       const named = await admin.user.create({ data: { email: `named-${RUN}@example.test`, name: '  Ayşe Admin ' } });
       const nameless = await admin.user.create({ data: { email: `nameless-${RUN}@example.test`, name: null } });
-      await setProvinceLeadRoute({ province: 'Bolu', tenantId: T.a }, named.id, prisma);
-      await setProvinceLeadRoute({ province: 'Yalova', tenantId: T.a }, nameless.id, prisma);
-      await setProvinceLeadRoute({ province: 'Sinop', tenantId: T.a }, ACTOR, prisma);
-      const rows = await listProvinceLeadRoutes(prisma);
+      await setProvinceLeadRoute({ province: 'Bolu', tenantId: T.a }, named.id, systemRls());
+      await setProvinceLeadRoute({ province: 'Yalova', tenantId: T.a }, nameless.id, systemRls());
+      await setProvinceLeadRoute({ province: 'Sinop', tenantId: T.a }, ACTOR, systemRls());
+      const rows = await listProvinceLeadRoutes(systemRls());
       const by = (province: string) => rows.find((r) => r.province === province && r.active);
       expect(by('Bolu')).toMatchObject({ updatedBy: named.id, updatedByName: 'Ayşe Admin' });
       expect(by('Yalova')).toMatchObject({ updatedBy: nameless.id, updatedByName: null });
       expect(by('Sinop')).toMatchObject({ updatedBy: ACTOR, updatedByName: null });
       expect(JSON.stringify(rows)).not.toContain(`named-${RUN}@example.test`);
-      const moved = await setProvinceLeadRoute({ province: 'Bolu', tenantId: T.b }, named.id, prisma);
+      const moved = await setProvinceLeadRoute({ province: 'Bolu', tenantId: T.b }, named.id, systemRls());
       expect(moved.ok && moved.route.updatedByName).toBe('Ayşe Admin');
     });
   });
@@ -321,14 +322,14 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
     const routedRow = (id: string) => admin.publicLead.findUniqueOrThrow({ where: { id } });
 
     test('S1: mapping moved A→B after the lead was routed; a second forward adds 0 rows to B and keeps routedTenantId', async () => {
-      await setProvinceLeadRoute({ province: 'Bolu', tenantId: T.a }, ACTOR, prisma);
+      await setProvinceLeadRoute({ province: 'Bolu', tenantId: T.a }, ACTOR, systemRls());
       const lead = await mkLead('s1', { province: 'Bolu' });
-      expect((await forwardPublicLead(lead.id, port, prisma)).status).toBe('created');
-      await setProvinceLeadRoute({ province: 'Bolu', tenantId: T.b }, ACTOR, prisma);
+      expect((await forwardPublicLead(lead.id, port, systemRls())).status).toBe('created');
+      await setProvinceLeadRoute({ province: 'Bolu', tenantId: T.b }, ACTOR, systemRls());
       const [a0, b0] = [await dealsIn(T.a), await dealsIn(T.b)];
       const contactsB0 = await admin.leadContact.count({ where: { tenantId: T.b } });
 
-      expect(await forwardPublicLead(lead.id, port, prisma)).toEqual({ status: 'skipped', reason: 'already_routed' });
+      expect(await forwardPublicLead(lead.id, port, systemRls())).toEqual({ status: 'skipped', reason: 'already_routed' });
       expect(await dealsIn(T.b)).toBe(b0);
       expect(await admin.leadContact.count({ where: { tenantId: T.b } })).toBe(contactsB0);
       expect(await dealsIn(T.a)).toBe(a0);
@@ -336,21 +337,21 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
     });
 
     test('same target again is idempotent: M18 answers duplicate, nothing new, mark unchanged', async () => {
-      await setProvinceLeadRoute({ province: 'Bolu', tenantId: T.a }, ACTOR, prisma);
+      await setProvinceLeadRoute({ province: 'Bolu', tenantId: T.a }, ACTOR, systemRls());
       const lead = await mkLead('same', { province: 'Bolu' });
-      expect((await forwardPublicLead(lead.id, port, prisma)).status).toBe('created');
+      expect((await forwardPublicLead(lead.id, port, systemRls())).status).toBe('created');
       const a0 = await dealsIn(T.a);
-      const again = await forwardPublicLead(lead.id, port, prisma);
+      const again = await forwardPublicLead(lead.id, port, systemRls());
       expect(again.status).toBe('duplicate');
       expect(await dealsIn(T.a)).toBe(a0);
       expect(await routedRow(lead.id)).toMatchObject({ routeStatus: 'routed', routedTenantId: T.a });
     });
 
     test('S2: parallel calls produce exactly one M18 lead for one tenant', async () => {
-      await setProvinceLeadRoute({ province: 'Yalova', tenantId: T.a }, ACTOR, prisma);
+      await setProvinceLeadRoute({ province: 'Yalova', tenantId: T.a }, ACTOR, systemRls());
       const lead = await mkLead('s2', { province: 'Yalova' });
       const [a0, b0] = [await dealsIn(T.a), await dealsIn(T.b)];
-      const results = await Promise.all(Array.from({ length: 6 }, () => forwardPublicLead(lead.id, port, prisma)));
+      const results = await Promise.all(Array.from({ length: 6 }, () => forwardPublicLead(lead.id, port, systemRls())));
       expect(results.filter((r) => r.status === 'created')).toHaveLength(1);
       expect(results.every((r) => r.status === 'created' || r.status === 'duplicate')).toBe(true);
       expect((await dealsIn(T.a)) - a0).toBe(1);
@@ -360,21 +361,21 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
     });
 
     test('S2b: the map moves WHILE the first call is inside the port; the concurrent second call must not reach B', async () => {
-      await setProvinceLeadRoute({ province: 'Van', tenantId: T.a }, ACTOR, prisma);
+      await setProvinceLeadRoute({ province: 'Van', tenantId: T.a }, ACTOR, systemRls());
       const lead = await mkLead('s2b', { province: 'Van' });
       const [a0, b0] = [await dealsIn(T.a), await dealsIn(T.b)];
       let inner: ReturnType<typeof forwardPublicLead> | undefined;
       const racing = {
         accept: async (req: Parameters<typeof port.accept>[0]) => {
           if (!inner) {
-            await setProvinceLeadRoute({ province: 'Van', tenantId: T.b }, ACTOR, prisma);
-            inner = forwardPublicLead(lead.id, port, prisma);
+            await setProvinceLeadRoute({ province: 'Van', tenantId: T.b }, ACTOR, systemRls());
+            inner = forwardPublicLead(lead.id, port, systemRls());
             await inner;
           }
           return port.accept(req);
         },
       };
-      const outer = await forwardPublicLead(lead.id, racing, prisma);
+      const outer = await forwardPublicLead(lead.id, racing, systemRls());
       expect(outer.status).toBe('created');
       expect(await inner).toEqual({ status: 'skipped', reason: 'already_routed' });
       expect((await dealsIn(T.a)) - a0).toBe(1);
@@ -390,10 +391,10 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
       await admin.provinceLeadRoute.deleteMany({ where: { province: 'Sinop' } });
       await admin.provinceLeadRoute.create({ data: { province: 'Sinop', targetTenantId: soft.id, active: true } });
       const leadSoft = await mkLead('s3-soft', { province: 'Sinop' });
-      expect((await forwardPublicLead(leadSoft.id, port, prisma)).status).toBe('created');
+      expect((await forwardPublicLead(leadSoft.id, port, systemRls())).status).toBe('created');
       await admin.tenant.update({ where: { id: soft.id }, data: { deletedAt: new Date() } });
       const [a0, b0] = [await dealsIn(T.a), await dealsIn(T.b)];
-      const r1 = await forwardPublicLead(leadSoft.id, port, prisma);
+      const r1 = await forwardPublicLead(leadSoft.id, port, systemRls());
       expect(r1.status).toBe('refused');
       expect(await routedRow(leadSoft.id)).toMatchObject({ routeStatus: 'routed', routedTenantId: soft.id, routeReason: null });
 
@@ -402,9 +403,9 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
       await admin.provinceLeadRoute.deleteMany({ where: { province: 'Sinop' } });
       await admin.provinceLeadRoute.create({ data: { province: 'Sinop', targetTenantId: hard.id, active: true } });
       const leadHard = await mkLead('s3-hard', { province: 'Sinop' });
-      expect((await forwardPublicLead(leadHard.id, port, prisma)).status).toBe('created');
+      expect((await forwardPublicLead(leadHard.id, port, systemRls())).status).toBe('created');
       await admin.tenant.delete({ where: { id: hard.id } });
-      expect(await forwardPublicLead(leadHard.id, port, prisma)).toEqual({ status: 'skipped', reason: 'already_routed' });
+      expect(await forwardPublicLead(leadHard.id, port, systemRls())).toEqual({ status: 'skipped', reason: 'already_routed' });
       expect(await routedRow(leadHard.id)).toMatchObject({ routeStatus: 'routed', routedTenantId: hard.id, routeReason: null });
       expect(await dealsIn(T.a)).toBe(a0);
       expect(await dealsIn(T.b)).toBe(b0);
@@ -412,11 +413,11 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
 
     test('a refusal that is not about the tenant gives the claim back (lead can be retried)', async () => {
       const refusingPort = { accept: async () => ({ status: 'refused' as const, reason: 'consent_missing' as const }) };
-      await setProvinceLeadRoute({ province: 'Bolu', tenantId: T.a }, ACTOR, prisma);
+      await setProvinceLeadRoute({ province: 'Bolu', tenantId: T.a }, ACTOR, systemRls());
       const lead = await mkLead('release', { province: 'Bolu' });
-      expect((await forwardPublicLead(lead.id, refusingPort, prisma)).status).toBe('refused');
+      expect((await forwardPublicLead(lead.id, refusingPort, systemRls())).status).toBe('refused');
       expect(await routedRow(lead.id)).toMatchObject({ routeStatus: null, routedTenantId: null });
-      expect((await forwardPublicLead(lead.id, port, prisma)).status).toBe('created');
+      expect((await forwardPublicLead(lead.id, port, systemRls())).status).toBe('created');
     });
 
     test('D-2: the database refuses inconsistent route columns', async () => {
@@ -452,7 +453,7 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
       admin.leadContact.findMany({ where: { sourceRef: `public-lead:${leadId}` }, select: { tenantId: true } });
 
     test('H-1: the port throws AFTER M18 committed; the claim is kept, so a moved map cannot copy the lead to B', async () => {
-      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.a }, ACTOR, prisma);
+      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.a }, ACTOR, systemRls());
       const lead = await mkLead('h1', { province: 'Rize' });
       // The CRW-PROBE port: the real write happens, then the answer is lost (commit ack, network, timeout).
       const writesThenThrows = {
@@ -461,11 +462,11 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
           throw new Error('h1: commit acknowledgement lost');
         },
       };
-      await expect(forwardPublicLead(lead.id, writesThenThrows, prisma)).rejects.toThrow('h1: commit acknowledgement lost');
+      await expect(forwardPublicLead(lead.id, writesThenThrows, systemRls())).rejects.toThrow('h1: commit acknowledgement lost');
 
-      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.b }, ACTOR, prisma);
+      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.b }, ACTOR, systemRls());
       const b0 = await dealsIn(T.b);
-      const second = await forwardPublicLead(lead.id, port, prisma);
+      const second = await forwardPublicLead(lead.id, port, systemRls());
       const row = await routedRow(lead.id);
       expect({
         second,
@@ -481,14 +482,14 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
     });
 
     test('H-1 repair path: a throw keeps the lead with its tenant; asking THAT tenant again heals it (created / duplicate)', async () => {
-      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.a }, ACTOR, prisma);
+      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.a }, ACTOR, systemRls());
       // (a) thrown BEFORE anything was written: nothing landed, the retry creates it in A
       const before = await mkLead('h1-before', { province: 'Rize' });
       const failsFirst = { accept: async () => { throw new Error('h1: connection refused'); } };
-      await expect(forwardPublicLead(before.id, failsFirst, prisma)).rejects.toThrow('h1: connection refused');
+      await expect(forwardPublicLead(before.id, failsFirst, systemRls())).rejects.toThrow('h1: connection refused');
       expect(await routedRow(before.id)).toMatchObject({ routeStatus: 'routed', routedTenantId: T.a });
       expect(await contactsOf(before.id)).toEqual([]);
-      expect((await forwardPublicLead(before.id, port, prisma)).status).toBe('created');
+      expect((await forwardPublicLead(before.id, port, systemRls())).status).toBe('created');
       expect(await contactsOf(before.id)).toEqual([{ tenantId: T.a }]);
 
       // (b) thrown AFTER the write: the retry gets M18's duplicate, still one copy
@@ -499,8 +500,8 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
           throw new Error('h1: timeout');
         },
       };
-      await expect(forwardPublicLead(after.id, writesThenThrows, prisma)).rejects.toThrow('h1: timeout');
-      expect((await forwardPublicLead(after.id, port, prisma)).status).toBe('duplicate');
+      await expect(forwardPublicLead(after.id, writesThenThrows, systemRls())).rejects.toThrow('h1: timeout');
+      expect((await forwardPublicLead(after.id, port, systemRls())).status).toBe('duplicate');
       expect(await contactsOf(after.id)).toEqual([{ tenantId: T.a }]);
       expect(await routedRow(after.id)).toMatchObject({ routeStatus: 'routed', routedTenantId: T.a });
     });
@@ -537,17 +538,17 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
     // it. Two calls with DIFFERENT targets can no longer both reach the claim; the at-most-one-tenant
     // invariant is asserted exactly as before (one tenant, one deal, no copy in the other).
     test('O-1: both calls read before either claims and see different targets; the one that is not the consented recipient never claims, the lead lands in the consented tenant only', async () => {
-      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.a }, ACTOR, prisma);
+      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.a }, ACTOR, systemRls());
       const lead = await mkLead('o1', { province: 'Rize' });
       const [a0, b0] = [await dealsIn(T.a), await dealsIn(T.b)];
-      const gate = gatedDb(prisma, 'routed');
+      const gate = gatedDb(systemRls(), 'routed');
 
       // Call 1 reads (map says A) and is parked right before its claim; the routed-guard has already passed.
       const first = forwardPublicLead(lead.id, port, gate.db);
       await gate.reached;
       // The map moves; call 2 reads B, which is not who the visitor consented to: no claim, marked unmatched.
-      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.b }, ACTOR, prisma);
-      expect(await forwardPublicLead(lead.id, port, prisma)).toEqual({ status: 'skipped', reason: 'unmatched', unmatchedReason: 'consent_recipient_mismatch' });
+      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.b }, ACTOR, systemRls());
+      expect(await forwardPublicLead(lead.id, port, systemRls())).toEqual({ status: 'skipped', reason: 'unmatched', unmatchedReason: 'consent_recipient_mismatch' });
       expect((await dealsIn(T.b)) - b0).toBe(0);
       // Call 1 claims over that mark (compare-and-set on the mark it now reads) and hands it to A.
       gate.release();
@@ -560,15 +561,15 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
     });
 
     test('D-1: a call that saw no mapping cannot mark a lead unmatched after a concurrent call routed it', async () => {
-      await deactivateProvinceLeadRoute({ province: 'Rize' }, ACTOR, prisma);
+      await deactivateProvinceLeadRoute({ province: 'Rize' }, ACTOR, systemRls());
       const lead = await mkLead('d1', { province: 'Rize' }, T.a);
-      const gate = gatedDb(prisma, 'unmatched');
+      const gate = gatedDb(systemRls(), 'unmatched');
 
       // Call 1 reads (no mapping) and is parked right before markUnmatched.
       const first = forwardPublicLead(lead.id, port, gate.db);
       await gate.reached;
-      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.a }, ACTOR, prisma);
-      expect((await forwardPublicLead(lead.id, port, prisma)).status).toBe('created');
+      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.a }, ACTOR, systemRls());
+      expect((await forwardPublicLead(lead.id, port, systemRls())).status).toBe('created');
       gate.release();
       await first;
 
@@ -577,35 +578,35 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
     });
 
     test('D-2: a refusal unrelated to the tenant puts an unmatched lead back on the worklist (previous mark, not NULL)', async () => {
-      await deactivateProvinceLeadRoute({ province: 'Rize' }, ACTOR, prisma);
+      await deactivateProvinceLeadRoute({ province: 'Rize' }, ACTOR, systemRls());
       const lead = await mkLead('d2', { province: 'Rize' }, T.a);
-      expect(await forwardPublicLead(lead.id, port, prisma)).toEqual({ status: 'skipped', reason: 'unmatched', unmatchedReason: 'province_unmapped' });
+      expect(await forwardPublicLead(lead.id, port, systemRls())).toEqual({ status: 'skipped', reason: 'unmatched', unmatchedReason: 'province_unmapped' });
       const marked = await routedRow(lead.id);
 
-      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.a }, ACTOR, prisma);
+      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.a }, ACTOR, systemRls());
       const refusingPort = { accept: async () => ({ status: 'refused' as const, reason: 'consent_missing' as const }) };
-      expect(await forwardPublicLead(lead.id, refusingPort, prisma)).toEqual({ status: 'refused', reason: 'consent_missing' });
+      expect(await forwardPublicLead(lead.id, refusingPort, systemRls())).toEqual({ status: 'refused', reason: 'consent_missing' });
 
       expect(await routedRow(lead.id)).toMatchObject({
         routeStatus: 'unmatched', routeReason: 'province_unmapped', routedTenantId: null, routedAt: marked.routedAt,
       });
-      const page = await listUnmatchedLeads({ limit: 200 }, prisma);
+      const page = await listUnmatchedLeads({ limit: 200 }, systemRls());
       expect(page.rows.some((r) => r.publicLeadId === lead.id)).toBe(true);
       expect(await contactsOf(lead.id)).toEqual([]);
     });
 
     test('D-2 (review bulgu 2): the mark restored is the one the CLAIM replaced, not the one the first read saw', async () => {
-      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.a }, ACTOR, prisma);
+      await setProvinceLeadRoute({ province: 'Rize', tenantId: T.a }, ACTOR, systemRls());
       const lead = await mkLead('d2-race', { province: 'Rize' });
       const refusingPort = { accept: async () => ({ status: 'refused' as const, reason: 'consent_missing' as const }) };
-      const gate = gatedDb(prisma, 'routed');
+      const gate = gatedDb(systemRls(), 'routed');
 
       // Call 1 reads (mark NULL, map says A) and is parked right before its claim.
       const first = forwardPublicLead(lead.id, refusingPort, gate.db);
       await gate.reached;
       // The mapping goes away; call 2 marks the lead unmatched (allowed: it is not routed).
-      await deactivateProvinceLeadRoute({ province: 'Rize' }, ACTOR, prisma);
-      expect(await forwardPublicLead(lead.id, port, prisma)).toEqual({ status: 'skipped', reason: 'unmatched', unmatchedReason: 'province_unmapped' });
+      await deactivateProvinceLeadRoute({ province: 'Rize' }, ACTOR, systemRls());
+      expect(await forwardPublicLead(lead.id, port, systemRls())).toEqual({ status: 'skipped', reason: 'unmatched', unmatchedReason: 'province_unmapped' });
       const marked = await routedRow(lead.id);
       // Call 1 claims over that mark, then M18 refuses for a reason unrelated to the tenant.
       gate.release();
@@ -614,7 +615,7 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
       expect(await routedRow(lead.id)).toMatchObject({
         routeStatus: 'unmatched', routeReason: 'province_unmapped', routedTenantId: null, routedAt: marked.routedAt,
       });
-      const page = await listUnmatchedLeads({ limit: 200 }, prisma);
+      const page = await listUnmatchedLeads({ limit: 200 }, systemRls());
       expect(page.rows.some((r) => r.publicLeadId === lead.id)).toBe(true);
       expect(await contactsOf(lead.id)).toEqual([]);
     });

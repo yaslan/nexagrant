@@ -21,6 +21,9 @@ const TSX = join(REPO, 'node_modules/.bin/tsx');
 const PRISMA = join(REPO, 'node_modules/.bin/prisma');
 const OWNER_URL = envValue('DATABASE_URL');
 const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
+// NG-529 (ADR-0013): sealed writes (withSystemScope) log in through DATABASE_URL_SYSTEM. It must
+// point at the scratch database too, or seed.ts writes User in the shared DB and Membership here.
+const SYSTEM_URL = envValue('DATABASE_URL_SYSTEM');
 const DB = `ng528empty_${Date.now()}_${randomUUID().slice(0, 8)}`;
 
 function onDatabase(url: string, database: string): string {
@@ -49,6 +52,7 @@ function run(bin: string, args: string[], env: Record<string, string> = {}): Run
       DATABASE_URL: onDatabase(OWNER_URL!, DB),
       DATABASE_URL_RLS_TEST: onDatabase(RLS_URL!, DB),
       OWNER_DATABASE_URL: onDatabase(OWNER_URL!, DB),
+      ...(SYSTEM_URL ? { DATABASE_URL_SYSTEM: onDatabase(SYSTEM_URL, DB) } : {}),
       ...env,
     },
     encoding: 'utf8',
@@ -117,10 +121,22 @@ describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
     const client = new pg.Client({ connectionString: onDatabase(OWNER_URL!, DB) });
     await client.connect();
     try {
+      // NG-529 (ADR-0013) fix. A leak is observable only where a row exists: the read probe skips a table
+      // with no tenant row, so with an empty AuditEvent the verdict fell to KISMİ, and on origin/dev it
+      // reached "UYGULANMIYOR" only through unrelated permission failures (the measurer lost EXECUTE on
+      // enter_system_scope). Seed the demo tenant and one tenant-bound AuditEvent row first; the leak
+      // must then be reported on AuditEvent itself. The assertion below is unchanged.
+      must(TSX, ['prisma/seed.ts'], { SEED_DEMO: 'true' });
+      await client.query(
+        `INSERT INTO "AuditEvent" (id, "tenantId", type, "createdAt") SELECT $1, id, 'ng528.leak-probe', now() FROM "Tenant" LIMIT 1`,
+        [`ng528-${randomUUID()}`]
+      );
       // A read leak on a system_scope table: the behavioural probes must report it.
       await client.query('CREATE POLICY ng528_leak ON "AuditEvent" FOR SELECT USING (true)');
       const failed = verifyWithProbeRole();
       expect(failed.out, failed.out.slice(-3000)).toContain('KİRACI İZOLASYONU UYGULANMIYOR');
+      // Pin the cause: the leak is measured on AuditEvent itself, not an unrelated failure.
+      expect(failed.out, failed.out.slice(-3000)).toContain('AuditEvent: kiracı bağlamı YOKKEN');
       expect(failed.out).toContain('geçici rol rls_verify_probe');
       expect(failed.status).toBe(1);
       expect(await probeRoles()).toBe(0);

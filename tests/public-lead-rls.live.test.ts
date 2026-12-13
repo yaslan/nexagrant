@@ -42,6 +42,7 @@ import { PUBLIC_LEAD_CONSENT, listPublicLeads, submitPublicLead } from '@/lib/le
 import { withSystemScopeOn, type SystemScopePurpose } from '@/lib/system-scope';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { holdTestDbLock, PUBLIC_LEAD_TABLE_LOCK } from './helpers/test-db-lock';
+import { systemRls } from './helpers/system-role';
 
 const SUITE = 'public lead RLS test';
 // Salt for the IP hash in the form path; built per run so no key-like literal lives in the repo.
@@ -153,14 +154,14 @@ describe.skipIf(!HAS_DB)('PublicLead row level security (NG-175)', () => {
     });
 
     test.each(SHUT)('a sealed %s scope reads 0 PublicLead rows and cannot insert', async (purpose) => {
-      expect(await withSystemScopeOn(prisma, purpose, 'ng-175.test', (tx) => tx.publicLead.count({ where: { email: MINE } }))).toBe(0);
-      await expect(withSystemScopeOn(prisma, purpose, 'ng-175.test', (tx) => tx.publicLead.create({ data: leadData(`shut-${purpose}`) }))).rejects.toThrow(
+      expect(await withSystemScopeOn(systemRls(), purpose, 'ng-175.test', (tx) => tx.publicLead.count({ where: { email: MINE } }))).toBe(0);
+      await expect(withSystemScopeOn(systemRls(), purpose, 'ng-175.test', (tx) => tx.publicLead.create({ data: leadData(`shut-${purpose}`) }))).rejects.toThrow(
         /row-level security|42501/i
       );
     });
 
     test.each(OPEN)('a sealed %s scope sees every row', async (purpose) => {
-      expect(await withSystemScopeOn(prisma, purpose, 'ng-175.test', (tx) => tx.publicLead.count({ where: { email: MINE } }))).toBe(ownRows);
+      expect(await withSystemScopeOn(systemRls(), purpose, 'ng-175.test', (tx) => tx.publicLead.count({ where: { email: MINE } }))).toBe(ownRows);
     });
   });
 
@@ -180,7 +181,7 @@ describe.skipIf(!HAS_DB)('PublicLead row level security (NG-175)', () => {
     });
 
     test('/admin/leads (platform-admin) lists the requests', async () => {
-      const { rows, total } = await listPublicLeads(prisma);
+      const { rows, total } = await listPublicLeads(systemRls());
       expect(total).toBeGreaterThanOrEqual(ownRows);
       expect(rows.filter((r) => r.email.endsWith(`-${RUN}@example.test`)).map((r) => r.email.split('-')[0]).sort()).toEqual(
         expect.arrayContaining(['plain', 'routed', 'unmatched'])
@@ -188,19 +189,19 @@ describe.skipIf(!HAS_DB)('PublicLead row level security (NG-175)', () => {
     });
 
     test('the unmatched worklist (platform-admin) lists the unmatched lead', async () => {
-      const page = await listUnmatchedLeads({ limit: 100 }, prisma);
+      const page = await listUnmatchedLeads({ limit: 100 }, systemRls());
       expect(page.rows.map((r) => r.email)).toContain(`unmatched-${RUN}@example.test`);
     });
   });
 
   describe('D-1: ProvinceLeadRoute opens for platform-admin and cross-tenant-job only', () => {
     const routes = (purpose: SystemScopePurpose) =>
-      withSystemScopeOn(prisma, purpose, 'ng-175.test', (tx) => tx.provinceLeadRoute.count({ where: { province: PROVINCE } }));
+      withSystemScopeOn(systemRls(), purpose, 'ng-175.test', (tx) => tx.provinceLeadRoute.count({ where: { province: PROVINCE } }));
 
     test.each([...SHUT, 'public-intake'] as SystemScopePurpose[])('%s reads 0 rows and cannot insert', async (purpose) => {
       expect(await routes(purpose)).toBe(0);
       await expect(
-        withSystemScopeOn(prisma, purpose, 'ng-175.test', (tx) => tx.provinceLeadRoute.create({ data: { province: PROVINCE, targetTenantId: T.a, active: false } }))
+        withSystemScopeOn(systemRls(), purpose, 'ng-175.test', (tx) => tx.provinceLeadRoute.create({ data: { province: PROVINCE, targetTenantId: T.a, active: false } }))
       ).rejects.toThrow(/row-level security|42501/i);
     });
 
