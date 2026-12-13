@@ -110,8 +110,18 @@ export function signOptOutToken(payload: OptOutPayload, secret: string): string 
   return `${body}.${mac(body, secret).toString('base64url')}`;
 }
 
+declare const verifiedOptOutBrand: unique symbol;
+
+/**
+ * NG-558: an {@link OptOutPayload} that came out of {@link verifyOptOutToken}. The brand exists
+ * only at compile time: a plain object literal with the same fields does not type-check where this
+ * type is required, so a caller cannot skip the signature check by building the payload itself.
+ * `verifyOptOutToken` is the only place that produces it.
+ */
+export type VerifiedOptOutPayload = OptOutPayload & { readonly [verifiedOptOutBrand]: true };
+
 /** Anything but an intact token of the right shape is `null`. */
-export function verifyOptOutToken(raw: unknown, secret: string): OptOutPayload | null {
+export function verifyOptOutToken(raw: unknown, secret: string): VerifiedOptOutPayload | null {
   if (typeof raw !== 'string' || raw.length > MAX_TOKEN_LENGTH) return null;
   const dot = raw.indexOf('.');
   if (dot <= 0) return null;
@@ -134,13 +144,15 @@ export function verifyOptOutToken(raw: unknown, secret: string): OptOutPayload |
   if (typeof wire.t !== 'string' || wire.t === '') return null;
   if (typeof wire.s !== 'string' || !SOURCES.includes(wire.s)) return null;
   if (wire.b !== undefined && (typeof wire.b !== 'string' || !HEX64.test(wire.b))) return null;
-  return {
+  const payload: OptOutPayload = {
     kind: wire.k === 'd' ? 'decline' : 'unsubscribe',
     hash: wire.h,
     source: wire.s,
     tenantId: wire.t,
     ...(wire.b ? { subject: wire.b } : {}),
   };
+  // The one place the brand is applied: the signature above has just been checked.
+  return payload as VerifiedOptOutPayload;
 }
 
 function optOutUrl(baseUrl: string, payload: OptOutPayload, secret: string): string {
@@ -161,10 +173,12 @@ export function optOutDoneKind(query: Record<string, string | string[] | undefin
 /**
  * NG-542 Ö-3: {@link optOutDoneKind} for a caller that already verified the token (the result page
  * verifies once and reuses it). Same rule: only `status=done` counts, and the kind is the token's.
+ * NG-558: `verified` takes only the {@link VerifiedOptOutPayload} brand, so an unverified object
+ * is rejected at compile time; `null` (no or invalid token) yields `null`.
  */
 export function optOutDoneKindOf(
   query: Record<string, string | string[] | undefined>,
-  verified: OptOutPayload | null,
+  verified: VerifiedOptOutPayload | null,
 ): OptOutKind | null {
   if (query.status !== 'done') return null;
   return verified?.kind ?? null;
