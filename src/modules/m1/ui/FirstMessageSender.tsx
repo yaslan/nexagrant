@@ -175,10 +175,18 @@ export function FirstMessageSender({ subject, body, fields, missing }: FirstMess
 }
 
 /** Server reason → i18n key. Unknown reasons (and server text) fall back to `generic`. */
-function errorKey(reason: string): 'disabled' | 'blocked' | 'wait' | 'incomplete' | 'notConfigured' | 'smtpRefused' | 'generic' {
+function errorKey(
+  reason: string,
+): 'disabled' | 'blocked' | 'wait' | 'incomplete' | 'notConfigured' | 'smtpRefused' | 'moduleOff' | 'readOnlyPlan' | 'generic' {
   switch (reason) {
     case 'disabled':
       return 'disabled';
+    // NG-555 (Ö-5): the M1 gate refused. Say why (closed or outside the plan, or read-only), not "try again".
+    case 'MODULE_OFF':
+    case 'PLAN_UPGRADE_REQUIRED':
+      return 'moduleOff';
+    case 'READ_ONLY_PLAN':
+      return 'readOnlyPlan';
     case 'blocked':
       return 'blocked';
     case 'wait':

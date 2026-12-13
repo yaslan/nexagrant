@@ -40,8 +40,15 @@ import {
  */
 const SUITE = 'public-intake append-only live test';
 const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
+/**
+ * ADR-0013: enter_system_scope is granted to fabrika_system alone, so the sealed scopes this file
+ * opens are sealed on the system connection, and every statement that follows runs on it too.
+ * The app role (RLS_URL) is still checked for RLS-subject-ness below; the app role's own
+ * negatives (cannot seal, cannot forge) live in tests/system-role-injection.live.test.ts.
+ */
+const SYSTEM_URL = envValue('DATABASE_URL_SYSTEM');
 
-const client = new pg.Client({ connectionString: RLS_URL ?? 'postgresql://localhost:5432/unset', connectionTimeoutMillis: 3000 });
+const client = new pg.Client({ connectionString: SYSTEM_URL ?? 'postgresql://localhost:5432/unset', connectionTimeoutMillis: 3000 });
 let ready = false;
 let skipReason = '';
 /**
@@ -66,6 +73,7 @@ beforeAll(async () => {
     skipReason = 'DATABASE_URL_RLS_TEST is not set';
     return;
   }
+  if (!SYSTEM_URL) throw new Error(`${SUITE}: DATABASE_URL_SYSTEM is not set (ADR-0013: pnpm db:rls-role)`);
   const reachable = await client.connect().then(() => true).catch(() => false);
   if (!reachable) {
     skipReason = 'database unavailable';

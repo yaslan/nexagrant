@@ -40,6 +40,7 @@ import { createDbClient, prisma } from '@/lib/db';
 import { PUBLIC_LEAD_CONSENT, PUBLIC_LEAD_TRANSFER_CONSENT, submitPublicLead } from '@/lib/leads/public-lead';
 import { transferOrgNameFor } from '@/lib/leads/transfer-org';
 import { withSystemScopeOn } from '@/lib/system-scope';
+import { systemRls } from './helpers/system-role';
 import { isIntakeTenant } from '@/modules/m18/server/intake';
 import { assertRlsSubjectRole, isLocalDbUrl, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { sqlStatements } from './helpers/sql-statements';
@@ -196,7 +197,7 @@ describe.skipIf(!HAS_DB)('province_transfer_org_name (NG-179)', () => {
 
   describe('D-1 is unchanged: public-intake still cannot read ProvinceLeadRoute', () => {
     test.each(['public-intake', 'tenant-discovery'] as const)('a sealed %s scope reads 0 route rows', async (purpose) => {
-      const n = await withSystemScopeOn(prisma, purpose, 'ng-179.test', (tx) => tx.provinceLeadRoute.count({ where: { province: { in: PROVINCES } } }));
+      const n = await withSystemScopeOn(systemRls(), purpose, 'ng-179.test', (tx) => tx.provinceLeadRoute.count({ where: { province: { in: PROVINCES } } }));
       expect(n).toBe(0);
     });
 

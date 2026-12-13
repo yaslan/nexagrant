@@ -476,9 +476,11 @@ const ALLOWED_FALLBACKS: ReadonlySet<string> = new Set([
 const BRAND_CAST = /\bas\s+(?:unknown\s+as\s+)?TenantTx\b/g;
 
 /**
- * Any use of the sanctioned cross-tenant path. `withSystemScopeIn` (NG-126) enters
- * the same sealed scope inside a transaction the caller holds; it is counted here
- * too, or it would be the mute button CHECK D exists to prevent.
+ * Any use of the sanctioned cross-tenant path. `withSystemScopeIn` (NG-126) entered
+ * the same sealed scope inside a transaction the caller holds. NG-529 removed it
+ * (ADR-0013 §7), but the pattern still matches it: re-adding the helper must not
+ * become the mute button CHECK D exists to prevent. `createIdentityUserIn` is NOT
+ * counted here yet (REVIEW-NG529-crw5-4 B-1, separate card).
  */
 const SYSTEM_SCOPE_CALL = /\bwithSystemScope(?:On|In)?\s*\(/g;
 /**

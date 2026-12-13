@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
-import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
+import { assertRlsSubjectRole, assertSystemScopeRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { presentIds } from './helpers/teardown-guard';
 
 /**
@@ -22,7 +22,11 @@ const RUN = `rl-${Date.now().toString(36)}`;
 const SECRET = 'live-test-secret-at-least-thirty-two-chars';
 const SUBJECT_KEY = 'live-subject-key-at-least-32-characters-long';
 
-const state = vi.hoisted(() => ({ rls: undefined as PrismaClient | undefined }));
+const state = vi.hoisted(() => ({
+  rls: undefined as PrismaClient | undefined,
+  /** fabrika_system: the sealed system scope opens only here (ADR-0013). */
+  sys: undefined as PrismaClient | undefined,
+}));
 
 vi.mock('@/lib/db', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/db')>();
@@ -38,8 +42,9 @@ vi.mock('@/lib/system-scope', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/system-scope')>();
   return {
     ...actual,
+    // ADR-0013: a sealed scope is opened by fabrika_system only (the app role gets 42501).
     withSystemScope: (p: Parameters<typeof actual.withSystemScope>[0], c: string, cb: Parameters<typeof actual.withSystemScope>[2]) =>
-      actual.withSystemScopeOn(state.rls!, p, c, cb),
+      actual.withSystemScopeOn(state.sys!, p, c, cb),
   };
 });
 vi.mock('@/lib/env', async (importOriginal) => {
@@ -104,11 +109,19 @@ beforeAll(async () => {
     return;
   }
   const { createDbClient: make } = await import('@/lib/db');
+  const sysUrl = envValue('DATABASE_URL_SYSTEM');
+  if (!sysUrl) {
+    skipReason = 'DATABASE_URL_SYSTEM not set. Run `pnpm db:rls-role` (ADR-0013).';
+    skipOrFailInCi(SUITE, skipReason);
+    return;
+  }
   state.rls = make(rlsUrl);
+  state.sys = make(sysUrl);
   instanceB = make(rlsUrl);
   admin = make(ADMIN_URL);
   try {
     await state.rls.$connect();
+    await state.sys.$connect();
     await instanceB.$connect();
   } catch (e) {
     skipReason = `database unavailable: ${e instanceof Error ? e.message : String(e)}`;
@@ -117,6 +130,7 @@ beforeAll(async () => {
   }
   await assertRlsSubjectRole(state.rls, SUITE);
   await assertRlsSubjectRole(instanceB, SUITE);
+  await assertSystemScopeRole(state.sys, SUITE);
   ready = true;
 });
 
@@ -129,6 +143,7 @@ afterAll(async () => {
     await admin.rateLimitWindow.deleteMany({ where: { bucket: { in: presentIds(buckets) } } });
   }
   await state.rls?.$disconnect();
+  await state.sys?.$disconnect();
   await instanceB?.$disconnect();
   await admin?.$disconnect();
 });

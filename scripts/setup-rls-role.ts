@@ -1,39 +1,70 @@
 /**
- * Creates the RLS-subject application role `fabrika_app` on the local database,
- * then proves the role is not exempt from row level security.
+ * Creates the two RLS-subject database roles on the local database, then proves
+ * each one is not exempt from row level security:
+ *
+ *   fabrika_app     the app connection (DATABASE_URL_RLS_TEST). Subject to RLS; may not seal
+ *                   a system scope (ADR-0013).
+ *   fabrika_system  the system-scope connection (DATABASE_URL_SYSTEM). Inherits fabrika_app's
+ *                   grants and alone may call enter_system_scope (ADR-0013, K-591685 = A).
  *
  *   pnpm db:rls-role              # create if missing; otherwise re-apply grants here
- *   pnpm db:rls-role:rollback     # remove the role again
+ *   pnpm db:rls-role:rollback     # remove both roles again (system first, it depends on app)
  *
- * The role is cluster-wide but DATABASE_URL_RLS_TEST lives in one checkout's
- * .env. Re-setting the password from here would silently break every other
- * checkout that shares the database, so an existing role's password is never
- * altered: it must already match this .env, or the script fails. Rotating means
- * rollback + create (see the error message for the exact steps).
+ * Roles are cluster-wide but DATABASE_URL_* lives in one checkout's .env. Re-setting
+ * a password from here would silently break every other checkout that shares the
+ * database, so an existing role's password is never altered: it must already match
+ * this .env, or the script fails. Rotating means rollback + create (see the error
+ * message for the exact steps).
  *
  * Grants are per database, the role is per cluster. An existing role therefore
- * still gets the grant half of prisma/rls-app-role.sql applied to THIS database
- * (TASK-MVNMZ521MJ3AD), and the login proof runs against THIS database, not the
- * one the .env URL happens to name.
+ * still gets the grant half of its SQL applied to THIS database, and the login proof
+ * runs against THIS database, not the one the .env URL happens to name.
  *
- * The role's password is never written into a .sql file. It comes from
- * DATABASE_URL_RLS_TEST in .env; if that variable is absent, a random password
- * is generated and the connection string is appended to .env once.
+ * Passwords are never written into a .sql file. They come from the role's
+ * DATABASE_URL_* variable in .env; if that is absent, a random password is generated
+ * and the connection string is appended to .env once.
  *
- * This script deliberately does NOT touch DATABASE_URL. See
- * prisma/rls-app-role.sql for why the two connections stay separate.
+ * This script deliberately does NOT touch DATABASE_URL. See prisma/rls-app-role.sql
+ * for why the connections stay separate.
  */
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import pg from 'pg';
 
-const ROLE = 'fabrika_app';
-const ENV_KEY = 'DATABASE_URL_RLS_TEST';
+type RoleSpec = {
+  role: string;
+  envKey: string;
+  /** GUC the password travels in (set_config), so it never appears in the SQL text. */
+  pwGuc: string;
+  sqlFile: string;
+  rollbackFile: string;
+  comment: string;
+};
+
+/** Order matters: fabrika_system inherits fabrika_app's grants, so app is created first and dropped last. */
+const APP: RoleSpec = {
+  role: 'fabrika_app',
+  envKey: 'DATABASE_URL_RLS_TEST',
+  pwGuc: 'fabrika.app_password',
+  sqlFile: 'prisma/rls-app-role.sql',
+  rollbackFile: 'prisma/rls-app-role-rollback.sql',
+  comment: '# RLS-subject role (NOBYPASSRLS) used by tests/rls.spec.ts. Not the app connection.',
+};
+
+const SYSTEM: RoleSpec = {
+  role: 'fabrika_system',
+  envKey: 'DATABASE_URL_SYSTEM',
+  pwGuc: 'fabrika.system_password',
+  sqlFile: 'prisma/rls-system-role.sql',
+  rollbackFile: 'prisma/rls-system-role-rollback.sql',
+  comment: '# System-scope role (ADR-0013): the second pool used by withSystemScope. Not the app connection.',
+};
+
 const ENV_PATH = resolve(process.cwd(), '.env');
 const rollback = process.argv.includes('--rollback');
 
-/** Minimal .env reader: we only need two keys and must not clobber process.env. */
+/** Minimal .env reader: we only need a few keys and must not clobber process.env. */
 function readDotenv(): Record<string, string> {
   if (!existsSync(ENV_PATH)) return {};
   const out: Record<string, string> = {};
@@ -85,75 +116,85 @@ async function main() {
 
   try {
     if (rollback) {
-      await admin.query(loadSql('prisma/rls-app-role-rollback.sql'));
-      console.log(`✅ ${ROLE} removed. Drop ${ENV_KEY} from .env to finish.`);
+      // The system role holds membership in fabrika_app, so it goes first.
+      await admin.query(loadSql(SYSTEM.rollbackFile));
+      console.log(`✅ ${SYSTEM.role} removed. Drop ${SYSTEM.envKey} from .env to finish.`);
+      await admin.query(loadSql(APP.rollbackFile));
+      console.log(`✅ ${APP.role} removed. Drop ${APP.envKey} from .env to finish.`);
       return;
     }
 
-    const { rows: existing } = await admin.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [ROLE]);
-    const configuredUrl = process.env[ENV_KEY] ?? dotenv[ENV_KEY];
-
-    if (existing.length > 0) {
-      if (!configuredUrl) {
-        throw new Error(
-          `${ROLE} already exists but ${ENV_KEY} is not set in this .env, so its password is unknown. ` +
-            `Copy ${ENV_KEY} from the checkout that created the role. To rotate it instead, run ` +
-            `pnpm db:rls-role:rollback and then pnpm db:rls-role; every other checkout must then copy the new value.`
-        );
-      }
-      await assertRoleAttributes(admin);
-      // Keep mode: the SQL re-asserts attributes and grants but never touches the
-      // password, so the shared credential stays exactly as this .env knows it.
-      await admin.query("SELECT set_config('fabrika.app_password_keep', 'on', false)");
-      await admin.query(loadSql('prisma/rls-app-role.sql'));
-      const user = await proveLogin(onDatabase(configuredUrl, adminUrl));
-      console.log(`✅ ${ROLE} already exists; grants applied to this database. ${ENV_KEY} logs in as ${user}. Password left unchanged.`);
-      return;
-    }
-
-    // Password: reuse the one already in .env so re-runs stay idempotent,
-    // otherwise mint one and persist the connection string.
-    let appUrl = configuredUrl;
-    let password: string;
-    if (appUrl) {
-      password = decodeURIComponent(new URL(appUrl).password);
-      if (!password) throw new Error(`${ENV_KEY} has no password component.`);
-    } else {
-      password = randomBytes(24).toString('base64url');
-      const base = new URL(adminUrl);
-      base.username = ROLE;
-      base.password = password;
-      appUrl = base.toString();
-      appendFileSync(ENV_PATH, `\n# RLS-subject role (NOBYPASSRLS) used by tests/rls.spec.ts. Not the app connection.\n${ENV_KEY}=${appUrl}\n`);
-      console.log(`ℹ️  generated a password and appended ${ENV_KEY} to .env`);
-    }
-
-    // The password travels as a bound parameter into a session GUC, so it never
-    // appears in the .sql file and never gets string-interpolated into DDL here.
-    await admin.query('SELECT set_config($1, $2, false)', ['fabrika.app_password', password]);
-    await admin.query(loadSql('prisma/rls-app-role.sql'));
-
-    await assertRoleAttributes(admin);
-    const user = await proveLogin(appUrl);
-    console.log(`✅ ${ROLE} connects as ${user}, app.tenant_id unset by default.`);
-    console.log(`   ${ENV_KEY}=${redact(appUrl)}`);
+    await provision(admin, adminUrl, dotenv, APP);
+    await provision(admin, adminUrl, dotenv, SYSTEM);
   } finally {
     await admin.end();
   }
 }
 
+async function provision(admin: pg.Client, adminUrl: string, dotenv: Record<string, string>, spec: RoleSpec) {
+  const { role, envKey } = spec;
+  const { rows: existing } = await admin.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [role]);
+  const configuredUrl = process.env[envKey] ?? dotenv[envKey];
+
+  if (existing.length > 0) {
+    if (!configuredUrl) {
+      throw new Error(
+        `${role} already exists but ${envKey} is not set in this .env, so its password is unknown. ` +
+          `Copy ${envKey} from the checkout that created the role. To rotate it instead, run ` +
+          `pnpm db:rls-role:rollback and then pnpm db:rls-role; every other checkout must then copy the new value.`
+      );
+    }
+    await assertRoleAttributes(admin, role);
+    // Keep mode: the SQL re-asserts attributes and grants but never touches the
+    // password, so the shared credential stays exactly as this .env knows it.
+    await admin.query("SELECT set_config('fabrika.app_password_keep', 'on', false)");
+    await admin.query(`SELECT set_config('fabrika.system_password_keep', 'on', false)`);
+    await admin.query(loadSql(spec.sqlFile));
+    const user = await proveLogin(onDatabase(configuredUrl, adminUrl), role, envKey);
+    console.log(`✅ ${role} already exists; grants applied to this database. ${envKey} logs in as ${user}. Password left unchanged.`);
+    return;
+  }
+
+  // Password: reuse the one already in .env so re-runs stay idempotent,
+  // otherwise mint one and persist the connection string.
+  let appUrl = configuredUrl;
+  let password: string;
+  if (appUrl) {
+    password = decodeURIComponent(new URL(appUrl).password);
+    if (!password) throw new Error(`${envKey} has no password component.`);
+  } else {
+    password = randomBytes(24).toString('base64url');
+    const base = new URL(adminUrl);
+    base.username = role;
+    base.password = password;
+    appUrl = base.toString();
+    appendFileSync(ENV_PATH, `\n${spec.comment}\n${envKey}=${appUrl}\n`);
+    console.log(`ℹ️  generated a password and appended ${envKey} to .env`);
+  }
+
+  // The password travels as a bound parameter into a session GUC, so it never
+  // appears in the .sql file and never gets string-interpolated into DDL here.
+  await admin.query('SELECT set_config($1, $2, false)', [spec.pwGuc, password]);
+  await admin.query(loadSql(spec.sqlFile));
+
+  await assertRoleAttributes(admin, role);
+  const user = await proveLogin(appUrl, role, envKey);
+  console.log(`✅ ${role} connects as ${user}.`);
+  console.log(`   ${envKey}=${redact(appUrl)}`);
+}
+
 /** Prints the role row and refuses a role that would be exempt from RLS. */
-async function assertRoleAttributes(admin: pg.Client) {
+async function assertRoleAttributes(admin: pg.Client, role: string) {
   const { rows } = await admin.query(
     'SELECT rolname, rolsuper, rolbypassrls, rolcanlogin, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = $1',
-    [ROLE]
+    [role]
   );
-  if (rows.length === 0) throw new Error(`${ROLE} was not created.`);
+  if (rows.length === 0) throw new Error(`${role} was not created.`);
   console.table(rows);
 
-  const role = rows[0];
-  if (role.rolsuper || role.rolbypassrls) {
-    throw new Error(`${ROLE} is superuser/bypassrls — it would not be subject to RLS. Aborting.`);
+  const row = rows[0];
+  if (row.rolsuper || row.rolbypassrls) {
+    throw new Error(`${role} is superuser/bypassrls — it would not be subject to RLS. Aborting.`);
   }
 }
 
@@ -175,15 +216,15 @@ function onDatabase(url: string, databaseUrl: string): string {
  * returns the login user. A login alone proves nothing: a role can connect to a
  * database it has no table grants on (TASK-MVNMZ521MJ3AD).
  */
-async function proveLogin(appUrl: string): Promise<string> {
+async function proveLogin(appUrl: string, role: string, envKey: string): Promise<string> {
   const appClient = new pg.Client({ connectionString: appUrl });
   try {
     await appClient.connect();
   } catch (error) {
     if ((error as { code?: string }).code === '28P01') {
       throw new Error(
-        `${ENV_KEY} password does not match the ${ROLE} role on this database. Another checkout likely ` +
-          `set it last. Copy ${ENV_KEY} from that checkout's .env, or rotate with pnpm db:rls-role:rollback ` +
+        `${envKey} password does not match the ${role} role on this database. Another checkout likely ` +
+          `set it last. Copy ${envKey} from that checkout's .env, or rotate with pnpm db:rls-role:rollback ` +
           `and then pnpm db:rls-role (other checkouts must then copy the new value).`
       );
     }
@@ -196,7 +237,7 @@ async function proveLogin(appUrl: string): Promise<string> {
     } catch (error) {
       if ((error as { code?: string }).code === '42501') {
         throw new Error(
-          `${ROLE} logs in on this database but has no SELECT on "Tenant": the GRANTs in prisma/rls-app-role.sql ` +
+          `${role} logs in on this database but has no SELECT on "Tenant": the GRANTs in its SQL file ` +
             `did not reach this database. Run pnpm db:rls-role again and check the output above.`
         );
       }

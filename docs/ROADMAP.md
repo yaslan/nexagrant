@@ -482,6 +482,11 @@ kopyalanmaz (kopyalanan liste bayatlar).
 Ayrıca §21: Anthropic, OpenAI, Google, Microsoft, Stripe, Resend, Cloudflare için repoda
 **imzalı SCC/ek sözleşme bulunamadı** — bu da kapanış kapsamında. **karar 29.09:** Microsoft, Resend ve Sentry üründen çıkıyor (kart kodları yukarıda, uygulama sürüyor); kalan dış hizmetler Google, Anthropic, OpenAI, Cloudflare (R2, pilotta isteğe bağlı), anahtara bağlı PostHog; Stripe pilotta yok. Envanter §21 kod değişince güncellenir. **güncel 29.09:** Resend kodda kaldırıldı (`fe9fd31c`); envanter §17, §18, §21 e-posta satırları "kendi SMTP, sağlayıcı patron belirleyecek" diye güncellendi (TASK-MUMO301VCLCWR).
 
+### NG-555 karar kaydı (2026-12-12, sec-gnd fix1)
+
+- **K-0016** — İlk mesaj gönderimi (`POST /api/outreach/first-message`) M1 modül kapısından geçer: kapalı modül ya da plan dışı → 403 `MODULE_OFF` / `PLAN_UPGRADE_REQUIRED`; yalnız okuma planı → 403 `READ_ONLY_PLAN`; kapı e-posta gönderiminden önce çalışır. Kod: `src/app/api/outreach/first-message/route.ts` (NG-555 Ö-5).
+- **K-0022** — Takip adımları M8 kapalıyken durur, modül açılınca kaldığı yerden devam eder. Durum: M8 yazma yolları (koltuk aksiyonları, Aday Bul, takip adımı işaretleme) NG-555 ile kapılandı; zamanlanmış `m8-outreach-steps` işinin ModuleState'e bakıp bakmadığı bu turda doğrulanmadı (REVIEW-NG555-crw5 Ö-6, ayrı kart).
+
 ## Riskler (teknik)
 
 - F&T API'si resmî değil → adaptör + yedek kaynak + alarm (E4).

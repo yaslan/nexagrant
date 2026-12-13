@@ -1730,9 +1730,11 @@ model DecisionLog {
 // src/lib/contact-log/records.ts (recordContactLog). A row that names a person (`leadContactId`)
 // is person-data processing: the writer refuses it unless the opportunity has an APPLY decision
 // and is not WITHDRAWN. A row without one is organisation-level and needs no decision. The
-// composite key is the tenant boundary: a foreign key check does not go through RLS. The
-// (leadContactId, tenantId) → LeadContact FK is in add-contact-log.sql, not here: Prisma will not
-// model a composite key whose first column is optional.
+// composite key is the tenant boundary: a foreign key check does not go through RLS.
+// NG-563: `leadContact` models the (leadContactId, tenantId) → LeadContact FK that
+// add-contact-log.sql creates. Without it `prisma db push` dropped that FK on every re-run (and on
+// live before apply-migrations put it back). MATCH SIMPLE: a NULL leadContactId skips the check,
+// so an organisation-level row is still accepted.
 model ContactLog {
   id            String         @id @default(cuid())
   tenantId      String
@@ -1746,6 +1748,7 @@ model ContactLog {
   tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   opportunity   Opportunity    @relation(fields: [opportunityId, tenantId], references: [id, tenantId], onDelete: Cascade)
   createdBy     User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  leadContact   LeadContact?   @relation(fields: [leadContactId, tenantId], references: [id, tenantId], onDelete: Cascade)
   @@index([tenantId, opportunityId, contactedAt])
   @@index([tenantId, leadContactId])
   @@index([createdById])
@@ -3060,6 +3063,7 @@ model LeadContact {
   tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   organization    LeadOrganization @relation(fields: [organizationId, tenantId], references: [id, tenantId], onDelete: Cascade)
   primaryForDeals Deal[]
+  contactLogs     ContactLog[]
 
   @@unique([id, tenantId])
   @@unique([tenantId, sourceRef])

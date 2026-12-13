@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { prisma } from '@/lib/db';
+import { prisma, systemDbClient } from '@/lib/db';
 import { withSystemScopeOn, type SystemTx } from '@/lib/system-scope';
 import { LEAD_INTAKE_SOURCE_REF_PREFIX } from '@/core/contracts/lead-intake';
 import {
@@ -125,7 +125,7 @@ function stuckCutoff(olderThanMinutes: number | undefined, now: Date | undefined
 
 /** Routed leads with no copy in their tenant, older than the threshold. Read-only. */
 export async function listStuckRoutedLeads(
-  db: PrismaClient = prisma,
+  db: PrismaClient = systemDbClient(),
   options: ListStuckRoutedLeadsOptions = {}
 ): Promise<StuckRoutedLeadPage> {
   const { minutes, cutoff } = stuckCutoff(options.olderThanMinutes, options.now);
@@ -215,7 +215,7 @@ export async function alertStuckRoutedLeads(options: {
   /** Per-lead alert cap; default STUCK_LEAD_ALERTS_MAX. Tests lower it to stay small. */
   maxLeadAlerts?: number;
 }): Promise<StuckLeadAlertResult> {
-  const db = options.db ?? prisma;
+  const db = options.db ?? systemDbClient();
   const alertClient = db as unknown as AlertDbClient;
   const cap = Math.max(0, Math.trunc(options.maxLeadAlerts ?? STUCK_LEAD_ALERTS_MAX));
   const { minutes, cutoff } = stuckCutoff(options.olderThanMinutes, options.now);

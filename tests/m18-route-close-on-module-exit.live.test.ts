@@ -1,3 +1,4 @@
+import { systemRls } from './helpers/system-role';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
 /**
@@ -151,7 +152,7 @@ describe.skipIf(!HAS_DB)('M18 leaving PILOT closes the tenant\'s province routes
     // A row left over from before this fix (or from another writer): active, target M18 OFF.
     await admin.moduleState.update({ where: { tenantId_moduleId: { tenantId: T.other, moduleId: 'M18' } }, data: { status: 'OFF' } });
     try {
-      const rows = await listProvinceLeadRoutes(prisma);
+      const rows = await listProvinceLeadRoutes(systemRls());
       const row = (province: string) => rows.find((r) => r.province === province && r.active);
       expect(row(CASES.other.province)).toMatchObject({ targetEligible: false });
       expect(row(CASES.stays.province)).toMatchObject({ targetEligible: true });

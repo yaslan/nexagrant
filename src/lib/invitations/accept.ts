@@ -36,7 +36,7 @@ import { getPilotState } from '@/lib/billing/pilot';
 import { lockTenantSeats, readSeatUsage } from '@/lib/billing/seat-limit';
 import { writeRegistrationConsent } from '@/lib/legal/registration-consent';
 import { hashSecretToken, secretTokenMatches } from '@/lib/secret-token';
-import { withSystemScope, withSystemScopeIn } from '@/lib/system-scope';
+import { createIdentityUserIn, withSystemScope } from '@/lib/system-scope';
 import { normalizeSignupEmail } from '@/lib/signup-email';
 
 import { readParkedInvitation, type InvitationLocale } from './accept-cookie';
@@ -351,20 +351,15 @@ export async function registerInvitedOAuthUser(
   if (await isInvitingTenantReadOnly(invitation.tenantId)) throw new InvitationNotAcceptableError('pilot_expired');
 
   return withTenantOn(client, invitation.tenantId, async (tx) => {
-    // NG-126: "User" is written only in a sealed system scope (prisma/rls.sql,
-    // identity_write_guard); entered in THIS transaction so the user stays atomic
-    // with what follows it.
-    const user = await withSystemScopeIn(tx, 'subject-scoped', 'invitations.registerInvitedOAuthUser', (stx) =>
-      stx.user.create({
-        data: {
-          // NG-536 F3 — the same normalisation as every other sign-up write.
-          email: normalizeSignupEmail(input.user.email),
-          name: input.user.name ?? null,
-          image: input.user.image ?? null,
-          emailVerified: input.user.emailVerified ?? null,
-        },
-      })
-    );
+    // NG-529 (ADR-0013 C): "User" is written by identity_create_user, inside THIS
+    // transaction, so the user stays atomic with the membership that follows.
+    // NG-536 F3: the same address normalisation as every other sign-up write (dev).
+    const user = await createIdentityUserIn(tx, {
+      email: normalizeSignupEmail(input.user.email),
+      name: input.user.name ?? null,
+      image: input.user.image ?? null,
+      emailVerified: input.user.emailVerified ?? null,
+    });
     const result = await acceptInvitationIn(tx, {
       invitationId: invitation.id,
       tokenHash: hashSecretToken(input.token),
