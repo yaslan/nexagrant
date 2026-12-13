@@ -127,6 +127,8 @@ Kontrol: üretimde `R2_ACCOUNT_ID` boşsa sunucu açılır ama uyarı log'lanır
 
 `prisma migrate deploy` düz `.sql` dosyalarını görmez; tek yol `scripts/apply-migrations.sh` (sıra: `prisma/migrations/apply-order.txt`, `psql -v ON_ERROR_STOP=1`). Liste ile disk uyuşmazsa betik koşmaz. `prisma migrate deploy|dev|reset` artık `prisma.config.ts` tarafından hiçbir şey uygulanmadan reddedilir (TASK-MVBFDSUSE5QCY; klasörlü 6 migration'ı görür, boş DB'de `add-m10` `FollowupDoc` yüzünden yarıda kalırdı). `pnpm db:setup` (`scripts/db-setup.sh`) aynı zincirin yerel/CI kopyasıdır ve localhost dışındaki bir hedefi reddeder; canlıda aşağıdaki adımlar tek tek koşulur.
 
+NG-560: başarılı bir ileri koşunun sonunda betik uyguladığı listeyi `public.fabrika_applied_migrations()` (yalnız sahip çağırabilir; PUBLIC, `anon`, `authenticated` EXECUTE almaz) olarak yazar; `--down` bu kaydı siler. Uygulama bunu okumaz; gate ön koşul kontrolü (`scripts/gate-preflight.mjs`) izole DB'nin `apply-order.txt`'in gerisinde kalıp kalmadığını buradan anlar. Kayıt yazılamazsa betik yalnız not düşer, çıkış kodu değişmez. Canlıda hangi listenin uygulandığını görmek için: `SELECT public.fabrika_applied_migrations();`. Geri alma: `DROP FUNCTION IF EXISTS public.fabrika_applied_migrations();`.
+
 ```
 $ bash scripts/apply-migrations.sh --list | wc -l
 44

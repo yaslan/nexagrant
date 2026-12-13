@@ -234,8 +234,38 @@ postflight() {
   fi
 }
 
+# NG-560: which files this database has been through. There is no migration
+# table (prisma db push would drop one it does not know), so a complete forward
+# run records its list as the return value of a function; prisma ignores
+# functions. scripts/gate-preflight.mjs compares it with apply-order.txt before
+# a full gate, so a worktree database left behind by a dev merge stops the push
+# with "run pnpm db:setup" instead of dozens of unrelated live-test failures.
+# It is a record, not a lock: nothing here reads it. PUBLIC gets no EXECUTE
+# (nor Supabase's API roles); the owner reads it. A failed write only warns:
+# the migrations themselves are in, and the preflight then asks for a rerun.
+marker_fn=public.fabrika_applied_migrations
+write_marker() {
+  local arr="" f
+  for f in "${listed[@]}"; do
+    case "$f" in *[!A-Za-z0-9._/-]*) echo "apply-migrations: note: \"$f\" has unexpected characters; applied-list record not written" >&2; return 0 ;; esac
+    arr="$arr${arr:+,}'$f'"
+  done
+  "$psql_bin" "$url" -X -q -v ON_ERROR_STOP=1 \
+    -c "CREATE OR REPLACE FUNCTION $marker_fn() RETURNS text[] LANGUAGE sql IMMUTABLE AS \$fn\$ SELECT ARRAY[$arr]::text[] \$fn\$" \
+    -c "REVOKE ALL ON FUNCTION $marker_fn() FROM PUBLIC" \
+    -c "DO \$\$ DECLARE r text; BEGIN FOREACH r IN ARRAY ARRAY['anon','authenticated'] LOOP
+          IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+            EXECUTE format('REVOKE ALL ON FUNCTION $marker_fn() FROM %I', r);
+          END IF; END LOOP; END \$\$" \
+    || echo "apply-migrations: note: could not record the applied list ($marker_fn); the gate preflight will ask for pnpm db:setup" >&2
+}
+
 if [ -n "$down" ]; then
   echo "==> [down] $down"
+  # NG-560: after a rollback the recorded list is wrong; drop it first, so the
+  # gate preflight asks for a full run instead of trusting it.
+  "$psql_bin" "$url" -X -q -v ON_ERROR_STOP=1 -c "DROP FUNCTION IF EXISTS $marker_fn()" \
+    || echo "apply-migrations: note: could not drop $marker_fn()" >&2
   # fabrika.migration_down is what prisma/migration-down-guard.sql looks for.
   "$psql_bin" "$url" -X -q -v ON_ERROR_STOP=1 -c "SET app.system_scope = 'on'" -c "SET fabrika.migration_down = 'on'" \
     -f "$dir/$down"
@@ -252,4 +282,5 @@ for f in "${listed[@]}"; do
 done
 
 postflight
+write_marker
 echo "apply-migrations: $n files applied as $role"
