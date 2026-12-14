@@ -165,7 +165,7 @@ Kalanların hepsi ya (a) ile değiştirildi ya (b) "yalnız Supabase'e dönülü
 
 ## Sonraki adım
 
-1. Taslak PR (dev'e) açılır; URL bu rapora işlenir.
+1. Taslak PR açıldı: https://github.com/yaslan/nexagrant/pull/626 (base dev).
 2. Patron K4 ve DB-2 TLS kararlarını onaylar ya da değiştirir (varsayılan A uygulandı).
 3. `githooks/pre-push` izin sorunu ayrıca düzeltilir.
 4. Merge kararı lider ve patronda.
