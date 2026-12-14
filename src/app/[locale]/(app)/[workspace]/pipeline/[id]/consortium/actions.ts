@@ -23,7 +23,7 @@ import {
 } from '@/modules/m8/server/actions';
 import { markOutreachStepSent as markOutreachStepSentRow } from '@/modules/m8/server/outreach-sent';
 import { canSendFirstMessage } from './first-message-control';
-import { assertModuleWrite } from '@/lib/modules/access';
+import { assertModuleAccess, assertModuleWrite } from '@/lib/modules/access';
 import {
   SEAT_CONFIRM_CONFLICT_CODE,
   SEAT_NOT_CONFIRMABLE_CODE,
@@ -235,6 +235,8 @@ export async function assignSeat(seatId: string, organizationId: string) {
 
 export async function getConflicts(opportunityId: string) {
   const { tenantId } = await requireTenantAction({ readOnly: true });
+  // NG-559 (REVIEW-NG555-crw5 Ö-6): a read is gated too. M8 off or outside the plan: no conflict data.
+  await assertModuleAccess('M8');
 
   const opp = await withTenant<{ id: string } | null>(tenantId, (tx) =>
     tx.opportunity.findFirst({

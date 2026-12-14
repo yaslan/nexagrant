@@ -5,11 +5,10 @@ import { getEntitlements } from '@/lib/billing';
 import { planNamesGrantingModuleInFull, type ModuleLimits } from '@/lib/billing/catalog';
 import { withTenant } from '@/lib/db';
 import { tenantScopeOf, TenantScopeError, type TenantScope } from '@/lib/tenant';
-import type { ModuleDenyReason, SessionViewer } from '@/lib/modules/state-machine';
+import type { SessionViewer } from '@/lib/modules/state-machine';
 import { getAllManifests } from '@/lib/modules/registry';
 import { decideModuleAccess, type ModuleAccessResult } from '@/lib/modules/tenant-access';
 import type { ModuleId, ModuleStatus } from '@/lib/modules/types';
-import { MODULE_UNAVAILABLE_DIGEST } from '@/lib/module-unavailable';
 
 export type { ModuleAccessResult } from '@/lib/modules/tenant-access';
 
@@ -33,23 +32,9 @@ export type { ModuleAccessResult } from '@/lib/modules/tenant-access';
  * no caller can hold one gate and miss the other.
  */
 
-/** Thrown by `assertModuleAccess`, so a caller can tell a gate refusal from a crash. */
-export class ModuleAccessError extends Error {
-  readonly code = MODULE_UNAVAILABLE_DIGEST;
-  /** Kept by Next.js across the action boundary: src/lib/module-unavailable.ts. */
-  readonly digest = MODULE_UNAVAILABLE_DIGEST;
-
-  constructor(
-    readonly moduleId: ModuleId,
-    readonly status: ModuleStatus,
-    readonly reason: ModuleDenyReason,
-    /** Plans that would lift the refusal, by display name (FO-41). */
-    readonly requiredPlans: string[] = [],
-  ) {
-    super(`Module ${moduleId} is not available (${status}/${reason}).`);
-    this.name = 'ModuleAccessError';
-  }
-}
+/** Thrown by `assertModuleAccess`; the class lives in ./access-error.ts (NG-559, N-2). */
+export { ModuleAccessError } from './access-error';
+import { ModuleAccessError } from './access-error';
 
 /** The session's viewer: role and staff flag only, never the API-key `isMachine`. */
 function sessionViewerOf(scope: TenantScope): SessionViewer {

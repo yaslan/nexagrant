@@ -30,20 +30,12 @@ vi.mock('@/lib/db', () => ({
 vi.mock('@/modules/m8/server/matching', () => ({ generateSeatCandidates: m.match }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 // NG-555: the M8 write gate is covered by tests/modules/m8-write-gate.test.ts; here it lets writes
-// through unless a case sets `m.gate`. The stand-in ModuleAccessError is the one class the action and
-// the test both import from this mock, so the action's instanceof check matches (importOriginal would
-// pull in auth and the real db, which this file does not mock).
-vi.mock('@/lib/modules/access', () => {
-  class ModuleAccessError extends Error {
-    constructor(
-      readonly moduleId: string,
-      readonly status: string,
-      readonly reason: string,
-    ) {
-      super(`Module ${moduleId} is not available (${status}/${reason}).`);
-      this.name = 'ModuleAccessError';
-    }
-  }
+// through unless a case sets `m.gate`. NG-559 (N-2): the real ModuleAccessError comes from
+// access-error.ts, a file with no database or session imports, so `instanceof` in the action holds
+// without a hand-written stand-in. importOriginal would pull in auth and the real db, which this file
+// does not mock, so only the class is taken from the real module.
+vi.mock('@/lib/modules/access', async () => {
+  const { ModuleAccessError } = await import('@/lib/modules/access-error');
   return {
     ModuleAccessError,
     assertModuleWrite: async () => {
@@ -54,7 +46,7 @@ vi.mock('@/lib/modules/access', () => {
 
 import { computeSeatCandidatesForm } from '@/modules/m8/server/actions';
 import { SeatNotFoundError } from '@/modules/m8/server/errors';
-import { ModuleAccessError } from '@/lib/modules/access';
+import { ModuleAccessError } from '@/lib/modules/access-error';
 
 /** What Prisma put in a real failure's message (tests/workspace-scoped-writes.test.ts). */
 const PRISMA_TEXT =
