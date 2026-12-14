@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { checkDatabaseUrl, checkGitDir, checkMaxConnections, checkMigrationsApplied, checkRemote, checkSchemaDrift, describeDbTarget, formatReport, missingSchemaParts, parseApplyOrder, readDatabaseUrl, runPreflight } from '../scripts/gate-preflight.mjs';
+import { checkDatabaseUrl, checkGitDir, checkMaxConnections, checkMigrationsApplied, checkRemote, checkResidue, checkSchemaDrift, describeDbTarget, formatReport, missingSchemaParts, parseApplyOrder, readDatabaseUrl, RESIDUE_FACTOR, runPreflight, SEED_TENANTS, SEED_USERS } from '../scripts/gate-preflight.mjs';
 
 // NG-477 (A): push ön koşul kontrolü. Her kontrol önce kırık girdiyle (fail), sonra sağlam girdiyle (pass) denenir.
 
@@ -347,6 +347,50 @@ describe('runPreflight migration kontrolü', () => {
     const r = runPreflight({ ...base, env: {}, applyOrder: ['a.sql'], dbStateFn: () => ({ applied: ['a.sql'] }) });
     expect(r.ok).toBe(false);
     expect(r.checks.at(-1)?.message).toContain('migration kaydı okunamadı');
+  });
+});
+
+// NG-568: test kalıntısı uyarısı (durdurmaz). Eşik: tohum sayısının RESIDUE_FACTOR katı.
+describe('checkResidue', () => {
+  it('taze tohum düzeyinde (1 kiracı, 11 kullanıcı) uyarısız geçer', () => {
+    const r = checkResidue({ tenants: SEED_TENANTS, users: SEED_USERS });
+    expect(r).toMatchObject({ ok: true });
+    expect(r.warn).toBeUndefined();
+    expect(formatReport({ ok: true, checks: [r] })).toContain('✔ test kalıntısı');
+  });
+
+  it('kullanıcı sayısı eşiği aşarsa uyarır ama durdurmaz; yeniden kurma önerir', () => {
+    const r = checkResidue({ tenants: 1, users: SEED_USERS * RESIDUE_FACTOR + 1 });
+    expect(r).toMatchObject({ ok: true, warn: true });
+    expect(r.message).toContain('kullanıcı 34');
+    expect(r.message).toContain('pnpm db:setup');
+    expect(formatReport({ ok: true, checks: [r] })).toContain('⚠ test kalıntısı');
+  });
+
+  it('kiracı sayısı eşiği aşarsa uyarır', () => {
+    const r = checkResidue({ tenants: SEED_TENANTS * RESIDUE_FACTOR + 1, users: SEED_USERS });
+    expect(r.warn).toBe(true);
+    expect(r.message).toContain('kiracı 4');
+  });
+
+  it('sayım okunamazsa kontrol atlanır, uyarı üretmez', () => {
+    const r = checkResidue({ error: 'ECONNREFUSED' });
+    expect(r.ok).toBe(true);
+    expect(r.message).toContain('kontrol atlandı');
+  });
+
+  it('runPreflight kalıntıyı ekler ve kapıyı düşürmez', () => {
+    const report = runPreflight({
+      cwd: '/',
+      env: { DATABASE_URL: GOOD_URL },
+      gitDirFn: () => '/',
+      lsRemoteFn: () => ({ status: 0, stderr: '' }),
+      applyOrder: ['a.sql'],
+      dbStateFn: () => ({ applied: ['a.sql'], maxConnections: 300, tenants: 40, users: 200 }),
+    });
+    expect(report.ok).toBe(true);
+    expect(report.checks.map((c) => c.name)).toContain('test kalıntısı');
+    expect(formatReport(report)).toContain('⚠ test kalıntısı');
   });
 });
 

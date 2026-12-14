@@ -4,7 +4,8 @@
 //
 // Girdi: GATE_DB_STATE_URL ortam değişkeni (URL argümanda değil: parola süreç listesinde görünmesin).
 // Çıktı (stdout, tek satır JSON):
-//   { "maxConnections": 300, "applied": ["a.sql", ...] }   applied: null → kayıt fonksiyonu yok
+//   { "maxConnections": 300, "applied": ["a.sql", ...], "tenants": 1, "users": 11 }
+//   applied: null → kayıt fonksiyonu yok. tenants/users: NG-568 kalıntı ölçümü (salt sayım).
 // Bağlantı ya da sorgu hatasında çıkış 1; hata metni stderr'e, URL ve parola yazılmadan.
 import pg from 'pg'
 
@@ -25,7 +26,15 @@ try {
   if (has.rows[0]?.present) {
     applied = (await client.query(`select ${MARKER} as list`)).rows[0]?.list ?? []
   }
-  console.log(JSON.stringify({ maxConnections: max.rows[0]?.n ?? null, applied }))
+  const counts = await client.query('select (select count(*) from "Tenant")::int as tenants, (select count(*) from "User")::int as users')
+  console.log(
+    JSON.stringify({
+      maxConnections: max.rows[0]?.n ?? null,
+      applied,
+      tenants: counts.rows[0]?.tenants ?? null,
+      users: counts.rows[0]?.users ?? null,
+    }),
+  )
   await client.end()
 } catch (err) {
   // pg hata mesajları URL içermez; yine de yalnız kodu ve kısa metni yaz.

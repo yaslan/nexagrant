@@ -209,6 +209,34 @@ export function checkMaxConnections(state) {
   }
 }
 
+// NG-568: taze `pnpm db:setup` sonrası tohum sayıları (ölçüldü: 1 kiracı, 11 kullanıcı). Kiracı ya da
+// kullanıcı sayısı tohumun RESIDUE_FACTOR katını aşarsa e2e/canlı testlerin kalıntısı birikmiştir.
+export const SEED_TENANTS = 1
+export const SEED_USERS = 11
+export const RESIDUE_FACTOR = 3
+
+// Uyarıdır, durdurmaz (NG-560 max_connections ile aynı kural). Düzeltme: DB'yi yeniden kur.
+export function checkResidue(state) {
+  const name = 'test kalıntısı'
+  if (state.error || typeof state.tenants !== 'number' || typeof state.users !== 'number') {
+    return { ok: true, warn: true, name, message: 'okunamadı; kontrol atlandı.' }
+  }
+  const tenantLimit = SEED_TENANTS * RESIDUE_FACTOR
+  const userLimit = SEED_USERS * RESIDUE_FACTOR
+  const counts = `kiracı ${state.tenants} (tohum ${SEED_TENANTS}), kullanıcı ${state.users} (tohum ${SEED_USERS})`
+  if (state.tenants <= tenantLimit && state.users <= userLimit) {
+    return { ok: true, name, message: `tohum düzeyinde: ${counts}.` }
+  }
+  return {
+    ok: true,
+    warn: true,
+    name,
+    message:
+      `${counts}; ${RESIDUE_FACTOR} katı eşiğini aştı, önceki koşuların test verisi birikmiş. ` +
+      `Düzelt: izole DB'yi yeniden kur (drop/create + pnpm db:setup).`,
+  }
+}
+
 // Tüm kontroller; her biri bağımsız çalışır ki kullanıcı bir seferde tüm eksikleri görsün.
 // schemaFn verilmezse şema kontrolü atlanır (testler ve eski çağrılar için); gerçek push'ta verilir.
 // dbStateFn + applyOrder verilirse (NG-560) migration kaydı ve max_connections da kontrol edilir.
@@ -242,7 +270,7 @@ export function runPreflight({ cwd, env, dotenvText, gitDirFn, lsRemoteFn, schem
     const url = readDatabaseUrl(env, dotenvText)
     if (url) {
       const state = dbStateFn(url)
-      checks.push(checkMigrationsApplied(applyOrder, state), checkMaxConnections(state))
+      checks.push(checkMigrationsApplied(applyOrder, state), checkMaxConnections(state), checkResidue(state))
     } else {
       checks.push({ ok: false, name: 'izole DB migration\'ları', message: 'veritabanı URL yok; migration kaydı okunamadı.' })
     }
@@ -300,7 +328,12 @@ export function realDbState(cwd, dbUrl) {
   }
   try {
     const parsed = JSON.parse(res.stdout)
-    return { maxConnections: parsed.maxConnections, applied: Array.isArray(parsed.applied) ? parsed.applied : null }
+    return {
+      maxConnections: parsed.maxConnections,
+      applied: Array.isArray(parsed.applied) ? parsed.applied : null,
+      tenants: typeof parsed.tenants === 'number' ? parsed.tenants : null,
+      users: typeof parsed.users === 'number' ? parsed.users : null,
+    }
   } catch {
     return { error: 'gate-db-state çıktısı okunamadı' }
   }
