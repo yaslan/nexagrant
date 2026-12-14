@@ -371,6 +371,29 @@ async function populatedTables(
 const isRlsViolation = (e: unknown): boolean =>
   e instanceof Error && /row-level security/i.test(e.message);
 
+/** NG-569: attempts of one shared-snapshot measurement before a 40001 is reported as a failure. */
+const SNAPSHOT_ATTEMPTS = 3;
+const SERIALIZATION_RETRY = '__ng569_serialization_retry__';
+const isSerializationFailure = (e: unknown): boolean =>
+  (e as { code?: string } | null)?.code === '40001' || (e instanceof Error && /could not serialize/i.test(e.message));
+
+/**
+ * NG-569: an expected row count and the measured one must come from ONE snapshot. Counted
+ * on two connections at two moments, a concurrent commit in between (vitest writes AuditEvent
+ * while rls:verify runs) made "system scope sees 160/159" — a red gate with no leak behind it.
+ * The owner opens a REPEATABLE READ transaction and exports its snapshot; the reader imports
+ * it as the first statement of its own REPEATABLE READ transaction. Both then count the same
+ * committed rows, so equality stays exact (no "at least" rule is needed on any table) and a
+ * real extra or missing row still fails. The caller ends both transactions (ROLLBACK).
+ */
+async function beginSharedSnapshot(owner: pg.Client, reader: pg.Client): Promise<void> {
+  if (owner === reader) throw new Error('beginSharedSnapshot: sahip ve okuyucu aynı bağlantı olamaz');
+  await owner.query('begin isolation level repeatable read');
+  const snap = (await owner.query<{ s: string }>('select pg_export_snapshot() as s')).rows[0]!.s;
+  await reader.query('begin isolation level repeatable read');
+  await reader.query(`set transaction snapshot '${snap.replace(/'/g, "''")}'`);
+}
+
 /**
  * The behavioural measurement. Every check is paired with a positive control,
  * because "saw nothing / could not write" is also what a missing GRANT, a wrong
@@ -385,7 +408,9 @@ async function probeIsolation(
    * The positive system-scope controls and the seal-replay probe run on it; the tenant reads and
    * the forged-GUC shapes stay on `m`, the app role.
    */
-  sealer: pg.Client
+  sealer: pg.Client,
+  /** NG-569: the BYPASSRLS owner; expected counts are re-taken on it in the sealer's snapshot. */
+  truth: pg.Client
 ): Promise<{ failures: string[]; checks: string[] }> {
   const failures: string[] = [];
   const checks: string[] = [];
@@ -464,29 +489,35 @@ async function probeIsolation(
       await m.query('ROLLBACK');
     }
 
-    await sealer.query('BEGIN');
     try {
+      // NG-569: expected and seen from one snapshot — p.nullRows was counted earlier and a
+      // concurrent AuditEvent commit in between failed this control (160/159) with no leak.
+      await beginSharedSnapshot(truth, sealer);
+      const expected = Number(
+        (await truth.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(p.table)} where "tenantId" is null`)).rows[0]?.n ?? -1
+      );
       await sealer.query(`select enter_system_scope('platform-admin')`);
       const { rows } = await sealer.query<{ n: string }>(
         `select count(*)::int as n from ${quoteIdent(p.table)} where "tenantId" is null`
       );
       const seen = Number(rows[0]?.n ?? 0);
-      if (seen !== p.nullRows) {
+      if (seen !== expected) {
         failures.push(
-          `${p.table}: system scope'ta ${seen}/${p.nullRows} kiracısız satır okunuyor — platform görünümü eksik, ölçüm geçersiz.`
+          `${p.table}: system scope'ta ${seen}/${expected} kiracısız satır okunuyor (tek snapshot) — platform görünümü ${seen < expected ? 'eksik' : 'fazla'}, ölçüm geçersiz.`
         );
       } else {
-        checks.push(`okuma (NULL, pozitif): ${p.table} system scope'ta ${seen} kiracısız satırın hepsini gördü`);
+        checks.push(`okuma (NULL, pozitif): ${p.table} system scope'ta ${seen} kiracısız satırın hepsini gördü (sahip sayımıyla tek snapshot)`);
       }
     } catch (e) {
       // ADR-0013: the sealer is fabrika_system; a refusal here is a broken control, not a skip.
       failures.push(
-        `${p.table}: enter_system_scope başarısız — NULL satırların pozitif kontrolü yapılamadı: ${
+        `${p.table}: enter_system_scope ya da ortak snapshot başarısız — NULL satırların pozitif kontrolü yapılamadı: ${
           e instanceof Error ? e.message : String(e)
         }`
       );
     } finally {
       await sealer.query('ROLLBACK');
+      await truth.query('ROLLBACK');
     }
   }
 
@@ -926,7 +957,9 @@ async function probeSystemScopeTable(
   spec: (typeof SYSTEM_SCOPE_TABLES)[number],
   rlsOn: boolean,
   expectedRows: number,
-  tenantId: string | null
+  tenantId: string | null,
+  /** NG-569: the BYPASSRLS owner; the in-scope count is compared with its count in one snapshot. */
+  truth: pg.Client
 ): Promise<{ failures: string[]; checks: string[] }> {
   const failures: string[] = [];
   const checks: string[] = [];
@@ -974,29 +1007,51 @@ async function probeSystemScopeTable(
 
   // NG-183: the read measured against a real row (addProbeRows), rolled back with the rest.
   const purpose = spec.purpose ?? 'public-intake';
-  await m.query('begin');
-  try {
-    const probe = await addProbeRows(m, [table], tenantId);
-    failures.push(...probe.failures);
-    checks.push(...probe.checks);
-    const n = expectedRows + (probe.added.get(table) ?? 0);
-    const leaked = await count();
-    if (leaked !== 0) {
-      failures.push(
-        `${table}: sistem kapsamı DIŞINDA ${leaked}/${n} satır okunuyor (geri alınan prob satırıyla ölçüldü) — okuma sızıntısı; pg_policies'teki fazla politikaya bak.`
+  // NG-569: the shared snapshot is REPEATABLE READ, so the counter's probe upsert can meet a
+  // concurrent committed update (40001, could not serialize). That is a lost race, not a policy
+  // finding: the attempt is rolled back and repeated, at most SNAPSHOT_ATTEMPTS times.
+  for (let attempt = 1; ; attempt += 1) {
+    const tryFailures: string[] = [];
+    const tryChecks: string[] = [];
+    try {
+      // NG-569: `expectedRows` was counted before this transaction; a public form committing a
+      // row in between would make inside !== n with no policy fault. Re-count in one snapshot.
+      await beginSharedSnapshot(truth, m);
+      const base = Number(
+        (await truth.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(table)}`)).rows[0]?.n ?? -1
       );
-    } else if (n > 0) {
-      checks.push(`${table}: okuma probu — sistem kapsamı dışında 0/${n} satır (prob satırı dahil, geri alındı)`);
+      const probe = await addProbeRows(m, [table], tenantId);
+      tryFailures.push(...probe.failures);
+      tryChecks.push(...probe.checks);
+      const n = base + (probe.added.get(table) ?? 0);
+      const leaked = await count();
+      if (leaked !== 0) {
+        tryFailures.push(
+          `${table}: sistem kapsamı DIŞINDA ${leaked}/${n} satır okunuyor (geri alınan prob satırıyla ölçüldü) — okuma sızıntısı; pg_policies'teki fazla politikaya bak.`
+        );
+      } else if (n > 0) {
+        tryChecks.push(`${table}: okuma probu — sistem kapsamı dışında 0/${n} satır (prob satırı dahil, geri alındı)`);
+      }
+      await m.query('select enter_system_scope($1)', [purpose]);
+      const inside = await count();
+      if (inside !== n) {
+        tryFailures.push(`${table}: sistem kapsamı (${purpose}) İÇİNDE ${inside}/${n} satır görüldü — politika yanlış.`);
+      } else {
+        tryChecks.push(`${table}: sistem kapsamı (${purpose}) içinde ${inside}/${n} satır görüldü`);
+      }
+    } catch (e) {
+      if (!isSerializationFailure(e) || attempt >= SNAPSHOT_ATTEMPTS) throw e;
+      tryFailures.push(SERIALIZATION_RETRY);
+    } finally {
+      await m.query('rollback');
+      await truth.query('rollback');
     }
-    await m.query('select enter_system_scope($1)', [purpose]);
-    const inside = await count();
-    if (inside !== n) {
-      failures.push(`${table}: sistem kapsamı (${purpose}) İÇİNDE ${inside}/${n} satır görüldü — politika yanlış.`);
-    } else {
-      checks.push(`${table}: sistem kapsamı (${purpose}) içinde ${inside}/${n} satır görüldü`);
-    }
-  } finally {
-    await m.query('rollback');
+    const raced = tryFailures.some((f) => f === SERIALIZATION_RETRY || /could not serialize/i.test(f));
+    if (raced && attempt < SNAPSHOT_ATTEMPTS) continue;
+    failures.push(...tryFailures.filter((f) => f !== SERIALIZATION_RETRY));
+    checks.push(...tryChecks);
+    if (attempt > 1) checks.push(`${table}: ortak snapshot ${attempt}. denemede ölçüldü (önceki denemeler eşzamanlı yazıyla serileştirme çakışmasına düştü)`);
+    break;
   }
   return { failures, checks };
 }
@@ -2368,7 +2423,8 @@ async function main() {
       measurer.client,
       populated,
       existing.has('AiUsageLog'),
-      sys
+      sys,
+      truth.client
     );
     {
       const seal = await probeAppRoleCannotSeal(measurer.client, measurer.caps);
@@ -2384,7 +2440,7 @@ async function main() {
     for (const spec of SYSTEM_SCOPE_TABLES) {
       if (!existing.has(spec.table)) continue;
       const rows = Number((await truth.client.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(spec.table)}`)).rows[0]?.n ?? 0);
-      const probe = await probeSystemScopeTable(sys, spec, rlsOn.has(spec.table), rows, probeTenantId);
+      const probe = await probeSystemScopeTable(sys, spec, rlsOn.has(spec.table), rows, probeTenantId, truth.client);
       failures.push(...probe.failures);
       checks.push(...probe.checks);
     }
