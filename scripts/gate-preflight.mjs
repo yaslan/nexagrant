@@ -209,11 +209,18 @@ export function checkMaxConnections(state) {
   }
 }
 
-// NG-568: taze `pnpm db:setup` sonrası tohum sayıları (ölçüldü: 1 kiracı, 11 kullanıcı). Kiracı ya da
-// kullanıcı sayısı tohumun RESIDUE_FACTOR katını aşarsa e2e/canlı testlerin kalıntısı birikmiştir.
-export const SEED_TENANTS = 1
-export const SEED_USERS = 11
-export const RESIDUE_FACTOR = 3
+// NG-568: kararlı taban ÖLÇÜMDEN gelir, tohum sayısından değil. Taze `pnpm db:setup` + sabit slug/e-posta
+// taşıyan e2e ve canlı fixture'lar her koşuda AYNI kayıtları yeniden üretir (upsert, sayı artmaz).
+// fabrika_test_ng568 üzerinde iki ardışık gate sonrası kararlı durum: 14 kiracı, 22 kullanıcı (ölçüldü).
+// Bu sayılar fixture tabanıdır, kalıntı değildir; kalıntı yalnız bu tabanın üstündeki birikimdir.
+export const EXPECTED_TENANTS = 14
+export const EXPECTED_USERS = 22
+// Eşik tabanın üstü: sabit slug dışında yeni kiracı/kullanıcı üreten sızıntılı bir koşu bunu aşar.
+// TEK tanım burada; uyarı ve birim testleri buradan okur.
+export const RESIDUE_TENANT_SLACK = 2
+export const RESIDUE_USER_SLACK = 4
+export const RESIDUE_TENANT_LIMIT = EXPECTED_TENANTS + RESIDUE_TENANT_SLACK
+export const RESIDUE_USER_LIMIT = EXPECTED_USERS + RESIDUE_USER_SLACK
 
 // Uyarıdır, durdurmaz (NG-560 max_connections ile aynı kural). Düzeltme: DB'yi yeniden kur.
 export function checkResidue(state) {
@@ -221,18 +228,16 @@ export function checkResidue(state) {
   if (state.error || typeof state.tenants !== 'number' || typeof state.users !== 'number') {
     return { ok: true, warn: true, name, message: 'okunamadı; kontrol atlandı.' }
   }
-  const tenantLimit = SEED_TENANTS * RESIDUE_FACTOR
-  const userLimit = SEED_USERS * RESIDUE_FACTOR
-  const counts = `kiracı ${state.tenants} (tohum ${SEED_TENANTS}), kullanıcı ${state.users} (tohum ${SEED_USERS})`
-  if (state.tenants <= tenantLimit && state.users <= userLimit) {
-    return { ok: true, name, message: `tohum düzeyinde: ${counts}.` }
+  const counts = `kiracı ${state.tenants} (taban ${EXPECTED_TENANTS}), kullanıcı ${state.users} (taban ${EXPECTED_USERS})`
+  if (state.tenants <= RESIDUE_TENANT_LIMIT && state.users <= RESIDUE_USER_LIMIT) {
+    return { ok: true, name, message: `kararlı taban düzeyinde: ${counts}.` }
   }
   return {
     ok: true,
     warn: true,
     name,
     message:
-      `${counts}; ${RESIDUE_FACTOR} katı eşiğini aştı, önceki koşuların test verisi birikmiş. ` +
+      `${counts}; eşik kiracı ${RESIDUE_TENANT_LIMIT}, kullanıcı ${RESIDUE_USER_LIMIT} — önceki koşuların test verisi birikmiş. ` +
       `Düzelt: izole DB'yi yeniden kur (drop/create + pnpm db:setup).`,
   }
 }

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { checkDatabaseUrl, checkGitDir, checkMaxConnections, checkMigrationsApplied, checkRemote, checkResidue, checkSchemaDrift, describeDbTarget, formatReport, missingSchemaParts, parseApplyOrder, readDatabaseUrl, RESIDUE_FACTOR, runPreflight, SEED_TENANTS, SEED_USERS } from '../scripts/gate-preflight.mjs';
+import { checkDatabaseUrl, checkGitDir, checkMaxConnections, checkMigrationsApplied, checkRemote, checkResidue, checkSchemaDrift, describeDbTarget, EXPECTED_TENANTS, EXPECTED_USERS, formatReport, missingSchemaParts, parseApplyOrder, readDatabaseUrl, RESIDUE_TENANT_LIMIT, RESIDUE_USER_LIMIT, runPreflight } from '../scripts/gate-preflight.mjs';
 
 // NG-477 (A): push ön koşul kontrolü. Her kontrol önce kırık girdiyle (fail), sonra sağlam girdiyle (pass) denenir.
 
@@ -350,27 +350,39 @@ describe('runPreflight migration kontrolü', () => {
   });
 });
 
-// NG-568: test kalıntısı uyarısı (durdurmaz). Eşik: tohum sayısının RESIDUE_FACTOR katı.
+// NG-568: test kalıntısı uyarısı (durdurmaz). Taban ölçümden (EXPECTED_*), eşik tabanın üstü (RESIDUE_*_LIMIT).
 describe('checkResidue', () => {
-  it('taze tohum düzeyinde (1 kiracı, 11 kullanıcı) uyarısız geçer', () => {
-    const r = checkResidue({ tenants: SEED_TENANTS, users: SEED_USERS });
+  it('kararlı durum (14 kiracı, 22 kullanıcı) uyarısız yeşil', () => {
+    const r = checkResidue({ tenants: 14, users: 22 });
     expect(r).toMatchObject({ ok: true });
     expect(r.warn).toBeUndefined();
+    expect(r.message).toContain('kararlı taban düzeyinde');
     expect(formatReport({ ok: true, checks: [r] })).toContain('✔ test kalıntısı');
   });
 
+  it('taban sabitleri ölçülen değerlerle aynı', () => {
+    expect(EXPECTED_TENANTS).toBe(14);
+    expect(EXPECTED_USERS).toBe(22);
+  });
+
   it('kullanıcı sayısı eşiği aşarsa uyarır ama durdurmaz; yeniden kurma önerir', () => {
-    const r = checkResidue({ tenants: 1, users: SEED_USERS * RESIDUE_FACTOR + 1 });
+    const users = RESIDUE_USER_LIMIT + 1;
+    const r = checkResidue({ tenants: EXPECTED_TENANTS, users });
     expect(r).toMatchObject({ ok: true, warn: true });
-    expect(r.message).toContain('kullanıcı 34');
+    expect(r.message).toContain(`kullanıcı ${users}`);
     expect(r.message).toContain('pnpm db:setup');
     expect(formatReport({ ok: true, checks: [r] })).toContain('⚠ test kalıntısı');
   });
 
   it('kiracı sayısı eşiği aşarsa uyarır', () => {
-    const r = checkResidue({ tenants: SEED_TENANTS * RESIDUE_FACTOR + 1, users: SEED_USERS });
+    const r = checkResidue({ tenants: RESIDUE_TENANT_LIMIT + 1, users: EXPECTED_USERS });
     expect(r.warn).toBe(true);
-    expect(r.message).toContain('kiracı 4');
+    expect(r.message).toContain(`kiracı ${RESIDUE_TENANT_LIMIT + 1}`);
+  });
+
+  it('birikim: tek sızıntılı koşudan sonra (eşiği aşan) uyarı; eşiğin tam altında yeşil', () => {
+    expect(checkResidue({ tenants: RESIDUE_TENANT_LIMIT, users: RESIDUE_USER_LIMIT }).warn).toBeUndefined();
+    expect(checkResidue({ tenants: RESIDUE_TENANT_LIMIT, users: RESIDUE_USER_LIMIT + 1 }).warn).toBe(true);
   });
 
   it('sayım okunamazsa kontrol atlanır, uyarı üretmez', () => {
