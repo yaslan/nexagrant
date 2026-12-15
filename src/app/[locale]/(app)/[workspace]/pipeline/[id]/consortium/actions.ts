@@ -6,6 +6,7 @@ import { isPresentId } from '@/lib/required-id';
 import { detectConflicts } from '@/lib/scoring/consortium';
 import { emptySeatMatchReason, generateSeatCandidates, type SeatMatchEmptyReason } from '@/modules/m8/server/matching';
 import { revalidatePath } from 'next/cache';
+import { z } from 'zod';
 import { errorMessage } from '@/lib/errors';
 import {
   CONFIRM_SEAT_PERMISSION,
@@ -20,6 +21,9 @@ import {
   withdrawSeatMemberAction,
   type SeatMemberRecordResult,
 } from '@/modules/m8/server/actions';
+import { markOutreachStepSent as markOutreachStepSentRow } from '@/modules/m8/server/outreach-sent';
+import { canSendFirstMessage } from './first-message-control';
+import { assertModuleAccess, assertModuleWrite } from '@/lib/modules/access';
 import {
   SEAT_CONFIRM_CONFLICT_CODE,
   SEAT_NOT_CONFIRMABLE_CODE,
@@ -54,6 +58,8 @@ export type ConfirmSeatResult = { ok: true } | { ok: false; code: SeatConfirmErr
 export async function confirmSeat(seatId: string, opportunityId: string, organizationId: string): Promise<ConfirmSeatResult> {
   const { role } = await requireTenantAction();
   if (!canConfirmSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the seat is confirmed.
+  await assertModuleWrite('M8');
   try {
     await confirmSeatAssignment(seatId, opportunityId, organizationId);
   } catch (err) {
@@ -78,14 +84,46 @@ export type DeclineSeatResult = { ok: true } | { ok: false; code: typeof SEAT_NO
 export async function declineSeat(seatId: string, opportunityId: string, organizationId: string): Promise<DeclineSeatResult> {
   const { role } = await requireTenantAction();
   if (!canDeclineSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the invitation is declined.
+  await assertModuleWrite('M8');
   const answer = await declineSeatInvitation({ seatId, opportunityId, expectedOrganizationId: organizationId });
   if (!answer.ok) return { ok: false, code: SEAT_NOT_DECLINABLE_CODE };
   revalidatePath(PIPELINE_PATH, 'page');
   return { ok: true };
 }
 
+/**
+ * NG-19 (FE-3.3): the "Gönderdim" button on a DRAFTED follow-up. The user sent the mail from their
+ * own program; this records it (DRAFTED → SENT) and sends nothing. The door is the same role that may
+ * send a first message (`canSendFirstMessage`, rbac `send_first_message`): a role outside it gets a
+ * refusal, not a silent no-op. A step that is no longer markable (seat moved, already marked) gets
+ * one code on screen. The role line asks the same `canSendFirstMessage` the page asks (NG-539 Ö-1), and
+ * the signed-in user is the actor of the audit row the mark writes (NG-539).
+ */
+const OUTREACH_NOT_MARKABLE_CODE = 'outreachNotMarkable' as const;
+
+export type MarkOutreachSentResult = { ok: true } | { ok: false; code: typeof OUTREACH_NOT_MARKABLE_CODE };
+
+export async function markOutreachStepSentAction(stepId: string): Promise<MarkOutreachSentResult> {
+  const { tenantId, userId, role } = await requireTenantAction();
+  if (!canSendFirstMessage(role)) throw new ForbiddenRoleError('send_first_message');
+  // Module gate (CLAUDE.md §3-4; FO-41 write): M8 off, or outside the plan, refuses before the row is touched.
+  await assertModuleWrite('M8');
+  // Input check (CLAUDE.md: Zod at the server action). A malformed id is "not markable", not a thrown error.
+  const id = z.string().min(1).max(64).safeParse(stepId);
+  if (!id.success) return { ok: false, code: OUTREACH_NOT_MARKABLE_CODE };
+  const result = await withTenant(tenantId, (tx) =>
+    markOutreachStepSentRow(tx, { tenantId, stepId, actorId: userId, now: new Date() }),
+  );
+  if (result !== 'marked') return { ok: false, code: OUTREACH_NOT_MARKABLE_CODE };
+  revalidatePath(PIPELINE_PATH, 'page');
+  return { ok: true };
+}
+
 export async function addSeat(opportunityId: string, roleKey: string, required: boolean = true) {
   const { tenantId } = await requireTenantAction({ can: 'manage_workspaces' });
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the seat is created.
+  await assertModuleWrite('M8');
 
   const seat = await withTenant(tenantId, async (tx) => {
     // The opportunity must belong to this tenant; an id is guessable.
@@ -136,6 +174,8 @@ export async function findCandidates(seatId: string): Promise<FindCandidatesResu
   // refused here, before anything is read or deleted (TASK-MUN3W76B4XEJE; the
   // M8 twin is İNCELEME-30 B-1).
   const { tenantId } = await requireTenantAction({ can: 'manage_workspaces' });
+  // NG-555 (Ö-4, same class): M8 off refuses before the seat's candidates are deleted and rewritten.
+  await assertModuleWrite('M8');
   // Client-supplied: with `seatId` missing the lookup finds any seat and the
   // scorer's clear wipes every seat's candidates (TASK-MUN2KUHP1BP18).
   if (!isPresentId(seatId)) return { candidates: [], reason: null };
@@ -177,6 +217,8 @@ export async function findCandidates(seatId: string): Promise<FindCandidatesResu
 
 export async function assignSeat(seatId: string, organizationId: string) {
   const { tenantId } = await requireTenantAction({ can: 'manage_workspaces' });
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the candidate is invited.
+  await assertModuleWrite('M8');
   // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18).
   if (!isPresentId(seatId)) return { success: false };
 
@@ -193,6 +235,8 @@ export async function assignSeat(seatId: string, organizationId: string) {
 
 export async function getConflicts(opportunityId: string) {
   const { tenantId } = await requireTenantAction({ readOnly: true });
+  // NG-559 (REVIEW-NG555-crw5 Ö-6): a read is gated too. M8 off or outside the plan: no conflict data.
+  await assertModuleAccess('M8');
 
   const opp = await withTenant<{ id: string } | null>(tenantId, (tx) =>
     tx.opportunity.findFirst({
@@ -222,6 +266,8 @@ export async function recordNdaForSeat(
 ): Promise<SeatMemberRecordResult> {
   const { role } = await requireTenantAction();
   if (!canConfirmSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the NDA is recorded.
+  await assertModuleWrite('M8');
   return recordSeatNdaAction({ seatId, opportunityId, expectedOrganizationId: organizationId });
 }
 
@@ -237,6 +283,8 @@ export async function withdrawMemberFromSeat(
 ): Promise<SeatMemberRecordResult> {
   const { role } = await requireTenantAction();
   if (!canConfirmSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the withdrawal is recorded.
+  await assertModuleWrite('M8');
   const answer = await withdrawSeatMemberAction({ seatId, opportunityId, expectedOrganizationId: organizationId, reason });
   if (answer.ok) revalidatePath(PIPELINE_PATH, 'page');
   return answer;

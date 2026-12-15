@@ -671,6 +671,15 @@ model PicLookupBudget {
   updatedAt DateTime @updatedAt
 }
 
+// NG-543: a fixed request window that every app process shares (the lift POST of an e-mail opt-out).
+// `bucket` is a SHA-256 of the caller's bucket name, never the name. Global (no tenantId), policy-less like
+// PicLookupBudget. Written only by src/lib/rate-limit-window.ts. See prisma/migrations/add-rate-limit-window.sql.
+model RateLimitWindow {
+  bucket          String   @id
+  windowStartedAt DateTime
+  count           Int      @default(0)
+}
+
 model Programme {
   id        String @id          // "HE", "DEP", "EUROSTARS", "CETP", "DUT", "ERASMUS", "EIT", "EUREKA", "TUBITAK"
   name      String
@@ -835,6 +844,9 @@ model SystemAlert {
   @@index([createdAt])
   @@index([source, createdAt])
   @@index([resolvedAt, createdAt])
+  // NG-551: one more index that Prisma cannot express (expression + partial), so it lives
+  // only in prisma/migrations/add-systemalert-dedupe-key-index.sql and `db push` leaves it alone:
+  // "SystemAlert_dedupeKey_open_idx" ON ((meta #> '{alertDedupeKey}'), "createdAt") WHERE "resolvedAt" IS NULL.
 }
 
 /// AKTAR-MURBCJ0A-1 — a post on the public blog (/tr/blog, landing BlogSection).
@@ -1721,9 +1733,11 @@ model DecisionLog {
 // src/lib/contact-log/records.ts (recordContactLog). A row that names a person (`leadContactId`)
 // is person-data processing: the writer refuses it unless the opportunity has an APPLY decision
 // and is not WITHDRAWN. A row without one is organisation-level and needs no decision. The
-// composite key is the tenant boundary: a foreign key check does not go through RLS. The
-// (leadContactId, tenantId) → LeadContact FK is in add-contact-log.sql, not here: Prisma will not
-// model a composite key whose first column is optional.
+// composite key is the tenant boundary: a foreign key check does not go through RLS.
+// NG-563: `leadContact` models the (leadContactId, tenantId) → LeadContact FK that
+// add-contact-log.sql creates. Without it `prisma db push` dropped that FK on every re-run (and on
+// live before apply-migrations put it back). MATCH SIMPLE: a NULL leadContactId skips the check,
+// so an organisation-level row is still accepted.
 model ContactLog {
   id            String         @id @default(cuid())
   tenantId      String
@@ -1737,6 +1751,7 @@ model ContactLog {
   tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   opportunity   Opportunity    @relation(fields: [opportunityId, tenantId], references: [id, tenantId], onDelete: Cascade)
   createdBy     User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  leadContact   LeadContact?   @relation(fields: [leadContactId, tenantId], references: [id, tenantId], onDelete: Cascade)
   @@index([tenantId, opportunityId, contactedAt])
   @@index([tenantId, leadContactId])
   @@index([createdById])
@@ -2164,6 +2179,10 @@ model AuditEvent {
   createdAt DateTime @default(now())
   tenant    Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   @@index([tenantId, createdAt])
+  // NG-544: the opt-out lookups (src/lib/email/opt-out-store.ts) filter on `target`, and the
+  // table is append-only. Live builds it with CREATE INDEX CONCURRENTLY BEFORE `prisma db push`:
+  // prisma/migrations/add-audit-event-target-index.sql, docs/RELEASE_CHECKLIST.md §3.1 step 0c.
+  @@index([target, createdAt])
 }
 
 // The idempotency key of a payment-provider webhook delivery (ADR-0003).
@@ -3047,6 +3066,7 @@ model LeadContact {
   tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   organization    LeadOrganization @relation(fields: [organizationId, tenantId], references: [id, tenantId], onDelete: Cascade)
   primaryForDeals Deal[]
+  contactLogs     ContactLog[]
 
   @@unique([id, tenantId])
   @@unique([tenantId, sourceRef])

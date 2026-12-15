@@ -19,6 +19,8 @@ function fakeTx(breakdown: unknown, seated: string | null = null, written = 1) {
   const shareUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
   const stepCreateMany = vi.fn().mockResolvedValue({ count: 4 });
   const tx = {
+    // NG-553: startOutreachSeries locks the seat's pending steps (`SELECT … FOR UPDATE`) before it writes.
+    $queryRaw: vi.fn().mockResolvedValue([]),
     consortiumSeat: { findFirst: vi.fn().mockResolvedValue({ id: 'seat-1', organizationId: seated }), updateMany },
     partnerBudgetShare: { updateMany: shareUpdateMany },
     seatCandidate: { findMany: vi.fn().mockResolvedValue([{ id: 'c-1', breakdown }]) },

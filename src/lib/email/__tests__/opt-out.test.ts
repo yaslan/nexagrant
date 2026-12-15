@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import nodemailer from 'nodemailer';
 
 import { sendMail, type MailMessage, type SmtpConfig } from '../mailer';
-import { emailOptOutHash, legacyEmailOptOutHash, signOptOutToken, verifyOptOutToken, withOptOut } from '../opt-out';
+import { emailOptOutHash, legacyEmailOptOutHash, optOutCopyKey, signOptOutToken, verifyOptOutToken, withOptOut } from '../opt-out';
 
 // NG-502 Ö-5: withOptOut refuses a secret other than emailOptOutSecret(). The env key is the
 // suite's test secret, set before src/lib/env.ts is read at import; the env-reading tests below
@@ -121,6 +121,22 @@ describe('opt-out token', () => {
     expect(verifyOptOutToken(token, `${secret}x`)).toBeNull();
   });
 
+  it('NG-54: the source that picks the copy is inside the signature, so a changed source is refused', () => {
+    const token = signOptOutToken({ ...payload, source: 'invitation' }, secret);
+    const [body, sig] = token.split('.') as [string, string];
+    const wire = JSON.parse(Buffer.from(body, 'base64url').toString()) as Record<string, unknown>;
+    const retagged = Buffer.from(JSON.stringify({ ...wire, s: 'first-message' })).toString('base64url');
+    expect(verifyOptOutToken(`${retagged}.${sig}`, secret)).toBeNull();
+    expect(verifyOptOutToken(signOptOutToken({ ...payload, source: 'first-message' }, secret), secret)?.source).toBe('first-message');
+  });
+
+  it('NG-54: a decline from a first message gets its own copy key; the invitation and unsubscribe keep theirs', () => {
+    expect(optOutCopyKey('decline', 'first-message')).toBe('stopOrg');
+    expect(optOutCopyKey('decline', 'invitation')).toBe('decline');
+    expect(optOutCopyKey('decline', 'beta-invite')).toBe('decline');
+    expect(optOutCopyKey('unsubscribe', 'first-message')).toBe('unsubscribe');
+  });
+
   it.each([null, undefined, 42, '', 'no-dot', '.', 'a.b', `${'x'.repeat(5000)}.y`])('refuses %s', (raw) => {
     expect(verifyOptOutToken(raw, secret)).toBeNull();
   });
@@ -151,6 +167,18 @@ describe('withOptOut', () => {
     const kinds = links.map((l) => verifyOptOutToken(new URL(l).searchParams.get('t'), secret)?.kind);
     expect(kinds.sort()).toEqual(['decline', 'unsubscribe']);
     for (const link of links) expect(out.html).toContain(link);
+  });
+
+  it('NG-54 Soru 2: a first-message mail says "Stop emails from this organisation" in both languages, and the invitation keeps its old decline text', () => {
+    const first = withOptOut(message, { baseUrl, secret, source: 'first-message', tenantId: 't1' });
+    expect(first.text).toContain('Bu kurumdan e-posta almak istemiyorum / Stop emails from this organisation:');
+    expect(first.text).not.toContain('Bu daveti reddediyorum');
+    expect(first.html).toContain('>Bu kurumdan e-posta almak istemiyorum<');
+    expect(first.html).toContain('>Stop emails from this organisation<');
+    expect(out.text).toContain('Bu daveti reddediyorum / Decline this invitation:');
+    expect(out.text).not.toContain('Bu kurumdan e-posta almak istemiyorum');
+    // The unsubscribe link does not change for either source.
+    for (const mail of [first, out]) expect(mail.text).toContain('Bir daha e-posta almak istemiyorum / Stop emailing me:');
   });
 
   it('hashes the recipient the same way the suppression check does', () => {

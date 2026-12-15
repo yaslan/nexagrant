@@ -10,6 +10,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
  * live concurrency proof is tests/ng271-ai-quota-inflight.live.test.ts).
  */
 
+const alert = vi.hoisted(() => ({ recordAlert: vi.fn(async () => ({ status: 'recorded', id: 'alert_1' })) }));
+vi.mock('@/lib/observability/system-alert', () => ({ recordAlert: alert.recordAlert }));
+
 const h = vi.hoisted(() => ({
   fetches: 0,
   ledgerWrites: 0,
@@ -177,6 +180,22 @@ describe('generateCompletion — NexaGrant in-flight hold (NG-271)', () => {
     await expect(generateCompletion({ ...base, module: 'M2', purpose: 'concept-note' })).rejects.toThrow();
     expect(h.holdsTaken).toBe(1);
     expect(h.holds.size).toBe(0);
+  });
+
+  test('a call cut by its deadline gives the hold back and leaves a cut trace (NG-534)', async () => {
+    h.sub = TRIAL;
+    h.aiThisMonth = 10;
+    // The provider never answers: only the signal ends the call, the way a real fetch does.
+    vi.stubGlobal('fetch', (_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      const signal = init.signal as AbortSignal;
+      signal.addEventListener('abort', () => reject(signal.reason));
+    }));
+    await expect(
+      generateCompletion({ ...base, module: 'M2', purpose: 'concept-note', deadlineAt: Date.now() + 100 }),
+    ).rejects.toThrow();
+    expect(h.holdsTaken).toBe(1);
+    expect(h.holds.size).toBe(0);
+    expect(alert.recordAlert).toHaveBeenCalledWith(expect.objectContaining({ source: 'llm-call-cut' }));
   });
 
   test('a call refused for credit gives the hold back and reaches no provider', async () => {

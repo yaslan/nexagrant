@@ -36,7 +36,13 @@
  *   4. Nothing. Then the measurement cannot be made, and the script says so and
  *      exits 1. It never prints a green it did not measure.
  *
- * Exit codes: 0 = isolation measured through an RLS-subject role and enforced,
+ * Expected row counts, including which tables hold rows at all, come from a
+ * BYPASSRLS connection (DATABASE_URL when exempt, else OWNER_DATABASE_URL);
+ * without one the script exits 1 (NG-528).
+ *
+ * Exit codes: 0 = isolation measured through an RLS-subject role and enforced
+ * (no tenant row anywhere, as on a fresh install: the read probe cannot run, and
+ * the last line says so instead of printing green),
  * or the database is unreachable (skipped loudly — a missing database is an
  * absent measurement, not a passing one).
  * 1 = the database is reachable and isolation is missing, partial, or could not
@@ -51,6 +57,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import pg from 'pg';
+import { rlsVerdict } from './rls-verdict';
 import {
   INTAKE_APPEND_ONLY,
   INTAKE_APPEND_ONLY_POLICIES,
@@ -69,6 +76,8 @@ const PROBE_TENANT_B = 'rls-verify-probe-b';
 
 /** `--require-db`: an unreachable or unset database fails instead of skipping. */
 const REQUIRE_DB = process.argv.includes('--require-db');
+/** `--allow-empty`: first install only. No tenant row yet, so unmeasured reads do not fail the run (NG-528). */
+const ALLOW_EMPTY = process.argv.includes('--allow-empty');
 
 function skipped(reason: string): void {
   if (REQUIRE_DB) {
@@ -249,7 +258,51 @@ async function acquireMeasurer(
 }
 
 /**
- * The connection the expected row counts are taken from. It must see every row:
+ * ADR-0013 (K-591685 = A): the connection the positive system-scope controls run on.
+ * enter_system_scope is granted to fabrika_system alone and refuses any other login role
+ * (prisma/rls.sql), so fabrika_app — the measurer — can no longer open a sealed scope.
+ * DATABASE_URL_SYSTEM (written by `pnpm db:rls-role`), RLS-subject like the measurer.
+ * fabrika_system is a member of fabrika_app and holds nothing else but the sealing functions,
+ * so a refusal measured on it (no seal, forged GUC, wrong purpose) holds for fabrika_app too.
+ */
+async function acquireSealer(dotenv: Record<string, string>): Promise<Measurer | null> {
+  const url = process.env.DATABASE_URL_SYSTEM ?? dotenv.DATABASE_URL_SYSTEM;
+  if (!url) {
+    console.log('   DATABASE_URL_SYSTEM: tanımlı değil.');
+    return null;
+  }
+  return tryConnection(url, 'DATABASE_URL_SYSTEM');
+}
+
+/**
+ * ADR-0013 A, measured: the app role must be refused by enter_system_scope (42501). This is the
+ * property that closes the injection path (SQL injection on fabrika_app cannot mint a seal).
+ */
+async function probeAppRoleCannotSeal(m: pg.Client, caps: RoleCaps): Promise<{ failures: string[]; checks: string[] }> {
+  const failures: string[] = [];
+  const checks: string[] = [];
+  const fn = (await m.query<{ ok: boolean }>(`select to_regprocedure('public.enter_system_scope(text)') is not null as ok`)).rows[0]?.ok;
+  if (!fn) {
+    failures.push('mühür yetkisi: enter_system_scope yok — pnpm db:rls');
+    return { failures, checks };
+  }
+  await m.query('BEGIN');
+  try {
+    await m.query(`select enter_system_scope('platform-admin')`);
+    failures.push(`mühür yetkisi: ölçüm rolü ${caps.rolname} enter_system_scope ile mühür üretebildi — ADR-0013 A ihlali (yalnız fabrika_system)`);
+  } catch (e) {
+    const code = (e as { code?: string }).code;
+    if (code === '42501') checks.push(`mühür yetkisi: ${caps.rolname} enter_system_scope çağrısında reddedildi (42501, ADR-0013 A)`);
+    else failures.push(`mühür yetkisi: beklenen 42501 yerine ${code ?? '?'} — ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`);
+  } finally {
+    await m.query('ROLLBACK');
+  }
+  return { failures, checks };
+}
+
+/**
+ * The connection the expected row counts are taken from — and the list of populated
+ * tables the probes read (NG-528: counted as fabrika_app it was empty on live). It must see every row:
  * the measured role reads 0 outside `system_scope`, so counting through it
  * expects 0 and then reports the scope's real row as a policy failure
  * (TASK-MVUPDK0P6ZT0N). DATABASE_URL serves when its role is exempt; otherwise
@@ -318,6 +371,29 @@ async function populatedTables(
 const isRlsViolation = (e: unknown): boolean =>
   e instanceof Error && /row-level security/i.test(e.message);
 
+/** NG-569: attempts of one shared-snapshot measurement before a 40001 is reported as a failure. */
+const SNAPSHOT_ATTEMPTS = 3;
+const SERIALIZATION_RETRY = '__ng569_serialization_retry__';
+const isSerializationFailure = (e: unknown): boolean =>
+  (e as { code?: string } | null)?.code === '40001' || (e instanceof Error && /could not serialize/i.test(e.message));
+
+/**
+ * NG-569: an expected row count and the measured one must come from ONE snapshot. Counted
+ * on two connections at two moments, a concurrent commit in between (vitest writes AuditEvent
+ * while rls:verify runs) made "system scope sees 160/159" — a red gate with no leak behind it.
+ * The owner opens a REPEATABLE READ transaction and exports its snapshot; the reader imports
+ * it as the first statement of its own REPEATABLE READ transaction. Both then count the same
+ * committed rows, so equality stays exact (no "at least" rule is needed on any table) and a
+ * real extra or missing row still fails. The caller ends both transactions (ROLLBACK).
+ */
+async function beginSharedSnapshot(owner: pg.Client, reader: pg.Client): Promise<void> {
+  if (owner === reader) throw new Error('beginSharedSnapshot: sahip ve okuyucu aynı bağlantı olamaz');
+  await owner.query('begin isolation level repeatable read');
+  const snap = (await owner.query<{ s: string }>('select pg_export_snapshot() as s')).rows[0]!.s;
+  await reader.query('begin isolation level repeatable read');
+  await reader.query(`set transaction snapshot '${snap.replace(/'/g, "''")}'`);
+}
+
 /**
  * The behavioural measurement. Every check is paired with a positive control,
  * because "saw nothing / could not write" is also what a missing GRANT, a wrong
@@ -326,7 +402,15 @@ const isRlsViolation = (e: unknown): boolean =>
 async function probeIsolation(
   m: pg.Client,
   populated: Populated[],
-  aiUsageLogExists: boolean
+  aiUsageLogExists: boolean,
+  /**
+   * ADR-0013 (K-591685 = A): the connection that may seal (fabrika_system, DATABASE_URL_SYSTEM).
+   * The positive system-scope controls and the seal-replay probe run on it; the tenant reads and
+   * the forged-GUC shapes stay on `m`, the app role.
+   */
+  sealer: pg.Client,
+  /** NG-569: the BYPASSRLS owner; expected counts are re-taken on it in the sealer's snapshot. */
+  truth: pg.Client
 ): Promise<{ failures: string[]; checks: string[] }> {
   const failures: string[] = [];
   const checks: string[] = [];
@@ -405,35 +489,35 @@ async function probeIsolation(
       await m.query('ROLLBACK');
     }
 
-    await m.query('BEGIN');
     try {
-      await m.query(`select enter_system_scope('platform-admin')`);
-      const { rows } = await m.query<{ n: string }>(
+      // NG-569: expected and seen from one snapshot — p.nullRows was counted earlier and a
+      // concurrent AuditEvent commit in between failed this control (160/159) with no leak.
+      await beginSharedSnapshot(truth, sealer);
+      const expected = Number(
+        (await truth.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(p.table)} where "tenantId" is null`)).rows[0]?.n ?? -1
+      );
+      await sealer.query(`select enter_system_scope('platform-admin')`);
+      const { rows } = await sealer.query<{ n: string }>(
         `select count(*)::int as n from ${quoteIdent(p.table)} where "tenantId" is null`
       );
       const seen = Number(rows[0]?.n ?? 0);
-      if (seen !== p.nullRows) {
+      if (seen !== expected) {
         failures.push(
-          `${p.table}: system scope'ta ${seen}/${p.nullRows} kiracısız satır okunuyor — platform görünümü eksik, ölçüm geçersiz.`
+          `${p.table}: system scope'ta ${seen}/${expected} kiracısız satır okunuyor (tek snapshot) — platform görünümü ${seen < expected ? 'eksik' : 'fazla'}, ölçüm geçersiz.`
         );
       } else {
-        checks.push(`okuma (NULL, pozitif): ${p.table} system scope'ta ${seen} kiracısız satırın hepsini gördü`);
+        checks.push(`okuma (NULL, pozitif): ${p.table} system scope'ta ${seen} kiracısız satırın hepsini gördü (sahip sayımıyla tek snapshot)`);
       }
     } catch (e) {
-      // The throwaway probe role (acquireMeasurer, option 3) holds no EXECUTE on
-      // enter_system_scope; fabrika_app does. That is a missing control, said
-      // out loud, not a leak — the negative read above already ran.
-      if (e instanceof Error && /permission denied/i.test(e.message)) {
-        checks.push(`okuma (NULL, pozitif): ${p.table} ATLANDI — ölçüm rolünün enter_system_scope yetkisi yok`);
-        continue;
-      }
+      // ADR-0013: the sealer is fabrika_system; a refusal here is a broken control, not a skip.
       failures.push(
-        `${p.table}: enter_system_scope başarısız — NULL satırların pozitif kontrolü yapılamadı: ${
+        `${p.table}: enter_system_scope ya da ortak snapshot başarısız — NULL satırların pozitif kontrolü yapılamadı: ${
           e instanceof Error ? e.message : String(e)
         }`
       );
     } finally {
-      await m.query('ROLLBACK');
+      await sealer.query('ROLLBACK');
+      await truth.query('ROLLBACK');
     }
   }
 
@@ -448,17 +532,19 @@ async function probeIsolation(
   //     replayed in a later transaction.
   if (populated.length > 0) {
     let replay: string | null = null;
-    await m.query('BEGIN');
+    // ADR-0013: only fabrika_system seals, so the legitimate seal (and the replay of it, which must
+    // come back on the SAME backend to be a replay and not a foreign pid) are taken on the sealer.
+    await sealer.query('BEGIN');
     try {
-      await m.query(`select enter_system_scope('platform-admin')`);
-      const { rows } = await m.query<{ t: string | null }>(
+      await sealer.query(`select enter_system_scope('platform-admin')`);
+      const { rows } = await sealer.query<{ t: string | null }>(
         `select current_setting('app.system_scope_token', true) as t`
       );
       replay = rows[0]?.t ?? null;
       // Positive control: the sealed door still opens. Without it, "0 rows
       // under a forged scope" is also what a broken system_scope looks like.
       const probe = populated[0]!;
-      const { rows: open } = await m.query<{ n: string }>(
+      const { rows: open } = await sealer.query<{ n: string }>(
         `select count(*)::int as n from ${quoteIdent(probe.table)}`
       );
       const seen = Number(open[0]?.n ?? 0);
@@ -470,41 +556,40 @@ async function probeIsolation(
         checks.push(`kapsam (pozitif): enter_system_scope ile ${probe.table} tablosunda ${seen} satır göründü (tabloda ${probe.rows})`);
       }
     } catch (e) {
-      // Same standing as 2b: the throwaway probe role holds no EXECUTE.
-      if (!(e instanceof Error && /permission denied/i.test(e.message))) {
-        failures.push(
-          `enter_system_scope başarısız — mühür yeniden oynatma sondası kurulamadı: ${
-            e instanceof Error ? e.message : String(e)
-          }`
-        );
-      }
+      failures.push(
+        `enter_system_scope başarısız — mühür yeniden oynatma sondası kurulamadı: ${
+          e instanceof Error ? e.message : String(e)
+        }`
+      );
     } finally {
-      await m.query('ROLLBACK');
+      await sealer.query('ROLLBACK');
     }
 
-    const shapes: Array<{ name: string; setup: Array<[string, unknown[]]> }> = [
-      { name: `set_config('app.system_scope','on',true)`, setup: [[`select set_config('app.system_scope', 'on', true)`, []]] },
-      { name: `SET app.system_scope = 'on' (oturum; PGOPTIONS/options= ile aynı)`, setup: [[`set app.system_scope = 'on'`, []]] },
+    const shapes: Array<{ name: string; on: pg.Client; setup: Array<[string, unknown[]]> }> = [
+      { name: `set_config('app.system_scope','on',true)`, on: m, setup: [[`select set_config('app.system_scope', 'on', true)`, []]] },
+      { name: `SET app.system_scope = 'on' (oturum; PGOPTIONS/options= ile aynı)`, on: m, setup: [[`set app.system_scope = 'on'`, []]] },
     ];
     if (replay) {
       shapes.push({
-        name: 'önceki işlemin mührü yeniden oynatıldı',
+        name: 'önceki işlemin mührü yeniden oynatıldı (sistem rolü, aynı oturum)',
+        on: sealer,
         setup: [
           [`select set_config('app.system_scope', 'on', true)`, []],
           [`select set_config('app.system_scope_token', $1, true)`, [replay]],
         ],
       });
     } else {
-      checks.push('sahte kapsam (yeniden oynatma): ATLANDI — ölçüm rolünün enter_system_scope yetkisi yok');
+      failures.push('sahte kapsam (yeniden oynatma): sistem rolünden mühür alınamadı — yeniden oynatma ölçülemedi');
     }
 
     for (const shape of shapes) {
-      await m.query('BEGIN');
+      const c = shape.on;
+      await c.query('BEGIN');
       try {
-        for (const [sql, params] of shape.setup) await m.query(sql, params);
+        for (const [sql, params] of shape.setup) await c.query(sql, params);
         const leaked: string[] = [];
         for (const p of populated) {
-          const { rows } = await m.query<{ n: string }>(`select count(*)::int as n from ${quoteIdent(p.table)}`);
+          const { rows } = await c.query<{ n: string }>(`select count(*)::int as n from ${quoteIdent(p.table)}`);
           const seen = Number(rows[0]?.n ?? -1);
           if (seen !== 0) leaked.push(`${p.table} ${seen}/${p.rows}`);
         }
@@ -516,7 +601,7 @@ async function probeIsolation(
           checks.push(`sahte kapsam (${shape.name}): ${populated.length} dolu tablonun hepsi 0 satır döndü`);
         }
       } finally {
-        await m.query('ROLLBACK');
+        await c.query('ROLLBACK');
       }
     }
   }
@@ -872,7 +957,9 @@ async function probeSystemScopeTable(
   spec: (typeof SYSTEM_SCOPE_TABLES)[number],
   rlsOn: boolean,
   expectedRows: number,
-  tenantId: string | null
+  tenantId: string | null,
+  /** NG-569: the BYPASSRLS owner; the in-scope count is compared with its count in one snapshot. */
+  truth: pg.Client
 ): Promise<{ failures: string[]; checks: string[] }> {
   const failures: string[] = [];
   const checks: string[] = [];
@@ -920,29 +1007,51 @@ async function probeSystemScopeTable(
 
   // NG-183: the read measured against a real row (addProbeRows), rolled back with the rest.
   const purpose = spec.purpose ?? 'public-intake';
-  await m.query('begin');
-  try {
-    const probe = await addProbeRows(m, [table], tenantId);
-    failures.push(...probe.failures);
-    checks.push(...probe.checks);
-    const n = expectedRows + (probe.added.get(table) ?? 0);
-    const leaked = await count();
-    if (leaked !== 0) {
-      failures.push(
-        `${table}: sistem kapsamı DIŞINDA ${leaked}/${n} satır okunuyor (geri alınan prob satırıyla ölçüldü) — okuma sızıntısı; pg_policies'teki fazla politikaya bak.`
+  // NG-569: the shared snapshot is REPEATABLE READ, so the counter's probe upsert can meet a
+  // concurrent committed update (40001, could not serialize). That is a lost race, not a policy
+  // finding: the attempt is rolled back and repeated, at most SNAPSHOT_ATTEMPTS times.
+  for (let attempt = 1; ; attempt += 1) {
+    const tryFailures: string[] = [];
+    const tryChecks: string[] = [];
+    try {
+      // NG-569: `expectedRows` was counted before this transaction; a public form committing a
+      // row in between would make inside !== n with no policy fault. Re-count in one snapshot.
+      await beginSharedSnapshot(truth, m);
+      const base = Number(
+        (await truth.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(table)}`)).rows[0]?.n ?? -1
       );
-    } else if (n > 0) {
-      checks.push(`${table}: okuma probu — sistem kapsamı dışında 0/${n} satır (prob satırı dahil, geri alındı)`);
+      const probe = await addProbeRows(m, [table], tenantId);
+      tryFailures.push(...probe.failures);
+      tryChecks.push(...probe.checks);
+      const n = base + (probe.added.get(table) ?? 0);
+      const leaked = await count();
+      if (leaked !== 0) {
+        tryFailures.push(
+          `${table}: sistem kapsamı DIŞINDA ${leaked}/${n} satır okunuyor (geri alınan prob satırıyla ölçüldü) — okuma sızıntısı; pg_policies'teki fazla politikaya bak.`
+        );
+      } else if (n > 0) {
+        tryChecks.push(`${table}: okuma probu — sistem kapsamı dışında 0/${n} satır (prob satırı dahil, geri alındı)`);
+      }
+      await m.query('select enter_system_scope($1)', [purpose]);
+      const inside = await count();
+      if (inside !== n) {
+        tryFailures.push(`${table}: sistem kapsamı (${purpose}) İÇİNDE ${inside}/${n} satır görüldü — politika yanlış.`);
+      } else {
+        tryChecks.push(`${table}: sistem kapsamı (${purpose}) içinde ${inside}/${n} satır görüldü`);
+      }
+    } catch (e) {
+      if (!isSerializationFailure(e) || attempt >= SNAPSHOT_ATTEMPTS) throw e;
+      tryFailures.push(SERIALIZATION_RETRY);
+    } finally {
+      await m.query('rollback');
+      await truth.query('rollback');
     }
-    await m.query('select enter_system_scope($1)', [purpose]);
-    const inside = await count();
-    if (inside !== n) {
-      failures.push(`${table}: sistem kapsamı (${purpose}) İÇİNDE ${inside}/${n} satır görüldü — politika yanlış.`);
-    } else {
-      checks.push(`${table}: sistem kapsamı (${purpose}) içinde ${inside}/${n} satır görüldü`);
-    }
-  } finally {
-    await m.query('rollback');
+    const raced = tryFailures.some((f) => f === SERIALIZATION_RETRY || /could not serialize/i.test(f));
+    if (raced && attempt < SNAPSHOT_ATTEMPTS) continue;
+    failures.push(...tryFailures.filter((f) => f !== SERIALIZATION_RETRY));
+    checks.push(...tryChecks);
+    if (attempt > 1) checks.push(`${table}: ortak snapshot ${attempt}. denemede ölçüldü (önceki denemeler eşzamanlı yazıyla serileştirme çakışmasına düştü)`);
+    break;
   }
   return { failures, checks };
 }
@@ -1936,11 +2045,32 @@ async function probeOwnRouteClose(admin: pg.Client, m: pg.Client): Promise<{ fai
  * argument (Ö-2), SECURITY DEFINER, search_path fixed, EXECUTE not held by PUBLIC / anon /
  * authenticated, held by fabrika_app. No behaviour probe: calling it deletes rows, and the purge's
  * own live test (tests/first-contact-purge.live.test.ts) covers the behaviour.
+ *
+ * NG-556 Ö-1: `rate_limit_window_purge()` is the same kind of door for RateLimitWindow and gets the
+ * same catalogue check (its live test: tests/rate-limit-window-purge.live.test.ts).
  */
-async function probeFirstContactPurgeCatalog(admin: pg.Client): Promise<{ failures: string[]; checks: string[] }> {
+interface PurgeCatalogSpec {
+  fn: string;
+  label: string;
+  migration: string;
+}
+const FIRST_CONTACT_PURGE: PurgeCatalogSpec = {
+  fn: 'public.first_contact_purge()',
+  label: 'ilk-temas-temizliği',
+  migration: 'prisma/migrations/add-first-contact-purge.sql uygulanmamış, NG-502 Ö-4',
+};
+const RATE_LIMIT_WINDOW_PURGE: PurgeCatalogSpec = {
+  fn: 'public.rate_limit_window_purge()',
+  label: 'istek-penceresi-temizliği',
+  migration: 'prisma/migrations/add-rate-limit-window-purge.sql uygulanmamış, NG-556 Ö-1',
+};
+async function probePurgeFunctionCatalog(
+  admin: pg.Client,
+  spec: PurgeCatalogSpec
+): Promise<{ failures: string[]; checks: string[] }> {
   const failures: string[] = [];
   const checks: string[] = [];
-  const fn = 'public.first_contact_purge()';
+  const { fn, label } = spec;
   const cat = (
     await admin.query<{ present: boolean; definer: boolean | null; config: string[] | null; pub: boolean | null; api: string[] | null; app: boolean | null; nargs: number | null }>(
       `select p.oid is not null as present, p.prosecdef as definer, p.proconfig as config, p.pronargs as nargs,
@@ -1952,7 +2082,7 @@ async function probeFirstContactPurgeCatalog(admin: pg.Client): Promise<{ failur
     )
   ).rows[0];
   if (!cat?.present) {
-    failures.push(`ilk-temas-temizliği: ${fn} yok (prisma/migrations/add-first-contact-purge.sql uygulanmamış, NG-502 Ö-4)`);
+    failures.push(`${label}: ${fn} yok (${spec.migration})`);
     return { failures, checks };
   }
   const bad: string[] = [];
@@ -1963,10 +2093,39 @@ async function probeFirstContactPurgeCatalog(admin: pg.Client): Promise<{ failur
   if ((cat.api ?? []).length > 0) bad.push(`Supabase API rolleri EXECUTE tutuyor: ${(cat.api ?? []).join(', ')}`);
   if (cat.app === false) bad.push('fabrika_app EXECUTE tutmuyor (gece temizliği çalışmaz)');
   if (bad.length > 0) {
-    failures.push(`ilk-temas-temizliği: ${bad.join('; ')}`);
+    failures.push(`${label}: ${bad.join('; ')}`);
     return { failures, checks };
   }
-  checks.push('ilk-temas-temizliği: katalog doğru (argümansız, DEFINER, search_path, PUBLIC/anon/authenticated yok, fabrika_app EXECUTE)');
+  checks.push(`${label}: katalog doğru (argümansız, DEFINER, search_path, PUBLIC/anon/authenticated yok, fabrika_app EXECUTE)`);
+  return { failures, checks };
+}
+
+/**
+ * NG-566 (review NG-556 Ö-A): RateLimitWindow rows leave only through `rate_limit_window_purge()`
+ * (SECURITY DEFINER, owner rights). The purge's live test catches a DELETE grant to fabrika_app
+ * (mutant M8) only as a side effect of its own run; this measures the privilege on the table itself
+ * so `rls:verify` fails on it directly. A DELETE grant would let the app reset a live window.
+ * Repair: `pnpm db:rls-role` (prisma/rls-app-role.sql revokes DELETE, TRUNCATE on RateLimitWindow).
+ */
+async function probeRateLimitWindowNoDelete(client: pg.Client): Promise<{ failures: string[]; checks: string[] }> {
+  const failures: string[] = [];
+  const checks: string[] = [];
+  const exists = (await client.query<{ n: number }>("select count(*)::int as n from pg_roles where rolname = 'fabrika_app'")).rows[0]?.n ?? 0;
+  if (exists === 0) {
+    checks.push('RateLimitWindow DELETE: fabrika_app yok — ölçüm atlandı');
+    return { failures, checks };
+  }
+  const { rows } = await client.query<{ d: boolean }>(
+    `select has_table_privilege('fabrika_app', 'public."RateLimitWindow"', 'DELETE') as d`
+  );
+  if (rows[0]?.d !== false) {
+    failures.push(
+      'RateLimitWindow DELETE: fabrika_app DELETE yetkisi tutuyor (NG-556 Ö-1: satır yalnız rate_limit_window_purge() ile silinir; yetki bir pencereyi sıfırlayabilir). ' +
+        'Onarım: `pnpm db:rls-role` (prisma/rls-app-role.sql DELETE, TRUNCATE yetkisini geri alır), sonra `pnpm rls:verify --require-db`'
+    );
+  } else {
+    checks.push('RateLimitWindow DELETE: fabrika_app DELETE yetkisi yok (silme yalnız rate_limit_window_purge() üzerinden)');
+  }
   return { failures, checks };
 }
 
@@ -2016,6 +2175,7 @@ async function main() {
   }
 
   let measurer: Measurer | null = null;
+  let sealer: Measurer | null = null;
   let truth: Measurer | null = null;
   try {
     const models = tenantScopedModels();
@@ -2239,58 +2399,76 @@ async function main() {
       process.exit(1);
     }
 
-    const needsTruth = SYSTEM_SCOPE_TABLES.some((s) => existing.has(s.table)) || existing.has(EXPERT_TABLE);
-    truth = needsTruth ? await acquireTruth(client, adminCaps, dotenv) : null;
-    if (needsTruth && !truth) {
-      console.error('\n❌ SİSTEM KAPSAMI SATIR BEKLENTİSİ ÖLÇÜLEMEDİ — yeşil YAZILMIYOR.');
+    truth = await acquireTruth(client, adminCaps, dotenv);
+    if (!truth) {
+      console.error('\n❌ SATIR BEKLENTİSİ ÖLÇÜLEMEDİ — yeşil YAZILMIYOR.');
       console.error('   Toplam satır sayısı BYPASSRLS bir bağlantıdan (OWNER_DATABASE_URL) alınmalı; uygulama rolü 0 görür.');
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
 
-    const populated = await populatedTables(client, models, existing);
+    sealer = await acquireSealer(dotenv);
+    if (!sealer) {
+      console.error('\n❌ SİSTEM KAPSAMI ÖLÇÜLEMEDİ — yeşil YAZILMIYOR.');
+      console.error('   ADR-0013: mührü yalnız fabrika_system açar; pozitif sistem kapsamı ölçümleri DATABASE_URL_SYSTEM ister.');
+      console.error('\n   Onarım: pnpm db:rls-role   (DATABASE_URL_SYSTEM üretir)');
+      // exitCode + return, not exit(): the `finally` below still has to drop the probe role.
+      process.exitCode = 1;
+      return;
+    }
+    const sys = sealer.client;
+
+    const populated = await populatedTables(truth.client, models, existing);
     const { failures, checks } = await probeIsolation(
       measurer.client,
       populated,
-      existing.has('AiUsageLog')
+      existing.has('AiUsageLog'),
+      sys,
+      truth.client
     );
+    {
+      const seal = await probeAppRoleCannotSeal(measurer.client, measurer.caps);
+      failures.push(...seal.failures);
+      checks.push(...seal.checks);
+    }
     // The catalogue finding is reported with the behavioural ones, after the probes ran,
     // so one run shows both the drifted policy set and the read it leaks (NG-183).
     failures.push(...policySetDrift);
-    const probeTenantId = truth && existing.has('Tenant')
+    const probeTenantId = existing.has('Tenant')
       ? ((await truth.client.query<{ id: string }>('select id from "Tenant" order by id limit 1')).rows[0]?.id ?? null)
       : null;
     for (const spec of SYSTEM_SCOPE_TABLES) {
       if (!existing.has(spec.table)) continue;
-      const rows = Number((await truth!.client.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(spec.table)}`)).rows[0]?.n ?? 0);
-      const probe = await probeSystemScopeTable(measurer.client, spec, rlsOn.has(spec.table), rows, probeTenantId);
+      const rows = Number((await truth.client.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(spec.table)}`)).rows[0]?.n ?? 0);
+      const probe = await probeSystemScopeTable(sys, spec, rlsOn.has(spec.table), rows, probeTenantId, truth.client);
       failures.push(...probe.failures);
       checks.push(...probe.checks);
     }
     if (existing.has(EXPERT_TABLE)) {
-      const purposes = await probePurposeTables(measurer.client, truth!.client === measurer.client ? null : truth!.client);
+      const purposes = await probePurposeTables(sys, truth.client === measurer.client ? null : truth.client);
       failures.push(...purposes.failures);
       checks.push(...purposes.checks);
-      const directory = await probeExpertDirectory(measurer.client, truth!.client === measurer.client ? null : truth!.client);
+      const directory = await probeExpertDirectory(sys, truth.client === measurer.client ? null : truth.client);
       failures.push(...directory.failures);
       checks.push(...directory.checks);
     }
     if ([...INTAKE_APPEND_ONLY].some((t) => existing.has(t))) {
-      const appendOnly = await probeIntakeAppendOnly(measurer.client, existing);
+      const appendOnly = await probeIntakeAppendOnly(sys, existing);
       failures.push(...appendOnly.failures);
       checks.push(...appendOnly.checks);
     }
     if ([...READ_ONLY_PURPOSE_TABLES].some((t) => existing.has(t))) {
-      const readOnly = await probeReadOnlyPurposes(measurer.client, existing);
+      const readOnly = await probeReadOnlyPurposes(sys, existing);
       failures.push(...readOnly.failures);
       checks.push(...readOnly.checks);
     }
     if (existing.has('AuditEvent') || existing.has(EXPERT_TABLE)) {
-      const seal = await probeSealBindsPurpose(measurer.client);
+      const seal = await probeSealBindsPurpose(sys);
       failures.push(...seal.failures);
       checks.push(...seal.checks);
     }
     if (existing.has(EXPERT_TABLE)) {
-      const tokenWrites = await probeExpertPreregTokenWrites(client, measurer.client);
+      const tokenWrites = await probeExpertPreregTokenWrites(client, sys);
       failures.push(...tokenWrites.failures);
       checks.push(...tokenWrites.checks);
     }
@@ -2300,39 +2478,57 @@ async function main() {
       checks.push(...ownership.checks);
     }
     if (existing.has('ProvinceLeadRoute')) {
-      const ownRoute = await probeOwnRouteClose(client, measurer.client);
+      const ownRoute = await probeOwnRouteClose(client, sys);
       failures.push(...ownRoute.failures);
       checks.push(...ownRoute.checks);
     }
     if (existing.has('FirstContact')) {
-      const purge = await probeFirstContactPurgeCatalog(client);
+      const purge = await probePurgeFunctionCatalog(client, FIRST_CONTACT_PURGE);
       failures.push(...purge.failures);
       checks.push(...purge.checks);
     }
+    if (existing.has('RateLimitWindow')) {
+      const purge = await probePurgeFunctionCatalog(client, RATE_LIMIT_WINDOW_PURGE);
+      failures.push(...purge.failures);
+      checks.push(...purge.checks);
+      const noDelete = await probeRateLimitWindowNoDelete(client);
+      failures.push(...noDelete.failures);
+      checks.push(...noDelete.checks);
+    }
 
     console.log(`\nÖlçüm rolü: ${describeCaps(measurer.caps)} — kaynak: ${measurer.source}`);
+    console.log(`Sistem kapsamı rolü: ${describeCaps(sealer.caps)} — kaynak: ${sealer.source}`);
     for (const c of checks) console.log(`   ✓ ${c}`);
     if (populated.length === 0) {
       console.log('   ℹ dolu kiracıya özel tablo yok — okuma sondası koşulmadı.');
     }
 
+    // exitCode + return, not exit(): the `finally` below still has to drop the probe role.
     if (checks.length === 0) {
       console.error('\n❌ KİRACI İZOLASYONU ÖLÇÜLEMEDİ — tek bir davranış sondası bile koşamadı.');
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
 
     if (failures.length > 0) {
       console.error('\n❌ KİRACI İZOLASYONU UYGULANMIYOR — bu bir ortam gürültüsü değil, güvenlik durumu.');
       for (const f of failures) console.error(`   • ${f}`);
       console.error('\n   Onarım: pnpm db:rls   (gerekirse önce pnpm db:rls-role)');
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
 
-    console.log(
-      `\n✅ ${models.length} kiracıya özel tabloda politika yerinde ve izolasyon ${measurer.caps.rolname} rolüyle GERÇEKTEN ölçüldü: okuma ve yazma, kiracı sınırında reddedildi.`
-    );
+    const writeMeasured = existing.has('AiUsageLog');
+    const verdict = rlsVerdict({ models: models.length, role: measurer.caps.rolname, readTables: populated.length, writeMeasured });
+    console.log(`\n${verdict.text}`);
+    // A partial measurement is not a pass: `ops.sh verify` decides by the exit code (NG-528 F1).
+    if (!verdict.green && !(ALLOW_EMPTY && writeMeasured)) {
+      if (writeMeasured) console.error('   Yalnız ilk kurulumda (henüz hiç kiracı yokken): --allow-empty');
+      process.exitCode = 1;
+    }
   } finally {
     await measurer?.cleanup().catch(() => {});
+    await sealer?.cleanup().catch(() => {});
     await truth?.cleanup().catch(() => {});
     await client.end();
   }

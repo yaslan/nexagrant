@@ -7,10 +7,10 @@ import { decode as decodeSessionJwt } from "next-auth/jwt";
 import { cookies } from "next/headers";
 import type { OrgType, Role } from "@prisma/client";
 import { prisma } from "./db";
-import { withSystemScope, withSystemScopeIn, type SystemTx } from "./system-scope";
+import { createIdentityUserIn, withSystemScope, type SystemTx } from "./system-scope";
 import { withoutOAuthTokens } from "./oauth-account-tokens";
 import { alertIdentityWriteRefused } from "./identity-guard-alert";
-import { authSessionSecret, env } from "./env";
+import { authSessionSecret, env, signupInviteOnly } from "./env";
 import { errorMessage } from '@/lib/errors';
 import { PRODUCT_NAME } from './brand';
 import { acknowledgementMatchesCurrent } from './legal/consent-documents';
@@ -38,6 +38,7 @@ import {
 import {
   bootstrapOAuthTenant,
   decideOAuthSignIn,
+  normalizeSignupEmail,
   probeInviteCode,
   registerOAuthUserWithInvite,
 } from './oauth-registration';
@@ -230,11 +231,20 @@ const safeAdapter: Adapter = {
         await clearRegistrationAcknowledgementCookie();
       }
     }
+    // NG-536 F2 — the plain registration (no invitation, no code) is the only
+    // write on this path that needs nothing from the person. signIn already
+    // refuses it while SIGNUP_INVITE_ONLY is on; this is the same rule at the
+    // write itself. It sits outside the try below, whose catch turns a DB error
+    // into a fake user: a refusal must never become one.
+    if (signupInviteOnly()) {
+      throw new Error('registration refused: sign-up is invite-only (SIGNUP_INVITE_ONLY)');
+    }
     try {
       const created = await inIdentityScope('auth.adapter.createUser', (tx) =>
         tx.user.create({
           data: {
-            email: user.email,
+            // NG-536 F3 — the same normalisation as decideOAuthSignIn.
+            email: normalizeSignupEmail(user.email),
             name: user.name ?? null,
             image: user.image ?? null,
             emailVerified: user.emailVerified ?? null,
@@ -247,7 +257,10 @@ const safeAdapter: Adapter = {
       console.warn(`[AuthAdapter.createUser] DB error/fallback: ${errorMessage(e)}`);
       return {
         id: `user-oauth-${Date.now()}`,
-        email: user.email,
+        // NG-536 F3 — the fallback returns the address as it would have been stored.
+        // NG-554 N5 — no address in, no address out: `normalizeSignupEmail` is
+        // not called on undefined (it would throw inside this catch).
+        email: user.email ? normalizeSignupEmail(user.email) : user.email,
         name: user.name || user.email?.split("@")[0],
         image: user.image,
         emailVerified: new Date(),
@@ -521,7 +534,8 @@ export const authConfig = {
         readiness: { label: "Readiness result", type: "text" },
       },
       async authorize(credentials) {
-        const email = (credentials?.email as string)?.trim()?.toLowerCase();
+        // NG-536 F3 — the one sign-up normaliser (see src/lib/signup-email.ts).
+        const email = typeof credentials?.email === "string" ? normalizeSignupEmail(credentials.email) : "";
         if (!email) return null;
 
         const acknowledgement = credentials?.acknowledgement;
@@ -569,6 +583,9 @@ export const authConfig = {
             // With an invite code the stamp must name the agency addendum too
             // (TASK-MUM676F010E9G): a stamp from a screen that never showed it
             // cannot open an account linked to an agency.
+            // NG-531 — the same stop for the credentials (demo) registration.
+            if (signupInviteOnly()) return null;
+
             if (!acknowledgementMatchesCurrent(acknowledgement, { agency: inviteCode !== null })) {
               console.warn(
                 '[Auth.authorize] registration refused: privacy notice and terms were not acknowledged, or the version acknowledged is no longer current'
@@ -578,22 +595,14 @@ export const authConfig = {
 
             // Auto create user and organization
             user = await prisma.$transaction(async (tx) => {
-              // NG-126: "User" is written only in a sealed scope; entered in THIS
+              // NG-529 (ADR-0013 C): "User" is written by identity_create_user, inside THIS
               // transaction so the user stays atomic with its tenant and consent.
-              const newUser = await withSystemScopeIn(tx, "subject-scoped", "auth.credentials.register", (stx) =>
-                stx.user.create({
-                  data: {
-                    email,
-                    name: computedName,
-                    locale: "tr",
-                    // No `isPlatformAdmin` here, ever. A demo seat's admin right
-                    // is the `demoAdmin` claim (jwt callback), which dies with the
-                    // flag. Written to the row it outlived the flag, and with
-                    // `allowDangerousEmailAccountLinking` the Google account on
-                    // that address became a platform admin (TASK-MULU7GVFBTRXX K-2).
-                  },
-                })
-              );
+              // No `isPlatformAdmin` here, ever. A demo seat's admin right is the
+              // `demoAdmin` claim (jwt callback), which dies with the flag. Written to the
+              // row it outlived the flag, and with `allowDangerousEmailAccountLinking` the
+              // Google account on that address became a platform admin (TASK-MULU7GVFBTRXX K-2).
+              // The function has no parameter for it, so it cannot be set from here either.
+              const newUser = await createIdentityUserIn(tx, { email, name: computedName, locale: "tr" });
 
               // FB KAMU B1 — the code is used in THIS transaction, so a
               // registration that fails later gives the use back. Every kind
@@ -769,6 +778,7 @@ export const authConfig = {
           readInvitation: readInvitationForSignIn,
           // NG-515 — a signed-in browser must not link another person's account.
           readSignedInUser,
+          signupInviteOnly,
         }
       );
       // İNCELEME-13 B-1 — the plain acknowledgement belongs to the one

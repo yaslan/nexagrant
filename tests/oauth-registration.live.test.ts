@@ -28,6 +28,8 @@ const env = vi.hoisted(() => {
   const admin = process.env.DATABASE_URL;
   const rls = process.env.DATABASE_URL_RLS_TEST;
   if (rls) process.env.DATABASE_URL = rls;
+  // NG-531 — registers the credentials provider; `callback()` below replaces the providers anyway.
+  process.env.DEMO_LOGIN_ENABLED = 'true';
   return { admin, rls };
 });
 
@@ -62,6 +64,8 @@ let lib: {
   ack: typeof import('../src/lib/legal/registration-ack-cookie');
   province: typeof import('../src/lib/registration-province-cookie');
   readiness: typeof import('../src/lib/registration-readiness-cookie');
+  invitation: typeof import('../src/lib/invitations/accept-cookie');
+  token: typeof import('../src/lib/secret-token');
 };
 
 let ready = false;
@@ -199,6 +203,8 @@ beforeAll(async () => {
     ack: await import('../src/lib/legal/registration-ack-cookie'),
     province: await import('../src/lib/registration-province-cookie'),
     readiness: await import('../src/lib/registration-readiness-cookie'),
+    invitation: await import('../src/lib/invitations/accept-cookie'),
+    token: await import('../src/lib/secret-token'),
   };
   admin = lib.db.createDbClient(env.admin);
   let fnCount: number | undefined;
@@ -295,6 +301,26 @@ describe('OAuth registration with an agency invite code (fake provider, fabrika_
     expect(row.usedCount).toBe(1);
     // Single use: the cookie is gone after the registration.
     expect(jar.has(lib.cookie.REGISTRATION_INVITE_COOKIE)).toBe(false);
+  });
+
+  // NG-536 Ö-2 — the agency-code branch (registerOAuthUserWithInvite) writes the
+  // address too. Auth.js lowercases the provider address before the adapter, but
+  // it does not trim it: a padded answer reaches the write and must be stored
+  // trimmed and lower case, the form every later lookup matches on.
+  test('Google answers padded and in mixed case with a valid code: the account is stored normalised', async () => {
+    const { code } = await makeCode();
+    const lower = newEmail('google-mixed-code');
+    const mixed = lower.toUpperCase().replace(/@EXAMPLE\.COM$/, '@Example.COM');
+    expect(mixed).not.toBe(lower);
+    parkInvite(code, lib.consent.registrationAcknowledgementToken({ agency: true }));
+
+    const res = await callback('google', { sub: `${RUN}-g5-mixed`, email: `  ${mixed}  `, email_verified: true });
+
+    expect(res.sessionSet).toBe(true);
+    const user = await userByEmail(lower);
+    expect(user).not.toBeNull();
+    expect(user!.email).toBe(lower);
+    expect(user!.memberships).toHaveLength(1);
   });
 
   test('without the addendum in the acknowledgement: refused, no user', async () => {
@@ -847,5 +873,235 @@ describe("crw-fb M2: adapter throws after the signIn probe", () => {
     expect(await followErrorPage("/api/auth/hata?error=%3Cscript%3E")).toBe(
       "/tr/giris?error=Configuration",
     );
+  });
+});
+
+/**
+ * NG-531 — invite-only sign-up. Agency codes are closed too (owner decision 10.12:
+ * "ajans kodu da kapalı"): the code is valid, the registration is refused anyway,
+ * and the use is not consumed.
+ */
+describe('invite-only sign-up (SIGNUP_INVITE_ONLY)', () => {
+  type Authorize = (c: Record<string, string>) => Promise<unknown>;
+  let appEnv: typeof import('../src/lib/env')['env'] | undefined;
+  let before: 'true' | 'false' | undefined;
+
+  beforeAll(async () => {
+    if (!ready) return;
+    appEnv = (await import('../src/lib/env')).env;
+    before = appEnv.SIGNUP_INVITE_ONLY;
+    appEnv.SIGNUP_INVITE_ONLY = 'true';
+  });
+
+  afterAll(() => {
+    if (appEnv) appEnv.SIGNUP_INVITE_ONLY = before;
+  });
+
+  function credentialsAuthorize(): Authorize {
+    const provider = authConfig!.providers.find(
+      (p) => typeof p === 'object' && p !== null && 'id' in p && p.id === 'credentials'
+    ) as { options?: { authorize?: Authorize } } | undefined;
+    expect(provider?.options?.authorize, 'credentials provider (DEMO_LOGIN_ENABLED=true)').toBeTypeOf('function');
+    return provider!.options!.authorize!;
+  }
+
+  const usedCount = async (id: string) =>
+    (await admin!.agencyInviteCode.findUniqueOrThrow({ where: { id }, select: { usedCount: true } })).usedCount;
+
+  test('Google with a valid agency code: signup_closed, no user, the code is not consumed', async () => {
+    const { id: codeId, code } = await makeCode();
+    const email = newEmail('closed-google');
+    parkInvite(code, lib.consent.registrationAcknowledgementToken({ agency: true }));
+
+    const res = await callback('google', { sub: `${RUN}-closed-g`, email, email_verified: true });
+
+    expect(res.location).toMatch(/\/tr\/kayit\?error=signup_closed$/);
+    expect(res.sessionSet).toBe(false);
+    expect(await userByEmail(email)).toBeNull();
+    expect(await usedCount(codeId)).toBe(0);
+  });
+
+  test('credentials: a new address is refused, with or without an agency code', async () => {
+    const authorize = credentialsAuthorize();
+    const { id: codeId, code } = await makeCode();
+    const plain = newEmail('closed-creds');
+    const coded = newEmail('closed-creds-code');
+
+    expect(
+      await authorize({ email: plain, acknowledgement: lib.consent.registrationAcknowledgementToken() })
+    ).toBeNull();
+    expect(
+      await authorize({
+        email: coded,
+        inviteCode: code,
+        acknowledgement: lib.consent.registrationAcknowledgementToken({ agency: true }),
+      })
+    ).toBeNull();
+
+    expect(await userByEmail(plain)).toBeNull();
+    expect(await userByEmail(coded)).toBeNull();
+    expect(await usedCount(codeId)).toBe(0);
+  });
+
+  test('credentials: an existing address still signs in', async () => {
+    const email = newEmail('closed-existing');
+    const existing = await admin!.user.create({ data: { email, name: 'Existing' } });
+
+    expect(await credentialsAuthorize()({ email })).toMatchObject({ id: existing.id });
+  });
+
+  // NG-536 (crw2 Ö-1 gap) — the invited person still gets in while the flag is on:
+  // the real readInvitationForSignIn reads the parked invitation, the signIn
+  // callback and the adapter let it through, and the invitation's own tenant
+  // is the one joined. The invitation address is stored in mixed case and
+  // Google answers in lower case (NG-536 F3): the match must not care.
+  test('invited address, flag on: the real invitation read lets the registration through into the inviting tenant', async () => {
+    const tenant = await admin!.tenant.create({
+      data: { name: `${RUN} invited`, slug: `${RUN}-invited`, country: 'TR' },
+      select: { id: true },
+    });
+    tenants.push(tenant.id);
+    const address = `${RUN}-Davetli@Example.COM`;
+    const lower = address.toLowerCase();
+    emails.push(lower);
+    const { raw, hash } = lib.token.issueSecretToken();
+    await admin!.invitation.create({
+      data: {
+        email: address,
+        tenantId: tenant.id,
+        tokenHash: hash,
+        role: 'WRITER',
+        expires: new Date(Date.now() + 7 * 86_400_000),
+        acceptedAt: null,
+      },
+    });
+    jar.set(
+      lib.invitation.INVITATION_ACCEPT_COOKIE,
+      lib.invitation.encodeParkedInvitation({ token: raw, locale: 'tr' })
+    );
+    jar.set(lib.ack.REGISTRATION_ACK_COOKIE, lib.consent.registrationAcknowledgementToken());
+
+    const res = await callback('google', { sub: `${RUN}-invited-g`, email: lower, email_verified: true });
+
+    expect(res.sessionSet).toBe(true);
+    const user = await userByEmail(lower);
+    expect(user).not.toBeNull();
+    expect(user!.memberships.map((m) => m.tenantId)).toEqual([tenant.id]);
+  });
+
+  // NG-536 Ö-2 — the invitation branch (registerInvitedOAuthUser) writes the address
+  // too. The invitation is stored lower case, Google answers in mixed case: the
+  // account must be stored lower case, or the later plain lookup finds nothing.
+  test('invited, provider answers padded and in mixed case: the account is stored normalised', async () => {
+    const tenant = await admin!.tenant.create({
+      data: { name: `${RUN} invited mixed`, slug: `${RUN}-invited-mixed`, country: 'TR' },
+      select: { id: true },
+    });
+    tenants.push(tenant.id);
+    const lower = newEmail('invite-mixed');
+    const mixed = lower.toUpperCase().replace(/@EXAMPLE\.COM$/, '@Example.COM');
+    expect(mixed).not.toBe(lower);
+    const { raw, hash } = lib.token.issueSecretToken();
+    await admin!.invitation.create({
+      data: {
+        email: lower,
+        tenantId: tenant.id,
+        tokenHash: hash,
+        role: 'WRITER',
+        expires: new Date(Date.now() + 7 * 86_400_000),
+        acceptedAt: null,
+      },
+    });
+    jar.clear();
+    jar.set(
+      lib.invitation.INVITATION_ACCEPT_COOKIE,
+      lib.invitation.encodeParkedInvitation({ token: raw, locale: 'tr' })
+    );
+    jar.set(lib.ack.REGISTRATION_ACK_COOKIE, lib.consent.registrationAcknowledgementToken());
+
+    const res = await callback('google', { sub: `${RUN}-invited-mixed-g`, email: `  ${mixed}  `, email_verified: true });
+
+    expect(res.sessionSet).toBe(true);
+    const user = await userByEmail(lower);
+    expect(user).not.toBeNull();
+    expect(user!.email).toBe(lower);
+    expect(user!.memberships.map((m) => m.tenantId)).toEqual([tenant.id]);
+  });
+
+  // NG-536 Ö-2 — the two write functions, called directly (no Auth.js in front),
+  // with a padded mixed-case address: each must store it trimmed and lower case.
+  test('registerInvitedOAuthUser and registerOAuthUserWithInvite write the address normalised', async () => {
+    const { registerInvitedOAuthUser } = await import('../src/lib/invitations/accept');
+    const { registerOAuthUserWithInvite } = await import('../src/lib/oauth-registration');
+
+    const tenant = await admin!.tenant.create({
+      data: { name: `${RUN} direct invited`, slug: `${RUN}-direct-invited`, country: 'TR' },
+      select: { id: true },
+    });
+    tenants.push(tenant.id);
+    const invitedLower = newEmail('direct-invited');
+    const invitedMixed = invitedLower.toUpperCase().replace(/@EXAMPLE\.COM$/, '@Example.COM');
+    const { raw, hash } = lib.token.issueSecretToken();
+    await admin!.invitation.create({
+      data: {
+        email: invitedLower,
+        tenantId: tenant.id,
+        tokenHash: hash,
+        role: 'WRITER',
+        expires: new Date(Date.now() + 7 * 86_400_000),
+        acceptedAt: null,
+      },
+    });
+    const invited = await registerInvitedOAuthUser(lib.db.prisma, {
+      user: { email: `  ${invitedMixed}  ` },
+      token: raw,
+      locale: 'tr',
+    });
+    expect(invited.email).toBe(invitedLower);
+    expect(await userByEmail(invitedLower)).not.toBeNull();
+
+    const { code } = await makeCode();
+    const codeLower = newEmail('direct-code');
+    const codeMixed = codeLower.toUpperCase().replace(/@EXAMPLE\.COM$/, '@Example.COM');
+    const coded = await registerOAuthUserWithInvite(lib.db.prisma, {
+      user: { email: `  ${codeMixed}  ` },
+      code,
+      locale: 'tr',
+      province: null,
+      readiness: null,
+    });
+    expect(coded.email).toBe(codeLower);
+    expect(await userByEmail(codeLower)).not.toBeNull();
+  });
+
+  // NG-536 F2 — the adapter refuses the plain registration by itself, even if
+  // signIn were ever loosened: no invitation, no code, flag on → throw, no row.
+  test('adapter createUser with the flag on and nothing parked: refused, no user row', async () => {
+    const email = newEmail('adapter-closed');
+
+    await expect(
+      authConfig!.adapter!.createUser!({ id: 'unused', email, emailVerified: null })
+    ).rejects.toThrow(/invite-only/);
+    expect(await userByEmail(email)).toBeNull();
+  });
+
+  // NG-536 F3 — with the flag off the adapter stores the address normalised (trim +
+  // lowercase), the same form decideOAuthSignIn matches on.
+  test('adapter createUser, flag off: the address is stored trimmed and lowercased', async () => {
+    const appEnvNow = (await import('../src/lib/env')).env;
+    appEnvNow.SIGNUP_INVITE_ONLY = 'false';
+    try {
+      const lower = newEmail('adapter-norm');
+      const created = await authConfig!.adapter!.createUser!({
+        id: 'unused',
+        email: `  ${lower.toUpperCase()} `,
+        emailVerified: null,
+      });
+
+      expect(created.email).toBe(lower);
+      expect(await userByEmail(lower)).not.toBeNull();
+    } finally {
+      appEnvNow.SIGNUP_INVITE_ONLY = 'true';
+    }
   });
 });

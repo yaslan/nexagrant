@@ -1,3 +1,4 @@
+import { systemRls } from './helpers/system-role';
 import { randomUUID } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -120,7 +121,7 @@ describe('expert pre-registration as fabrika_app (live Postgres, RLS on)', () =>
     const now = new Date();
 
     const registered = await registerExpertPreRegistration(valid, {
-      db: rls,
+      db: systemRls(),
       mailer,
       baseUrl: BASE,
       now,
@@ -130,22 +131,22 @@ describe('expert pre-registration as fabrika_app (live Postgres, RLS on)', () =>
     expect(registered).toEqual({ kind: 'created' });
     expect(sent).toHaveLength(1);
 
-    const verified = await verifyExpertPreRegistration(tokenFromMail(sent[0]!), { db: rls, now });
+    const verified = await verifyExpertPreRegistration(tokenFromMail(sent[0]!), { db: systemRls(), now });
     expect(verified).toMatchObject({ ok: true, locale: 'en' });
     if (!verified.ok) throw new Error('verification failed');
 
-    const rows = await listExpertPreRegistrations({ q: PREFIX }, { db: rls });
+    const rows = await listExpertPreRegistrations({ q: PREFIX }, { db: systemRls() });
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ email: address, status: 'verified', organization: 'Test Üniversitesi' });
 
-    const csv = await exportExpertPreRegistrationsCsv({ q: PREFIX }, { db: rls });
+    const csv = await exportExpertPreRegistrationsCsv({ q: PREFIX }, { db: systemRls() });
     const lines = csv.replace(/^﻿/, '').split('\r\n').filter(Boolean);
     expect(lines).toHaveLength(2);
     expect(lines[1]).toContain(address);
 
     // Without the scope the aggregate sees no row and the strip shows every seat free.
     // Other runs can only take more numbers, so this bound holds when they run alongside.
-    const seats = await getRemainingFounderSeats(rls);
+    const seats = await getRemainingFounderSeats(systemRls());
     expect(seats).toBeLessThanOrEqual(Math.max(0, FOUNDER_SEAT_LIMIT - (verified.founderNumber ?? FOUNDER_SEAT_LIMIT)));
   });
 
@@ -153,7 +154,7 @@ describe('expert pre-registration as fabrika_app (live Postgres, RLS on)', () =>
     if (!rls) throw new Error('setup did not run');
     const { sent, mailer } = recorder();
     // The address was verified by the test above: a second registration is a 409.
-    const again = await registerExpertPreRegistration(valid, { db: rls, mailer, baseUrl: BASE, now: new Date(), ip: IP, salt: SALT });
+    const again = await registerExpertPreRegistration(valid, { db: systemRls(), mailer, baseUrl: BASE, now: new Date(), ip: IP, salt: SALT });
     expect(again).toEqual({ kind: 'duplicate' });
     expect(sent).toHaveLength(0);
 
@@ -176,7 +177,7 @@ describe('expert pre-registration as fabrika_app (live Postgres, RLS on)', () =>
 
     const result = await registerExpertPreRegistration(
       { ...valid, email: failedAddress },
-      { db: rls, mailer, baseUrl: BASE, now: new Date(), ip: null, salt: null }
+      { db: systemRls(), mailer, baseUrl: BASE, now: new Date(), ip: null, salt: null }
     );
     expect(result).toEqual({ kind: 'unavailable', error: 'mail_failed' });
     expect(mailer).toHaveBeenCalledTimes(1);
@@ -194,7 +195,7 @@ describe('expert pre-registration as fabrika_app (live Postgres, RLS on)', () =>
     const first = recorder();
     const t0 = new Date();
     expect(
-      await registerExpertPreRegistration({ ...valid, email: reissueAddress }, { db: rls, mailer: first.mailer, baseUrl: BASE, now: t0, ip: null, salt: null })
+      await registerExpertPreRegistration({ ...valid, email: reissueAddress }, { db: systemRls(), mailer: first.mailer, baseUrl: BASE, now: t0, ip: null, salt: null })
     ).toEqual({ kind: 'created' });
     const oldToken = tokenFromMail(first.sent[0]!);
     // NG-398 K2-2: the resend cooldown is the database's clock (now()), not this test's `now`. The first link is
@@ -210,7 +211,7 @@ describe('expert pre-registration as fabrika_app (live Postgres, RLS on)', () =>
       throw new Error('smtp down');
     });
     expect(
-      await registerExpertPreRegistration({ ...valid, email: reissueAddress }, { db: rls, mailer: failing, baseUrl: BASE, now: t1, ip: null, salt: null })
+      await registerExpertPreRegistration({ ...valid, email: reissueAddress }, { db: systemRls(), mailer: failing, baseUrl: BASE, now: t1, ip: null, salt: null })
     ).toEqual({ kind: 'unavailable', error: 'mail_failed' });
     const restored = await prisma.expertPreRegistration.findUniqueOrThrow({ where: { email: reissueAddress } });
     // NG-398 K1 (sec-gnd on PR #482): the link comes back; the failed mail keeps its place in the day
@@ -227,14 +228,14 @@ describe('expert pre-registration as fabrika_app (live Postgres, RLS on)', () =>
     // A re-issue whose mail goes out moves the link: the old token is dead, the new one verifies.
     const second = recorder();
     expect(
-      await registerExpertPreRegistration({ ...valid, email: reissueAddress }, { db: rls, mailer: second.mailer, baseUrl: BASE, now: t1, ip: null, salt: null })
+      await registerExpertPreRegistration({ ...valid, email: reissueAddress }, { db: systemRls(), mailer: second.mailer, baseUrl: BASE, now: t1, ip: null, salt: null })
     ).toEqual({ kind: 'created' });
     const moved = await prisma.expertPreRegistration.findUniqueOrThrow({ where: { email: reissueAddress } });
     expect(moved.verifyTokenHash).not.toBe(before.verifyTokenHash);
     expect(moved.verifyMailCount).toBe(before.verifyMailCount + 2);
     expect(moved.createdAt).toEqual(before.createdAt);
-    expect(await verifyExpertPreRegistration(oldToken, { db: rls, now: t1 })).toMatchObject({ ok: false, error: 'invalid' });
-    expect(await verifyExpertPreRegistration(tokenFromMail(second.sent[0]!), { db: rls, now: t1 })).toMatchObject({ ok: true });
+    expect(await verifyExpertPreRegistration(oldToken, { db: systemRls(), now: t1 })).toMatchObject({ ok: false, error: 'invalid' });
+    expect(await verifyExpertPreRegistration(tokenFromMail(second.sent[0]!), { db: systemRls(), now: t1 })).toMatchObject({ ok: true });
   });
 
   it.skipIf(!ready)('sees no row of the table without a scope, while the owner sees the row', async () => {
@@ -261,7 +262,7 @@ describe('NG-393: the per-IP limit holds when the mail fails (live Postgres, RLS
     for (let i = 0; i < REGISTRATION_IP_LIMIT + 2; i += 1) {
       const result = await registerExpertPreRegistration(
         { ...valid, email: `${PREFIX}${RUN}-ipfail-${i}@example.org` },
-        { db: rls, mailer, baseUrl: BASE, now, ip: MAILFAIL_IP, salt: SALT }
+        { db: systemRls(), mailer, baseUrl: BASE, now, ip: MAILFAIL_IP, salt: SALT }
       );
       kinds.push(result.kind === 'unavailable' ? `unavailable:${result.error}` : result.kind);
     }
@@ -284,7 +285,7 @@ describe('NG-393: the per-IP limit holds when the mail fails (live Postgres, RLS
     for (let i = 0; i < REGISTRATION_IP_LIMIT + 1; i += 1) {
       const result = await registerExpertPreRegistration(
         { ...valid, email: `${PREFIX}${RUN}-ipok-${i}@example.org` },
-        { db: rls, mailer, baseUrl: BASE, now, ip: MAILOK_IP, salt: SALT }
+        { db: systemRls(), mailer, baseUrl: BASE, now, ip: MAILOK_IP, salt: SALT }
       );
       kinds.push(result.kind);
     }

@@ -109,6 +109,10 @@ if (E2E_WEB_SERVER === 'start') {
 // src/lib/db.ts, so they say `test`; the web server is given its own value again below.
 (process.env as Record<string, string | undefined>).NODE_ENV ||= 'test'; // typed read-only by Next
 
+// NG-502 B-1: the runner and its web server share one contact subject key (process.env), so a
+// spec can compute the same ContactBlock subject the server checks. A real key in the environment wins.
+process.env.CONTACT_SUBJECT_HASH_KEY ||= randomBytes(32).toString('hex');
+
 const testEnv = {
   AUTH_SECRET: E2E_AUTH_SECRET,
   ...E2E_SMTP,
@@ -118,9 +122,9 @@ const testEnv = {
   // production server refuses loopback here by design, as ci.yml notes.
   NEXT_PUBLIC_APP_URL: BASE_URL,
   // NG-512: the app's own first-message send claims the recipient by its HMAC and fails closed
-  // without this key (src/lib/env.ts contactSubjectHashKey). A throwaway key of this run; a real
-  // one in the environment wins. Only the e2e server gets it, never the vitest step.
-  CONTACT_SUBJECT_HASH_KEY: process.env.CONTACT_SUBJECT_HASH_KEY || randomBytes(32).toString('hex'),
+  // without this key (src/lib/env.ts contactSubjectHashKey). A throwaway key of this run (see above);
+  // only the e2e server gets it, never the vitest step.
+  CONTACT_SUBJECT_HASH_KEY: process.env.CONTACT_SUBJECT_HASH_KEY,
   // E2E database URL — defaults to .env DATABASE_URL if not overridden via E2E_DATABASE_URL.
   DATABASE_URL: process.env.DATABASE_URL,
   // The specs sign in through the demo seats; off by default (TASK-MULSCEK4JHK8X).

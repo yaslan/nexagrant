@@ -40,6 +40,17 @@ describe('crossTenantCooldownActive (lawyer Q5: per person, across tenants)', ()
     expect(crossTenantCooldownActive([{ tenantId: 'A', sentAt: daysAgo(20) }], 'B', now, COOLDOWN)).toBe(false);
   });
 
+  it('pins the exact 14-day boundary: 1 ms earlier free, exactly 14 days free, 1 ms later waits', () => {
+    const at = (t: Date) => [{ tenantId: 'A', sentAt: t }];
+    expect(crossTenantCooldownActive(at(new Date(daysAgo(14).getTime() - 1)), 'B', now, COOLDOWN)).toBe(false);
+    expect(crossTenantCooldownActive(at(daysAgo(14)), 'B', now, COOLDOWN)).toBe(false);
+    expect(crossTenantCooldownActive(at(new Date(daysAgo(14).getTime() + 1)), 'B', now, COOLDOWN)).toBe(true);
+  });
+
+  it('13 days 23 h 59 min after the first message still waits (one minute before the end)', () => {
+    expect(crossTenantCooldownActive([{ tenantId: 'A', sentAt: new Date(daysAgo(14).getTime() + 60_000) }], 'B', now, COOLDOWN)).toBe(true);
+  });
+
   it("never stops the sender's own messages (the day 5/10/14 follow-ups)", () => {
     expect(crossTenantCooldownActive([{ tenantId: 'A', sentAt: daysAgo(1) }], 'A', now, COOLDOWN)).toBe(false);
   });

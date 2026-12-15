@@ -5,6 +5,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { envValue } from './helpers/dotenv';
 import { skipOrFailInCi } from './helpers/live-db-role';
+import { systemRlsUrl } from './helpers/system-role';
 
 /**
  * FO-251 (TASK-MVUPDPI22QCAX) — `pnpm db:seed` on an empty database, as a
@@ -60,11 +61,18 @@ type Table = (typeof REFERENCE)[number] | (typeof DEMO)[number] | 'BlogPost';
 /** Row count per table, for every base table in the scratch schema (named ones guaranteed present). */
 type Counts = Record<Table, number> & Record<string, number>;
 
-function serverUrl(database: string): string {
-  const url = new URL(ADMIN_URL as string);
+function withDatabase(base: string, database: string): string {
+  const url = new URL(base);
   url.pathname = `/${database}`;
   return url.toString();
 }
+
+function serverUrl(database: string): string {
+  return withDatabase(ADMIN_URL as string, database);
+}
+
+const systemUrl = systemRlsUrl();
+const rlsTestUrl = envValue('DATABASE_URL_RLS_TEST');
 
 type Run = { status: number | null; output: string };
 type SeedEnv = { NODE_ENV: 'development' | 'test' | 'production' | undefined; SEED_DEMO: '' | 'true' | 'false' };
@@ -78,7 +86,13 @@ type SeedEnv = { NODE_ENV: 'development' | 'test' | 'production' | undefined; SE
 function run(bin: string, args: string[], env: SeedEnv): Run {
   const { NODE_ENV, SEED_DEMO } = env;
   // A plain record: Next types NODE_ENV on ProcessEnv as read-only and required.
+  // The seed's sealed writes (withSystemScope → systemDbClient) read DATABASE_URL_SYSTEM. It must point at the
+  // SAME scratch database as DATABASE_URL, with the fabrika_system login; inherited from the shared
+  // .env it wrote the identity row to the shared database and the membership FK then failed on the scratch one.
   const childEnv: Record<string, string | undefined> = { ...process.env, DATABASE_URL: serverUrl(DB), SEED_DEMO };
+  if (systemUrl) childEnv.DATABASE_URL_SYSTEM = withDatabase(systemUrl, DB);
+  else delete childEnv.DATABASE_URL_SYSTEM;
+  if (rlsTestUrl) childEnv.DATABASE_URL_RLS_TEST = withDatabase(rlsTestUrl, DB);
   if (NODE_ENV === undefined) {
     delete childEnv.NODE_ENV;
     childEnv.DOTENV_CONFIG_PATH = join(REPO, `.env.fo296-absent-${randomUUID()}`);
@@ -111,6 +125,7 @@ if (!reachable) {
 describe.skipIf(!reachable)(SUITE, () => {
   let created = false;
   let push: Run | undefined;
+  let roles: Run | undefined;
   let rls: Run | undefined;
   const runs: Record<string, Run> = {};
   const counts: Record<string, Counts> = {};
@@ -139,6 +154,15 @@ describe.skipIf(!reachable)(SUITE, () => {
     created = true;
     push = run(PRISMA, ['db', 'push'], { NODE_ENV: 'test', SEED_DEMO: '' });
     if (push.status !== 0) return;
+    // db-setup.sh order: push → db:rls-role → db:rls. The seed writes User through the fabrika_system pool,
+    // which inherits fabrika_app's table grants, and those grants are laid down by db:rls-role on THIS database.
+    // Both URLs are passed explicitly so setup-rls-role reuses the checkout's passwords and never appends to .env.
+    if (!rlsTestUrl || !systemUrl) {
+      roles = { status: 1, output: 'DATABASE_URL_RLS_TEST / DATABASE_URL_SYSTEM not set: refusing db:rls-role (it would write .env)' };
+      return;
+    }
+    roles = run(TSX, ['scripts/setup-rls-role.ts'], { NODE_ENV: 'test', SEED_DEMO: '' });
+    if (roles.status !== 0) return;
     // db:setup applies the RLS policies and enter_system_scope() before it seeds (scripts/db-setup.sh). The seed
     // writes User through withSystemScope (NG-126 fix2), so the scratch schema needs the same functions.
     rls = run(TSX, ['scripts/apply-rls.ts'], { NODE_ENV: 'test', SEED_DEMO: '' });
@@ -180,6 +204,7 @@ describe.skipIf(!reachable)(SUITE, () => {
 
   it('builds the scratch schema and counts every named table', () => {
     expect(push?.status, push?.output).toBe(0);
+    expect(roles?.status, roles?.output).toBe(0);
     expect(rls?.status, rls?.output).toBe(0);
     for (const t of [...REFERENCE, ...DEMO, 'BlogPost']) expect(tables, t).toContain(t);
   });

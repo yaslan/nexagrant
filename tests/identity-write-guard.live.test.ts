@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { presentIds } from './helpers/teardown-guard';
+import { rolledBack } from './helpers/rolled-back-probe';
 import type { PrismaClient } from '@prisma/client';
 
 /**
@@ -52,6 +53,9 @@ const env = vi.hoisted(() => {
   const ownerUrl = process.env.DATABASE_URL ?? read('DATABASE_URL');
   const rlsUrl = process.env.DATABASE_URL_RLS_TEST ?? read('DATABASE_URL_RLS_TEST');
   if (rlsUrl) process.env.DATABASE_URL = rlsUrl;
+  // ADR-0013: sealed scopes (withSystemScope) run on the fabrika_system pool, not on the app role.
+  const systemUrl = process.env.DATABASE_URL_SYSTEM ?? read('DATABASE_URL_SYSTEM');
+  if (systemUrl) process.env.DATABASE_URL_SYSTEM = systemUrl;
   process.env.DEMO_LOGIN_ENABLED = 'true';
   return { ownerUrl, rlsUrl, sessionUserId: '' };
 });
@@ -187,15 +191,9 @@ describe('NG-126 identity_write_guard (as fabrika_app)', () => {
     if (!ready) return ctx.skip(skipReason);
     const userId = await plainUser('trunc');
     await admin!.account.create({ data: { userId, type: 'oidc', provider: 'google', providerAccountId: `sub-trunc-${RUN}` } });
-    // Rolled back on purpose: if the guard ever let TRUNCATE through, the sentinel throw below would undo it,
-    // so the proof cannot empty a table even when it fails.
-    const msg = await refusal(
-      app!.$transaction(async (tx) => {
-        await tx.$executeRawUnsafe('TRUNCATE "Account"');
-        throw new Error('TRUNCATE_ACCEPTED');
-      })
-    );
-    expect(msg).toMatch(/identity tables are written only inside a sealed system scope|permission denied for table "?Account"?/);
+    // Rolled back on purpose: if the guard ever let TRUNCATE through, the sentinel throw inside rolledBack would
+    // undo it, so the proof cannot empty a table even when it fails. The scanners exempt this statement only here.
+    const msg = await refusal(rolledBack(app!, 'TRUNCATE "Account"'));    expect(msg).toMatch(/identity tables are written only inside a sealed system scope|permission denied for table "?Account"?/);
     expect(await admin!.account.count({ where: { userId } })).toBe(1);
   });
 
@@ -234,14 +232,13 @@ describe('NG-126 identity_write_guard (as fabrika_app)', () => {
     expect((await admin!.user.findUniqueOrThrow({ where: { id: userId } })).name).toBe('scoped');
   });
 
-  test('withSystemScopeIn restores the tenant scope the transaction had', async (ctx) => {
+  test('createIdentityUserIn leaves the tenant scope and no seal behind (NG-529 C)', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     const tenant = await admin!.tenant.create({ data: { name: `ng126 restore ${RUN}`, slug: `restore-${RUN}`, country: 'TR' } });
     created.tenants.add(tenant.id);
     const seen = await lib!.db.withTenantOn(app!, tenant.id, async (tx) => {
-      await lib!.scope.withSystemScopeIn(tx, 'subject-scoped', 'ng126.test', (stx) =>
-        stx.user.create({ data: { email: mail('restore') } })
-      );
+      const made = await lib!.scope.createIdentityUserIn(tx, { email: mail('restore') });
+      expect(made.email).toBe(mail('restore'));
       const [after] = await tx.$queryRaw<Array<{ flag: string; purpose: string; token: string; tenant: string }>>`
         SELECT coalesce(current_setting('app.system_scope', true), '') AS flag,
                coalesce(current_setting('app.system_scope_purpose', true), '') AS purpose,

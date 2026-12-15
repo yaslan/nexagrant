@@ -6,6 +6,9 @@
 //   1. git dizini var mı (worktree'de .git dosyasının gösterdiği gitdir diskte gerçekten var mı)
 //   2. veritabanı URL'i var mı (DATABASE_URL ortamda ya da ./.env'de) ve DB adı ayrıştırılabiliyor mu
 //   3. origin uzak erişilebilir mi (`git ls-remote`, varsayılan 10 sn)
+//   4. izole DB şeması Prisma şemasının gerisinde mi (NG-482)
+//   5. DB apply-order.txt'teki tüm migration'lardan geçmiş mi (NG-560; kayıt: apply-migrations.sh)
+//   6. max_connections ≥ 300 mü (NG-560; yalnız uyarı, durdurmaz)
 //
 // Gizlilik: parola ya da URL'in tamamı hiçbir mesaja yazılmaz; yalnız host:port/db.
 // Kullanım (CLI): node scripts/gate-preflight.mjs   → exit 0 hazır, exit 1 ilk sorunlarla.
@@ -141,8 +144,107 @@ export function checkSchemaDrift(dbUrl, diffFn) {
   }
 }
 
+// NG-560: apply-order.txt satırları (apply-migrations.sh ile aynı kural: # sonrası yorum, boşluklar atılır).
+export function parseApplyOrder(text) {
+  const out = []
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/#.*$/, '').replace(/\s+/g, '')
+    if (line) out.push(line)
+  }
+  return out
+}
+
+export const DB_STATE_TIMEOUT_MS = 30_000
+export const MIN_MAX_CONNECTIONS = 300
+
+// NG-560 (1): DB'nin geçtiği migration listesi (apply-migrations.sh'in yazdığı
+// public.fabrika_applied_migrations()) apply-order.txt'i kapsıyor mu. Kapsamıyorsa dev merge'ünden
+// gelen migration bu DB'ye uygulanmamıştır: canlı testler alakasız hatalarla düşer (NG-552'de 18 kırmızı).
+// state: gate-db-state.mjs çıktısı ya da { error }. applied null → kayıt yok (eski kurulum).
+export function checkMigrationsApplied(listed, state) {
+  const name = 'izole DB migration\'ları'
+  if (state.error) {
+    return { ok: false, name, message: `DB durumu okunamadı (${state.error}). Gate başlatılmadı.` }
+  }
+  const last = listed[listed.length - 1] ?? '(boş liste)'
+  if (state.applied === null) {
+    return {
+      ok: false,
+      name,
+      message: `DB'de uygulanan migration kaydı yok (apply-order.txt sonu: ${last}); bu DB eski bir db:setup ile kurulmuş ya da zincir yarıda kalmış. Önce "pnpm db:setup" koş, sonra yeniden push et. Gate kilidi alınmadı.`,
+    }
+  }
+  const have = new Set(state.applied)
+  const missing = listed.filter((f) => !have.has(f))
+  if (missing.length === 0) {
+    return { ok: true, name, message: `apply-order.txt'teki ${listed.length} migration uygulanmış (son: ${last}).` }
+  }
+  const shown = missing.slice(-5).join(', ')
+  const more = missing.length > 5 ? ` (ve ${missing.length - 5} tane daha)` : ''
+  return {
+    ok: false,
+    name,
+    message: `DB apply-order.txt'in gerisinde; uygulanmamış: ${shown}${more}. Önce "pnpm db:setup" koş (dev merge sonrası gerekir), sonra yeniden push et. Gate kilidi alınmadı.`,
+  }
+}
+
+// NG-560 (2): izole konteyner varsayılan max_connections=100 ile kurulursa tam gate yükünde ilgisiz
+// canlı testler "timeout exceeded when trying to connect" ile düşer (NG-556: 10 dosya, 33 test).
+// Uyarıdır, durdurmaz: kapı yine geçebilir; ama düzeltme komutu burada yazılı.
+export function checkMaxConnections(state) {
+  const name = 'max_connections'
+  if (state.error || typeof state.maxConnections !== 'number') {
+    return { ok: true, warn: true, name, message: 'okunamadı; kontrol atlandı.' }
+  }
+  if (state.maxConnections >= MIN_MAX_CONNECTIONS) {
+    return { ok: true, name, message: `${state.maxConnections} (≥ ${MIN_MAX_CONNECTIONS}).` }
+  }
+  return {
+    ok: true,
+    warn: true,
+    name,
+    message:
+      `${state.maxConnections} (< ${MIN_MAX_CONNECTIONS}); tam gate yükünde canlı testler bağlantı zaman aşımıyla düşebilir. ` +
+      `Düzelt: docker exec <konteyner> psql -U fabrika -d postgres -c "ALTER SYSTEM SET max_connections = ${MIN_MAX_CONNECTIONS}" && docker restart <konteyner>`,
+  }
+}
+
+// NG-568: kararlı taban ÖLÇÜMDEN gelir, tohum sayısından değil. Taze `pnpm db:setup` + sabit slug/e-posta
+// taşıyan e2e ve canlı fixture'lar her koşuda AYNI kayıtları yeniden üretir (upsert, sayı artmaz).
+// fabrika_test_ng568 üzerinde iki ardışık gate sonrası kararlı durum: 14 kiracı, 22 kullanıcı (ölçüldü).
+// Bu sayılar fixture tabanıdır, kalıntı değildir; kalıntı yalnız bu tabanın üstündeki birikimdir.
+export const EXPECTED_TENANTS = 14
+export const EXPECTED_USERS = 22
+// Eşik tabanın üstü: sabit slug dışında yeni kiracı/kullanıcı üreten sızıntılı bir koşu bunu aşar.
+// TEK tanım burada; uyarı ve birim testleri buradan okur.
+export const RESIDUE_TENANT_SLACK = 2
+export const RESIDUE_USER_SLACK = 4
+export const RESIDUE_TENANT_LIMIT = EXPECTED_TENANTS + RESIDUE_TENANT_SLACK
+export const RESIDUE_USER_LIMIT = EXPECTED_USERS + RESIDUE_USER_SLACK
+
+// Uyarıdır, durdurmaz (NG-560 max_connections ile aynı kural). Düzeltme: DB'yi yeniden kur.
+export function checkResidue(state) {
+  const name = 'test kalıntısı'
+  if (state.error || typeof state.tenants !== 'number' || typeof state.users !== 'number') {
+    return { ok: true, warn: true, name, message: 'okunamadı; kontrol atlandı.' }
+  }
+  const counts = `kiracı ${state.tenants} (taban ${EXPECTED_TENANTS}), kullanıcı ${state.users} (taban ${EXPECTED_USERS})`
+  if (state.tenants <= RESIDUE_TENANT_LIMIT && state.users <= RESIDUE_USER_LIMIT) {
+    return { ok: true, name, message: `kararlı taban düzeyinde: ${counts}.` }
+  }
+  return {
+    ok: true,
+    warn: true,
+    name,
+    message:
+      `${counts}; eşik kiracı ${RESIDUE_TENANT_LIMIT}, kullanıcı ${RESIDUE_USER_LIMIT} — önceki koşuların test verisi birikmiş. ` +
+      `Düzelt: izole DB'yi yeniden kur (drop/create + pnpm db:setup).`,
+  }
+}
+
 // Tüm kontroller; her biri bağımsız çalışır ki kullanıcı bir seferde tüm eksikleri görsün.
 // schemaFn verilmezse şema kontrolü atlanır (testler ve eski çağrılar için); gerçek push'ta verilir.
+// dbStateFn + applyOrder verilirse (NG-560) migration kaydı ve max_connections da kontrol edilir.
 /**
  * @param {{
  *   cwd: string,
@@ -151,9 +253,11 @@ export function checkSchemaDrift(dbUrl, diffFn) {
  *   gitDirFn: (cwd: string) => string | null,
  *   lsRemoteFn: () => { status: number | null, stderr: string },
  *   schemaFn?: (dbUrl: string) => { status: number | null, stdout?: string },
+ *   dbStateFn?: (dbUrl: string) => { maxConnections?: number | null, applied?: string[] | null, error?: string },
+ *   applyOrder?: string[],
  * }} opts
  */
-export function runPreflight({ cwd, env, dotenvText, gitDirFn, lsRemoteFn, schemaFn }) {
+export function runPreflight({ cwd, env, dotenvText, gitDirFn, lsRemoteFn, schemaFn, dbStateFn, applyOrder }) {
   const checks = [
     checkGitDir(cwd, gitDirFn),
     checkDatabaseUrl(env, dotenvText),
@@ -166,6 +270,15 @@ export function runPreflight({ cwd, env, dotenvText, gitDirFn, lsRemoteFn, schem
         ? checkSchemaDrift(url, schemaFn)
         : { ok: false, name: 'izole DB şeması', message: 'veritabanı URL yok; şema karşılaştırması yapılamadı.' },
     )
+  }
+  if (dbStateFn && applyOrder) {
+    const url = readDatabaseUrl(env, dotenvText)
+    if (url) {
+      const state = dbStateFn(url)
+      checks.push(checkMigrationsApplied(applyOrder, state), checkMaxConnections(state), checkResidue(state))
+    } else {
+      checks.push({ ok: false, name: 'izole DB migration\'ları', message: 'veritabanı URL yok; migration kaydı okunamadı.' })
+    }
   }
   return { ok: checks.every((c) => c.ok), checks }
 }
@@ -204,12 +317,45 @@ export function realSchemaDiff(cwd, dbUrl) {
   return { status: res.error || res.signal ? null : res.status, stdout: res.stdout ?? '' }
 }
 
+// NG-560: gate-db-state.mjs'i ayrı süreçte koşar (URL ortamda). Salt-okunur.
+export function realDbState(cwd, dbUrl) {
+  const res = spawnSync(process.execPath, [path.join(cwd, 'scripts', 'gate-db-state.mjs')], {
+    cwd,
+    env: { ...process.env, GATE_DB_STATE_URL: dbUrl },
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: DB_STATE_TIMEOUT_MS,
+  })
+  if (res.error || res.signal) return { error: `${DB_STATE_TIMEOUT_MS / 1000} sn içinde yanıt yok` }
+  if (res.status !== 0) {
+    const why = (res.stderr ?? '').trim().split('\n').pop() || `çıkış kodu ${res.status}`
+    return { error: why.slice(0, 200) }
+  }
+  try {
+    const parsed = JSON.parse(res.stdout)
+    return {
+      maxConnections: parsed.maxConnections,
+      applied: Array.isArray(parsed.applied) ? parsed.applied : null,
+      tenants: typeof parsed.tenants === 'number' ? parsed.tenants : null,
+      users: typeof parsed.users === 'number' ? parsed.users : null,
+    }
+  } catch {
+    return { error: 'gate-db-state çıktısı okunamadı' }
+  }
+}
+
 export function realPreflight(cwd = process.cwd()) {
   let dotenvText
   try {
     dotenvText = fs.readFileSync(path.join(cwd, '.env'), 'utf8')
   } catch {
     dotenvText = undefined
+  }
+  let applyOrder
+  try {
+    applyOrder = parseApplyOrder(fs.readFileSync(path.join(cwd, 'prisma', 'migrations', 'apply-order.txt'), 'utf8'))
+  } catch {
+    applyOrder = undefined
   }
   return runPreflight({
     cwd,
@@ -218,11 +364,13 @@ export function realPreflight(cwd = process.cwd()) {
     gitDirFn: realGitDir,
     lsRemoteFn: () => realLsRemote(cwd),
     schemaFn: (dbUrl) => realSchemaDiff(cwd, dbUrl),
+    dbStateFn: (dbUrl) => realDbState(cwd, dbUrl),
+    applyOrder,
   })
 }
 
 export function formatReport(report) {
-  const lines = report.checks.map((c) => `  ${c.ok ? '✔' : '✖'} ${c.name}: ${c.message}`)
+  const lines = report.checks.map((c) => `  ${c.ok ? (c.warn ? '⚠' : '✔') : '✖'} ${c.name}: ${c.message}`)
   return lines.join('\n')
 }
 

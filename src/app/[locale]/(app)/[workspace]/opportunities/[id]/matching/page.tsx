@@ -83,7 +83,7 @@ export default async function MatchingPage({
   // signed-in user could open another tenant's consortium by URL.
   const opp = await withTenant<{ id: string; title: string; seats: SeatRow[] } | null>(tenantId, (tx) =>
     tx.opportunity.findFirst({
-      where: { id, tenantId, workspace: { slug: workspace } },
+      where: { id, tenantId, deletedAt: null, workspace: { slug: workspace } },
       select: {
         id: true,
         title: true,

@@ -13,8 +13,8 @@ import {
  *
  * Deletes LeadContact rows hidden (`deletedAt`) longer than LEAD_CONTACT_PURGE_DAYS (default
  * 180), with their ContactLog rows. Idempotent: a second run the same night finds nothing. The
- * log line carries counts only, never a name or an address. Today no product path writes
- * `LeadContact.deletedAt`, so the job finds nothing (see src/lib/lead-contact/retention.ts).
+ * log line carries counts only, never a name or an address. The administrator's "hide person"
+ * action (NG-516) is the path that sets `LeadContact.deletedAt` (see src/lib/lead-contact/retention.ts).
  *
  * Failures (ADR-0008 §6.3, the queue retries):
  *  - one tenant failing: `purgeHiddenLeadContacts` already wrote an `error` SystemAlert for that

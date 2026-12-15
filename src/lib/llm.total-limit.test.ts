@@ -71,6 +71,17 @@ function ledgerWrites(prefix: string) {
     .filter((d) => String(d?.reason).startsWith(prefix));
 }
 
+/** The AiUsageLog rows written for a call cut by the limit (NG-523). */
+function cutUsageRows() {
+  return mockPrisma.aiUsageLog.create.mock.calls.map((c) => c[0]?.data as {
+    credits: number;
+    refId: string | null;
+    inputTokens: number;
+    outputTokens: number;
+    module: string;
+  });
+}
+
 function stubCompleteAnswer() {
   vi.stubGlobal(
     'fetch',
@@ -197,8 +208,29 @@ describe('a slow answer is cut at the limit and its reservation is given back (N
     expect(refunds).toHaveLength(1);
     expect(refunds[0]!.refId).toBe(debits[0]!.refId);
     expect(settles).toHaveLength(0);
-    expect(mockPrisma.aiUsageLog.create).not.toHaveBeenCalled();
-    expect(mockAlert.recordAlert).not.toHaveBeenCalled();
+    // NG-523: a cut call writes no usage row (it would count against the monthly allowance) and leaves a trace alert.
+    expect(cutUsageRows()).toHaveLength(0);
+    expect(mockAlert.recordAlert).toHaveBeenCalledTimes(1);
+    expect(mockAlert.recordAlert).toHaveBeenCalledWith(expect.objectContaining({ source: 'llm-call-cut', level: 'warn' }));
+  });
+});
+
+describe('the cut trace is deduplicated per module, purpose and UTC hour (NG-534)', () => {
+  it('the llm-call-cut alert carries dedupeKey llm-call-cut:<module>:<purpose>:<UTC hour> and no tenant id', async () => {
+    // Only Date is faked, so the 400 ms limit still runs on real timers; the clock is pinned, so the hour is one value.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-11T14:30:00Z'));
+    try {
+      vi.stubGlobal('fetch', trickleFetch(20));
+
+      await generateCompletion({ ...baseOptions, deadlineAt: Date.now() + 400 }).catch(() => undefined);
+
+      const call = mockAlert.recordAlert.mock.calls.find((c) => c[0]?.source === 'llm-call-cut');
+      expect(call).toBeDefined();
+      expect(call![0].dedupeKey).toBe('llm-call-cut:M2:concept_note_draft:2026-12-11T14');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -224,10 +256,23 @@ describe('behaviour on the fake clock: no caller deadline, the limit still appli
       expect(elapsedMs).toBeLessThan(LLM_CALL_TOTAL_MS + 5_000);
       expect(ledgerWrites('refund:')).toHaveLength(1);
       expect(ledgerWrites('settle:')).toHaveLength(0);
-      expect(mockPrisma.aiUsageLog.create).not.toHaveBeenCalled();
+      expect(cutUsageRows()).toHaveLength(0);
+      expect(mockAlert.recordAlert).toHaveBeenCalledWith(expect.objectContaining({ source: 'llm-call-cut' }));
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('a cut call whose trace alert fails: the refund still happens and the caller gets the provider error (NG-523)', async () => {
+    mockAlert.recordAlert.mockRejectedValue(new Error('alert store down'));
+    vi.stubGlobal('fetch', trickleFetch(20));
+
+    const error = await generateCompletion({ ...baseOptions, deadlineAt: Date.now() + 400 }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).not.toMatch(/alert/);
+    expect(ledgerWrites('refund:')).toHaveLength(1);
+    expect(cutUsageRows()).toHaveLength(0);
   });
 
   it('a retry that wakes after the limit ends at most LLM_RETRY_OVERSHOOT_MS late: no third attempt, one refund', async () => {

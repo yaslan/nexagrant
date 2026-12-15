@@ -168,7 +168,7 @@ trap cleanup EXIT
 log "starting $container (publish $pg_publish)"
 docker run -d --name "$container" -p "$pg_publish" \
   -e POSTGRES_DB="$db" -e POSTGRES_USER=fabrika -e POSTGRES_PASSWORD=fabrika \
-  pgvector/pgvector:pg16 >/dev/null
+  pgvector/pgvector:pg16 -c max_connections=300 >/dev/null  # NG-560: 100 ile tam gate'te canlı testler bağlantı zaman aşımına düşer
 if [ -n "${GATE_PG_PORT:-}" ]; then
   pg_port="$GATE_PG_PORT"
 else

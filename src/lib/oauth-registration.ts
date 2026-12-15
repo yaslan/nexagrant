@@ -26,9 +26,13 @@ import type { InvitationSignInView } from './invitations/accept';
 import { acknowledgementMatchesCurrent } from './legal/consent-documents';
 import { bindTransactionToTenant, writeRegistrationConsent } from './legal/registration-consent';
 import { readinessSettings } from './readiness/account';
-import { withSystemScopeIn } from './system-scope';
+import { createIdentityUserIn } from './system-scope';
 import { withNewTenantGateRules } from './gates/g1-rules';
 import { startNgTrialAtRegistration } from './billing/nexagrant/repository';
+import { normalizeSignupEmail } from './signup-email';
+
+/** NG-536 F3 — the one sign-up normaliser lives in `./signup-email`; re-exported for existing importers. */
+export { normalizeSignupEmail };
 
 /** Query values the registration screen turns into one message each. */
 export const OAUTH_SIGNIN_ERROR = {
@@ -45,6 +49,8 @@ export const OAUTH_SIGNIN_ERROR = {
    * another address: it would be linked to the signed-in user. Sign out first.
    */
   signedInAsOther: 'signed_in_as_other',
+  /** NG-531 — new accounts are by invitation only for now. */
+  signupClosed: 'signup_closed',
 } as const;
 
 export type OAuthSignInError = (typeof OAUTH_SIGNIN_ERROR)[keyof typeof OAUTH_SIGNIN_ERROR];
@@ -73,9 +79,9 @@ export function providerVerifiedEmail(
   email: string | null | undefined
 ): boolean {
   if (!profile || !email) return false;
-  const address = email.trim().toLowerCase();
+  const address = normalizeSignupEmail(email);
   if (provider === 'google') {
-    const claimed = typeof profile.email === 'string' ? profile.email.trim().toLowerCase() : null;
+    const claimed = typeof profile.email === 'string' ? normalizeSignupEmail(profile.email) : null;
     return profile.email_verified === true && claimed === address;
   }
   return false;
@@ -121,6 +127,8 @@ export interface OAuthSignInDeps {
    * the cookie does not decode. Optional so a caller without one behaves as before.
    */
   readSignedInUser?(): Promise<{ id: string; email: string | null } | null>;
+  /** NG-531 — true: a new account needs a tenant invitation. Optional: absent means open. */
+  signupInviteOnly?(): boolean;
 }
 
 /**
@@ -198,7 +206,7 @@ export async function decideOAuthSignIn(
     return { allow: true };
   }
 
-  const email = input.email?.trim().toLowerCase() || null;
+  const email = input.email ? normalizeSignupEmail(input.email) || null : null;
 
   // NG-515 — with a session on this browser Auth.js does not look the address
   // up at all: it links the new provider account to the signed-in user. On
@@ -209,7 +217,7 @@ export async function decideOAuthSignIn(
   // addresses on either side fail closed. (A provider account that is already
   // linked is decided above, by its owner.)
   if (signedIn) {
-    const signedInEmail = signedIn.email?.trim().toLowerCase() || null;
+    const signedInEmail = signedIn.email ? normalizeSignupEmail(signedIn.email) || null : null;
     if (!email || !signedInEmail || email !== signedInEmail) {
       await deps.clearInvite();
       return refuse(locale, 'giris', OAUTH_SIGNIN_ERROR.signedInAsOther);
@@ -243,10 +251,18 @@ export async function decideOAuthSignIn(
     // The address decides which invitation this account may accept, so it has
     // to be one Google vouches for (se-fb (c)).
     if (!providerVerifiedEmail(input.provider, input.profile, email)) return back(OAUTH_SIGNIN_ERROR.emailUnverified);
-    if (email !== invitation.email.trim().toLowerCase()) return back(OAUTH_SIGNIN_ERROR.emailMismatch);
+    if (email !== normalizeSignupEmail(invitation.email)) return back(OAUTH_SIGNIN_ERROR.emailMismatch);
     if (invitation.readOnly) return back(OAUTH_SIGNIN_ERROR.pilotExpired);
     if (!(await deps.readAcknowledged())) return back(OAUTH_SIGNIN_ERROR.disclosureRequired);
     return { allow: true };
+  }
+
+  // NG-531 — past this point nobody holds a tenant invitation. An agency code
+  // brings a new customer, so it is refused too and not consumed (owner decision
+  // 10.12: "ajans kodu da kapalı").
+  if (deps.signupInviteOnly?.()) {
+    await deps.clearInvite();
+    return refuse(locale, 'kayit', OAUTH_SIGNIN_ERROR.signupClosed);
   }
 
   if (invite.status === 'invalid') {
@@ -410,19 +426,15 @@ export async function registerOAuthUserWithInvite(
   input: OAuthInviteRegistration
 ): Promise<User> {
   return client.$transaction(async (tx) => {
-    // NG-126: "User" is written only in a sealed system scope (prisma/rls.sql,
-    // identity_write_guard); entered in THIS transaction so the user stays atomic
-    // with what follows it.
-    const user = await withSystemScopeIn(tx, 'subject-scoped', 'oauth.registerWithInviteCode', (stx) =>
-      stx.user.create({
-        data: {
-          email: input.user.email,
-          name: input.user.name ?? null,
-          image: input.user.image ?? null,
-          emailVerified: input.user.emailVerified ?? null,
-        },
-      })
-    );
+    // NG-529 (ADR-0013 C): "User" is written by identity_create_user, inside THIS
+    // transaction, so the user stays atomic with the redemption and bootstrap that follow.
+    // NG-536 F3: the same address normalisation as every other sign-up write (dev).
+    const user = await createIdentityUserIn(tx, {
+      email: normalizeSignupEmail(input.user.email),
+      name: input.user.name ?? null,
+      image: input.user.image ?? null,
+      emailVerified: input.user.emailVerified ?? null,
+    });
     const agencyId = await redeemInviteCode(tx, input.code);
     if (!agencyId) throw new InviteCodeRejectedError();
     await bootstrapOAuthTenant(tx, {

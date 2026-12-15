@@ -1,3 +1,4 @@
+// NG-529 Ö-2: `db:seed` requires a database where `db:rls` is already applied (`enter_system_scope`). See docs/RELEASE_CHECKLIST.md §3.1.
 import 'dotenv/config';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../src/lib/db';

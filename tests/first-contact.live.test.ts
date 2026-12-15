@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { systemRls } from './helpers/system-role';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
@@ -33,7 +34,7 @@ vi.mock('@/lib/system-scope', async (importOriginal) => {
   return {
     ...actual,
     withSystemScope: (p: Parameters<typeof actual.withSystemScope>[0], c: string, cb: Parameters<typeof actual.withSystemScope>[2]) =>
-      actual.withSystemScopeOn(state.rls!, p, c, cb),
+      actual.withSystemScopeOn(systemRls(), p, c, cb),
   };
 });
 vi.mock('@/lib/env', async (importOriginal) => {
@@ -44,8 +45,8 @@ vi.mock('@/lib/env', async (importOriginal) => {
 const { createDbClient, withTenantOn } = await import('@/lib/db');
 const store = await import('@/lib/email/first-contact-store');
 const { contactSubjectHash } = await import('@/lib/email/first-contact');
-const { withOptOut, emailOptOutHash, legacyEmailOptOutHash } = await import('@/lib/email/opt-out');
-const { EMAIL_UNSUBSCRIBED, EMAIL_DECLINED, OPT_OUT_TARGET_LOCK_NAMESPACE, recordOptOut } = await import('@/lib/email/opt-out-store');
+const { withOptOut, emailOptOutHash, legacyEmailOptOutHash, resubscribePayloadFor } = await import('@/lib/email/opt-out');
+const { EMAIL_UNSUBSCRIBED, EMAIL_DECLINED, OPT_OUT_TARGET_LOCK_NAMESPACE, liftOptOut, recordOptOut } = await import('@/lib/email/opt-out-store');
 const optOut = await import('@/app/api/email/opt-out/route');
 const { NextRequest } = await import('next/server');
 
@@ -251,6 +252,30 @@ describe('lawyer Q5: one first message per person per period, across tenants', (
     expect(await store.checkFirstContact({ tenantId: tenantB, email, now: new Date(first.getTime() + 14 * DAY + 1000) })).toEqual({ ok: true });
   });
 
+  test('exact 14-day boundary on the live ledger: 13 d 23 h 59 min waits, exactly 14 d 0 ms is free', async () => {
+    const email = nextEmail();
+    const first = new Date();
+    expect(await store.claimFirstContact({ tenantId: tenantA, email, now: first })).toEqual({ ok: true });
+    expect(await store.checkFirstContact({ tenantId: tenantB, email, now: new Date(first.getTime() + 14 * DAY - 60_000) })).toEqual({
+      ok: false,
+      reason: 'wait',
+    });
+    expect(await store.checkFirstContact({ tenantId: tenantB, email, now: new Date(first.getTime() + 14 * DAY) })).toEqual({ ok: true });
+  });
+
+  test('exact 14-day boundary, sender side: its own row at exactly 14 d is still in the window (no new ledger row)', async () => {
+    // The DB pre-filter is gte, so the sender's own first-message row dated exactly now - 14 d is
+    // read and feeds ownInWindow: the follow-up answers ok and writes nothing. With gt that row
+    // drops out and a second ledger row would be written, moving the window forward.
+    const email = nextEmail();
+    const subjectHash = hashOf(email);
+    const first = new Date();
+    expect(await store.claimFirstContact({ tenantId: tenantA, email, now: first })).toEqual({ ok: true });
+    const atBoundary = new Date(first.getTime() + 14 * DAY);
+    expect(await store.claimFirstContact({ tenantId: tenantA, email, now: atBoundary })).toEqual({ ok: true });
+    expect(await admin!.firstContact.count({ where: { subjectHash, tenantId: tenantA } })).toBe(1);
+  });
+
   test('NG-97 Ö1: a second tenant claiming while the first holds the lock queues, then is refused', async () => {
     // Deterministic, not a Promise.all race: tenant A's claim is in flight (lock held, ledger row
     // written, not yet committed). Tenant B's claim must queue on the lock, and only after A commits
@@ -289,7 +314,8 @@ describe('lawyer Q6: platform-wide block, stored as an HMAC', () => {
     expect(await store.claimFirstContact({ tenantId: tenantA, email })).toEqual({ ok: false, reason: 'blocked' });
     expect(await store.claimFirstContact({ tenantId: tenantB, email })).toEqual({ ok: false, reason: 'blocked' });
     expect(await admin!.contactBlock.count({ where: { subjectHash: hashOf(email) } })).toBe(1);
-    await store.unblockContactBySubject(hashOf(email));
+    // NG-502 D-5: the lift goes through liftOptOut (the block row and the AuditEvent opt-outs), not the deprecated unblockContactBySubject.
+    expect(await liftOptOut(resubscribePayloadFor(email, hashOf(email), SECRET, Date.now()))).toBe('lifted');
     expect(await store.claimFirstContact({ tenantId: tenantB, email })).toEqual({ ok: true });
   });
 

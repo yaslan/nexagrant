@@ -1,3 +1,10 @@
+// NG-555: the M8 write gate is tested in tests/modules/m8-write-gate.test.ts. The tests below check other rules
+// and their tenants have no ModuleState M8 row, so this file lets the write gate through (other exports kept).
+vi.mock('@/lib/modules/access', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/modules/access')>()),
+  assertModuleWrite: async () => undefined,
+}));
+
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
@@ -99,6 +106,9 @@ beforeAll(async () => {
       select: { id: true },
     });
     tenants.push(t.id);
+    // NG-557: the job runs only for tenants whose M8 is ON and in plan (the gate in runOutreachSteps).
+    await admin.subscription.create({ data: { tenantId: t.id, planId: 'pro', status: 'ACTIVE' } });
+    await admin.moduleState.create({ data: { tenantId: t.id, moduleId: 'M8', status: 'ON' } });
     const ws = await admin.workspace.create({ data: { tenantId: t.id, name: `${RUN}-${key}`, slug: `${RUN}-${key}` } });
     const opp = await admin.opportunity.create({ data: { tenantId: t.id, workspaceId: ws.id, title: `${RUN} ${key}`, stage: 'G0' } });
     fx[key].tenant = t.id;
@@ -129,6 +139,8 @@ afterAll(async () => {
     await admin.outreachStep.deleteMany({ where: { tenantId: { in: ids } } }).catch(() => {});
     await admin.seatCandidate.deleteMany({ where: { tenantId: { in: ids } } }).catch(() => {});
     await admin.consortiumSeat.deleteMany({ where: { tenantId: { in: ids } } }).catch(() => {});
+    await admin.moduleState.deleteMany({ where: { tenantId: { in: ids } } }).catch(() => {});
+    await admin.subscription.deleteMany({ where: { tenantId: { in: ids } } }).catch(() => {});
     for (const id of ids) await admin.tenant.delete({ where: { id } }).catch(() => {});
   }
   await Promise.all([state.rls, admin].map((c) => c?.$disconnect().catch(() => {})));
@@ -259,8 +271,10 @@ describe('seat invitation → follow-up calendar (NG-53, live, fabrika_app)', ()
       data: { status: 'DONE', outcome: 'MISSED', doneAt: new Date() },
     });
 
-    // The race: once the run has read the seat (its plan is built from that read), another
+    // The race: once the run has read its due steps (its plan is built from that read), another
     // connection answers day 5 (CANCELLED/ACCEPTED) and commits. The run then writes its draft.
+    // NG-553: the run locks the series (its only $queryRaw) right after that read, so the answer
+    // lands just before the lock; after it, a writer of these rows would wait for the run.
     let answered = false;
     let raced = -1;
     const answerDay5 = async () => {
@@ -276,18 +290,11 @@ describe('seat invitation → follow-up calendar (NG-53, live, fabrika_app)', ()
       new Proxy(tx, {
         get(target, prop) {
           const value: unknown = Reflect.get(target, prop);
-          if (prop !== 'consortiumSeat' || typeof value !== 'object' || value === null) return value;
-          return new Proxy(value, {
-            get(delegate, method) {
-              const fn: unknown = Reflect.get(delegate, method);
-              if (method !== 'findMany' || typeof fn !== 'function') return fn;
-              return async (...args: unknown[]) => {
-                const rows: unknown = await (fn as (...a: unknown[]) => Promise<unknown>).apply(delegate, args);
-                await answerDay5();
-                return rows;
-              };
-            },
-          });
+          if (prop !== '$queryRaw' || typeof value !== 'function') return value;
+          return async (...args: unknown[]) => {
+            await answerDay5();
+            return (value as (...a: unknown[]) => Promise<unknown>).apply(target, args);
+          };
         },
       });
 
@@ -402,7 +409,8 @@ describe('iptal edilen adım interleaved taslak koşusunda ezilmez (NG-422, K2-2
       data: { status: 'DONE', outcome: 'MISSED', doneAt: new Date() },
     });
 
-    // The race: after the plan has read the seat, another connection cancels the due row.
+    // The race: after the run has read its due steps and before it locks the series (NG-553: its
+    // only $queryRaw), another connection cancels the due row.
     let raced = -1;
     let answered = false;
     const answerBeforeWrite = async () => {
@@ -418,18 +426,11 @@ describe('iptal edilen adım interleaved taslak koşusunda ezilmez (NG-422, K2-2
       new Proxy(tx, {
         get(target, prop) {
           const value: unknown = Reflect.get(target, prop);
-          if (prop !== 'consortiumSeat' || typeof value !== 'object' || value === null) return value;
-          return new Proxy(value, {
-            get(delegate, method) {
-              const fn: unknown = Reflect.get(delegate, method);
-              if (method !== 'findMany' || typeof fn !== 'function') return fn;
-              return async (...args: unknown[]) => {
-                const rows: unknown = await (fn as (...a: unknown[]) => Promise<unknown>).apply(delegate, args);
-                await answerBeforeWrite();
-                return rows;
-              };
-            },
-          });
+          if (prop !== '$queryRaw' || typeof value !== 'function') return value;
+          return async (...args: unknown[]) => {
+            await answerBeforeWrite();
+            return (value as (...a: unknown[]) => Promise<unknown>).apply(target, args);
+          };
         },
       });
 

@@ -1,3 +1,10 @@
+// NG-555: the M8 write gate is tested in tests/modules/m8-write-gate.test.ts. The tests below check other rules
+// and their tenants have no ModuleState M8 row, so this file lets the write gate through (other exports kept).
+vi.mock('@/lib/modules/access', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/modules/access')>()),
+  assertModuleWrite: async () => undefined,
+}));
+
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { isForbiddenRole } from '@/lib/forbidden-role';

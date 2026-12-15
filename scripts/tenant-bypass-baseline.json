@@ -135,10 +135,10 @@
       "check": "D",
       "file": "src/lib/email/opt-out-store.ts",
       "subject": "system-scope:subject-scoped",
-      "count": 2,
+      "count": 4,
       "kind": "system-scope",
       "class": "subject-scoped",
-      "reason": "NG-42 e-mail opt-out. The recipient of a first message has no account and no session, so there is no tenant to bind. (1) recordOptOut writes the choice: an unsubscribe is a NULL-tenant AuditEvent row because it binds every tenant, and a tenant session can neither read nor write NULL-tenant rows under tenant_isolation. (2) isEmailOptedOut reads that same row before a send: under withTenant it returns nothing and an unsubscribed address would keep receiving mail. The query is keyed by the hash of one address (the data subject's own choice, not a user id), returns only an id, and the authority for the write is the signed token verified in the route."
+      "reason": "NG-42 e-mail opt-out. The recipient of a first message has no account and no session, so there is no tenant to bind. (1) recordOptOut writes the choice: an unsubscribe is a NULL-tenant AuditEvent row because it binds every tenant, and a tenant session can neither read nor write NULL-tenant rows under tenant_isolation. (2) isEmailOptedOut reads that same row before a send: under withTenant it returns nothing and an unsubscribed address would keep receiving mail. (3) NG-502 liftOptOut: the recipient lifts their own block. It deletes the ContactBlock row for the subject hash and appends NULL-tenant email.resubscribed rows (append-only, no AuditEvent is deleted); the authority is the signed resubscribe token verified in the route. (4) NG-502 B-1 resubscribeBlocked: the public request for a lift link by address. It reads the ContactBlock row for the subject hash and the NULL-tenant opt-out rows for the two address hashes, and returns only a boolean that decides whether a mail is sent (never returned to the requester). It writes nothing; the address is not stored or returned, and the only effect is a mail to that same address. The queries are keyed by the hash of one address (the data subject's own choice, not a user id), return only an id or a count, and the authority for each write is the signed token verified in the route. The clock read for signing a lift link (B-1) needs no scope: it reads clock_timestamp() only, with no table and no tenant."
     },
     {
       "check": "D",
@@ -531,28 +531,10 @@
       "check": "D",
       "file": "src/lib/auth.ts",
       "subject": "system-scope:subject-scoped",
-      "count": 2,
-      "kind": "system-scope",
-      "class": "subject-scoped",
-      "reason": "NG-126: inIdentityScope, the one wrapper every Auth.js adapter write to \"User\"/\"Account\" goes through (createUser without a code, linkAccount with the OAuth tokens dropped, updateUser, deleteUser, unlinkAccount). Each touches only the signing-in person's own identity row; User and Account have no tenant, and identity_write_guard (prisma/rls.sql) refuses their writes outside a sealed system scope. Second site: withSystemScopeIn around the credentials registration's `tx.user.create`, inside the bare transaction bound to the new tenant later by bindTransactionToTenant; entered for that statement only, previous settings restored."
-    },
-    {
-      "check": "D",
-      "file": "src/lib/invitations/accept.ts",
-      "subject": "system-scope:subject-scoped",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
-      "reason": "NG-126: withSystemScopeIn around the one `tx.user.create` of registerInvitedOAuthUser, inside its withTenantOn transaction so the new user stays atomic with the invitation's membership. The scope is entered for that single statement and the previous scope settings are restored after it, so the membership write still runs under the invitation's tenant. User has no tenant; identity_write_guard (prisma/rls.sql) needs the sealed scope."
-    },
-    {
-      "check": "D",
-      "file": "src/lib/oauth-registration.ts",
-      "subject": "system-scope:subject-scoped",
-      "count": 1,
-      "kind": "system-scope",
-      "class": "subject-scoped",
-      "reason": "NG-126: withSystemScopeIn around the one `tx.user.create` of registerOAuthUserWithInvite, in the same bare transaction as the invite-code redemption and the tenant bootstrap, which binds the tenant later (bindTransactionToTenant). Scope entered for the single statement, previous settings restored. User has no tenant; identity_write_guard (prisma/rls.sql) needs the sealed scope."
+      "reason": "NG-126: inIdentityScope, the one wrapper every Auth.js adapter write to \"User\"/\"Account\" goes through (createUser without a code, linkAccount with the OAuth tokens dropped, updateUser, deleteUser, unlinkAccount). Each touches only the signing-in person's own identity row; User and Account have no tenant, and identity_write_guard (prisma/rls.sql) refuses their writes outside a sealed system scope. Second site: the credentials registration's user insert goes through createIdentityUserIn (NG-529 C), which calls public.identity_create_user: a SECURITY DEFINER function owned by fabrika_system that seals subject-scoped for its own INSERT only and restores the caller's settings; inside the bare transaction bound to the new tenant later by bindTransactionToTenant."
     },
     {
       "check": "D",

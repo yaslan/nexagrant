@@ -427,6 +427,9 @@
       "assignedToast": "Fırsat {owner} kişisine atandı!",
       "assignFailed": "Atama sırasında hata oluştu.",
       "membersNotLoaded": "Kullanıcı listesi henüz yüklenmedi, lütfen tekrar deneyin.",
+      "membersLoadFailed": "Üye listesi yüklenemedi.",
+      "membersRetry": "Yeniden dene",
+      "membersNoOwnRow": "Bu çalışma alanında üye kaydınız yok, bu yüzden not ekleyemezsiniz. Çalışma alanı yöneticinizden sizi eklemesini isteyin.",
       "noteAdded": "{author} kullanıcısının notu eklendi!",
       "noteFailed": "Not kaydedilemedi. Sayfayı yenileyip tekrar deneyin.",
       "noteUnknownAuthor": "Yazarı bilinmiyor",
@@ -469,6 +472,7 @@
       "optional": "Opsiyonel",
       "topicPlaceholder": "Örn: HORIZON-CL5-2026-D3-01-01",
       "suggested": "Önerilenler:",
+      "suggestedLoadFailed": "Önerilen çağrılar yüklenemedi. Topic kodunu elle yazabilirsiniz.",
       "roleLabel": "Hedeflenen Rol",
       "roleLead": "👑 Koordinatör (Lead)",
       "roleConsortiumPartner": "🤝 Konsorsiyum Ortağı",
@@ -813,6 +817,23 @@
       "title": "Takip e-postası taslakları",
       "note": "Kendiliğinden hiçbir şey gönderilmez. Metni okuyup alıcı adresini girersiniz, her mesajı siz onaylarsınız; uygulama gönderir.",
       "noteMailto": "Kendiliğinden hiçbir şey gönderilmez. Uygulamadan gönderim kapalı: her taslağı e-posta programınızda açın, alıcıyı orada yazıp kendiniz gönderin.",
+      "calendar": {
+        "title": "Takip takvimi",
+        "rule": "Davetten sonra en fazla {max} hatırlatma gönderilir; {closeDay}. günde yanıt yoksa seri kapanır. Kabul veya ret gelirse kalan adımlar durur.",
+        "day": "Gün {day}",
+        "line": {
+          "PLANNED": "Planlandı",
+          "DRAFT_READY": "Taslak hazır",
+          "MARKED_SENT": "Gönderildi (siz işaretlediniz)",
+          "ACCEPTED": "Kuruluş kabul etti",
+          "DECLINED": "Kuruluş reddetti",
+          "SUPERSEDED": "Koltuk değişti, seri durdu",
+          "MISSED": "Atlandı, gönderilmedi",
+          "NO_RESPONSE": "Yanıt gelmedi, seri kapandı"
+        },
+        "markSent": "Gönderdim",
+        "markFailed": "İşaretlenemedi. Sayfayı yenileyip tekrar deneyin."
+      },
       "send": {
         "button": "Onayla ve gönder",
         "sending": "Gönderiliyor…",
@@ -828,6 +849,8 @@
           "incomplete": "Mesajın zorunlu bir parçası eksik. Gönderen bilgilerini ayarlardan kontrol edin.",
           "notConfigured": "İlk mesaj kuralları yapılandırılmamış; gönderim kapalı.",
           "smtpRefused": "E-posta sunucusu mesajı reddetti. Gönderildi olarak kaydedilmedi.",
+          "moduleOff": "Bu modül bu çalışma alanında kapalı ya da planınız kapsamında değil; mesaj gönderilmedi. Yöneticinizle konuşun ya da planınızı kontrol edin.",
+          "readOnlyPlan": "Planınız bu modülde yalnızca okuma izni veriyor; mesaj gönderilmedi. Gönderebilmek için planınızı yükseltin.",
           "generic": "Mesaj gönderilemedi. Daha sonra yeniden deneyin."
         }
       },
@@ -906,6 +929,8 @@
     "candidatesReady": "{count} aday hesaplandı.",
     "computeFailed": "Adaylar hesaplanamadı.",
     "seatNotFound": "Bu koltuk ya da fırsat bu çalışma alanında bulunamadı. Sayfayı yenileyip tekrar deneyin.",
+    "moduleOff": "Bu modül bu çalışma alanında kapalı ya da planınız kapsamında değil; adaylar hesaplanmadı.",
+    "readOnlyPlan": "Planınız bu modülde yalnızca okuma izni veriyor; adaylar hesaplanmadı. Hesaplamak için planınızı yükseltin.",
     "noCandidatesYet": "Bu koltuk için henüz aday hesaplanmadı. \"Aday Bul\"a basın.",
     "partnerDataMissing": "Ortak veritabanı (CORDIS) henüz içe aktarılmadı, bu yüzden aday üretilemiyor. Yöneticinizden K2 içe aktarımını çalıştırmasını isteyin.",
     "emptyState": {
@@ -1028,12 +1053,14 @@
     },
     "disclosureAckAgency": "<privacy>Gizlilik Politikası ve KVKK Aydınlatma Metni</privacy>'ni ve yukarıdaki <addendum>Ajans Kanalı Aydınlatma Eki</addendum>'ni okudum; <terms>Kullanım Koşulları</terms>'nı kabul ediyorum.",
     "disclosureRequiredAgency": "Devam edebilmek için aydınlatma metnini ve ajans kanalı ekini okuduğunuzu, kullanım koşullarını kabul ettiğinizi onaylamanız gerekir.",
+    "signupClosedNotice": "Şu anda yeni hesaplar yalnız e-posta davetiyle açılıyor. Mevcut hesabınızla her zamanki gibi giriş yapabilirsiniz.",
     "signInError": {
       "invite_invalid": "Davet kodu geçersiz ya da artık kullanılamıyor.",
       "disclosure_required": "Yeni hesap açmak için önce Kayıt Ol sekmesinde aydınlatma metnini okuduğunuzu onaylamanız gerekir.",
       "email_unverified": "Bu e-posta adresiyle açılmış bir hesap var, ancak giriş yaptığınız sağlayıcı adresi doğrulanmış olarak bildirmedi. Hesabı ilk açtığınız yöntemle giriş yapın.",
       "OAuthAccountNotLinked": "Bu e-posta adresiyle başka bir giriş yöntemiyle açılmış bir hesap var. Hesabı ilk açtığınız yöntemle (e-posta ve şifre ya da diğer sağlayıcı) giriş yapın.",
       "signed_in_as_other": "Bu tarayıcıda başka bir hesapla oturum açık. Önce çıkış yapın, sonra diğer hesapla giriş yapın.",
+      "signup_closed": "Şu anda yeni hesaplar yalnız davetle açılıyor. Davetiniz varsa e-postanızdaki bağlantıyı kullanın.",
       "generic": "Giriş tamamlanamadı. Lütfen tekrar deneyin; sorun sürerse başka bir giriş yöntemi kullanın."
     }
   },
@@ -5923,6 +5950,7 @@
     "invalidBody": "Bağlantı bozulmuş ya da eksik kopyalanmış olabilir. E-postadaki bağlantıyı yeniden açın.",
     "footer": {
       "decline": "Bu daveti reddediyorum",
+      "stopOrg": "Bu kurumdan e-posta almak istemiyorum",
       "unsubscribe": "Bir daha e-posta almak istemiyorum"
     },
     "confirm": {
@@ -5930,6 +5958,11 @@
         "heading": "Bu kurumun davetini reddedin",
         "body": "Bu kurum size bir daha e-posta gönderemez. Başka kurumların davetleri bundan etkilenmez.",
         "button": "Daveti reddet"
+      },
+      "stopOrg": {
+        "heading": "Bu kurumdan gelecek e-postaları durdurun",
+        "body": "Bu kurum size bir daha e-posta gönderemez. Diğer kurumlar bundan etkilenmez. Platformdaki hiçbir kurumdan e-posta almak istemiyorsanız, size gelen e-postadaki “Bir daha e-posta almak istemiyorum” bağlantısını kullanın.",
+        "button": "E-postaları durdur"
       },
       "unsubscribe": {
         "heading": "E-posta listesinden çıkın",
@@ -5942,10 +5975,48 @@
         "heading": "Ret kaydedildi",
         "body": "Bu kurum size bir daha e-posta gönderemez."
       },
+      "stopOrg": {
+        "heading": "Kaydedildi",
+        "body": "Bu kurum size bir daha e-posta gönderemez."
+      },
       "unsubscribe": {
         "heading": "Abonelikten çıktınız",
         "body": "Bu adrese artık ilk iletişim e-postası gönderilmeyecek."
+      },
+      "resubscribe": {
+        "heading": "Engel kaldırıldı",
+        "body": "Bu adrese artık e-posta gönderilebilir. Daha önce verdiğiniz ret ya da abonelikten çıkma tercihiniz geçersiz sayıldı."
       }
+    },
+    "lift": {
+      "link": "Fikrimi değiştirdim, engeli kaldır",
+      "confirm": {
+        "heading": "Engeli kaldırın",
+        "body": "Bu adrese yeniden e-posta gönderilebilir hale gelecek. Bu adres için verdiğiniz ret ya da abonelikten çıkma tercihi geçersiz sayılacak.",
+        "button": "Engeli kaldır"
+      }
+    },
+    "request": {
+      "link": "Engeli kaldırmak için bağlantı isteyin",
+      "title": "Engeli kaldırma bağlantısı isteyin",
+      "intro": "E-posta adresinizi girin. Bu adres engelliyse adresinize bir bağlantı göndereceğiz.",
+      "emailLabel": "E-posta adresiniz",
+      "submit": "Bağlantı iste",
+      "sent": "Bu adres engelliyse adresinize bir bağlantı gönderdik. Gelen kutunuzu (ve spam klasörünü) kontrol edin.",
+      "invalidEmail": "Geçerli bir e-posta adresi girin.",
+      "mail": {
+        "subject": "Engel kaldırma bağlantısı / Link to lift the block",
+        "body": "Bu adresteki engelin kaldırılmasını istediniz. Aşağıdaki bağlantı engeli kaldırır. 30 gün geçerlidir. Bu isteği siz yapmadıysanız bu e-postayı yok sayın.",
+        "linkLabel": "Engeli kaldır"
+      }
+    },
+    "busy": {
+      "heading": "Çok fazla deneme",
+      "body": "Bir dakika sonra yeniden deneyin."
+    },
+    "error": {
+      "heading": "Bir sorun oluştu",
+      "body": "Engel kaldırılamadı. Birkaç dakika sonra yeniden deneyin."
     }
   },
   "PersonDaysReport": {
@@ -6290,7 +6361,14 @@
       "email": "E-posta",
       "phone": "Telefon",
       "website": "Web sitesi",
-      "legalName": "Ticaret unvanı"
+      "legalName": "Ticaret unvanı",
+      "hideContact": "Kişiyi kaldır",
+      "hideContactTitle": "Bu kişi kaldırılsın mı?",
+      "hideContactBody": "Kişi hemen listelerden kaldırılır. {days} gün sonra kişi ve temas kayıtları kalıcı olarak silinir. Bu işlem geri alınamaz.",
+      "hideContactConfirm": "Kişiyi kaldır",
+      "hideContactCancel": "Vazgeç",
+      "hideContactClose": "Kapat",
+      "hideContactFailed": "Kişi kaldırılamadı. Lütfen tekrar deneyin."
     },
     "deal": {
       "heading": "Yeni fırsat",

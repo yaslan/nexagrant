@@ -238,8 +238,10 @@ describe('Q4: 180-day purge of hidden people', () => {
       data: { tenantId: null, type: 'email.unsubscribed', target: OPT_OUT_HASH, data: { source: 'invitation' } },
     });
 
-    const result = await purgeHiddenLeadContacts({ retentionDays: 180 });
-    expect(result.deletedCount).toBeGreaterThanOrEqual(1);
+    // Scoped to this file's tenant: the purge otherwise runs over every tenant in the shared test DB,
+    // and hide-lead-contact.live runs it with a moved clock that would take these rows too.
+    const result = await purgeHiddenLeadContacts({ retentionDays: 180, tenantIds: [a.tenantId] });
+    expect(result.deletedCount).toBe(1);
 
     expect(await admin!.leadContact.findUnique({ where: { id: personOld }, select: { id: true } })).toBeNull();
     expect(await admin!.contactLog.count({ where: { tenantId: a.tenantId, leadContactId: personOld } })).toBe(0);
@@ -258,7 +260,7 @@ describe('Q4: 180-day purge of hidden people', () => {
 
   test('a second run deletes nothing for this tenant (idempotent)', async () => {
     const before = await admin!.auditEvent.count({ where: { tenantId: a.tenantId, type: LEAD_CONTACT_PURGED } });
-    await purgeHiddenLeadContacts({ retentionDays: 180 });
+    await purgeHiddenLeadContacts({ retentionDays: 180, tenantIds: [a.tenantId] });
     const after = await admin!.auditEvent.count({ where: { tenantId: a.tenantId, type: LEAD_CONTACT_PURGED } });
     expect(after).toBe(before);
     expect(await admin!.leadContact.findUnique({ where: { id: personOld }, select: { id: true } })).toBeNull();

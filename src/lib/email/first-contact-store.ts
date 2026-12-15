@@ -62,6 +62,10 @@ async function decide(input: FirstContactInput, record: boolean): Promise<FirstC
   // NG-522: the two targets an opt-out of this address can carry (the HMAC, and the NG-42 SHA-256
   // of a link issued before NG-502). Both are locked below, in this order, after the subject lock.
   const optOutTargets = [emailOptOutHash(email, secret), legacyEmailOptOutHash(email)];
+  // Two-step boundary, on purpose. This DB pre-filter is `gte` (wide): a row dated exactly
+  // `now - days` comes back. The decision is `>` inside crossTenantCooldownActive: for another
+  // tenant the period is over at exactly `days`. Do NOT change the filter to `gt` alone: the
+  // sender's own row at that exact instant feeds `ownInWindow` below, and `gt` would change it.
   const windowStart = new Date(now.getTime() - days * 86_400_000);
   return withSystemScope('subject-scoped', record ? 'first-contact.claim' : 'first-contact.check', async (tx) => {
     // Two tenants claiming the same person at the same moment queue here, so only one wins.
@@ -122,8 +126,12 @@ export async function blockContact(email: string, source: ContactBlockSource): P
 }
 
 /**
- * Lawyer Q6: the person lifts their own block. Takes the HMAC, not the address: the caller is
- * the signed link sent to that address (follow-up), which carries the HMAC and nothing else.
+ * Lawyer Q6: removes the ContactBlock row ONLY. A person's own lift goes through
+ * `liftOptOut` (src/lib/email/opt-out-store.ts, NG-502 Ö-1): it also voids the AuditEvent opt-outs,
+ * which this function cannot reach. Calling this alone leaves an address opted out.
+ *
+ * @deprecated NG-502 D-5: a lift is `liftOptOut` (src/lib/email/opt-out-store.ts). This removes only
+ * the block row; an AuditEvent opt-out stays in force, so the address remains opted out. Do not add a caller.
  */
 export async function unblockContactBySubject(subjectHash: string): Promise<void> {
   if (!/^[0-9a-f]{64}$/.test(subjectHash)) throw new Error('unblockContactBySubject: subjectHash is not an HMAC-SHA256 hex digest');

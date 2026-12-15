@@ -3,7 +3,7 @@ import type { PrismaClient } from '@prisma/client';
 import type { z } from 'zod';
 import { invitationMailBaseUrl } from '@/lib/email/invitation-mail-policy';
 import { type Mailer, mailFailureCode, reportMailNotConfigured, smtpMailer } from '@/lib/email/mailer';
-import { prisma } from '@/lib/db';
+import { prisma, systemDbClient } from '@/lib/db';
 import { authSecret, env } from '@/lib/env';
 import { ipBucket } from '@/lib/leads/public-lead';
 import { logger } from '@/lib/logger';
@@ -111,7 +111,7 @@ export async function registerExpertPreRegistration(
   const data = parsed.data;
 
   const now = options.now ?? new Date();
-  const db = options.db ?? prisma;
+  const db = options.db ?? systemDbClient();
   const salt =
     options.salt === undefined ? expertPreRegIpSalt(env.EXPERT_PREREG_IP_SALT, authSecret() ?? undefined) : options.salt;
   if (!salt && !warnedNoSalt) {

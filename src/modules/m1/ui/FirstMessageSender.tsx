@@ -4,6 +4,7 @@ import { useId, useState, type FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
 import type { FirstMessageField, FirstMessageFields } from '@/lib/email/first-contact';
 import { q7FooterText, q7FooterValues, type Q7FooterLabels } from '@/modules/m1/outreach';
+import { moduleRefusalKey } from '@/lib/modules/refusal-key';
 
 /**
  * NG-97 — "Onayla ve gönder": the coordinator's approval of ONE exact draft, sent from the app
@@ -175,7 +176,12 @@ export function FirstMessageSender({ subject, body, fields, missing }: FirstMess
 }
 
 /** Server reason → i18n key. Unknown reasons (and server text) fall back to `generic`. */
-function errorKey(reason: string): 'disabled' | 'blocked' | 'wait' | 'incomplete' | 'notConfigured' | 'smtpRefused' | 'generic' {
+function errorKey(
+  reason: string,
+): 'disabled' | 'blocked' | 'wait' | 'incomplete' | 'notConfigured' | 'smtpRefused' | 'moduleOff' | 'readOnlyPlan' | 'generic' {
+  // NG-555 (Ö-5) / NG-559 (N-1): the M1 gate refused. Say why (closed or outside the plan, or read-only), not "try again".
+  const refusal = moduleRefusalKey(reason);
+  if (refusal) return refusal;
   switch (reason) {
     case 'disabled':
       return 'disabled';
