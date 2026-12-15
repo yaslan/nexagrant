@@ -5,8 +5,8 @@ Ubuntu 24.04 with **CloudPanel**. Patron bu makineyi aldı (15.11.2026); eski "K
 Bu makinede **CloudPanel nginx'i 80/443'ü tutar** ve 16 başka site yayındadır. NexaGrant bunların yanında
 `nexagrant.com` altında çalışır; başka sitelere, CloudPanel'in kendisine ve onların vhost'larına dokunulmaz.
 
-Docker ile: web, worker, clamav (ClamAV, NG-239). Veritabanı: canlıda **Supabase** (DB-1); bu yığında Postgres
-yalnız yerel prova içindir (profile `db`). Caddy: yalnız CloudPanel'siz makine için, profile `caddy` (varsayılan kalkmaz).
+Docker ile: web, worker, clamav (ClamAV, NG-239). Veritabanı: canlıda bu sunucudaki **Postgres** (DB-2,
+`postgres` servisi, profile `db`, yalnız `127.0.0.1`'e yayınlı; §4-D). Supabase (DB-1) canlıda kullanılmaz. Caddy: yalnız CloudPanel'siz makine için, profile `caddy` (varsayılan kalkmaz).
 Redis yok. Alan adı: **nexagrant.com** (FO-233). Hostinger Cloud hesabı iptal edilmez (üzerinde başka siteler var).
 
 > **Bu dosya bir hazırlık belgesidir, kurulum değildir.** Sunucu zaten alındı (KVM 4); bu belgenin hiçbir adımı
@@ -24,7 +24,7 @@ Dosyalar (hepsi `deploy/vps/` altında):
 | `Caddyfile` | yalnız CloudPanel'siz makine için TLS + www → kök 301 (varsayılan kalkmaz) |
 | `.env.prod.example` | değişken ADLARI; değer yok. Sunucuda `.env.prod` olarak kopyalanır |
 | `.env` (sunucuda, git'e girmez) | yalnız compose interpolasyonu: `WEB_HOST_PORT`, `PG_HOST_PORT`. RUNBOOK §2 |
-| `.env.db.example` | veritabanı sır ADLARI (`POSTGRES_PASSWORD`, `OWNER_DATABASE_URL`); değer yok. Sunucuda `.env.db` olarak kopyalanır. DB-1'de (canlı) yalnız `OWNER_DATABASE_URL` satırı bulunur; yerel provada (profile `db`) postgres ve `ops.sh` okur. RUNBOOK §2 |
+| `.env.db.example` | veritabanı sır ADLARI (`POSTGRES_PASSWORD`, `OWNER_DATABASE_URL`); değer yok. Sunucuda `.env.db` olarak kopyalanır. DB-2'de (canlı) iki satır: `POSTGRES_PASSWORD` ve `OWNER_DATABASE_URL`; `postgres` konteyneri ve `ops.sh` okur. RUNBOOK §2, §4-D |
 | `backup-to-r2.sh` | günlük `pg_dump` → yerel → R2 + boyut doğrulama (yerel Postgres için; DB-1'e uyarlanmadı, §8) |
 | `fonbridge-backup.cron` | `/etc/cron.d` girdisi (01:30 UTC) |
 | `bootstrap-roles.sql` | ilk kurulum rolleri (yalnız yerel prova): `fabrika_owner`, `fabrika_jobs`, pgvector |
@@ -47,15 +47,15 @@ Dosyalar (hepsi `deploy/vps/` altında):
   süpürme `src/lib/evidence-scan.ts` (`sweepUnscannedEvidence`, iş adı `evidence-scan-sweep`, `src/lib/jobs/schedule.ts`),
   migrasyon `prisma/migrations/add-evidence-scan-status.sql`, Ö-4 kiracı başına imleçli döngü `sweepUnscannedEvidence`
   içinde `origin/dev`'de mevcut. Canlıya alma önkoşulu kod değil, §5 adım 4'teki ✋ onay ve sıradır.
-- **Canlı veritabanı Supabase'tir (DB-1).** Bu sunucuda canlı Postgres YOK; `postgres` servisi canlıda kalkmaz.
-  Canlı DB'nin **Supabase projesi, bölgesi ve host'u patron teyidi bekliyor** (K-584619). Bu belgeye proje
-  ref'i, bölge veya host yazılmaz; yer tutucular `<supabase-host>`, `<veritabani>`, `<sahip-rol>` kullanılır.
-  **✋ Teyit olmadan canlı veritabanına hiçbir komut koşulmaz** (migrasyon, diff, r1, rls, verify dahil).
-- **DB bağlantısı TLS ile:** canlıda (DB-1) `sslmode=verify-full` ve `sslrootcert` (CA dosyası depoda:
-  `certs/supabase-prod-ca-2021.crt`; Dockerfile bunu `/app/certs`'e kopyalar). Yerel prova Postgres'i
-  (profile `db`) TLS'siz ve yalnız iç ağdadır; bu bir karar (K5).
-- **Canlı yedek:** §8 betikleri yerel süper kullanıcıya bakar; DB-1 için uyarlanmadı. Supabase tarafı yedek
-  politikası **✋ patron kararı**. Bu belge, DB-1 için çalışan bir yedek olduğunu varsaymaz.
+- **Canlı veritabanı bu sunucudaki Postgres'tir (DB-2, §4-D).** `postgres` servisi (profile `db`) canlıda
+  kalkar; yalnız `127.0.0.1`'e yayınlanır, UFW'de 5432 açılmaz. Supabase (DB-1) tarihseldir; canlıda yoktur,
+  eski proje/host teyidi (K13) bu veritabanı için geçersizdir. **✋ Veritabanına yazan her komut (migrasyon,
+  push, rls, seed) ayrı patron onayı ister.**
+- **DB bağlantısı TLS'siz (DB-2, ölçüldü):** `SHOW ssl` = `off`; Postgres yalnız `127.0.0.1` ve compose iç
+  ağında. Patron kararı A (K5). `sslmode=verify-full` ve `certs/supabase-prod-ca-2021.crt` yalnız DB-1'e
+  dönülürse geçerlidir.
+- **Canlı yedek:** §8.1 betiği DB-2'ye uygundur (yerel süper kullanıcı). R2 hedefi ve cron ayrı patron kararıdır
+  (K14, §4-D). Bu belge, yedeğin alındığını varsaymaz.
 - **`docker compose config` sırları ekrana basar.** Çıktıyı paylaşma, log'a koyma.
 
 ---
@@ -101,8 +101,8 @@ nc -vz -w 5 smtp.hostinger.com 465                      # giden SMTP 465 erişil
 Dört dosya, hepsi git'e girmez (`.gitignore`: `.env*`):
 
 - `deploy/vps/.env.prod` (izin 600) — uygulama sırları. **Yalnız web ve worker** konteynerleri alır.
-- `deploy/vps/.env.db` (izin 600) — **DB-1'de (canlı) yalnız tek satır: `OWNER_DATABASE_URL`** (Supabase, sahip rol).
-  `POSTGRES_PASSWORD` ve süper kullanıcı satırları DB-1'de OLMAZ. Yerel provada (profile `db`) yalnız `postgres`
+- `deploy/vps/.env.db` (izin 600) — **DB-2'de (canlı) iki satır: `POSTGRES_PASSWORD` ve `OWNER_DATABASE_URL`** (sahip rol,
+  `postgres` servisi; §4-D). Yerel provada da aynı iki satır. `postgres`
   konteyneri bu dosyayı `env_file` ile okur (compose `postgres` servisi; `POSTGRES_PASSWORD` dahil). `ops.sh` bu
   dosyadan yalnız `OWNER_DATABASE_URL` okur (`db_value`); parolayı okumaz. Web ve worker'ın ortamına girmez (FO-301 Y-5).
 - `deploy/vps/.env` (izin 600) — **yalnız compose interpolasyonu**: `WEB_HOST_PORT`, `PG_HOST_PORT`.
@@ -138,14 +138,13 @@ Doldururken:
 - `EMAIL_OPTOUT_SECRET`, `CALENDAR_ENCRYPTION_KEY`, `TAX_ID_ENCRYPTION_KEY`: uygulama kodu okur; değerleri
   kodda belgelenen biçimde üretilir ve **kasada** yedeklenir (kaybolursa veriler okunamaz). `AUTH_SECRET`,
   `EMAIL_OPTOUT_SECRET`, `CALENDAR_ENCRYPTION_KEY`, `TAX_ID_ENCRYPTION_KEY` için aynı değer ✋ patron girişi.
-- **Veritabanı URL'leri (DB-1, Supabase):** yer tutucular — proje teyidi gelmeden doldurulmaz (§0).
-  - `DATABASE_URL`: `postgresql://fabrika_app:<şifre>@<supabase-host>:5432/<veritabani>?sslmode=verify-full&sslrootcert=/app/certs/supabase-prod-ca-2021.crt`
+- **Veritabanı URL'leri (DB-2, canlı; `postgres` servisi):** TLS parametresi yok (K5).
+  - `DATABASE_URL`: `postgresql://fabrika_app:<şifre>@postgres:5432/fabrika?schema=public`
   - `JOBS_DATABASE_URL`: aynı biçim, kullanıcı `fabrika_jobs`.
   - Uygulama rolü `fabrika_app` BYPASSRLS taşımaz; `DATABASE_URL_RLS_TEST` ile aynı şifre.
-- **Yerel prova URL'leri (profile `db`):** `postgresql://fabrika_app:<şifre>@postgres:5432/fabrika?schema=public`
-  (aynı biçimde `fabrika_jobs`). `OWNER_DATABASE_URL` (`.env.db`): `postgresql://fabrika_owner:<şifre>@postgres:5432/fabrika?schema=public`.
-  DB-1'de `OWNER_DATABASE_URL` sahip rolün (`<sahip-rol>`) Supabase URL'idir ve §2 kuralı gereği `.env.db`'de
-  tek satır olarak bulunur; `sslrootcert` yolu aynı kalır (`ops.sh` konteyner ve host için yolu ayrı çevirir).
+- **Yerel prova URL'leri (profile `db`):** DB-2 ile aynı biçim. `OWNER_DATABASE_URL` (`.env.db`):
+  `postgresql://fabrika_owner:<şifre>@postgres:5432/fabrika?schema=public`. Supabase (DB-1) URL'leri ve
+  `sslrootcert` yolu yalnız DB-1'e dönülürse gerekir (§0); `ops.sh` o durumda yolu konteyner ve host için ayrı çevirir.
 - **`openssl rand -hex 32`** ile üretilen parolalar (yalnız hex): base64'ün `/ + =` karakterleri URL'yi bozar.
   Çıktıyı ekrana yazdırıp kopyalamak yerine doğrudan dosyaya yazın.
 - `JOBS_CRON_ENABLED`: ilk kurulumda **`false`**; §5 sırası gereği sonra `true` (✋ worker devri).
@@ -185,7 +184,7 @@ erken deneme yapılmaz.
 
 ## 4. Veritabanı
 
-### 4-A. CANLI (DB-1, Supabase): ilk kurulum ATLANIR
+### 4-A. TARİHSEL (DB-1, Supabase; canlıda DEĞİL): ilk kurulum ATLANIR
 
 Canlıda Supabase vardır: roller, şema ve pgvector ilk kurulumu zaten yapılmış olarak kabul edilir. Bu yüzden
 **canlıda şunlar koşmaz:** `ops.sh bootstrap`, `ops.sh push` (boş veritabanı içindir; Supabase dolu),
@@ -269,10 +268,10 @@ UFW'de 5432 açılmaz. Compose komutlarında `--profile db` kullanılır. `.env.
 `-T` verilse de `compose run` stdin'i okur: `ssh ... 'bash -s'` ile boruyla koşulan betikte komuta `</dev/null` ekle,
 yoksa betiğin kalanı sessizce yutulur. K1 bir `partner-search` işi kuyruğa yazar; worker açılınca koşar.
 
-**`ensure_rls` (açık karar):** `ops.sh` bu adımı içermez. NG-444 kurulumunda `.github/ci/supabase-ensure-rls.sql`
-süper kullanıcıyla (`docker exec -i fonbridge-postgres psql -U fabrika -d fabrika`) `push`tan önce elle uygulandı.
-K4 (§10) bu olay tetikleyicisinin kurulmamasını karara bağlar; DB-2 üzerindeki durum sec-gnd incelemesinde
-değerlendirilecek. Yeni bir kurulum bu adımı elle uygulamadan ilerlememeli; kararı verilene kadar yapılacak iş yoktur.
+**`ensure_rls` (karar K4: tetikleyici KALIR, patron A):** `ops.sh` bu adımı içermez. Tetikleyici NG-444 kurulumunda
+`.github/ci/supabase-ensure-rls.sql` ile süper kullanıcıdan (`docker exec -i fonbridge-postgres psql -U fabrika -d fabrika`)
+`push`tan önce elle kuruldu; NG-567 ölçümünde DB-2'de duruyor (`ensure_rls|ddl_command_end`). Yeni bir kurulum bu adımı
+`push`tan önce elle uygulamalıdır (§10 K4).
 
 **Rol ve ağ kuralları (DB-2):** `fabrika_app` süper kullanıcı değildir ve BYPASSRLS taşımaz (`rls-role` adımı bunu
 kurar; `verify` ile ölçülür). Postgres yalnız `127.0.0.1` ve compose iç ağına yayılır; UFW'de 5432 açılmaz,
@@ -313,7 +312,7 @@ curl -s "http://127.0.0.1:${WEB_HOST_PORT:-3000}/api/health"   # {"status":"ok"}
 # Not: deploy/vps/.env içinde satır sonu yorumu KOYMA (`WEB_HOST_PORT=3101 # yorum` URL'yi bozar: `...:3101 # yorum/api/health`).
 
 # ✋ 3. Worker, cron kapalı. ÖN KOŞUL: K13 (DB-1 teyidi) + K14 (yedek kararı) tamam, patron ayrı onayı.
-#    BU ADIM CANLI SUPABASE VERİTABANINA YAZAR: worker ilk açılışta graphile_worker şemasını canlı DB'de kurar
+#    BU ADIM CANLI VERİTABANINA (DB-2) YAZAR: worker ilk açılışta graphile_worker şemasını canlı DB'de kurar
 #    (job-queue:cron-disabled uyarısı beklenir). Önkoşul sağlanmadan bu satır çalıştırılmaz.
 ✋ GIT_REVISION=$(git rev-parse HEAD) docker compose -f deploy/vps/docker-compose.prod.yml up -d --build worker
 docker logs fonbridge-worker --tail 50
@@ -331,7 +330,7 @@ docker logs fonbridge-worker --tail 50
 ✋ docker compose -f deploy/vps/docker-compose.prod.yml up -d --force-recreate worker
 ```
 
-Kural: `postgres` bu yığında kalkmaz (canlıda Supabase). `caddy` kalkmaz (CloudPanel vekil eder; §5.1).
+Kural: `postgres` canlıda kalkar (DB-2, profile `db`; §4-D). `caddy` kalkmaz (CloudPanel vekil eder; §5.1).
 
 ### 5.1 CloudPanel Reverse Proxy (nexagrant.com) (✋)
 
@@ -543,8 +542,8 @@ bağla, giriş yap. Süreyi yaz (RTO ölçümü). `docs/RELEASE_CHECKLIST.md` §
 | K1 | `nexagrant.com` kökü `@` A kaydı → `191.96.1.252` (DNS, ✋) | CloudPanel sertifikası ve yayın için şart (§3) |
 | K2 | `CALENDAR`/`EXPERT_PREREG_IP_SALT` ve diğer sırlar değerleri | Sunucuda elle girilir |
 | K3 | Canlıda seed: **karar verildi (lider, FO-250): referans veri zorunlu, demo yok.** `SEED_DEMO=false`; ayrım FO-251'de (fe-fb) | `ops.sh seed` FO-251 birleşene kadar kendi kapısıyla çalışmaz |
-| K4 | `ensure_rls` olay tetikleyicisi: **karar verildi (lider, FO-250): kurulmaz.** Güncellemede `ops.sh rls && ops.sh verify` zorunlu (§6) | Tetikleyici sistem geneli tabloları da etkiler; RLS denetimi `rls:verify` ile ölçülür |
-| K5 | Yerel prova Postgres'inin TLS'siz (yalnız iç ağ) kalması | Canlıda DB-1 TLS (verify-full) ile bağlanır; bu yalnız yerel provayı kapsar |
+| K4 | `ensure_rls` olay tetikleyicisi: **karar (patron, NG-572, A): tetikleyici KALIR.** DB-2'de kurulu (NG-567 ölçümü). Önceki "kurulmaz" kararı (FO-250) bu ölçümle değişti | Tetikleyici `ddl_command_end` ile sistem geneli DDL'de çalışır; RLS denetimi `rls:verify` ile ölçülür. Güncellemede `ops.sh rls && ops.sh verify` zorunlu (§6) |
+| K5 | DB-2 (canlı VPS Postgres) TLS'siz: `SHOW ssl` = `off`; yalnız `127.0.0.1` yayını ve compose iç ağı. Yerel prova da TLS'siz. **Karar (patron, NG-572, A).** | DB-1 (Supabase) TLS ile bağlanırdı; DB-1'e dönülürse `sslmode=verify-full` ve `certs/supabase-prod-ca-2021.crt` yeniden gerekir |
 | K6 | HSTS değeri/süresi (`max-age`) | Uygulama gönderir (NG-124); değer patron kararı |
 | K7 | ACME e-posta adresi: Caddyfile `email` = `info@nexagrant.com` (Caddy profili); CloudPanel Let's Encrypt e-postası ayrıca girilir (✋, değer patron) | Sertifika süresi uyarıları |
 | K8 | R2 yedek kovası ve yazma-token'ı; `age` açık anahtarı | §8.1 |

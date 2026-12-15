@@ -2,6 +2,9 @@
 
 Public CA certificates for TLS to managed services. Not secrets.
 
+> **Durum (2026-12-15, NG-572):** canlı veritabanı DB-2'dir (VPS'teki Postgres; TLS yok, RUNBOOK K5). Aşağıdaki
+> Supabase CA canlıda KULLANILMAZ. Dosya, DB-1 (Supabase) geri dönüşü ihtimali için tutulur; silinmez.
+
 | File | What | Source | Valid until | SHA-256 fingerprint |
 |---|---|---|---|---|
 | `supabase-prod-ca-2021.crt` | Supabase Root 2021 CA: signs the Postgres and pooler certificates of Supabase projects | https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt (Supabase dashboard → Database → SSL Configuration) | 2031-04-26 | `80:70:25:AD:50:D4:ED:21:9D:2C:9C:7D:29:9C:00:4F:82:4E:B0:0C:F7:F6:5A:FE:F6:07:D0:7B:72:E6:CA:FA` |
