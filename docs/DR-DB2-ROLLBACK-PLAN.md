@@ -96,12 +96,12 @@ Saklama önerisi: yerelde 7 gün (betik), R2'de yaşam döngüsü kuralı (RELEA
 
 | # | Karar | Seçenekler | Öneri | Neden |
 |---|---|---|---|---|
-| D1 | RPO hedefi | ≤24 sa (A) / ≤6 sa (B) / dakikalar (C) | ≤24 sa (A) | Pilot ölçeği; C'nin işletim yükü yüksek |
-| D2 | Dış yedek (S3 için) | Kurulsun (A + R2) / kurulmasın | **Kurulsun** — S3 şu an RPO tanımsız | Yerel yedek aynı diskte |
-| D3 | RTO hedefi | ≤4 sa / ≤1 sa (sıcak yedek VM, ek maliyet) | ≤4 sa | RELEASE_CHECKLIST §4.2 önerisi |
-| D4 | S4 geri dönüş yolu | (a) DNS / (b) veri taşıma / (c) bakım + karar | (c) ile başla | DB-1 teyidi (K13) yok |
-| D5 | DB-1 (Supabase) teyidi | Proje, bölge, host, erişilebilirlik | Teyit edilsin | S4 için şart |
-| D6 | `age` özel anahtarı ve R2 token'ı (K8) | Patron kasası / başka | Patron kasası; token yalnız yazma | RUNBOOK §8.1 |
+| D1 | RPO hedefi | ≤24 sa (A) / ≤6 sa (B) / dakikalar (C) | ≤24 sa (A) | Pilot ölçeği; C'nin işletim yükü yüksek. **Karar: A (≤ 24 sa, günlük yedek), kullanıcı, 2026-12-15 23:08.** |
+| D2 | Dış yedek (S3 için) | Kurulsun (A + R2) / kurulmasın | **Kurulsun** — S3 şu an RPO tanımsız. **Karar: A (R2'ye günlük şifreli kopya), kullanıcı, 2026-12-16.** | Yerel yedek aynı diskte |
+| D3 | RTO hedefi | ≤4 sa / ≤1 sa (sıcak yedek VM, ek maliyet) | ≤4 sa | RELEASE_CHECKLIST §4.2 önerisi. **Karar: A (≤ 4 sa), kullanıcı, 2026-12-15 23:09.** |
+| D4 | S4 geri dönüş yolu | (a) DNS / (b) veri taşıma / (c) bakım + karar | (c) ile başla | DB-1 teyidi (K13) yok. **Karar: C (bakım modu, sonra karar), kullanıcı, 2026-12-16.** |
+| D5 | DB-1 (Supabase) teyidi | Proje, bölge, host, erişilebilirlik | Teyit edilsin | S4 için şart. **Karar: A (canlı erişim ve son veri durumu kontrol edilsin; her okuma için ayrı onay), kullanıcı, 2026-12-16. Henüz koşulmadı.** |
+| D6 | `age` özel anahtarı ve R2 token'ı (K8) | Patron kasası / başka | Patron kasası; token yalnız yazma | RUNBOOK §8.1. **Karar: A (patron yönetir; anahtar yalnız parola yöneticisinde), kullanıcı, 2026-12-16.** |
 | D7 | Dış kalp atışı (K9) | Var / yok | Var | Yedek sessiz başarısızlığı için |
 | D8 | Yedekten geri yükleme provası sıklığı | Ayda bir / üç ayda bir | Ayda bir | RELEASE_CHECKLIST §4.2 önerisi |
 
