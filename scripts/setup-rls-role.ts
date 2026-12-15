@@ -111,23 +111,52 @@ async function main() {
     throw new Error(`Refusing to run against a non-local database: ${redact(adminUrl)}`);
   }
 
-  const admin = new pg.Client({ connectionString: adminUrl });
-  await admin.connect();
+  // Roles are cluster-wide: ALTER ROLE and GRANT ... TO write pg_authid / pg_auth_members rows that
+  // every database shares. Two runs at once (the live suites each build their own database and call
+  // this script in beforeAll, in parallel) fail with "tuple concurrently updated" (NG-574), so the
+  // whole run holds one cluster-wide lock.
+  await withRoleDdlLock(adminUrl, async () => {
+    const admin = new pg.Client({ connectionString: adminUrl });
+    await admin.connect();
 
-  try {
-    if (rollback) {
-      // The system role holds membership in fabrika_app, so it goes first.
-      await admin.query(loadSql(SYSTEM.rollbackFile));
-      console.log(`✅ ${SYSTEM.role} removed. Drop ${SYSTEM.envKey} from .env to finish.`);
-      await admin.query(loadSql(APP.rollbackFile));
-      console.log(`✅ ${APP.role} removed. Drop ${APP.envKey} from .env to finish.`);
-      return;
+    try {
+      if (rollback) {
+        // The system role holds membership in fabrika_app, so it goes first.
+        await admin.query(loadSql(SYSTEM.rollbackFile));
+        console.log(`✅ ${SYSTEM.role} removed. Drop ${SYSTEM.envKey} from .env to finish.`);
+        await admin.query(loadSql(APP.rollbackFile));
+        console.log(`✅ ${APP.role} removed. Drop ${APP.envKey} from .env to finish.`);
+        return;
+      }
+
+      await provision(admin, adminUrl, dotenv, APP);
+      await provision(admin, adminUrl, dotenv, SYSTEM);
+    } finally {
+      await admin.end();
     }
+  });
+}
 
-    await provision(admin, adminUrl, dotenv, APP);
-    await provision(admin, adminUrl, dotenv, SYSTEM);
+/**
+ * NG-574: the one lock every role-DDL run takes (this script, and nothing else writes these rows).
+ * An advisory lock is scoped to the database it is taken in, so every run takes it on the same
+ * database, `postgres` (present on every cluster and never dropped by a test), whatever database
+ * its own URL names. The lock is the outermost one a run holds and it never waits for another
+ * lock while holding it, so no wait cycle can form with the test-db locks (test-db-lock.ts).
+ * Released when the connection closes, so a crashed run cannot leave it held.
+ */
+const ROLE_DDL_LOCK = 'cluster:rls-role-ddl';
+
+async function withRoleDdlLock<T>(adminUrl: string, fn: () => Promise<T>): Promise<T> {
+  const lockUrl = new URL(adminUrl);
+  lockUrl.pathname = '/postgres';
+  const lock = new pg.Client({ connectionString: lockUrl.toString() });
+  await lock.connect();
+  try {
+    await lock.query('SELECT pg_advisory_lock(hashtext($1))', [ROLE_DDL_LOCK]);
+    return await fn();
   } finally {
-    await admin.end();
+    await lock.end().catch(() => {});
   }
 }
 
