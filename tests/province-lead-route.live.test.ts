@@ -111,7 +111,10 @@ describe.skipIf(!HAS_DB)('province lead routing', () => {
     await admin.consent.deleteMany({ where: { userId: { startsWith: 'public-lead:' }, tenantId: { in: [T.a, T.b] } } });
     await admin.auditEvent.deleteMany({ where: { actorId: ACTOR } });
     await admin.provinceLeadRoute.deleteMany({ where: { province: { in: PROVINCES } } });
-    await admin.tenant.deleteMany({ where: { slug: { endsWith: `-${RUN}` } } });
+    // NG-568: route-c tenants get a random suffix after the RUN token, so they never end with `-${RUN}`.
+    await admin.tenant.deleteMany({
+      where: { OR: [{ slug: { endsWith: `-${RUN}` } }, { slug: { startsWith: `route-c-${RUN}-` } }] },
+    });
     await admin.user.deleteMany({ where: { email: { endsWith: `-${RUN}@example.test` } } });
     await admin.$disconnect();
     await prisma.$disconnect();

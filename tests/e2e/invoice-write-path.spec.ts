@@ -84,6 +84,7 @@ function stubRetrieve(paymentId: string, conversationId: string) {
 let tenantId: string;
 let planId: string;
 let cookie: string;
+let createdUserId: string | undefined;
 
 test.beforeAll(async () => {
   const plan = await prisma.plan.findFirst({ select: { id: true } });
@@ -97,6 +98,7 @@ test.beforeAll(async () => {
 
   // Create user and membership so JWT callback can bind tenantId to the session
   const userId = `${STAMP}-user`;
+  createdUserId = userId;
   const user = await prisma.user.create({
     data: { id: userId, email: `${userId}@e2e.fabrika.test` },
   });
@@ -124,6 +126,9 @@ test.afterAll(async () => {
   await prisma.invoice.deleteMany({ where: { tenantId: requireId(tenantId, 'tenantId') } });
   await prisma.tenantBillingIdentity.deleteMany({ where: { tenantId: requireId(tenantId, 'tenantId') } });
   await prisma.tenant.deleteMany({ where: { id: requireId(tenantId, 'tenantId') } });
+  // NG-568: beforeAll bu run'ın kullanıcısını da yaratır; tenant silinse de User satırı kalıyordu.
+  // Yalnız bu run'ın kendi kullanıcısı (STAMP ile üretilmiş id) silinir.
+  await prisma.user.deleteMany({ where: { id: requireId(createdUserId, 'createdUserId') } });
   await prisma.$disconnect();
 });
 
