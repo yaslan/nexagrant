@@ -163,7 +163,6 @@ export default function PublicFooter({ locale }: PublicFooterProps) {
             {tCommon('copyright', { year: String(new Date().getFullYear()), brand: PRODUCT_NAME })}
           </div>
           <div className="flex items-center gap-6">
-            <span>{tFooter('dataResidency')}</span>
             <span>256-bit AES Encryption</span>
           </div>
         </div>
