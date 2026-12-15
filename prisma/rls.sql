@@ -1123,3 +1123,34 @@ BEGIN
     END IF;
   END IF;
 END $$;
+
+-- ---------------------------------------------------------------------------
+-- NG-571: PUBLIC holds EXECUTE on none of our functions, whichever roles exist.
+--
+-- PostgreSQL grants EXECUTE to PUBLIC on every new function. The anon/authenticated loop above does
+-- nothing on a database without those roles (live DB-2), so a migration that forgot its own REVOKE
+-- stayed open to every login role, fabrika_jobs included. This runs last, after every function in
+-- this file exists, and covers the migrations' functions too (they run before db:rls).
+--
+-- It grants nothing: a function the app calls must name its role in its own file, otherwise the call
+-- fails closed (42501). Extension members are skipped: pgvector's functions are SECURITY INVOKER,
+-- read no table, and fabrika_app uses `<=>` / `::vector` through their PUBLIC grant.
+-- Only functions the running role owns. Idempotent: it touches only functions PUBLIC still holds.
+-- Checked by `pnpm rls:verify` (scripts/public-execute.ts).
+DO $$
+DECLARE
+  f regprocedure;
+BEGIN
+  FOR f IN
+    SELECT p.oid::regprocedure
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname IN ('public', 'fabrika_private')
+       AND pg_has_role(current_user, p.proowner, 'USAGE')
+       AND EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                    WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE')
+       AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                        WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+  LOOP
+    EXECUTE format('REVOKE ALL ON ROUTINE %s FROM PUBLIC', f);
+  END LOOP;
+END $$;
