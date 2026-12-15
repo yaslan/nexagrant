@@ -66,6 +66,7 @@ import {
   READ_ONLY_PURPOSES,
   tenantScopedModels,
 } from './rls-models';
+import { publicExecutableFunctions } from './public-execute';
 
 /** Fixed name so a crashed run leaves one droppable object, never a pile. */
 const PROBE_ROLE = 'rls_verify_probe';
@@ -2305,6 +2306,9 @@ async function main() {
     );
     const apiExposed = apiCallable.rows.map((r) => `${r.fn} → ${r.role}`);
 
+    // NG-571: the query above is empty by construction where those two roles do not exist (live DB-2).
+    const publicFns = await publicExecutableFunctions(client);
+
     // RLS on with ZERO policies is deny-all for every non-owner role, fabrika_app
     // included: it reads 0 rows and every INSERT fails "new row violates
     // row-level security policy" (TASK-MUWDA86A7U4LK). Supabase's ensure_rls
@@ -2347,6 +2351,7 @@ async function main() {
 
     console.log(`Kiracıya özel model: ${models.length} · RLS açık tablo: ${rlsOn.size} · tenant_isolation politikası: ${hasPolicy.size}`);
     console.log(`RLS açık + 0 politika (deny-all): ${denyAll.rows.length} · RLS kapalı + anon/authenticated erişimi: ${apiOpenTables.length}`);
+    console.log(`PUBLIC EXECUTE tutan uygulama fonksiyonu (uzantılar hariç): ${publicFns.length}`);
     console.log(
       `system_scope tablosu: ${systemScopeTables.length} (${systemScopeTables.join(', ')}) · politika kümesi {system_scope} olmayan: ${policySetDrift.length}`
     );
@@ -2355,7 +2360,7 @@ async function main() {
       console.log(`\nℹ  Şemada olup veritabanında olmayan tablo (migration bekliyor): ${missingTable.join(', ')}`);
     }
 
-    if (missingRls.length > 0 || missingPolicy.length > 0 || missingForce.length > 0 || unsealed.length > 0 || apiExposed.length > 0) {
+    if (missingRls.length > 0 || missingPolicy.length > 0 || missingForce.length > 0 || unsealed.length > 0 || apiExposed.length > 0 || publicFns.length > 0) {
       console.error('\n❌ KİRACI İZOLASYONU EKSİK — bu bir ortam gürültüsü değil, güvenlik durumu.');
       if (missingRls.length > 0) console.error(`   RLS kapalı: ${missingRls.join(', ')}`);
       if (missingForce.length > 0) console.error(`   FORCE ROW LEVEL SECURITY yok (tablo sahibi politikaları atlıyor): ${missingForce.join(', ')}`);
@@ -2367,6 +2372,13 @@ async function main() {
       }
       if (apiExposed.length > 0) {
         console.error(`   Supabase API rolleri şema sahibinin fonksiyonlarını çağırabiliyor (/rest/v1/rpc): ${apiExposed.join(', ')}`);
+      }
+      if (publicFns.length > 0) {
+        console.error(
+          `   PUBLIC (her giriş rolü) şu fonksiyonları çağırabiliyor: ${publicFns
+            .map((f) => `${f.fn} (${f.definer ? 'SECURITY DEFINER' : 'INVOKER'}, sahip ${f.owner})`)
+            .join(', ')} → REVOKE ALL ON FUNCTION … FROM PUBLIC, gereken role adıyla GRANT (NG-571); sahip db:rls'i koşan rol değilse REVOKE'u o sahip koşar`
+        );
       }
       console.error('\n   Onarım: pnpm db:rls   (gerekirse önce pnpm db:rls-role)');
       process.exit(1);
