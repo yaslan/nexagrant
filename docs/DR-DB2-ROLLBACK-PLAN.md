@@ -102,8 +102,8 @@ Saklama önerisi: yerelde 7 gün (betik), R2'de yaşam döngüsü kuralı (RELEA
 | D4 | S4 geri dönüş yolu | (a) DNS / (b) veri taşıma / (c) bakım + karar | (c) ile başla | DB-1 teyidi (K13) yok. **Karar: C (bakım modu, sonra karar), kullanıcı, 2026-12-16.** |
 | D5 | DB-1 (Supabase) teyidi | Proje, bölge, host, erişilebilirlik | Teyit edilsin | S4 için şart. **Karar: A (canlı erişim ve son veri durumu kontrol edilsin; her okuma için ayrı onay), kullanıcı, 2026-12-16. Henüz koşulmadı.** |
 | D6 | `age` özel anahtarı ve R2 token'ı (K8) | Patron kasası / başka | Patron kasası; token yalnız yazma | RUNBOOK §8.1. **Karar: A (patron yönetir; anahtar yalnız parola yöneticisinde), kullanıcı, 2026-12-16.** |
-| D7 | Dış kalp atışı (K9) | Var / yok | Var | Yedek sessiz başarısızlığı için |
-| D8 | Yedekten geri yükleme provası sıklığı | Ayda bir / üç ayda bir | Ayda bir | RELEASE_CHECKLIST §4.2 önerisi |
+| D7 | Dış kalp atışı (K9) | Var / yok | Var | Yedek sessiz başarısızlığı için. **Karar: A (harici izleme servisi kurulsun), kullanıcı, 2026-12-16.** |
+| D8 | Yedekten geri yükleme provası sıklığı | Ayda bir / üç ayda bir | Ayda bir | RELEASE_CHECKLIST §4.2 önerisi. **Karar: A (ayda bir), kullanıcı, 2026-12-16.** |
 
 ## 5. Geri yükleme provası (izole DB)
 
