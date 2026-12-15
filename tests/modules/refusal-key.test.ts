@@ -5,9 +5,10 @@ import { moduleRefusalKey } from '@/lib/modules/refusal-key';
 /**
  * NG-559 (REVIEW-NG555-crw5 N-1): one refusal → one text key, for the M1 sender and the M8 button.
  *
- * The M8 action keeps its inline `e.reason === 'READ_ONLY_PLAN' ? ... : ...` (tests/api/api-error-body-guard
- * treats any value built from the caught error as a leak, even an enum lookup). This file pins that inline
- * rule to the shared helper, so the two cannot drift apart.
+ * NG-570: the M8 button shows the code as-is (no second reason→text table). The M8 action keeps its inline
+ * ternary, because tests/api/api-error-body-guard treats a helper call on the caught error as a leak; the
+ * per-caller pins that the two paths agree live in tests/m8-seat-candidates-form-errors.test.ts and
+ * tests/first-message-sender-errors.test.tsx. This file pins the map itself.
  */
 const GATE_REASONS: ModuleDenyReason[] = [
   'MODULE_OFF',

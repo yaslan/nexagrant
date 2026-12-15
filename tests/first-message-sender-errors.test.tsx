@@ -7,6 +7,17 @@ import { NextIntlClientProvider } from 'next-intl';
 import trMessages from '../messages/tr.json';
 import enMessages from '../messages/en.json';
 import { FirstMessageSender } from '@/modules/m1/ui/FirstMessageSender';
+import { moduleRefusalKey } from '@/lib/modules/refusal-key';
+import type { ModuleDenyReason } from '@/lib/modules/state-machine';
+
+const GATE_REFUSAL_REASONS: ModuleDenyReason[] = [
+  'MODULE_OFF',
+  'DEV_INTERNAL_ONLY',
+  'PILOT_MANAGERS_ONLY',
+  'PLAN_UPGRADE_REQUIRED',
+  'COMING_SOON',
+  'READ_ONLY_PLAN',
+];
 
 /**
  * NG-555 (Ö-2): the M1 gate answers 403 with a reason, and the sender must say why. A closed module
@@ -72,6 +83,15 @@ describe('FirstMessageSender refusal copy (NG-555 Ö-2)', () => {
   it('MODULE_OFF in English → the English module-off sentence', async () => {
     const text = await sendAndReadError('en', refusal('MODULE_OFF'));
     expect(text).toBe(enMessages.Consortium.outreach.send.error.moduleOff);
+  });
+
+  // NG-570 (NG-559 N-1): every gate refusal gets the sentence of the shared key (moduleRefusalKey), the
+  // same key the M8 button answers with (tests/m8-seat-candidates-form-errors.test.ts).
+  it.each(GATE_REFUSAL_REASONS)('%s → the sentence of the shared refusal key', async (reason) => {
+    const key = moduleRefusalKey(reason);
+    expect(key).not.toBeNull();
+    const text = await sendAndReadError('tr', refusal(reason));
+    expect(text).toBe(trMessages.Consortium.outreach.send.error[key as 'moduleOff' | 'readOnlyPlan']);
   });
 
   it('an unknown reason still falls back to the generic sentence', async () => {

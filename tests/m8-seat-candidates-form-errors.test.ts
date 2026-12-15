@@ -47,6 +47,18 @@ vi.mock('@/lib/modules/access', async () => {
 import { computeSeatCandidatesForm } from '@/modules/m8/server/actions';
 import { SeatNotFoundError } from '@/modules/m8/server/errors';
 import { ModuleAccessError } from '@/lib/modules/access-error';
+import { moduleRefusalKey } from '@/lib/modules/refusal-key';
+import type { ModuleDenyReason } from '@/lib/modules/state-machine';
+
+/** Every refusal the gate can attach to a ModuleAccessError (NG-570). */
+const GATE_REFUSAL_REASONS: ModuleDenyReason[] = [
+  'MODULE_OFF',
+  'DEV_INTERNAL_ONLY',
+  'PILOT_MANAGERS_ONLY',
+  'PLAN_UPGRADE_REQUIRED',
+  'COMING_SOON',
+  'READ_ONLY_PLAN',
+];
 
 /** What Prisma put in a real failure's message (tests/workspace-scoped-writes.test.ts). */
 const PRISMA_TEXT =
@@ -133,6 +145,17 @@ describe('computeSeatCandidatesForm error answers', () => {
     });
     expect(log).not.toHaveBeenCalled();
     expect(m.match).not.toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  // NG-570 (NG-559 N-1): the M8 button and the M1 sender must answer one refusal with one key. The M8
+  // answer is the shared map's key, so every gate refusal reason is pinned here, not just two.
+  test.each(GATE_REFUSAL_REASONS)('%s answers the shared refusal key (moduleRefusalKey), not a local one', async (reason) => {
+    m.gate = () => new ModuleAccessError('M8', 'OFF', reason);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const state = await computeSeatCandidatesForm({ status: 'idle' }, form());
+    expect(state).toEqual({ status: 'error', code: moduleRefusalKey(reason) });
+    expect(log).not.toHaveBeenCalled();
     log.mockRestore();
   });
 

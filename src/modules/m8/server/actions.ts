@@ -439,6 +439,9 @@ export async function computeSeatCandidatesForm(
     if (isForbiddenRole(e)) return { status: 'error', code: FORBIDDEN_ROLE_CODE };
     if (e instanceof SeatNotFoundError) return { status: 'error', code: SEAT_NOT_FOUND_CODE };
     // NG-555 (Ö-4): a module refusal is an answer, not a failure: no server log line, its own code.
+    // NG-570: the code must equal moduleRefusalKey(reason) for every gate reason; tests/m8-seat-candidates-form-errors.test.ts
+    // pins that. The comparison stays inline on purpose: a call with e.reason in the return value is a
+    // "returns what it caught" leak for tests/api/api-error-body-guard.test.ts.
     if (e instanceof ModuleAccessError) {
       return { status: 'error', code: e.reason === 'READ_ONLY_PLAN' ? READ_ONLY_PLAN_CODE : MODULE_OFF_CODE };
     }
