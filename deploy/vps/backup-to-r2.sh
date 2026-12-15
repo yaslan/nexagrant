@@ -39,14 +39,17 @@ command -v aws >/dev/null 2>&1 || fail "aws (AWS CLI v2) yok"
 REPO="${FONBRIDGE_REPO:-/opt/fonbridge}"
 export BACKUP_DIR="${BACKUP_DIR:-/var/backups/fonbridge}"
 export BACKUP_KEEP_DAYS="${BACKUP_KEEP_DAYS:-7}"
-ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+# R2_ENDPOINT_URL: yalnız test provası (yerel S3 uyumlu depo) için. Üretimde boş bırakılır;
+# varsayılan Cloudflare R2 uç noktasıdır.
+ENDPOINT="${R2_ENDPOINT_URL:-https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com}"
 
 # 1) Yerel yedek (şifreleme ve doğrulama pg-backup.sh içinde).
 bash "$REPO/scripts/backup/pg-backup.sh"
 
 # 2) En yeni döküm. Yalnız şifreli (.age) kabul edilir; .sha256 dosyaları hariç.
+# xargs -r: dosya yoksa `ls` cwd'de koşmaz (boş girdide GNU xargs yine çalıştırır).
 latest="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'fonbridge-*.dump.age' -print0 \
-  | xargs -0 ls -1t 2>/dev/null | head -n 1 || true)"
+  | xargs -0 -r ls -1t 2>/dev/null | head -n 1 || true)"
 [ -n "$latest" ] && [ -s "$latest" ] || fail "yerelde şifreli (.age) yeni döküm bulunamadı ($BACKUP_DIR)"
 case "$latest" in
   *.age) ;;
@@ -57,12 +60,16 @@ local_size="$(wc -c < "$latest" | tr -d ' ')"
 
 # 3) R2'ye kopyala: döküm + checksum. Anahtar ön eki ayrı tutulur (db/).
 export AWS_DEFAULT_REGION=auto
-aws s3 cp "$latest" "s3://${R2_BACKUP_BUCKET}/db/${name}" --endpoint-url "$ENDPOINT" --only-show-errors
-aws s3 cp "$latest.sha256" "s3://${R2_BACKUP_BUCKET}/db/${name}.sha256" --endpoint-url "$ENDPOINT" --only-show-errors
+aws s3 cp "$latest" "s3://${R2_BACKUP_BUCKET}/db/${name}" --endpoint-url "$ENDPOINT" --only-show-errors \
+  || fail "R2'ye döküm yüklenemedi (erişim, yetki veya ağ): $name"
+aws s3 cp "$latest.sha256" "s3://${R2_BACKUP_BUCKET}/db/${name}.sha256" --endpoint-url "$ENDPOINT" --only-show-errors \
+  || fail "R2'ye .sha256 yüklenemedi: $name"
 
 # 4) Uzak boyut yerelle aynı mı? Değilse yedek kopyası yok sayılır.
+# head-object s3:GetObject ister: yalnız PutObject yetkili token burada başarısız olur.
 remote_size="$(aws s3api head-object --bucket "$R2_BACKUP_BUCKET" --key "db/${name}" \
-  --endpoint-url "$ENDPOINT" --query ContentLength --output text)"
+  --endpoint-url "$ENDPOINT" --query ContentLength --output text)" \
+  || fail "R2 üzerinde yüklenen nesne okunamadı (head-object): $name"
 [ "$remote_size" = "$local_size" ] || fail "R2 boyutu ($remote_size) yerelle ($local_size) uyuşmuyor: $name"
 
 log "ok: $name ${local_size} bayt R2'de doğrulandı"
