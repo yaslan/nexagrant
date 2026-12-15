@@ -60,7 +60,8 @@
     "backup:db": "bash scripts/backup/pg-backup.sh",
     "backup:restore-drill": "bash scripts/backup/pg-restore-drill.sh",
     "backup:restore": "bash scripts/backup/pg-restore.sh",
-    "hooks:install": "git config core.hooksPath githooks && echo \"core.hooksPath=githooks ayarlandi\""
+    "hooks:install": "sh scripts/hooks-exec.sh --fix && git config core.hooksPath githooks && echo \"core.hooksPath=githooks ayarlandi\"",
+    "hooks:check": "sh scripts/hooks-exec.sh"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.123.0",

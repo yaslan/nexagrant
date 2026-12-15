@@ -36,6 +36,9 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+# NG-573: the migrations step runs a script directly; without its exec bit that is
+# exit 126. Give the bits back (or fail with a message) before any step runs.
+sh scripts/hooks-exec.sh --fix
 # shellcheck source=scripts/db-target.sh
 . scripts/db-target.sh
 
