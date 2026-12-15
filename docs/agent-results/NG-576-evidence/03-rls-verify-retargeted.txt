@@ -1,0 +1,125 @@
+DATABASE_URL_SYSTEM in .env: yes
+$ tsx scripts/check-rls-live.ts --require-db
+Kiracıya özel model: 77 · RLS açık tablo: 96 · tenant_isolation politikası: 77
+RLS açık + 0 politika (deny-all): 0 · RLS kapalı + anon/authenticated erişimi: 0
+PUBLIC EXECUTE tutan uygulama fonksiyonu (uzantılar hariç): 0
+system_scope tablosu: 7 (ContactBlock, CookieConsentRecord, ExpertFounderCounter, ExpertPreRegAttempt, ExpertPreRegistration, ProvinceLeadRoute, PublicLead) · politika kümesi {system_scope} olmayan: 0
+
+⚠  DATABASE_URL rolü fabrika (rolsuper=true, rolbypassrls=true) — RLS bu bağlantıda hiç uygulanmıyor.
+   Bu rolle yapılan bir izolasyon ölçümü GEÇERSİZDİR; RLS'e tabi bir rol aranıyor:
+
+Ölçüm rolü: fabrika_app (rolsuper=false, rolbypassrls=false) — kaynak: DATABASE_URL_RLS_TEST
+Sistem kapsamı rolü: fabrika_system (rolsuper=false, rolbypassrls=false) — kaynak: DATABASE_URL_SYSTEM
+   ✓ okuma (negatif): app.tenant_id yokken 14 dolu tablonun hepsi 0 satır döndü
+   ✓ okuma (pozitif): ConsortiumSeat kendi kiracısı bağlamında 4 satır döndü
+   ✓ kapsam (pozitif): enter_system_scope ile ConsortiumSeat tablosunda 4 satır göründü (tabloda 4)
+   ✓ sahte kapsam (set_config('app.system_scope','on',true)): 14 dolu tablonun hepsi 0 satır döndü
+   ✓ sahte kapsam (SET app.system_scope = 'on' (oturum; PGOPTIONS/options= ile aynı)): 14 dolu tablonun hepsi 0 satır döndü
+   ✓ sahte kapsam (önceki işlemin mührü yeniden oynatıldı (sistem rolü, aynı oturum)): 14 dolu tablonun hepsi 0 satır döndü
+   ✓ yazma (negatif): app.tenant_id yokken INSERT reddedildi
+   ✓ yazma (pozitif): kendi kiracısına INSERT kabul edildi (geri alındı)
+   ✓ yazma (çapraz): başka kiracıya INSERT reddedildi
+   ✓ mühür yetkisi: fabrika_app enter_system_scope çağrısında reddedildi (42501, ADR-0013 A)
+   ✓ ExpertPreRegistration: sistem kapsamı dışında okuma 0 satır (tabloda 0)
+   ✓ ExpertPreRegistration: sistem kapsamı dışında INSERT reddedildi
+   ✓ ExpertPreRegistration: okuma probu — sistem kapsamı dışında 0/1 satır (prob satırı dahil, geri alındı)
+   ✓ ExpertPreRegistration: sistem kapsamı (public-intake) içinde 1/1 satır görüldü
+   ✓ PublicLead: sistem kapsamı dışında okuma 0 satır (tabloda 0)
+   ✓ PublicLead: sistem kapsamı dışında INSERT reddedildi
+   ✓ PublicLead: okuma probu — sistem kapsamı dışında 0/1 satır (prob satırı dahil, geri alındı)
+   ✓ PublicLead: sistem kapsamı (public-intake) içinde 1/1 satır görüldü
+   ✓ ExpertFounderCounter: sistem kapsamı dışında okuma 0 satır (tabloda 1)
+   ✓ ExpertFounderCounter: sistem kapsamı dışında INSERT reddedildi
+   ✓ ExpertFounderCounter: ölçüm rolünde DELETE ve TRUNCATE yetkisi yok
+   ✓ ExpertFounderCounter: okuma probu — sistem kapsamı dışında 0/1 satır (prob satırı dahil, geri alındı)
+   ✓ ExpertFounderCounter: sistem kapsamı (public-intake) içinde 1/1 satır görüldü
+   ✓ ExpertPreRegAttempt: sistem kapsamı dışında okuma 0 satır (tabloda 0)
+   ✓ ExpertPreRegAttempt: sistem kapsamı dışında INSERT reddedildi
+   ✓ ExpertPreRegAttempt: okuma probu — sistem kapsamı dışında 0/1 satır (prob satırı dahil, geri alındı)
+   ✓ ExpertPreRegAttempt: sistem kapsamı (public-intake) içinde 1/1 satır görüldü
+   ✓ CookieConsentRecord: sistem kapsamı dışında okuma 0 satır (tabloda 0)
+   ✓ CookieConsentRecord: sistem kapsamı dışında INSERT reddedildi
+   ✓ CookieConsentRecord: okuma probu — sistem kapsamı dışında 0/1 satır (prob satırı dahil, geri alındı)
+   ✓ CookieConsentRecord: sistem kapsamı (cookie-consent) içinde 1/1 satır görüldü
+   ✓ ProvinceLeadRoute: sistem kapsamı dışında okuma 0 satır (tabloda 0)
+   ✓ ProvinceLeadRoute: sistem kapsamı dışında INSERT reddedildi
+   ✓ ProvinceLeadRoute: okuma probu — sistem kapsamı dışında 0/1 satır (prob satırı dahil, geri alındı)
+   ✓ ProvinceLeadRoute: sistem kapsamı (platform-admin) içinde 1/1 satır görüldü
+   ✓ ContactBlock: sistem kapsamı dışında okuma 0 satır (tabloda 0)
+   ✓ ContactBlock: sistem kapsamı dışında INSERT reddedildi
+   ✓ ContactBlock: okuma probu — sistem kapsamı dışında 0/1 satır (prob satırı dahil, geri alındı)
+   ✓ ContactBlock: sistem kapsamı (subject-scoped) içinde 1/1 satır görüldü
+   ✓ public-intake: ExpertPreRegistration kapsam dışında INSERT reddedildi
+   ✓ public-intake: ExpertFounderCounter kapsam dışında INSERT reddedildi
+   ✓ public-intake: ExpertPreRegAttempt kapsam dışında INSERT reddedildi
+   ✓ public-intake: PublicLead kapsam dışında INSERT reddedildi
+   ✓ public-intake: 83 system_scope tablosunda kapsam dışıyla aynı satır sayısı (yalnız ExpertPreRegistration, ExpertFounderCounter, ExpertPreRegAttempt, PublicLead açık)
+   ✓ public-intake: AuditEvent INSERT reddedildi
+   ✓ public-intake: ExpertPreRegistration INSERT kabul edildi (pozitif kontrol, geri alındı)
+   ✓ public-intake: ExpertFounderCounter INSERT kabul edildi (pozitif kontrol, geri alındı)
+   ✓ public-intake: ExpertPreRegAttempt INSERT kabul edildi (pozitif kontrol, geri alındı)
+   ✓ public-intake: PublicLead INSERT kabul edildi (pozitif kontrol, geri alındı)
+   ✓ public-intake: CookieConsentRecord INSERT reddedildi (NG-367: ayrı amaç)
+   ✓ cookie-consent: 86 system_scope tablosunda kapsam dışıyla aynı satır sayısı (yalnız CookieConsentRecord açık)
+   ✓ cookie-consent: AuditEvent INSERT reddedildi
+   ✓ cookie-consent: PublicLead INSERT reddedildi
+   ✓ cookie-consent: CookieConsentRecord INSERT kabul edildi (pozitif kontrol, geri alındı)
+   ✓ tenant-discovery: ContactBlock=0/1, CookieConsentRecord=0/1, ExpertPreRegAttempt=0/1, ExpertPreRegistration=0/1, ProvinceLeadRoute=0/1, PublicLead=0/1 — amaca kapalı
+   ✓ tenant-discovery: ExpertPreRegistration INSERT reddedildi
+   ✓ tenant-discovery: PublicLead INSERT reddedildi
+   ✓ tenant-discovery: ContactBlock INSERT reddedildi
+   ✓ tenant-discovery: CookieConsentRecord INSERT reddedildi
+   ✓ tenant-discovery: ProvinceLeadRoute INSERT reddedildi
+   ✓ tenant-discovery: 15 tablo kapsamla açıldı, amaca kapalı tablolar dışında her system_scope tablosunda tüm satırlar
+   ✓ subject-scoped: CookieConsentRecord=0/1, ExpertPreRegAttempt=0/1, ExpertPreRegistration=0/1, ProvinceLeadRoute=0/1, PublicLead=0/1 — amaca kapalı
+   ✓ subject-scoped: ExpertPreRegistration INSERT reddedildi
+   ✓ subject-scoped: PublicLead INSERT reddedildi
+   ✓ subject-scoped: CookieConsentRecord INSERT reddedildi
+   ✓ subject-scoped: ProvinceLeadRoute INSERT reddedildi
+   ✓ subject-scoped: 16 tablo kapsamla açıldı, amaca kapalı tablolar dışında her system_scope tablosunda tüm satırlar
+   ✓ platform-admin: 21 tablo kapsamla açıldı, her system_scope tablosunda tüm satırlar
+   ✓ platform-aggregate: ContactBlock=0/1, CookieConsentRecord=0/1, ProvinceLeadRoute=0/1, PublicLead=0/1 — amaca kapalı
+   ✓ platform-aggregate: PublicLead INSERT reddedildi
+   ✓ platform-aggregate: ContactBlock INSERT reddedildi
+   ✓ platform-aggregate: CookieConsentRecord INSERT reddedildi
+   ✓ platform-aggregate: ProvinceLeadRoute INSERT reddedildi
+   ✓ platform-aggregate: 17 tablo kapsamla açıldı, amaca kapalı tablolar dışında her system_scope tablosunda tüm satırlar
+   ✓ cross-tenant-job: 21 tablo kapsamla açıldı, her system_scope tablosunda tüm satırlar
+   ✓ cross-tenant-job: AuditEvent INSERT kabul edildi (pozitif kontrol, geri alındı)
+   ✓ expert-directory: ExpertDirectoryEntry yalnız kart sütunları (9: expertiseAreas, founderNumber, id, isFreelancer, languages, listOrder, programmes, province, roles)
+   ✓ expert-directory: ExpertDirectoryEntry security_barrier
+   ✓ expert-directory: ExpertDirectoryEntry güncellenemez
+   ✓ expert-directory: kapsam dışında ExpertDirectoryEntry 0 satır
+   ✓ expert-directory: 'cross-tenant-job' kapsamında ExpertDirectoryEntry 0 satır
+   ✓ expert-directory: mühürsüz (düz SET) amaçla ExpertPreRegistration ve ExpertDirectoryEntry 0 satır
+   ✓ expert-directory: ExpertPreRegistration 0 satır — fullName/email/orcid/linkedinUrl/ipHash/verifyTokenHash okunamıyor
+   ✓ expert-directory: ExpertDirectoryEntry pending/disabled prob satırı 0
+   ✓ expert-directory: ExpertDirectoryEntry verified + rızalı 1/1 satır görüldü (prob satırı dahil, geri alındı)
+   ✓ expert-directory: 87 system_scope tablosunda kapsam dışıyla aynı satır sayısı
+   ✓ expert-directory: ExpertPreRegistration UPDATE 0 satır
+   ✓ expert-directory: ExpertPreRegistration DELETE 0 satır
+   ✓ expert-directory: ExpertPreRegistration INSERT reddedildi
+   ✓ expert-directory: ExpertDirectoryEntry UPDATE reddedildi (cannot update view "ExpertDirectoryEntry")
+   ✓ expert-directory: ExpertDirectoryEntry DELETE reddedildi (cannot delete from view "ExpertDirectoryEntry")
+   ✓ expert-directory: ExpertDirectoryEntry INSERT reddedildi (cannot insert into view "ExpertDirectoryEntry")
+   ✓ append-only: CookieConsentRecord cookie-consent ile UPDATE 0, DELETE 0 satır
+   ✓ append-only: CookieConsentRecord cross-tenant-job ile DELETE 1 satır (saklama silmesi çalışıyor)
+   ✓ append-only: ExpertPreRegAttempt public-intake ile UPDATE 0, DELETE 0 satır
+   ✓ append-only: ExpertPreRegAttempt cross-tenant-job ile DELETE 1 satır (saklama silmesi çalışıyor)
+   ✓ append-only: ExpertPreRegistration public-intake ile UPDATE 0, DELETE 0 satır
+   ✓ append-only: ExpertPreRegistration cross-tenant-job ile DELETE 1 satır (saklama silmesi çalışıyor)
+   ✓ append-only: PublicLead public-intake ile UPDATE 0, DELETE 0 satır
+   ✓ append-only: PublicLead cross-tenant-job ile DELETE 1 satır (saklama silmesi çalışıyor)
+   ✓ salt-okur-amaç: ExpertPreRegistration platform-admin ile SELECT 1, UPDATE 0, DELETE 0, INSERT RLS reddi
+   ✓ salt-okur-amaç: ExpertPreRegistration platform-aggregate ile SELECT 1, UPDATE 0, DELETE 0, INSERT RLS reddi
+   ✓ salt-okur-amaç: ExpertPreRegistration cross-tenant-job ile UPDATE 1, DELETE 1 (saklama işi çalışıyor)
+   ✓ mühür-amaç: 8 amaç × 8 değer = 64 amaç değişikliği — mühür tutmuyor, okuma kapsam dışıyla aynı ({}), UPDATE 0, INSERT reddedildi
+   ✓ uzman-token-yazımı: 4 fonksiyon DEFINER + search_path + yalnız fabrika_app; yanlış token / saklı hash / başka e-posta 0 satır, kendi token 1; settle sonrası restore 0, pencere dışı restore 0, pencere içi 1 (NG-407)
+   ✓ uygulama rolü sahiplik: fabrika_app hiçbir public tablonun sahibi değil ve sahip rollerin üyesi değil (identity_write_guard muafiyeti kapalı)
+   ✓ kendi-rota-kapanışı: katalog doğru (DEFINER, search_path, yalnız fabrika_app); kiracısız çağrı reddedildi, yabancı kiracı 0 rota, bayrak kapalı
+   ✓ ilk-temas-temizliği: katalog doğru (argümansız, DEFINER, search_path, PUBLIC/anon/authenticated yok, fabrika_app EXECUTE)
+   ✓ istek-penceresi-temizliği: katalog doğru (argümansız, DEFINER, search_path, PUBLIC/anon/authenticated yok, fabrika_app EXECUTE)
+   ✓ RateLimitWindow DELETE: fabrika_app DELETE yetkisi yok (silme yalnız rate_limit_window_purge() üzerinden)
+
+✅ 77 kiracıya özel tabloda politika yerinde; fabrika_app rolüyle okuma 14 dolu tabloda kiracı sınırında reddedildi, yazma AiUsageLog üzerinde kiracı sınırında reddedildi.
+RLS_VERIFY_EXIT=0 ms=1186

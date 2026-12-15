@@ -314,7 +314,9 @@ Aynı UTC gününün sonunda `psql -Atq "$DATABASE_URL" -f m4-claims.sql | comm 
 
 ## 4. Yedekleme ve felaket kurtarma — betik var, canlı sunucu kararı bekliyor
 
-Yerel yedek ve geri yükleme provası repoda: `pnpm backup:db` (`scripts/backup/pg-backup.sh`, `pg_dump --format=custom`, dökümü `pg_restore --list` ile okuyup SHA-256 yazar) ve `pnpm backup:restore-drill` (`scripts/backup/pg-restore-drill.sh`, ayrı bir DB'ye geri yükler, tablo başına satır sayısını iki tarafta karşılaştırır) ve `pnpm backup:restore` (`scripts/backup/pg-restore.sh`, gerçek geri yükleme: önceden oluşturulmuş **boş** bir DB'ye yükler, dolu hedefi reddeder; §4.4). Zamanlayıcı, dış kopya ve saklama katmanları (4 haftalık / 12 aylık) **henüz yok**; sunucu belli olunca kurulur. Uygulama sunucusu belli olmadan (madde 1.2) bu bölümün 4.1 zamanlayıcısı kurulamaz; plan aşağıda.
+Yerel yedek ve geri yükleme provası repoda: `pnpm backup:db` (`scripts/backup/pg-backup.sh`, `pg_dump --format=custom`, dökümü `pg_restore --list` ile okuyup SHA-256 yazar) ve `pnpm backup:restore-drill` (`scripts/backup/pg-restore-drill.sh`, ayrı bir DB'ye geri yükler, tablo başına satır sayısını iki tarafta karşılaştırır) ve `pnpm backup:restore` (`scripts/backup/pg-restore.sh`, gerçek geri yükleme: önceden oluşturulmuş **boş** bir DB'ye yükler, dolu hedefi reddeder; §4.4). Zamanlayıcı, dış kopya ve saklama katmanları (4 haftalık / 12 aylık) **henüz yok**; sunucu belli olunca kurulur.
+
+**Durum (2026-12-16, NG-576; canlıda doğrulanmadı):** Canlı veritabanı DB-2 (VPS Postgres). Canlıda günlük otomatik yedek ve R2 kopyası **kurulu değil** (`deploy/vps/RUNBOOK.md` §4-D). DB-2 geri dönüş planı, dört senaryo ve patron kararları: `docs/DR-DB2-ROLLBACK-PLAN.md`. İzole DB'de geri yükleme provası (küçük veri): yedek 191 ms, geri yükleme 6,3 s, dolu hedef reddi exit 1, `db:rls` ve `rls:verify --require-db` yeşil. Canlı büyüklükte süre bilinmiyor; RPO/RTO ve yedek sıklığı patron kararıdır. Uygulama sunucusu belli olmadan (madde 1.2) bu bölümün 4.1 zamanlayıcısı kurulamaz; plan aşağıda.
 
 ### 4.1 Günlük yedek (öneri — sunucu belli olunca EKSİK kartı)
 
@@ -362,6 +364,9 @@ pnpm backup:restore /var/backups/fonbridge/fonbridge-<damga>.dump
 DATABASE_URL=postgresql://<sahip-rol>@localhost:5432/fabrika_restored pnpm db:rls && \
 DATABASE_URL=postgresql://<sahip-rol>@localhost:5432/fabrika_restored pnpm rls:verify --require-db
 #   → rls:verify uygulama rolüyle (DATABASE_URL_RLS_TEST) koşulur; süperkullanıcıyla anlamsız (FO-225 Bulgu 2)
+#   → NG-576 bulgusu: rls:verify sistem kapsamı bağlantısını DATABASE_URL_SYSTEM'den (yoksa .env'den) okur. Geri yüklenen
+#     DB .env'dekinden farklıysa üç URL de hedefe çevrilmeli: DATABASE_URL, DATABASE_URL_RLS_TEST, DATABASE_URL_SYSTEM.
+#     Yalnız ilk ikisi çevrilirse: "cannot import a snapshot from a different database", exit 1 (ölçüldü).
 #   → uygulamanın DATABASE_URL'ini yeni DB'ye çevir; eski DB'yi hemen silme
 #   → db:rls, prisma/rls.sql'i uygular (aşağıdaki DISABLE döngüsü dahil).
 #   → rls:verify --require-db (scripts/check-rls-live.ts): localhost kısıtı YOK; DATABASE_URL erişilemezse exit 1.
