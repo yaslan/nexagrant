@@ -3,11 +3,8 @@ import { prisma, withTenant, type TenantTx } from '@/lib/db';
 import { outreachAutoSendEnabled } from '@/lib/env';
 import { errorMessage } from '@/lib/errors';
 import { recordAlert } from '@/lib/observability/system-alert';
-import {
-  runTenantOutreachSteps,
-  type OutreachRunCounts,
-  type OutreachSender,
-} from '@/modules/m8/server/outreach-schedule';
+import { runTenantOutreachSteps, type OutreachRunCounts } from '@/modules/m8/server/outreach-schedule';
+import { sendOutreachSteps, sweepAbandonedSends, type OutreachSender } from '@/modules/m8/server/outreach-send';
 import { checkModuleAccessForTenant, type ModuleAccessResult } from '@/lib/modules/tenant-access';
 import type { SessionViewer } from '@/lib/modules/state-machine';
 
@@ -27,14 +24,19 @@ export interface OutreachStepsResult extends OutreachRunCounts {
   /** Tenants whose M8 is not open to the job: left untouched, their pending steps kept. */
   tenantsSkipped: number;
   tenantsFailed: number;
+  /** Steps whose mail nobody can confirm: the send ended unclear, or its worker died (NG-577). */
+  unconfirmed: number;
+  /** Send results that could not be written to the database; the next runs sweep them. */
+  resultsLost: number;
   autoSend: boolean;
   errors: string[];
 }
 
 /**
- * One run over every live tenant (or `tenantIds`): each tenant's due follow-up steps in one
- * transaction under its own scope. A tenant whose M8 is closed is skipped before any read or write
- * (its PENDING steps stay PENDING, so they resume once M8 is open). A tenant that fails is counted;
+ * One run over every live tenant (or `tenantIds`), each under its own scope: abandoned sends are
+ * given up, the due follow-up steps are planned in one transaction, and only after that commit the
+ * steps to mail are sent one by one with no transaction open (NG-577, outreach-send.ts). A tenant
+ * whose M8 is closed is skipped before any read or write (its PENDING steps stay PENDING, so they resume once M8 is open). A tenant that fails is counted;
  * it does not stop the others.
  *
  * `send` is not passed by the job: the seat stores no recipient address, so even with
@@ -53,7 +55,8 @@ export async function runOutreachSteps(options: {
   const runTenant: TenantRunner = options.runTenant ?? ((id, cb) => withTenant(id, cb));
   const moduleAccess = options.moduleAccess ?? ((id) => checkModuleAccessForTenant(id, 'M8', JOB_VIEWER));
   const out: OutreachStepsResult = {
-    tenants: 0, tenantsSkipped: 0, tenantsFailed: 0, drafted: 0, sent: 0, closed: 0, cancelled: 0, autoSend, errors: [],
+    tenants: 0, tenantsSkipped: 0, tenantsFailed: 0, drafted: 0, sent: 0, closed: 0, cancelled: 0, unconfirmed: 0, resultsLost: 0,
+    autoSend, errors: [],
   };
 
   // `Tenant` carries no tenant_isolation policy (prisma/rls.sql), so the list is readable here;
@@ -75,13 +78,35 @@ export async function runOutreachSteps(options: {
           out.tenantsSkipped++;
           continue;
         }
+        // The real clock, not `now`: a late run carries an old tick (outreach-send.ts).
+        out.unconfirmed += await runTenant(tenantId, (tx) => sweepAbandonedSends(tx, { tenantId, now: new Date() }));
+        const { send } = options;
+        const sendQueue: string[] = [];
         const c = await runTenant(tenantId, (tx) =>
-          runTenantOutreachSteps(tx, { tenantId, now, autoSend, ...(options.send ? { send: options.send } : {}) }),
+          runTenantOutreachSteps(tx, { tenantId, now, autoSend, ...(send ? { sendQueue } : {}) }),
         );
         out.drafted += c.drafted;
         out.sent += c.sent;
         out.closed += c.closed;
         out.cancelled += c.cancelled;
+        if (send && sendQueue.length > 0) {
+          const s = await sendOutreachSteps({
+            tenantId,
+            stepIds: sendQueue,
+            send,
+            runTenant,
+            mayContinue: async () => (await moduleAccess(tenantId)).allowed,
+          });
+          out.sent += s.sent;
+          out.drafted += s.drafted;
+          out.cancelled += s.cancelled;
+          out.unconfirmed += s.unconfirmed;
+          out.resultsLost += s.resultsLost;
+          if (s.errors.length > 0) {
+            out.tenantsFailed++;
+            out.errors.push(...s.errors);
+          }
+        }
       } catch (error) {
         out.tenantsFailed++;
         out.errors.push(errorMessage(error));
@@ -110,6 +135,15 @@ export const m8OutreachStepsTask = defineJob('m8-outreach-steps', async ({ tick 
       dedupeKey: 'm8-outreach-steps:failed',
     });
   }
+  if (r.resultsLost > 0) {
+    await recordAlert({
+      level: 'warn',
+      source: 'm8-outreach-steps',
+      message: `${r.resultsLost} outreach send results could not be written`,
+      meta: { resultsLost: r.resultsLost },
+      dedupeKey: 'm8-outreach-steps:results-lost',
+    });
+  }
   // `errors` stays out of the job log's summary: failure messages can carry row data.
   return {
     success: r.tenantsFailed === 0,
@@ -121,5 +155,6 @@ export const m8OutreachStepsTask = defineJob('m8-outreach-steps', async ({ tick 
     sent: r.sent,
     closed: r.closed,
     cancelled: r.cancelled,
+    unconfirmed: r.unconfirmed,
   };
 });

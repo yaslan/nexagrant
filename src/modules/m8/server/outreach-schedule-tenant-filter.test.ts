@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TenantTx } from '@/lib/db';
 import { runTenantOutreachSteps } from './outreach-schedule';
+import { sendOutreachSteps } from './outreach-send';
 
 /**
  * NG-548 (NG-541 follow-up): the four writes of runTenantOutreachSteps (cancel, close, send, draft)
@@ -29,7 +30,7 @@ const DAYS = [1, 5, 10, 14] as const;
 type Plain = Record<string, unknown>;
 type Where = Record<string, unknown>;
 
-const SCALAR_KEYS = new Set(['id', 'tenantId', 'status', 'seriesId', 'seatId', 'organizationId', 'day']);
+const SCALAR_KEYS = new Set(['id', 'tenantId', 'status', 'seriesId', 'seatId', 'organizationId', 'day', 'sendClaimToken']);
 
 /** Prisma-like evaluation of the subset of `where` the runner uses; anything else is an error. */
 function matches(row: Plain, where: Where): boolean {
@@ -68,9 +69,12 @@ function fakeDb(steps: Plain[], seats: Plain[]) {
         if (args.take !== undefined) hit = hit.slice(0, args.take);
         return hit;
       }),
+      findFirst: vi.fn(async (args: { where: Where }) => steps.find((r) => matches(r, args.where)) ?? null),
       updateMany,
     },
+    auditEvent: { create: vi.fn(async () => ({ id: 'ae-1' })) },
     consortiumSeat: {
+      findFirst: vi.fn(async (args: { where: Where }) => seats.find((r) => matches(r, args.where)) ?? null),
       findMany: vi.fn(async (args: { where: Where }) => seats.filter((r) => matches(r, args.where))),
     },
   };
@@ -134,7 +138,13 @@ describe('NG-548: runTenantOutreachSteps — every write is scoped to the tenant
     const db = scenario({ status: { 1: 'DRAFTED', 5: 'PENDING', 10: 'PENDING', 14: 'PENDING' }, due: [5] });
     const before = otherTenantRowsSnapshot(db);
     const send = vi.fn(async () => undefined);
-    const counts = await runTenantOutreachSteps(db.tx, { tenantId: TENANT, now: NOW, autoSend: true, send });
+    // NG-577: the plan queues the step, the sender claims it, sends it and writes the result.
+    const sendQueue: string[] = [];
+    const plan = await runTenantOutreachSteps(db.tx, { tenantId: TENANT, now: NOW, autoSend: true, sendQueue });
+    const sent = await sendOutreachSteps({
+      tenantId: TENANT, stepIds: sendQueue, send, runTenant: (_id, cb) => cb(db.tx), mayContinue: async () => true, clock: () => NOW,
+    });
+    const counts = { drafted: plan.drafted + sent.drafted, sent: sent.sent, closed: plan.closed, cancelled: plan.cancelled + sent.cancelled };
     expect(counts).toEqual({ drafted: 0, sent: 1, closed: 0, cancelled: 0 });
     expect(row(db, TENANT, 5)).toMatchObject({ status: 'SENT', doneAt: NOW });
     expect(send).toHaveBeenCalledTimes(1);

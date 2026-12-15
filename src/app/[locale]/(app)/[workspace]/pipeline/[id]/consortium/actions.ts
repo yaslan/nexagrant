@@ -21,7 +21,10 @@ import {
   withdrawSeatMemberAction,
   type SeatMemberRecordResult,
 } from '@/modules/m8/server/actions';
-import { markOutreachStepSent as markOutreachStepSentRow } from '@/modules/m8/server/outreach-sent';
+import {
+  markOutreachStepSent as markOutreachStepSentRow,
+  returnOutreachStepToDraft as returnOutreachStepToDraftRow,
+} from '@/modules/m8/server/outreach-sent';
 import { canSendFirstMessage } from './first-message-control';
 import { assertModuleAccess, assertModuleWrite } from '@/lib/modules/access';
 import {
@@ -116,6 +119,29 @@ export async function markOutreachStepSentAction(stepId: string): Promise<MarkOu
     markOutreachStepSentRow(tx, { tenantId, stepId, actorId: userId, now: new Date() }),
   );
   if (result !== 'marked') return { ok: false, code: OUTREACH_NOT_MARKABLE_CODE };
+  revalidatePath(PIPELINE_PATH, 'page');
+  return { ok: true };
+}
+
+/**
+ * NG-577 "Taslağa al": the app's mail could not be confirmed and the user says it did not go out. The
+ * step becomes a draft again; nothing is sent. Same doors as "Gönderdim": whoever may say "it went
+ * out" may say "it did not".
+ */
+const OUTREACH_NOT_RETURNABLE_CODE = 'outreachNotReturnable' as const;
+
+export type ReturnOutreachToDraftResult = { ok: true } | { ok: false; code: typeof OUTREACH_NOT_RETURNABLE_CODE };
+
+export async function returnOutreachStepToDraftAction(stepId: string): Promise<ReturnOutreachToDraftResult> {
+  const { tenantId, userId, role } = await requireTenantAction();
+  if (!canSendFirstMessage(role)) throw new ForbiddenRoleError('send_first_message');
+  await assertModuleWrite('M8');
+  const id = z.string().min(1).max(64).safeParse(stepId);
+  if (!id.success) return { ok: false, code: OUTREACH_NOT_RETURNABLE_CODE };
+  const result = await withTenant(tenantId, (tx) =>
+    returnOutreachStepToDraftRow(tx, { tenantId, stepId: id.data, actorId: userId, now: new Date() }),
+  );
+  if (result !== 'returned') return { ok: false, code: OUTREACH_NOT_RETURNABLE_CODE };
   revalidatePath(PIPELINE_PATH, 'page');
   return { ok: true };
 }

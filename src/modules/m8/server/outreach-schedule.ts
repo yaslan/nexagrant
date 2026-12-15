@@ -18,7 +18,8 @@ import type { TenantTx } from '@/lib/db';
  * `confirmSeatAssignment` stops the series at once; the `m8-outreach-steps` job re-reads the seat
  * before every step, so a seat changed by any other path stops at the next run too.
  *
- * Nothing here sends mail. A due step becomes a draft (status DRAFTED, template `invite` or
+ * Nothing here sends mail (NG-577: the sender is outreach-send.ts, and it never runs inside a
+ * transaction). A due step becomes a draft (status DRAFTED, template `invite` or
  * `followup` of src/modules/m1/outreach.ts) unless automatic sending is switched on AND a sender
  * is wired; `OUTREACH_AUTO_SEND_ENABLED` is off by default and stays off until the lawyer's
  * approval (spec §6). The day-14 step sends nothing either way: it records the end of a series
@@ -140,7 +141,7 @@ export function planOutreachSeries(args: {
  * The lock above covers the rows that exist when it is taken; these two rules are what keep the set
  * of rows fixed for the rest of the transaction. Break either and the lock order needs a new review.
  */
-async function lockSeriesSteps(tx: TenantTx, tenantId: string, seriesIds: readonly string[]): Promise<void> {
+export async function lockSeriesSteps(tx: TenantTx, tenantId: string, seriesIds: readonly string[]): Promise<void> {
   if (seriesIds.length === 0) return;
   await tx.$queryRaw`SELECT "id" FROM "OutreachStep" WHERE "tenantId" = ${tenantId} AND "seriesId" = ANY(${[...seriesIds]}::text[]) ORDER BY "id" FOR UPDATE`;
 }
@@ -212,11 +213,9 @@ export async function stopOutreachForSeat(
   return result.count;
 }
 
-/** Sends one step. Not wired in production: the seat stores no recipient address (NG-53). */
-export type OutreachSender = (step: { id: string; seatId: string; organizationId: string; day: number }) => Promise<void>;
-
 export interface OutreachRunCounts {
   drafted: number;
+  /** Always 0 from the plan below; the job adds what outreach-send.ts sent. */
   sent: number;
   closed: number;
   cancelled: number;
@@ -228,16 +227,21 @@ export const OUTREACH_SERIES_PAGE = 500;
 /**
  * Works one tenant's due steps (called by the `m8-outreach-steps` job inside `withTenant`).
  * Every write is conditional on `status: 'PENDING'`, so a rerun or an overlapping run writes
- * nothing twice. `autoSend` without a `send` drafts: switching the flag on alone sends nothing.
+ * nothing twice.
+ *
+ * NG-577: this takes no sender, so no mail can be sent while its transaction is open. With `autoSend`
+ * and a `sendQueue`, the step to mail stays PENDING and its id is appended to the queue; the caller
+ * sends the queue after the commit (sendOutreachSteps). `autoSend` without a queue drafts: switching
+ * the flag on alone sends nothing.
  */
 export async function runTenantOutreachSteps(
   tx: TenantTx,
-  args: { tenantId: string; now: Date; autoSend: boolean; send?: OutreachSender; pageSize?: number },
+  args: { tenantId: string; now: Date; autoSend: boolean; sendQueue?: string[]; pageSize?: number },
 ): Promise<OutreachRunCounts> {
-  const { tenantId, now, send } = args;
+  const { tenantId, now, sendQueue } = args;
   const pageSize = args.pageSize ?? OUTREACH_SERIES_PAGE;
   if (!isPresentId(tenantId)) throw new Error('runTenantOutreachSteps: tenantId is required');
-  const autoSend = args.autoSend && send !== undefined;
+  const autoSend = args.autoSend && sendQueue !== undefined;
   const counts: OutreachRunCounts = { drafted: 0, sent: 0, closed: 0, cancelled: 0 };
 
   // The page is cut by SERIES, not by step: a `take` over steps could end between two due steps
@@ -295,14 +299,8 @@ export async function runTenantOutreachSteps(
       } else if (step.action === 'close') {
         const r = await tx.outreachStep.updateMany({ where, data: { status: 'DONE', outcome: 'NO_RESPONSE', doneAt: now } });
         counts.closed += r.count;
-      } else if (step.action === 'send' && send) {
-        const row = steps.find((s) => s.id === step.id)!;
-        // Claim first, then send: a send that throws rolls the claim back with the transaction.
-        const r = await tx.outreachStep.updateMany({ where, data: { status: 'SENT', doneAt: now } });
-        if (r.count > 0) {
-          await send({ id: row.id, seatId: row.seatId, organizationId: row.organizationId, day: row.day });
-          counts.sent += 1;
-        }
+      } else if (step.action === 'send' && sendQueue) {
+        sendQueue.push(step.id);
       } else {
         const r = await tx.outreachStep.updateMany({ where, data: { status: 'DRAFTED', doneAt: now } });
         counts.drafted += r.count;

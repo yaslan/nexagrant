@@ -825,6 +825,9 @@
           "PLANNED": "Planlandı",
           "DRAFT_READY": "Taslak hazır",
           "MARKED_SENT": "Gönderildi (siz işaretlediniz)",
+          "SENDING": "Gönderiliyor",
+          "APP_SENT": "Gönderildi (uygulama)",
+          "SEND_UNCONFIRMED": "Gönderildiği doğrulanamadı",
           "ACCEPTED": "Kuruluş kabul etti",
           "DECLINED": "Kuruluş reddetti",
           "SUPERSEDED": "Koltuk değişti, seri durdu",
@@ -832,7 +835,10 @@
           "NO_RESPONSE": "Yanıt gelmedi, seri kapandı"
         },
         "markSent": "Gönderdim",
-        "markFailed": "İşaretlenemedi. Sayfayı yenileyip tekrar deneyin."
+        "markFailed": "İşaretlenemedi. Sayfayı yenileyip tekrar deneyin.",
+        "returnToDraft": "Taslağa al",
+        "returnFailed": "Taslağa alınamadı. Sayfayı yenileyip tekrar deneyin.",
+        "unconfirmedHint": "Uygulama bu e-postayı yeniden göndermez. Gittiyse “Gönderdim”i, gitmediyse “Taslağa al”ı seçin."
       },
       "send": {
         "button": "Onayla ve gönder",

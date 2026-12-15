@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const requireTenantAction = vi.hoisted(() => vi.fn());
 const markRow = vi.hoisted(() => vi.fn(async () => 'marked' as const));
+const returnRow = vi.hoisted(() => vi.fn(async (): Promise<string> => 'returned'));
 const h = vi.hoisted(() => ({
   auth: vi.fn(),
   moduleStateFindMany: vi.fn(),
@@ -26,11 +27,11 @@ vi.mock('@/lib/db', async (importOriginal) => ({
     cb({ moduleState: { findMany: h.moduleStateFindMany } }),
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
-vi.mock('@/modules/m8/server/outreach-sent', () => ({ markOutreachStepSent: markRow }));
+vi.mock('@/modules/m8/server/outreach-sent', () => ({ markOutreachStepSent: markRow, returnOutreachStepToDraft: returnRow }));
 
 const { ForbiddenRoleError } = await import('@/lib/tenant');
 const { ModuleAccessError } = await import('@/lib/modules/access');
-const { markOutreachStepSentAction } = await import('./actions');
+const { markOutreachStepSentAction, returnOutreachStepToDraftAction } = await import('./actions');
 
 const SESSION = {
   user: { id: 'user-1' },
@@ -112,5 +113,41 @@ describe('markOutreachStepSentAction (NG-19 B-1 role door, NG-540 M8 module door
     expect(err).toBeInstanceOf(ModuleAccessError);
     expect((err as InstanceType<typeof ModuleAccessError>).reason).toBe('READ_ONLY_PLAN');
     expect(markRow).not.toHaveBeenCalled();
+  });
+});
+
+describe('returnOutreachStepToDraftAction (NG-577 "Taslağa al"): the same doors as "Gönderdim"', () => {
+  beforeEach(() => {
+    returnRow.mockClear();
+    requireTenantAction.mockReset();
+    requireTenantAction.mockResolvedValue({ tenantId: 'tenant-1', userId: 'user-1', role: 'TENANT_OWNER' });
+    arrangeM8({ status: 'ON', allowed: ['M8'] });
+  });
+
+  it.each(['PIPELINE_MANAGER', 'WRITER', 'MEMBER'])('%s is refused with FORBIDDEN_ROLE and nothing is written', async (role) => {
+    requireTenantAction.mockResolvedValue({ tenantId: 'tenant-1', userId: 'user-1', role });
+    const err = await returnOutreachStepToDraftAction('st-1').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ForbiddenRoleError);
+    expect(returnRow).not.toHaveBeenCalled();
+  });
+
+  it('an allowed role writes once, as the signed-in user', async () => {
+    await expect(returnOutreachStepToDraftAction('st-1')).resolves.toEqual({ ok: true });
+    expect(returnRow).toHaveBeenCalledTimes(1);
+    expect(returnRow).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ tenantId: 'tenant-1', stepId: 'st-1', actorId: 'user-1' }));
+  });
+
+  it('a malformed id, and a step that is no longer unconfirmed, get one code', async () => {
+    await expect(returnOutreachStepToDraftAction('')).resolves.toEqual({ ok: false, code: 'outreachNotReturnable' });
+    expect(returnRow).not.toHaveBeenCalled();
+    returnRow.mockResolvedValueOnce('not_returnable');
+    await expect(returnOutreachStepToDraftAction('st-1')).resolves.toEqual({ ok: false, code: 'outreachNotReturnable' });
+  });
+
+  it('M8 switched off → refused with MODULE_OFF, nothing written', async () => {
+    arrangeM8({ status: 'OFF', allowed: ['M8'] });
+    const err = await returnOutreachStepToDraftAction('st-1').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ModuleAccessError);
+    expect(returnRow).not.toHaveBeenCalled();
   });
 });
