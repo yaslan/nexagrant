@@ -280,6 +280,7 @@ export default async function BelediyeCagrilariPage({
               <Link
                 key={o}
                 href={`${pagePath(locale)}?orgType=${o}`}
+                prefetch={false}
                 aria-current={o === orgType ? 'page' : undefined}
                 className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
                   o === orgType

@@ -57,6 +57,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { prisma } from '../src/lib/db';
+import { PRODUCT_NAME } from '../src/lib/brand';
 import { DEFAULT_SCORING_WEIGHTS } from '../src/lib/scoring/defaults';
 import {
   DEFAULT_G0_RULES,
@@ -1002,7 +1003,7 @@ async function main(): Promise<number> {
         const smtp = smtpConfigFromEnv();
         if (!smtp) throw new Error('--send requires SMTP_HOST in the environment');
         const data = await sendMail(createSmtpTransport(smtp), smtp, {
-          from: process.env.SMTP_FROM || `Fabrika Beta <${BETA_SUPPORT_EMAIL}>`,
+          from: process.env.SMTP_FROM || `${PRODUCT_NAME} Beta <${BETA_SUPPORT_EMAIL}>`,
           to: assignment.partner.contactEmail,
           subject: email.subject,
           html: email.html,

@@ -52,7 +52,13 @@ async function findLanded(tx: TenantTx, tenantId: string, sourceRef: string): Pr
   if (!deal?.primaryContactId) return null;
   const task = await tx.dealTask.findFirst({ where: { tenantId, sourceRef }, select: { id: true } });
   if (!task) return null;
-  return { organizationId: deal.organizationId, contactId: deal.primaryContactId, dealId: deal.id, taskId: task.id };
+  // NG-516: a hidden person never comes back through a duplicate answer. The deal keeps the link
+  // (the purge nulls it later); the answer just does not name the person.
+  const contact = await tx.leadContact.findFirst({
+    where: { id: deal.primaryContactId, tenantId, deletedAt: null },
+    select: { id: true },
+  });
+  return { organizationId: deal.organizationId, contactId: contact?.id ?? null, dealId: deal.id, taskId: task.id };
 }
 
 /** The write itself; the caller owns the tenant transaction. */

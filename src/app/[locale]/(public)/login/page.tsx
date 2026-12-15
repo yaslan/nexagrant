@@ -2,6 +2,7 @@ import React, { Suspense } from 'react';
 import { connection } from 'next/server';
 import { getTranslations } from 'next-intl/server';
 import { configuredOAuthProviders, isDemoLoginEnabled } from '@/lib/demo-login';
+import { signupInviteOnly } from '@/lib/env';
 import AuthCard from './AuthCard';
 
 export default async function LoginPage({
@@ -16,6 +17,7 @@ export default async function LoginPage({
   await connection();
   const demoLoginEnabled = isDemoLoginEnabled();
   const oauthProviders = configuredOAuthProviders();
+  const signupClosed = signupInviteOnly();
 
   return (
     <div className="flex-1 flex flex-col bg-background selection:bg-accent selection:text-white">
@@ -26,6 +28,7 @@ export default async function LoginPage({
             defaultMode="login"
             demoLoginEnabled={demoLoginEnabled}
             oauthProviders={oauthProviders}
+            signupClosed={signupClosed}
           />
         </Suspense>
       </main>

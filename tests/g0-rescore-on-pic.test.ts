@@ -165,7 +165,11 @@ describe.skipIf(!HAS_DB)('FO-384: stored G0 scores follow a PIC change', () => {
     await prisma.topicMatch.deleteMany({ where: { tenantId: { in: tenants } } });
     await prisma.opportunity.deleteMany({ where: { tenantId: { in: tenants } } });
     await prisma.topic.deleteMany({ where: { id: requireId(topicId, 'topicId') } });
-    await prisma.call.deleteMany({ where: { id: requireId(`${key}-c`, 'call') } });
+    // Every Call on this programme, not only ours: tests/m18-ai.live.test.ts attaches its own Call to
+    // whatever programme `findFirst()` returns in the shared DB, and that Call would block the delete below
+    // (Call_programmeId_fkey). Deal and the other Call dependents cascade or set null; Topic has no onDelete,
+    // so a foreign Call that owns a Topic still fails here, loudly (no catch, no skip).
+    await prisma.call.deleteMany({ where: { programmeId: requireId(`${key}-pr`, 'programme') } });
     await prisma.programme.deleteMany({ where: { id: requireId(`${key}-pr`, 'programme') } });
     await prisma.cordisParticipation.deleteMany({ where: { projectId: requireId(`${key}-p`, 'project') } });
     await prisma.cordisProject.deleteMany({ where: { id: requireId(`${key}-p`, 'project') } });

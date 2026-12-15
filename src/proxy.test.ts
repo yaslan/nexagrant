@@ -12,6 +12,8 @@ async function loadProxyWithNodeEnv(nodeEnv: string) {
   vi.stubEnv('NODE_ENV', nodeEnv);
   // env.ts refuses the public test-fixture tax-id key in production; give it a fresh real key.
   vi.stubEnv('TAX_ID_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
+  // NG-502 Ö-3: production refuses to start without its own opt-out key; give it one.
+  vi.stubEnv('EMAIL_OPTOUT_SECRET', randomBytes(32).toString('base64'));
   const mod = await import('./proxy');
   return mod.proxy;
 }

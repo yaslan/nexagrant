@@ -298,8 +298,8 @@ describe.skipIf(!HAS_DB)('M17 credit follow-ups (FO-317, live, fabrika_app)', ()
 
     expect({ waited, settledWhileHeld }).toEqual({ waited: true, settledWhileHeld: false });
     expect(run).toMatchObject({ ok: true });
-    // The delivered result keeps its charge: one debit, no refund.
-    expect(await ledgerFor(id)).toEqual([-PRICE]);
+    // The delivered result keeps its charge: one debit, its settle marker (zero delta), no refund (NG-498).
+    expect(await ledgerFor(id)).toEqual([-PRICE, 0]);
     const row = await admin.interregAnalysis.findUnique({ where: { id }, select: { status: true } });
     expect(row?.status ?? null).toBe(writer.after);
   });

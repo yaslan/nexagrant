@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { systemRls } from './helpers/system-role';
 import type { PrismaClient } from '@prisma/client';
 import { createTranslator } from 'next-intl';
 import tr from '../messages/tr.json';
@@ -68,7 +69,7 @@ function run(mode: 'INSTANT' | 'WEEKLY', mailer: (m: MailMessage) => Promise<voi
     mailer,
     now,
     translatorFor: () => t,
-    systemScope: (cb) => withSystemScopeOn(state.rls!, 'cross-tenant-job', 'test.ng43', cb),
+    systemScope: (cb) => withSystemScopeOn(systemRls(), 'cross-tenant-job', 'test.ng43', cb),
     runTenant: (tenantId, cb) => withTenantOn(state.rls!, tenantId, cb),
   });
 }

@@ -56,6 +56,10 @@ const KNOWN: Record<string, string> = {
   'src/modules/m8/server/member-stage.ts loiDocumentUrl: seat.loiDocumentUrl': 'same `seat` row as above; NG-368 lock on the letter document',
   'src/modules/m8/server/seat-transitions.ts organizationId: current.organizationId':
     'NG-364: the `current` row findFirst read just above on `{ id, tenantId }` (both checked by isPresentId); a nullable column, so `null` or a string, never undefined; it only narrows a where that already has id and tenantId',
+  'src/modules/m8/server/seat-member-records.ts organizationId: seat.organizationId':
+    'NG-390: the `seat` row findFirst read just above on `{ id, opportunityId, tenantId }` (ids checked by isPresentId at the top); a nullable column, so `null` or a string, never undefined; the same where also pins id, opportunityId and tenantId, so it only narrows the row that was read',
+  'src/modules/m8/server/seat-member-records.ts partnerOrgId: seat.partnerOrgId':
+    'NG-390: the same `seat` row as above; a nullable column read back (null or a string, never undefined), and the where also pins the id and tenantId',
   'src/modules/m8/server/seat-transitions.ts organizationId: seat.organizationId':
     'NG-420: the `seat` row findFirst read just above in declineInvitedSeat on `{ id, opportunityId, tenantId }` (ids checked by isPresentId at the top); a nullable column, so `null` or a string, never undefined; the same where also pins status INVITED, so it only narrows the row that was read',
   'src/lib/billing/public-sector-plans.ts planVersionId: version.id': 'id of the row created one statement above',
@@ -84,6 +88,14 @@ const KNOWN: Record<string, string> = {
     'NG-375 B-2: `ids` is the `id` column of the batch `findMany` (take = PURGE_BATCH_SIZE) read just above in deleteInBatches; a primary key, never undefined, never client input; an empty array matches nothing',
   'src/lib/expert-prereg/server/retention.ts in: ids':
     'NG-375 B-2: `ids` is the `id` column of the batch `findMany` (take = PURGE_BATCH_SIZE) read just above in deleteInBatches; a primary key, never undefined, never client input; an empty array matches nothing',
+  'src/lib/lead-contact/retention.ts in: ids':
+    'NG-496: `ids` is the `id` column of the batch `findMany` (take = PURGE_BATCH_SIZE, `{ tenantId, deletedAt < cutoff }`) read just above in purgeTenant; a primary key, never undefined, never client input; an empty array matches nothing. The `primaryContactId` and `id` filters sit beside a `tenantId` scope.',
+  'src/lib/lead-contact/retention.ts { tenantId } (shorthand)':
+    'NG-496: `tenantId` is the tenant of the withTenant transaction the purge runs in (the id the tenant list was read from), never client input; `ids` beside it are primary keys read in the same transaction.',
+  'src/modules/m18/server/lead-contact-hide.ts { id } (shorthand)':
+    'NG-516: `id` is the return value of LeadContactIdSchema.parse(leadContactId) one line above, which throws on anything outside the id pattern; never undefined, never raw client input.',
+  'src/modules/m18/server/lead-contact-hide.ts { tenantId } (shorthand)':
+    'NG-516: `tenantId` is the function parameter; the server action passes the session tenant from requireTenantAction and runs the call inside withTenant, so it is never client input.',
   'src/lib/invitations/retention.ts AND: [{ tenantId }, due]':
     '`tenantId` is a `groupBy` key of Invitation rows (non-null column); `due` comes from purgeableInvitationWhere, which throws on an invalid cutoff; cron input, no client',
   'src/lib/relationships/stale-reminder.ts lastContactAt: r.lastContactAt':

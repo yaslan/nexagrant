@@ -70,7 +70,8 @@ export type LeadIntakeRefusal =
 
 export interface LeadIntakeIds {
   organizationId: string;
-  contactId: string;
+  /** Null on a duplicate answer when the administrator has since hidden that person (NG-516). */
+  contactId: string | null;
   dealId: string;
   taskId: string;
 }

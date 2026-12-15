@@ -17,7 +17,9 @@ pnpm privacy:publish-check
 node_modules/.bin/vitest run tests/privacy-notice.test.ts
 node_modules/.bin/prisma generate
 # R2_PUBLIC_HOST comes from build-package.sh (docker -e); next.config freezes it.
-NODE_ENV=production DEMO_LOGIN_ENABLED=false NEXT_PUBLIC_APP_URL=https://nexagrant.com R2_PUBLIC_HOST="${R2_PUBLIC_HOST:-}" pnpm build
+# NG-488: the commit and the build instant are frozen into the bundle (next.config.ts `env`); /api/health shows them.
+NODE_ENV=production DEMO_LOGIN_ENABLED=false NEXT_PUBLIC_APP_URL=https://nexagrant.com R2_PUBLIC_HOST="${R2_PUBLIC_HOST:-}" \
+  FB_BUILD_COMMIT="$SRC_COMMIT" FB_BUILD_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" pnpm build
 echo BUILD_OK
 # Scheduled-job worker as one CJS file; @prisma/client resolves from the standalone node_modules.
 node_modules/esbuild/bin/esbuild scripts/jobs-worker.ts --bundle --platform=node --target=node22 --format=cjs \

@@ -72,7 +72,7 @@ Bu üç yüzey modül kapısına bağlı değildir (`moduleGate` / `assertModule
 
 - Ücretli satın alma, fatura, sözleşme (pilot ücretsizdir; §5 pilot sonrası içindir).
 - Belediyenin kendi sistemleriyle entegrasyon (EBYS, muhasebe).
-- Başvuru formunun Fabrika tarafından yazılması. Fabrika aracı ve yöntemi sağlar; başvuruyu belediye ekibi yazar ve gönderir.
+- Başvuru formunun NexaGrant tarafından yazılması. NexaGrant aracı ve yöntemi sağlar; başvuruyu belediye ekibi yazar ve gönderir.
 
 ## 3. Hangi programlar? (önemli düzeltme)
 
@@ -85,7 +85,7 @@ Kart metni hafta 5–8 için "CERV **veya** Erasmus+" diyor. Resmî kaynaklarla 
 
 ## 4. Haftalık akış
 
-| Hafta | Aşama                    | Belediyenin yapacağı                                               | Fabrika'nın yapacağı                                                                            | Hafta sonu kanıtı                             |
+| Hafta | Aşama                    | Belediyenin yapacağı                                               | NexaGrant'ın yapacağı                                                                            | Hafta sonu kanıtı                             |
 | ----- | ------------------------ | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | 1     | Karne + onboarding       | 4 birim karneyi doldurur; 6 kullanıcı hesabını açar                | 60 dk onboarding oturumu; kiracıyı ve davetleri hazırlar; kurum sahibiyle modülleri açar (§2.2) | 4 karne sonucu; 6 aktif hesap                 |
 | 2     | Radar taraması           | AB birimi radarı birimlerle birlikte tarar; ilgi listesi çıkarır   | Karne eksiklerine göre radarda filtre önerir                                                    | Kayıtlı arama ve 5–10 çağrılık ilgi listesi   |

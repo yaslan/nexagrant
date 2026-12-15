@@ -14,8 +14,10 @@ import { visibleSeatCandidates } from '@/lib/scoring/seat-candidate-view';
 import { findOpportunityTopic } from '@/modules/m8/server/matching';
 import { listBudgetShares, type BudgetShareView } from '@/lib/gates/readiness-records';
 import { loadG1ConsortiumInputs, type G1ConsortiumInputs } from '@/lib/gates/g1-consortium';
-import { groupDraftedStepsBySeat, loadDraftedOutreachSteps, visibleDraftedSteps } from '@/modules/m8/server/outreach-drafts';
+import { closedSeriesIds, groupDraftedStepsBySeat, loadDraftedOutreachSteps, visibleDraftedSteps } from '@/modules/m8/server/outreach-drafts';
+import { buildOutreachCalendars, loadOutreachSeriesRows, type OutreachCalendar } from '@/modules/m8/server/outreach-calendar';
 import { buildSeatDrafts, type OutreachTemplateSet, type SeatDraftView } from './seat-drafts';
+import { canSendFirstMessage, loadFirstMessageControl } from './first-message-control';
 
 /** `CordisOrganization` columns this page maps onto the manager's `OrgInfo`. */
 interface CordisOrgRow {
@@ -73,7 +75,7 @@ export default async function ConsortiumPage({
   params: Promise<{ id: string; locale: string; workspace: string }>;
 }) {
   const { id, locale, workspace } = await params;
-  const { tenantId, role } = await requireTenantPageRole(locale, 'view_proposal');
+  const { tenantId, role, isPlatformAdmin } = await requireTenantPageRole(locale, 'view_proposal');
   const locked = await moduleGate('M8', locale);
   if (locked) return locked;
 
@@ -87,11 +89,12 @@ export default async function ConsortiumPage({
   let budgetShares: BudgetShareView[] = [];
   let budgetSharesFailed = false;
   let drafts: Record<string, SeatDraftView[]> = {};
+  let calendars: Record<string, OutreachCalendar> = {};
 
   try {
     opportunity = await withTenant<ConsortiumOpportunity | null>(tenantId, (tx) =>
       tx.opportunity.findFirst({
-        where: { id, tenantId },
+        where: { id, tenantId, deletedAt: null },
       })
     );
 
@@ -210,7 +213,7 @@ export default async function ConsortiumPage({
 
       // NG-422 (K2-3): the DRAFTED follow-ups of these seats. outreach-schedule.ts writes them and
       // nothing else showed them. The text is the m1 template of the UI locale, filled from this
-      // page's own data; the mail is only ever opened by the user (mailto, empty recipient).
+      // page's own data; the user approves each one and the app sends it (NG-97), with no address stored.
       // A failed draft read empties only the drafts list (like the budget column above): the live
       // demand badge and the G1 band above and below stay on screen.
       try {
@@ -229,7 +232,11 @@ export default async function ConsortiumPage({
           const projectTitle = opportunity.title;
           // NG-422 (K1-1): the visibility rule lives in visibleDraftedSteps (one place). The
           // institution is the step's own organisation, not the seat's current one.
-          const shown = visibleDraftedSteps(draftedSteps, seats);
+          // NG-538: the closed-series set comes from the rows of the same seats (closedSeriesIds).
+          const seriesRows = await withTenant(tenantId, (tx) =>
+            loadOutreachSeriesRows(tx, tenantId, seats.map((s) => s.id))
+          );
+          const shown = visibleDraftedSteps(draftedSteps, seats, closedSeriesIds(seriesRows));
           drafts = buildSeatDrafts(groupDraftedStepsBySeat(shown), templates, (step) => ({
             institution: orgs.find((o) => o.id === step.organizationId)?.name ?? '',
             callCode: topic?.identifier ?? '',
@@ -240,6 +247,18 @@ export default async function ConsortiumPage({
         console.error(`[ConsortiumPage] seat drafts failed for ${id}: ${errorMessage(e)}`);
         drafts = {};
       }
+    }
+
+    // NG-19 (FE-3.3): the Gün 1/5/10/14 calendar of each seat, read from the same OutreachStep rows.
+    // A failed read empties only the calendars; the rest of the screen stays.
+    try {
+      const seriesRows = await withTenant(tenantId, (tx) =>
+        loadOutreachSeriesRows(tx, tenantId, seats.map((s) => s.id))
+      );
+      calendars = buildOutreachCalendars(seriesRows, seats);
+    } catch (e) {
+      console.error(`[ConsortiumPage] outreach calendars failed for ${id}: ${errorMessage(e)}`);
+      calendars = {};
     }
   } catch (e) {
     // Reported, not replaced with an invented opportunity (CLAUDE.md rule 6).
@@ -264,6 +283,14 @@ export default async function ConsortiumPage({
   // "We could not read it" and "this tenant has no such opportunity" are two
   // different answers, and only the second one is a 404.
   const t = await getTranslations({ locale, namespace: 'Consortium' });
+
+  // NG-97: the app's own first-message send. A failed read keeps it closed (fail closed).
+  const firstMessage = queryFailed
+    ? { enabled: false, canSend: false, fields: null, missing: [] }
+    : await loadFirstMessageControl(tenantId, role).catch((e) => {
+        console.error(`[ConsortiumPage] first-message control failed for ${id}: ${errorMessage(e)}`);
+        return { enabled: false, canSend: false, fields: null, missing: [] };
+      });
 
   if (queryFailed) {
     return (
@@ -303,7 +330,9 @@ export default async function ConsortiumPage({
 
       <ConsortiumManager
         canConfirm={canConfirmSeat(role)}
+        isPlatformAdmin={isPlatformAdmin}
         opportunityId={id}
+        opportunityHref={`/${locale}/${workspace}/pipeline/${id}`}
         seats={seats}
         candidates={candidates}
         orgMap={orgMap}
@@ -311,6 +340,9 @@ export default async function ConsortiumPage({
         g1={g1}
         budgetShares={budgetSharesFailed ? null : budgetShares}
         drafts={drafts}
+        calendars={calendars}
+        canMarkOutreachSent={canSendFirstMessage(role)}
+        firstMessage={firstMessage}
       />
     </div>
   );

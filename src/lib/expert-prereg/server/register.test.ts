@@ -696,21 +696,25 @@ describe('FO-45 · pending re-issue, daily mail quota, AUTH_SECRET key', () => {
     expect(rows).toHaveLength(0);
   });
 
-  it('keys the IP hash with AUTH_SECRET when neither the salt option nor EXPERT_PREREG_IP_SALT is given (crw2 MINOR-B)', async () => {
-    const previous = process.env.AUTH_SECRET;
-    process.env.AUTH_SECRET = 'test-auth-secret-for-fo45-0123456789';
+  it('keys the IP hash with AUTH_SECRET (read through env.ts) when neither the salt option nor EXPERT_PREREG_IP_SALT is given (crw2 MINOR-B, NG-521)', async () => {
+    // env.ts parses the environment once, at import: stub the variables, then load fresh modules.
+    // A blank EXPERT_PREREG_IP_SALT is the same as unset (blankToUndefined in env.ts).
+    vi.stubEnv('AUTH_SECRET', 'test-auth-secret-for-fo45-0123456789');
+    vi.stubEnv('EXPERT_PREREG_IP_SALT', '');
+    vi.resetModules();
     try {
+      const fresh = await import('./register');
+      const { authSecret } = await import('@/lib/env');
       const { db, rows } = fakeDb();
       const { mailer } = recordingMailer();
-      const result = await registerExpertPreRegistration(valid, { db, mailer, baseUrl: BASE, now: NOW, ip: IP });
+      const result = await fresh.registerExpertPreRegistration(valid, { db, mailer, baseUrl: BASE, now: NOW, ip: IP });
       expect(result).toEqual({ kind: 'created' });
-      const configured = process.env.EXPERT_PREREG_IP_SALT;
-      const key = expertPreRegIpSalt(configured, process.env.AUTH_SECRET);
+      const key = fresh.expertPreRegIpSalt(undefined, authSecret() ?? undefined);
       expect(key).not.toBeNull();
-      expect(rows[0]!.ipHash).toBe(hashExpertIp(IP, key));
+      expect(rows[0]!.ipHash).toBe(fresh.hashExpertIp(IP, key));
     } finally {
-      if (previous === undefined) delete process.env.AUTH_SECRET;
-      else process.env.AUTH_SECRET = previous;
+      vi.unstubAllEnvs();
+      vi.resetModules();
     }
   });
 });

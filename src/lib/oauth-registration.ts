@@ -26,7 +26,13 @@ import type { InvitationSignInView } from './invitations/accept';
 import { acknowledgementMatchesCurrent } from './legal/consent-documents';
 import { bindTransactionToTenant, writeRegistrationConsent } from './legal/registration-consent';
 import { readinessSettings } from './readiness/account';
+import { createIdentityUserIn } from './system-scope';
+import { withNewTenantGateRules } from './gates/g1-rules';
 import { startNgTrialAtRegistration } from './billing/nexagrant/repository';
+import { normalizeSignupEmail } from './signup-email';
+
+/** NG-536 F3 — the one sign-up normaliser lives in `./signup-email`; re-exported for existing importers. */
+export { normalizeSignupEmail };
 
 /** Query values the registration screen turns into one message each. */
 export const OAUTH_SIGNIN_ERROR = {
@@ -38,6 +44,13 @@ export const OAUTH_SIGNIN_ERROR = {
   emailMismatch: 'email_mismatch',
   /** TASK-MUN2793A57Z9I — the inviting tenant's free pilot has ended; joining it is a write. */
   pilotExpired: 'pilot_expired',
+  /**
+   * NG-515 — someone is signed in on this browser and the provider account has
+   * another address: it would be linked to the signed-in user. Sign out first.
+   */
+  signedInAsOther: 'signed_in_as_other',
+  /** NG-531 — new accounts are by invitation only for now. */
+  signupClosed: 'signup_closed',
 } as const;
 
 export type OAuthSignInError = (typeof OAUTH_SIGNIN_ERROR)[keyof typeof OAUTH_SIGNIN_ERROR];
@@ -66,9 +79,9 @@ export function providerVerifiedEmail(
   email: string | null | undefined
 ): boolean {
   if (!profile || !email) return false;
-  const address = email.trim().toLowerCase();
+  const address = normalizeSignupEmail(email);
   if (provider === 'google') {
-    const claimed = typeof profile.email === 'string' ? profile.email.trim().toLowerCase() : null;
+    const claimed = typeof profile.email === 'string' ? normalizeSignupEmail(profile.email) : null;
     return profile.email_verified === true && claimed === address;
   }
   return false;
@@ -85,6 +98,14 @@ export interface OAuthSignInInput {
 
 export interface OAuthSignInDeps {
   accountExists(provider: string, providerAccountId: string): Promise<boolean>;
+  /**
+   * NG-517 — the user id that owns this provider account, or null when there is
+   * none. Compared by id, never by address: a signed-in browser may only
+   * sign in through an account its own user owns. Optional so a caller without
+   * a session check behaves as before; with a session and no answer, the sign-in
+   * is refused (fail closed).
+   */
+  accountOwnerId?(provider: string, providerAccountId: string): Promise<string | null>;
   userExistsByEmail(email: string): Promise<boolean>;
   readInvite(): Promise<RegistrationInviteRead>;
   /** The plain (no-code) acknowledgement cookie is present and current. */
@@ -99,6 +120,15 @@ export interface OAuthSignInDeps {
    * caller without one behaves as before.
    */
   readInvitation?(): Promise<InvitationSignInView>;
+  /**
+   * NG-515 — the user this browser's session cookie names, read the way
+   * Auth.js reads it before linking (`handleLoginOrRegister`: a new OAuth
+   * account is linked to the session's user). Null when nobody is signed in or
+   * the cookie does not decode. Optional so a caller without one behaves as before.
+   */
+  readSignedInUser?(): Promise<{ id: string; email: string | null } | null>;
+  /** NG-531 — true: a new account needs a tenant invitation. Optional: absent means open. */
+  signupInviteOnly?(): boolean;
 }
 
 /**
@@ -153,12 +183,47 @@ export async function decideOAuthSignIn(
   const invite = await deps.readInvite();
   const locale = invite.status === 'ok' ? invite.invite.locale : 'tr';
 
+  // NG-515 / NG-517 — read once; both branches below need it.
+  const signedIn = deps.readSignedInUser ? await deps.readSignedInUser() : null;
+
   if (await deps.accountExists(input.provider, input.providerAccountId)) {
+    // NG-517 — a provider account that is already linked is a returning login
+    // for its owner. With a session on this browser it is one only when the
+    // session user owns it; another user's account gets signed_in_as_other,
+    // not Auth.js's OAuthAccountNotLinked ("another sign-in method"), which
+    // is the wrong explanation. Compared by user id, so an address does not
+    // decide it. No session: unchanged, the returning login goes through.
+    if (signedIn) {
+      const ownerId = deps.accountOwnerId
+        ? await deps.accountOwnerId(input.provider, input.providerAccountId)
+        : null;
+      if (ownerId !== signedIn.id) {
+        await deps.clearInvite();
+        return refuse(locale, 'giris', OAUTH_SIGNIN_ERROR.signedInAsOther);
+      }
+    }
     await deps.clearInvite();
     return { allow: true };
   }
 
-  const email = input.email?.trim().toLowerCase() || null;
+  const email = input.email ? normalizeSignupEmail(input.email) || null : null;
+
+  // NG-515 — with a session on this browser Auth.js does not look the address
+  // up at all: it links the new provider account to the signed-in user. On
+  // 08.12 that put a second person's Google account on someone else's user,
+  // and that Google account opened the other person's workspace from then on.
+  // Only the signed-in user's own address may be added this way, and it then
+  // goes through the ADR-0006 check below like any e-mail link. Missing
+  // addresses on either side fail closed. (A provider account that is already
+  // linked is decided above, by its owner.)
+  if (signedIn) {
+    const signedInEmail = signedIn.email ? normalizeSignupEmail(signedIn.email) || null : null;
+    if (!email || !signedInEmail || email !== signedInEmail) {
+      await deps.clearInvite();
+      return refuse(locale, 'giris', OAUTH_SIGNIN_ERROR.signedInAsOther);
+    }
+  }
+
   if (email && (await deps.userExistsByEmail(email))) {
     if (!providerVerifiedEmail(input.provider, input.profile, email)) {
       await deps.clearInvite();
@@ -186,10 +251,18 @@ export async function decideOAuthSignIn(
     // The address decides which invitation this account may accept, so it has
     // to be one Google vouches for (se-fb (c)).
     if (!providerVerifiedEmail(input.provider, input.profile, email)) return back(OAUTH_SIGNIN_ERROR.emailUnverified);
-    if (email !== invitation.email.trim().toLowerCase()) return back(OAUTH_SIGNIN_ERROR.emailMismatch);
+    if (email !== normalizeSignupEmail(invitation.email)) return back(OAUTH_SIGNIN_ERROR.emailMismatch);
     if (invitation.readOnly) return back(OAUTH_SIGNIN_ERROR.pilotExpired);
     if (!(await deps.readAcknowledged())) return back(OAUTH_SIGNIN_ERROR.disclosureRequired);
     return { allow: true };
+  }
+
+  // NG-531 — past this point nobody holds a tenant invitation. An agency code
+  // brings a new customer, so it is refused too and not consumed (owner decision
+  // 10.12: "ajans kodu da kapalı").
+  if (deps.signupInviteOnly?.()) {
+    await deps.clearInvite();
+    return refuse(locale, 'kayit', OAUTH_SIGNIN_ERROR.signupClosed);
   }
 
   if (invite.status === 'invalid') {
@@ -273,7 +346,8 @@ export async function bootstrapOAuthTenant(
       country: 'TR',
       orgType: 'SME',
       province: input.province,
-      settings: readinessSettings(input.readiness),
+      // NG-390 (K-589949 = A): a new tenant starts with the NDA and budget-share G1 rules on.
+      settings: withNewTenantGateRules(readinessSettings(input.readiness)),
       // No plan: a tenant without a subscription is on Discover, which is what a code grants.
       agencyId: input.agencyId,
     },
@@ -352,13 +426,14 @@ export async function registerOAuthUserWithInvite(
   input: OAuthInviteRegistration
 ): Promise<User> {
   return client.$transaction(async (tx) => {
-    const user = await tx.user.create({
-      data: {
-        email: input.user.email,
-        name: input.user.name ?? null,
-        image: input.user.image ?? null,
-        emailVerified: input.user.emailVerified ?? null,
-      },
+    // NG-529 (ADR-0013 C): "User" is written by identity_create_user, inside THIS
+    // transaction, so the user stays atomic with the redemption and bootstrap that follow.
+    // NG-536 F3: the same address normalisation as every other sign-up write (dev).
+    const user = await createIdentityUserIn(tx, {
+      email: normalizeSignupEmail(input.user.email),
+      name: input.user.name ?? null,
+      image: input.user.image ?? null,
+      emailVerified: input.user.emailVerified ?? null,
     });
     const agencyId = await redeemInviteCode(tx, input.code);
     if (!agencyId) throw new InviteCodeRejectedError();

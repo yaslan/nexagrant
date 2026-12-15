@@ -2,6 +2,7 @@ import type { TenantTx } from '../db';
 import { isPresentId } from '../required-id';
 import { DEFAULT_GATE_RULES } from '../scoring/defaults';
 import { visibleSeatCandidates } from '../scoring/seat-candidate-view';
+import { resolveG1Rules } from './g1-rules';
 
 /**
  * The consortium half of G1 (spec §12): critical roles filled, a backup for each, and a letter of
@@ -21,6 +22,8 @@ export type G1Seat = {
   partnerOrgId: string | null;
   memberStage: string | null;
   loiReceivedAt: Date | null;
+  /** NG-390: when the seated member's NDA was signed; null = no NDA on file. */
+  ndaSignedAt?: Date | null;
 };
 
 export type G1SeatCandidate = {
@@ -114,6 +117,15 @@ export function g1SeatsWithoutAgreedShare(seats: readonly G1Seat[], shares: read
   );
 }
 
+/**
+ * Critical seats whose seated member has no NDA on file (NG-390, K-589950 = A). A seat that names
+ * nobody is not listed (it is already in `unfilled`). Whether G1 refuses on this list is the tenant's
+ * `requireNdaForCriticalSeats` (g1-rules.ts), not this function's.
+ */
+export function g1SeatsWithoutNda(seats: readonly G1Seat[]): G1Seat[] {
+  return seats.filter((s) => s.required && seatNamesMember(s) && !(s.ndaSignedAt ?? null));
+}
+
 /** The budget share rows of these seats, inside the tenant. */
 export function readG1BudgetShares(tx: TenantTx, tenantId: string, seatIds: string[]): Promise<G1BudgetShare[]> {
   return tx.partnerBudgetShare.findMany({
@@ -139,6 +151,8 @@ export type G1ConsortiumSeatView = {
   memberStage: string | null;
   memberStageAt: string | null;
   letterOfIntent: { onFile: boolean; receivedAt: string | null; documentUrl: string | null };
+  /** NG-390: the seated member's NDA; `onFile` is false for a seat that names nobody too. */
+  nda: { onFile: boolean; signedAt: string | null };
 };
 
 /** What the consortium screen needs to show the G1 conditions; the same facts the gate files as inputs. */
@@ -169,6 +183,15 @@ export type G1ConsortiumInputs = {
    * Off by default (NG-33): the screen shows an unagreed share as information until the rule is on.
    */
   budgetShareRequired: boolean;
+  /**
+   * NG-390: critical roles whose seated member has no NDA on file (`g1SeatsWithoutNda`), listed as the
+   * other seat facts are, whether or not the rule is on.
+   */
+  criticalRolesWithoutNda: string[];
+  /** The same seats by seat id, as `criticalSeatsWithoutAgreedShare` is. */
+  criticalSeatsWithoutNda: { seatId: string; roleKey: string }[];
+  /** Whether G1 refuses on `criticalSeatsWithoutNda` (`requireNdaForCriticalSeats`, tenant-controlled). */
+  ndaRequired: boolean;
   seats: G1ConsortiumSeatView[];
 };
 
@@ -191,6 +214,8 @@ export async function loadG1ConsortiumInputs(
   if (!isPresentId(tenantId) || !isPresentId(opportunityId)) return null;
   const opp = await tx.opportunity.findFirst({ where: { id: opportunityId, tenantId }, select: { id: true } });
   if (!opp) return null;
+  // The same tenant rules the gate reads (evaluate.ts), so the screen cannot show a rule the gate lacks.
+  const rules = resolveG1Rules((await tx.tenant.findUnique({ where: { id: tenantId }, select: { settings: true } }))?.settings);
 
   const seats = await tx.consortiumSeat.findMany({
     where: { tenantId, opportunityId },
@@ -206,13 +231,18 @@ export async function loadG1ConsortiumInputs(
       memberStageAt: true,
       loiReceivedAt: true,
       loiDocumentUrl: true,
+      ndaSignedAt: true,
     },
   });
   const candidates = visibleSeatCandidates(await readG1Candidates(tx, tenantId, seats.map((s) => s.id)));
   const facts = g1ConsortiumFacts(seats, candidates);
   const withoutBackup = facts.withoutBackup ?? [];
+  const withoutNda = g1SeatsWithoutNda(seats);
 
   return {
+    criticalRolesWithoutNda: withoutNda.map((s) => s.roleKey),
+    criticalSeatsWithoutNda: withoutNda.map((s) => ({ seatId: s.id, roleKey: s.roleKey })),
+    ndaRequired: rules.requireNdaForCriticalSeats,
     criticalSeatsCount: facts.criticalSeats.length,
     unfilledCriticalRoles: facts.unfilled.map((s) => s.roleKey),
     criticalRolesWithoutBackup: withoutBackup.map((s) => s.roleKey),
@@ -224,7 +254,7 @@ export async function loadG1ConsortiumInputs(
       budgetShares === null
         ? null
         : g1SeatsWithoutAgreedShare(seats, budgetShares).map((s) => ({ seatId: s.id, roleKey: s.roleKey })),
-    budgetShareRequired: DEFAULT_GATE_RULES.G1.requireAgreedBudgetShareForCriticalSeats,
+    budgetShareRequired: rules.requireAgreedBudgetShareForCriticalSeats,
     seats: seats.map((s) => ({
       seatId: s.id,
       roleKey: s.roleKey,
@@ -237,6 +267,10 @@ export async function loadG1ConsortiumInputs(
         onFile: hasLetterOfIntent(s),
         receivedAt: s.loiReceivedAt?.toISOString() ?? null,
         documentUrl: s.loiDocumentUrl,
+      },
+      nda: {
+        onFile: seatNamesMember(s) && s.ndaSignedAt !== null,
+        signedAt: s.ndaSignedAt?.toISOString() ?? null,
       },
     })),
   };

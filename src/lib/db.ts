@@ -2,7 +2,7 @@ import { PrismaClient, type Prisma } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
 import { assertEnvelopedOrNull } from '@/lib/calendar/token-envelope';
-import { dbConnectTimeoutMs, env } from '@/lib/env';
+import { dbConnectTimeoutMs, dbTxMaxWaitMs, env } from '@/lib/env';
 import { decryptResult, encryptWriteData, findNestedTaxIdAccess } from '@/lib/billing/tax-id-crypto';
 
 /**
@@ -163,10 +163,40 @@ const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
   lockPool: PrismaClient | undefined;
   picBudgetPool: PrismaClient | undefined;
+  systemPool: PrismaClient | undefined;
 };
 
 export const prisma: PrismaClient =
   globalForPrisma.prisma ?? (env.DATABASE_URL ? createDbClient(env.DATABASE_URL) : missingUrlClient());
+
+/**
+ * ADR-0013 (K-591685 = A): the system-scope pool. It is the only connection that can seal a
+ * scope (enter_system_scope is granted to fabrika_system alone, prisma/rls.sql), so it must log
+ * in as that role. Fail closed: no DATABASE_URL_SYSTEM, or a user other than fabrika_system,
+ * and no sealed query runs; the app role can never be substituted silently.
+ */
+export class MissingSystemDatabaseUrlError extends Error {
+  constructor(reason: string) {
+    super(`DATABASE_URL_SYSTEM ${reason}. System scopes need the fabrika_system role (pnpm db:rls-role).`);
+    this.name = 'MissingSystemDatabaseUrlError';
+  }
+}
+
+export function systemDbClient(): PrismaClient {
+  if (globalForPrisma.systemPool) return globalForPrisma.systemPool;
+  const url = env.DATABASE_URL_SYSTEM;
+  if (!url) throw new MissingSystemDatabaseUrlError('is not set');
+  let user: string;
+  try {
+    user = decodeURIComponent(new URL(url).username);
+  } catch {
+    throw new MissingSystemDatabaseUrlError('is not a valid URL');
+  }
+  if (user !== 'fabrika_system') throw new MissingSystemDatabaseUrlError(`logs in as "${user}", not fabrika_system`);
+  const client = createDbClient(url, { application_name: 'fabrika-system' });
+  if (process.env.NODE_ENV !== 'production') globalForPrisma.systemPool = client;
+  return client;
+}
 
 if (process.env.NODE_ENV !== 'production' && env.DATABASE_URL) globalForPrisma.prisma = prisma;
 
@@ -304,18 +334,31 @@ export async function withTenantOn<T>(
   // caller, not a request for an unscoped one.
   assertTenantScope(tenantId, 'withTenantOn');
 
+  const { userId, ...txOptions } = options ?? {};
+  // NG-432: '' (never NULL) when no user is named, so the expert_self policies read "no user" the
+  // same way on a fresh pooled connection and on one that ran a user-scoped transaction before.
+  const userScope = typeof userId === 'string' ? userId.trim() : '';
+
   return client.$transaction(async (tx) => {
     // Set the tenant context for this transaction.
     // `SET LOCAL app.tenant_id = $1` is a syntax error in Postgres — SET does not take
     // bind parameters. set_config(..., is_local => true) is the parameterisable
     // equivalent, so the tenant id stays a bound value and is never interpolated.
-    await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantId}, true)`;
+    // NG-432: app.user_id rides in the same statement (one round trip, tenant first). It only
+    // narrows: the expert_self policies in prisma/rls.sql read it when the user is an EXPERT
+    // member of this tenant; an empty value narrows nothing (jobs, system scope, other roles).
+    await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantId}, true), set_config('app.user_id', ${userScope}, true)`;
 
     // Execute the callback with the transactional client.
     // tx is a Prisma.TransactionClient; casting to TenantTx mints the nominal brand
     // to prove that app.tenant_id has been set in this transaction.
     return callback(tx as TenantTx);
-  }, options);
+  }, {
+    // maxWait: the env value (DB_TX_MAX_WAIT_MS, default 2000) unless the caller set one.
+    // timeout is left to the caller or Prisma's default (5 s).
+    ...txOptions,
+    maxWait: txOptions.maxWait ?? dbTxMaxWaitMs,
+  });
 }
 
 /**
@@ -323,7 +366,17 @@ export async function withTenantOn<T>(
  * transaction must outlive the 5 s default (evidence confirm holds a lock
  * across an object-store copy). Everything else keeps the default.
  */
-export type TenantTxOptions = { maxWait?: number; timeout?: number };
+export type TenantTxOptions = {
+  maxWait?: number;
+  timeout?: number;
+  /**
+   * NG-432: the signed-in user, set as `app.user_id` for this transaction. Pass it on every path
+   * that serves an EXPERT (the /uzman pages and actions, the evaluation panel): the database then
+   * narrows ExpertAssignment, Opportunity and Proposal to that expert's own live assignments even
+   * if an application check is missing. Omitted = '' = no narrowing (jobs, system scope).
+   */
+  userId?: string;
+};
 
 /**
  * Executes a transaction where the PostgreSQL session variable `app.tenant_id`

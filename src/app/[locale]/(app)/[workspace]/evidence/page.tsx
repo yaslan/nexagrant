@@ -4,6 +4,14 @@ import { moduleGate } from '@/lib/modules/guard';
 import { requireTenantPage } from '@/lib/tenant';
 import { getTranslations } from 'next-intl/server';
 import { loadEvidenceItems } from './data';
+import TopicStatPanel from './topic-stat-panel';
+import { topicStatOrgTypeFor, isOrgTypeFilter, type OrgTypeFilter } from '@/modules/m3/server/topic-stat-org';
+import {
+  TOPIC_STAT_READ_LIMIT,
+  loadTenantOrgType,
+  loadTopicStatRows,
+} from '@/modules/m3/server/topic-stat-data';
+import type { TopicStatInput } from '@/modules/m3/server/topic-stat-breakdown';
 
 /**
  * The Evidence Pack (M3).
@@ -16,11 +24,14 @@ import { loadEvidenceItems } from './data';
  * re-checked before Prisma is touched.
  */
 export default async function EvidencePage({
-  params
+  params,
+  searchParams,
 }: {
   params: Promise<{ locale: string; workspace: string }>
+  searchParams: Promise<{ orgType?: string | string[] }>
 }) {
   const { locale } = await params;
+  const { orgType: requestedOrgType } = await searchParams;
   const locked = await moduleGate('M3', locale);
   if (locked) return locked;
 
@@ -37,6 +48,28 @@ export default async function EvidencePage({
     console.warn(`[Evidence] DB query bypassed: ${errorMessage(e)}`);
   }
 
+  // NG-465: konu-bazlı oranlar. Okunamazsa panel boş kalır; kanıt listesi etkilenmez.
+  // Filtre URL'den (?orgType=) gelir; yoksa kiracının kurum tipi (öne çıkan grup) varsayılandır.
+  // Filtre veritabanı sorgusuna girer: sınır (500) yalnız seçili tipin kayıtlarına uygulanır.
+  let topicStatRows: TopicStatInput[] = [];
+  let topicStatTruncated = false;
+  const tenantOrgType = await loadTenantOrgType(tenantId).catch((e: unknown) => {
+    console.warn(`[Evidence] tenant org type bypassed: ${errorMessage(e)}`);
+    return null;
+  });
+  const preferred = topicStatOrgTypeFor(tenantOrgType);
+  const topicStatFilter: OrgTypeFilter =
+    typeof requestedOrgType === 'string' && isOrgTypeFilter(requestedOrgType)
+      ? requestedOrgType
+      : (preferred ?? 'ALL');
+  try {
+    const read = await loadTopicStatRows(tenantId, topicStatFilter);
+    topicStatRows = read.rows;
+    topicStatTruncated = read.truncated;
+  } catch (e) {
+    console.warn(`[Evidence] topic stats bypassed: ${errorMessage(e)}`);
+  }
+
   const t = await getTranslations('evidence');
 
   return (
@@ -51,6 +84,14 @@ export default async function EvidencePage({
       </div>
 
       <EvidenceClient initialData={evidence} locale={locale} />
+
+      <TopicStatPanel
+        rows={topicStatRows}
+        preferred={preferred}
+        filter={topicStatFilter}
+        truncated={topicStatTruncated}
+        limit={TOPIC_STAT_READ_LIMIT}
+      />
     </div>
   );
 }

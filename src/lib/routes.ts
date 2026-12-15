@@ -53,6 +53,9 @@ export type WorkspaceRouteKey =
   | 'settingsCalendar'
   | 'settingsGates'
   | 'settingsMembers'
+  | 'settingsExperts'
+  | 'settingsFirstMessage'
+  | 'expertAssignments'
   | 'settingsPrivacy';
 
 /**
@@ -172,6 +175,14 @@ export function getWorkspaceRoute(
       return isTr ? `/${locale}/${workspace}/ayarlar/uyeler` : `/${locale}/${workspace}/settings/members`;
     case 'settingsPrivacy':
       return isTr ? `/${locale}/${workspace}/ayarlar/gizlilik` : `/${locale}/${workspace}/settings/privacy`;
+    case 'settingsExperts':
+      return isTr ? `/${locale}/${workspace}/ayarlar/uzmanlar` : `/${locale}/${workspace}/settings/experts`;
+    // NG-511: the owner/admin types the five lawyer Q7 parts of a first message here.
+    case 'settingsFirstMessage':
+      return isTr ? `/${locale}/${workspace}/ayarlar/ilk-mesaj` : `/${locale}/${workspace}/settings/first-message`;
+    // NG-61/NG-439: the expert's pages have one path in both locales (no alias page).
+    case 'expertAssignments':
+      return `/${locale}/${workspace}/uzman/atamalar`;
     default:
       return `/${locale}/${workspace}/panel`;
   }
@@ -234,6 +245,8 @@ export function switchLocalePath(pathname: string, targetLocale: string): string
     'bildirimler': 'notifications', 'notifications': 'notifications',
     'ayarlar': 'settingsModules', 'settings': 'settingsModules',
     'musteri-hatti': 'clientPipeline',
+    // NG-439: the expert's pages have one path in both locales; a call page falls back to the list.
+    'uzman': 'expertAssignments',
   };
 
   const thirdSegment = segments[2];
@@ -252,6 +265,8 @@ export function switchLocalePath(pathname: string, targetLocale: string): string
         'takvim': 'settingsCalendar', 'calendar': 'settingsCalendar',
         'kapilar': 'settingsGates', 'gates': 'settingsGates',
         'uyeler': 'settingsMembers', 'members': 'settingsMembers',
+        'uzmanlar': 'settingsExperts', 'experts': 'settingsExperts',
+        'ilk-mesaj': 'settingsFirstMessage', 'first-message': 'settingsFirstMessage',
         'gizlilik': 'settingsPrivacy', 'privacy': 'settingsPrivacy',
       };
       const detailRouteKey = detailedRoutes[subRoute];

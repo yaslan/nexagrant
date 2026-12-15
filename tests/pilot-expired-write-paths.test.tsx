@@ -314,9 +314,12 @@ describe('TASK-MUN3W76B4XEJE: consortium page', () => {
 
   test('"Invite": a refused invite (success: false) does not show the seat as INVITED (TASK-MUN509G2ICKWI)', async () => {
     const status = trMessages.Consortium.status;
-    vi.mocked(findCandidates).mockResolvedValueOnce([
+    vi.mocked(findCandidates).mockResolvedValueOnce({
+  candidates: [
       { organizationId: 'org-new', rank: 1, score: { total: 3 } },
-    ] as unknown as Awaited<ReturnType<typeof findCandidates>>);
+    ],
+    reason: null,
+    } as unknown as Awaited<ReturnType<typeof findCandidates>>);
     vi.mocked(assignSeat).mockResolvedValueOnce({ success: false }).mockResolvedValueOnce({ success: true });
     render(withIntl(<ConsortiumManager opportunityId="o-1" seats={[seat]} candidates={[]} orgMap={{}} />));
     fireEvent.click(screen.getByRole('button', { name: new RegExp(trMessages.Consortium.findCandidates) }));

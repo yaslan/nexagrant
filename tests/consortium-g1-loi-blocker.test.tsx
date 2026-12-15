@@ -30,6 +30,8 @@ vi.mock('next-intl', async () => {
   };
 });
 vi.mock('@/lib/hooks/use-action-error-text', () => ({ useActionErrorText: () => () => null }));
+// NG-390: the screen reads the router to refresh after an NDA or a withdrawal; no app router here.
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {} }) }));
 vi.mock('@/app/[locale]/(app)/[workspace]/pipeline/[id]/consortium/actions', () => ({
   addSeat: vi.fn(),
   findCandidates: vi.fn(),
@@ -57,6 +59,9 @@ function g1(letterOfIntentRequired: boolean): G1ConsortiumInputs {
     criticalRolesWithoutAgreedShare: [],
     criticalSeatsWithoutAgreedShare: [],
     budgetShareRequired: false,
+    criticalRolesWithoutNda: [],
+    criticalSeatsWithoutNda: [],
+    ndaRequired: false,
     seats: [],
   };
 }

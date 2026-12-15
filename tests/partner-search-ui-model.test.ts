@@ -121,6 +121,18 @@ describe('reading FO-61 answers defensively (FO-62 review Ö1)', () => {
     expect(result).toEqual({ kind: 'ok', page: envelope([good], { quota: QUOTA }) });
   });
 
+  it('NG-458: carries meta.ingestionEnabled when it is a boolean, leaves it out otherwise', () => {
+    const off = readListResponse(200, envelope([], { ingestionEnabled: false }));
+    expect(off).toEqual({ kind: 'ok', page: envelope([], { ingestionEnabled: false }) });
+    const on = readListResponse(200, envelope([], { ingestionEnabled: true }));
+    expect(on.kind === 'ok' && on.page.meta.ingestionEnabled).toBe(true);
+    // An older server or a garbled value is "unknown", never "closed": the plain empty state stays.
+    for (const odd of [undefined, 'false', 0, null]) {
+      const r = readListResponse(200, envelope([], { ingestionEnabled: odd }));
+      expect(r.kind === 'ok' && 'ingestionEnabled' in r.page.meta).toBe(false);
+    }
+  });
+
   it('drops rows a card cannot render, keeps the rest', () => {
     const renamedOrg = { ...row({ id: 'renamed' }), organization: undefined, org: row().organization };
     const nameless = row({ id: 'nameless', organization: { ...row().organization, name: 42 as unknown as string } });

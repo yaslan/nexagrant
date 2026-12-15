@@ -2,7 +2,10 @@
 
 import React, { useState, useSyncExternalStore, useTransition } from 'react';
 import { useFormatter, useLocale, useTranslations } from 'next-intl';
-import { addSeat, findCandidates, assignSeat, confirmSeat, declineSeat, getConflicts } from './actions';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { addSeat, findCandidates, assignSeat, confirmSeat, declineSeat, getConflicts, markOutreachStepSentAction, recordNdaForSeat, withdrawMemberFromSeat } from './actions';
+import type { OutreachCalendar, OutreachCalendarDay } from '@/modules/m8/server/outreach-calendar';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { useGateReasonText } from '@/lib/hooks/use-gate-reason-text';
 import { seatBreakdownWriter, seatScoreDimensionScale } from '@/lib/scoring/seat-dimension-scale';
@@ -12,6 +15,8 @@ import type { BudgetShareView } from '@/lib/gates/readiness-records';
 import { isBackupFor, seatNamesMember, type G1ConsortiumInputs } from '@/lib/gates/g1-consortium';
 import { partnerOrgKey, seatStage, SEAT_STEP_COUNT, type SeatStage } from './seat-view';
 import type { SeatDraftView } from './seat-drafts';
+import { FirstMessageDelivery, type FirstMessageDeliveryControl } from '@/modules/m1/ui/FirstMessageDelivery';
+import { firstMessageDeliveryMode } from '@/modules/m1/outreach';
 
 // Local types matching prisma/schema.prisma — the generated client is not
 // available here (see src/types/prisma-override.d.ts). NG-20 F4: the
@@ -65,7 +70,29 @@ interface Props {
   budgetShares?: BudgetShareView[] | null;
   /** NG-422 (K2-3): DRAFTED follow-up steps per seat id, with their mail text. Read-only here. */
   drafts?: Record<string, SeatDraftView[]>;
+  /** NG-19 (FE-3.3): the Gün 1/5/10/14 calendar per seat id (latest series). Read-only except "Gönderdim". */
+  calendars?: Record<string, OutreachCalendar>;
+  /** NG-19 B-1: the viewer's role may mark a draft sent (`send_first_message`), decided on the server. */
+  canMarkOutreachSent?: boolean;
+  /**
+   * NG-97: the app's own first-message send. `enabled` = the switch `first_message_send_enabled`
+   * is on (the page reads it on the server); `fields`/`missing` = lawyer Q7 from the tenant
+   * settings. Left out or `enabled: false` = no send control is shown.
+   */
+  firstMessage?: FirstMessageDeliveryControl;
+  /**
+   * NG-457: the viewer is a platform admin, decided on the server. Only they can open
+   * /admin/cordis, so only they get the link when "Aday Bul" finds no CORDIS data.
+   */
+  isPlatformAdmin?: boolean;
+  /**
+   * NG-473: the opportunity's page (where its topic code is edited), built on the server from
+   * the workspace. Shown when "Aday Bul" finds no topic code. Left out = no link.
+   */
+  opportunityHref?: string;
 }
+
+type EmptyReason = 'NO_TOPIC' | 'NO_CORDIS_DATA' | 'NO_MATCH';
 
 const noopSubscribe = () => () => {};
 
@@ -92,6 +119,85 @@ function DueTime({ iso }: { iso: string }) {
     <time dateTime={iso} data-testid="outreach-due">
       {local ? `${local} (${t('outreach.yourTime')}) · ${brussels} (${t('outreach.brusselsTime')})` : `${brussels} (${t('outreach.brusselsTime')})`}
     </time>
+  );
+}
+
+/**
+ * NG-19 (FE-3.3): the Gün 1 / 5 / 10 / 14 calendar of one seat. Each line is the server's reading of
+ * its OutreachStep row (outreach-calendar.ts); the only action is "Gönderdim" on a ready draft, which
+ * records that the user sent it from their own mail program. Nothing is sent here, and the rules
+ * (reminder cap, close on day 14) are not repeated on screen beyond the one line of text.
+ */
+function OutreachCalendarView({ calendar, canMark }: { calendar: OutreachCalendar; canMark: boolean }) {
+  const t = useTranslations('Consortium');
+  const errorText = useActionErrorText();
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [marked, setMarked] = useState<Record<string, true>>({});
+  const [failed, setFailed] = useState<string | null>(null);
+
+  const lineOf = (d: OutreachCalendarDay) => (marked[d.stepId] ? 'MARKED_SENT' : d.line);
+
+  const markSent = (stepId: string) => {
+    setFailed(null);
+    startTransition(async () => {
+      try {
+        const result = await markOutreachStepSentAction(stepId);
+        if (result.ok) {
+          setMarked((m) => ({ ...m, [stepId]: true }));
+          router.refresh();
+        } else {
+          setFailed(t('outreach.calendar.markFailed'));
+        }
+      } catch (e) {
+        // A role refusal and a pilot refusal get their own sentence (useActionErrorText); the rest keeps the line.
+        setFailed(errorText(e, t('outreach.calendar.markFailed')));
+      }
+    });
+  };
+
+  return (
+    <section aria-labelledby={`${calendar.seatId}-calendar`} data-testid="seat-outreach-calendar" className="px-5 pb-5 text-xs">
+      <h3 id={`${calendar.seatId}-calendar`} className="text-muted font-semibold mb-1">
+        {t('outreach.calendar.title')}
+      </h3>
+      <p className="text-muted mb-2">
+        {t('outreach.calendar.rule', { max: calendar.rule.maxReminders, closeDay: calendar.rule.closeDay })}
+      </p>
+      <ol className="space-y-1.5">
+        {calendar.days.map((d) => {
+          const line = lineOf(d);
+          return (
+            <li key={d.stepId} data-testid="outreach-calendar-day" data-day={d.day} data-line={line} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="font-semibold text-ink">{t('outreach.calendar.day', { day: d.day })}</span>
+                <span className="ml-2 text-ink-2">· {t(`outreach.calendar.line.${line}`)}</span>
+                <div className="text-muted">
+                  {t('outreach.dueLabel')}: <DueTime iso={d.dueAt} />
+                </div>
+              </div>
+              {canMark && d.markable && line === 'DRAFT_READY' && (
+                <button
+                  type="button"
+                  onClick={() => markSent(d.stepId)}
+                  disabled={isPending}
+                  data-testid="outreach-mark-sent"
+                  className="self-start sm:self-auto rounded-md border border-border px-3 py-1.5 font-semibold text-ink hover:bg-ink/5 disabled:opacity-60"
+                >
+                  {t('outreach.calendar.markSent')}
+                  <span className="sr-only"> · {t('outreach.calendar.day', { day: d.day })}</span>
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {failed && (
+        <p role="alert" data-testid="outreach-mark-sent-failed" className="mt-2 text-amber-ink">
+          {failed}
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -347,6 +453,27 @@ function G1Band({
             <p className="mt-2 text-xs text-muted">{t('g1.shareInfoNote')}</p>
           </div>
         ))}
+      {/* NG-390: the NDA of each critical seat with a member and none on file. Blocks only with the rule on. */}
+      {(g1.criticalSeatsWithoutNda ?? []).length > 0 && (
+        <div
+          data-testid={g1.ndaRequired ? 'consortium-g1-nda-blocker' : 'consortium-g1-nda-info'}
+          className={`rounded-xl border p-4 text-sm ${g1.ndaRequired ? 'border-bad/30 bg-bad/10 text-bad-ink' : 'border-border bg-ground text-ink-2'}`}
+        >
+          <p className="font-bold">
+            {g1.ndaRequired && <span aria-hidden="true">⚠ </span>}
+            {t('nda.missing')}
+          </p>
+          <ul className="mt-1 list-disc list-inside space-y-0.5">
+            {(g1.criticalSeatsWithoutNda ?? []).map((s) => (
+              <li key={s.seatId} data-testid="consortium-g1-nda-reason">
+                {reasonText({ code: 'G1_NO_NDA', values: { role: s.roleKey } })}
+                <span className="block text-xs text-muted">{seatTag(s.seatId)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs">{g1.ndaRequired ? t('nda.ruleOn') : t('nda.ruleOff')}</p>
+        </div>
+      )}
       <p data-testid="consortium-g1-source" className="text-xs text-muted">
         {t('g1.source')}
       </p>
@@ -354,7 +481,7 @@ function G1Band({
   );
 }
 
-export default function ConsortiumManager({ opportunityId, seats: initSeats, candidates: initCandidates, orgMap, canConfirm = false, liveDemandOrgIds = [], g1 = null, budgetShares = [], drafts = {} }: Props) {
+export default function ConsortiumManager({ opportunityId, seats: initSeats, candidates: initCandidates, orgMap, canConfirm = false, liveDemandOrgIds = [], g1 = null, budgetShares = [], drafts = {}, calendars = {}, canMarkOutreachSent = false, firstMessage, isPlatformAdmin = false, opportunityHref }: Props) {
   const liveDemand = new Set(liveDemandOrgIds);
   const t = useTranslations('Consortium');
   const format = useFormatter();
@@ -370,6 +497,8 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
   // NG-391: keyed by seat id, not role: an agreed seat must not carry the blocker of another seat in its role.
   const noShareSeats = new Set((g1?.criticalSeatsWithoutAgreedShare ?? []).map((s) => s.seatId));
   const shareRequired = g1?.budgetShareRequired === true;
+  // NG-390: critical seats with a member and no NDA on file (the rule is `ndaRequired`, shown in the band).
+  const noNdaSeats = new Set((g1?.criticalSeatsWithoutNda ?? []).map((s) => s.seatId));
   const shareBySeat = new Map((budgetShares ?? []).map((s) => [s.seatId, s]));
   const [seats, setSeats] = useState(initSeats);
   const [candidateMap, setCandidateMap] = useState<Record<string, SeatCandidate[]>>(() => {
@@ -383,10 +512,16 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
     }
     return map;
   });
+  // NG-457: why the last "Aday Bul" of a seat found nobody; cleared when it finds someone.
+  const [emptyReasonMap, setEmptyReasonMap] = useState<Record<string, EmptyReason>>({});
   const [conflicts, setConflicts] = useState<string[]>([]);
   const [isPending, startTransition] = useTransition();
   const [expandedSeat, setExpandedSeat] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // NG-390: the seat whose withdrawal form is open, and the reason typed in it.
+  const [withdrawSeatId, setWithdrawSeatId] = useState<string | null>(null);
+  const [withdrawReason, setWithdrawReason] = useState('');
+  const router = useRouter();
   const errorText = useActionErrorText();
 
   /** NG-401 K3-4: the organisation of a seat, else its place among the seats of the same role. */
@@ -426,24 +561,35 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
     setExpandedSeat(seatId);
     setActionError(null);
     startTransition(async () => {
-      let results: Awaited<ReturnType<typeof findCandidates>>;
+      let result: Awaited<ReturnType<typeof findCandidates>>;
       try {
-        results = await findCandidates(seatId);
+        result = await findCandidates(seatId);
       } catch (err) {
         refuse(err);
         return;
       }
-      setCandidateMap(prev => ({
-        ...prev,
-        [seatId]: results.map((r) => ({
-          id: r.id,
-          seatId,
-          organizationId: r.organizationId,
-          score: r.score,
-          breakdown: r.breakdown,
-          rank: r.rank,
-        })),
-      }));
+      const { candidates: results, reason } = result;
+      setEmptyReasonMap(prev => {
+        const next = { ...prev };
+        if (reason) next[seatId] = reason;
+        else delete next[seatId];
+        return next;
+      });
+      // NG-100 B-3: an empty pass writes and clears nothing on the server, so the rows the seat
+      // already holds stay on screen too; the reason line says why nothing new came.
+      if (results.length > 0) {
+        setCandidateMap(prev => ({
+          ...prev,
+          [seatId]: results.map((r) => ({
+            id: r.id,
+            seatId,
+            organizationId: r.organizationId,
+            score: r.score,
+            breakdown: r.breakdown,
+            rank: r.rank,
+          })),
+        }));
+      }
 
       const c = await getConflicts(opportunityId);
       setConflicts(c);
@@ -508,6 +654,56 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
         return;
       }
       setSeats(prev => prev.map(s => (s.id === seatId ? { ...s, status: 'DECLINED' } : s)));
+    });
+  };
+
+  // NG-390 (K-589950 = A): the NDA of a seated member. The server decides; the G1 band is read again
+  // from the page on its ok, so the band and the seat agree.
+  const handleRecordNda = (seatId: string, orgId: string) => {
+    setActionError(null);
+    startTransition(async () => {
+      let answer: Awaited<ReturnType<typeof recordNdaForSeat>>;
+      try {
+        answer = await recordNdaForSeat(seatId, opportunityId, orgId);
+      } catch (err) {
+        refuse(err);
+        return;
+      }
+      if (!answer.ok) {
+        setActionError(t('actionFailed'));
+        return;
+      }
+      router.refresh();
+    });
+  };
+
+  // NG-390 (K-589952 = A): the member withdraws. The seat reopens on screen only on the server's ok; the
+  // G1 band is read again because the withdrawal re-ran G1 on the server.
+  const handleWithdraw = (seatId: string, orgId: string) => {
+    const reason = withdrawReason.trim();
+    if (reason === '') {
+      setActionError(t('withdraw.reasonRequired'));
+      return;
+    }
+    setActionError(null);
+    startTransition(async () => {
+      let answer: Awaited<ReturnType<typeof withdrawMemberFromSeat>>;
+      try {
+        answer = await withdrawMemberFromSeat(seatId, opportunityId, orgId, reason);
+      } catch (err) {
+        refuse(err);
+        return;
+      }
+      if (!answer.ok) {
+        setActionError(answer.code === 'SEAT_NOT_MEMBER' ? t('withdraw.seatNotWithdrawable') : t('actionFailed'));
+        return;
+      }
+      setSeats(prev =>
+        prev.map(s => (s.id === seatId ? { ...s, status: 'OPEN', organizationId: null } : s))
+      );
+      setWithdrawSeatId(null);
+      setWithdrawReason('');
+      router.refresh();
     });
   };
 
@@ -641,6 +837,61 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                       {t('declineInvitation')}
                     </button>
                   )}
+                  {canConfirm && seat.organizationId && critical && noNdaSeats.has(seat.id) && (
+                    <button
+                      data-testid="m8-builder-seat-record-nda"
+                      onClick={() => handleRecordNda(seat.id, seat.organizationId as string)}
+                      disabled={isPending}
+                      className="text-xs border border-border text-ink font-semibold px-3 py-1.5 rounded-lg hover:bg-ground disabled:opacity-50 transition"
+                    >
+                      {t('nda.record')}
+                    </button>
+                  )}
+                  {canConfirm && seat.organizationId && (seat.status === 'INVITED' || seat.status === 'CONFIRMED') && (
+                    <button
+                      data-testid="m8-builder-seat-withdraw"
+                      onClick={() => {
+                        setActionError(null);
+                        setWithdrawReason('');
+                        setWithdrawSeatId(withdrawSeatId === seat.id ? null : seat.id);
+                      }}
+                      disabled={isPending}
+                      className="text-xs border border-bad/30 text-bad font-semibold px-3 py-1.5 rounded-lg hover:bg-bad/10 disabled:opacity-50 transition"
+                    >
+                      {t('withdraw.action')}
+                    </button>
+                  )}
+                  {withdrawSeatId === seat.id && seat.organizationId && (
+                    <div data-testid="m8-builder-seat-withdraw-form" className="w-full flex flex-col gap-2">
+                      <label className="text-xs font-semibold text-ink" htmlFor={`withdraw-reason-${seat.id}`}>
+                        {t('withdraw.reasonLabel')}
+                      </label>
+                      <input
+                        id={`withdraw-reason-${seat.id}`}
+                        data-testid="m8-builder-seat-withdraw-reason"
+                        value={withdrawReason}
+                        maxLength={500}
+                        onChange={(e) => setWithdrawReason(e.target.value)}
+                        className="text-xs border border-border rounded-lg px-3 py-1.5 bg-surface text-ink"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          data-testid="m8-builder-seat-withdraw-submit"
+                          onClick={() => handleWithdraw(seat.id, seat.organizationId as string)}
+                          disabled={isPending}
+                          className="text-xs bg-bad text-white font-semibold px-3 py-1.5 rounded-lg hover:opacity-90 disabled:opacity-50 transition"
+                        >
+                          {t('withdraw.action')}
+                        </button>
+                        <button
+                          onClick={() => setWithdrawSeatId(null)}
+                          className="text-xs border border-border text-ink-2 font-semibold px-3 py-1.5 rounded-lg hover:bg-ground transition"
+                        >
+                          {t('withdraw.cancel')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -698,8 +949,8 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                 </div>
               </dl>
 
-              {/* NG-422 (K2-3): the follow-up drafts of this seat. Nothing is sent from here: the
-                  link opens the user's own mail client with an empty recipient. */}
+              {/* NG-422 (K2-3): the follow-up drafts of this seat. NG-97/NG-512: switch on → an
+                  approved draft is sent from the app; off → a mailto link (FirstMessageDelivery). */}
               {(drafts[seat.id] ?? []).length > 0 && (
                 <section
                   aria-labelledby={`${seat.id}-drafts`}
@@ -709,7 +960,9 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                   <h3 id={`${seat.id}-drafts`} className="text-muted font-semibold mb-1">
                     {t('outreach.title')}
                   </h3>
-                  <p className="text-muted mb-2">{t('outreach.note')}</p>
+                  <p className="text-muted mb-2">
+                    {firstMessageDeliveryMode(firstMessage) === 'send' ? t('outreach.note') : t('outreach.noteMailto')}
+                  </p>
                   <ul className="space-y-2">
                     {(drafts[seat.id] ?? []).map((draft) => (
                       <li
@@ -729,18 +982,52 @@ export default function ConsortiumManager({ opportunityId, seats: initSeats, can
                             {t('outreach.subjectLabel')}: {draft.subject}
                           </div>
                         </div>
-                        <a
-                          href={draft.mailto}
-                          data-testid="seat-outreach-mailto"
-                          aria-label={`${t('outreach.openMail')}: ${draft.subject}`}
-                          className="shrink-0 inline-flex items-center justify-center rounded-lg border border-border bg-surface px-3 py-1.5 font-semibold text-ink hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-accent"
-                        >
-                          {t('outreach.openMail')}
-                        </a>
+                        <div className="w-full sm:w-auto" data-testid="seat-outreach-send">
+                          <FirstMessageDelivery subject={draft.subject} body={draft.body} control={firstMessage} />
+                        </div>
                       </li>
                     ))}
                   </ul>
                 </section>
+              )}
+
+              {calendars[seat.id] && <OutreachCalendarView calendar={calendars[seat.id]!} canMark={canMarkOutreachSent} />}
+
+              {/* NG-457: the last "Aday Bul" of this seat found nobody, and why. Before, an
+                  empty answer changed nothing on screen. */}
+              {emptyReasonMap[seat.id] && (
+                <div
+                  role="status"
+                  data-testid="seat-candidates-empty"
+                  data-reason={emptyReasonMap[seat.id]}
+                  className="border-t border-amber-300 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 px-4 py-3 text-xs"
+                >
+                  {emptyReasonMap[seat.id] === 'NO_TOPIC' ? (
+                    // NG-473: the topic code is the problem, for every role. No CORDIS link: importing cannot fix it.
+                    <>
+                      {t('emptyState.noTopic')}
+                      {opportunityHref && (
+                        <>
+                          {' '}
+                          <Link href={opportunityHref} className="font-semibold underline">
+                            {t('emptyState.openOpportunity')}
+                          </Link>
+                        </>
+                      )}
+                    </>
+                  ) : emptyReasonMap[seat.id] === 'NO_MATCH' ? (
+                    t('emptyState.noMatch')
+                  ) : isPlatformAdmin ? (
+                    <>
+                      {t('emptyState.noCordisDataAdmin')}{' '}
+                      <Link href={`/${locale}/admin/cordis`} className="font-semibold underline">
+                        {t('emptyState.openCordisAdmin')}
+                      </Link>
+                    </>
+                  ) : (
+                    t('partnerDataMissing')
+                  )}
+                </div>
               )}
 
               {/* Candidate Results Drawer. NG-100 (qa Bulgu 1): a seat that already holds

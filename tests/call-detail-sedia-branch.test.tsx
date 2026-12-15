@@ -51,12 +51,12 @@ vi.mock('@/lib/db', () => ({
   prisma: { topic: { findFirst: vi.fn(async () => null) } },
 }));
 
-vi.mock('@/lib/adapters/sedia', () => ({
-  SediaAdapter: class {
-    async searchSedia() {
-      return { topics: state.topic ? [state.topic] : [] };
-    }
-  },
+// NG-454: the page resolves a code it has not stored through `resolveTopicByCode` (exact SEDIA
+// lookup + idempotent store). Here SEDIA has the topic and the store did not happen, so the page
+// renders the live record: the branch this file tests. The lookup itself is pinned by
+// tests/calls-resolve-topic.test.ts.
+vi.mock('@/lib/calls/resolve-topic', () => ({
+  resolveTopicByCode: async () => (state.topic ? { kind: 'live', topic: state.topic } : { kind: 'not_found' }),
 }));
 
 vi.mock('@/lib/tenant', () => ({

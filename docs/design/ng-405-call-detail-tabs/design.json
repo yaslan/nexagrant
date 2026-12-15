@@ -1,0 +1,1400 @@
+{
+  "v": 1,
+  "gorev": "ng-405-call-detail-tabs",
+  "yazar": {
+    "agentId": "desgn-gnd",
+    "label": "İki seçenek hazırla, 360 px ve 390 px genişlikte: (A) dört …"
+  },
+  "ekranlar": [
+    {
+      "id": "ana",
+      "dosya": "v1.html",
+      "cihaz": "bilinmiyor",
+      "baslik": ""
+    }
+  ],
+  "akis": [],
+  "surumler": [
+    {
+      "n": 1,
+      "zaman": "2026-11-29T20:58:37.889Z",
+      "yazar": {
+        "agentId": "desgn-gnd",
+        "label": "İki seçenek hazırla, 360 px ve 390 px genişlikte: (A) dört …"
+      },
+      "not": "",
+      "olcum": {
+        "v": 1,
+        "zaman": "2026-11-29T20:58:43.386Z",
+        "sureMs": 513,
+        "durum": "kusurlu",
+        "hal": 2,
+        "halToplam": 2,
+        "genislikler": [
+          1440
+        ],
+        "temalar": [
+          "koyu",
+          "acik"
+        ],
+        "ozet": {
+          "yaziSayisi": 460,
+          "enKucukYazi": 11,
+          "enKucukYaziYer": {
+            "ekran": "ana",
+            "hal": "1440·koyu",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > span:nth-of-type(1)"
+          },
+          "kucukYaziYuzde": 76.5,
+          "aaYuzde": 97.8,
+          "aaOlculen": 460,
+          "gorselUstu": 0,
+          "pasif": 0,
+          "ortulu": 0,
+          "dokunulabilir": 50,
+          "alt44": 0,
+          "tasma": 0,
+          "kirikGorsel": 0
+        },
+        "sayilar": {
+          "kontrast": 5,
+          "dokunma": 0,
+          "yazi": 176,
+          "tasma": 0
+        },
+        "kusurToplam": 181,
+        "ekranKusur": {
+          "ana": 181
+        },
+        "kusurlar": [
+          {
+            "id": "o1",
+            "ekran": "ana",
+            "tur": "kontrast",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "bolge": "",
+            "metin": "Open",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 3.14,
+            "esik": 4.5,
+            "kutu": {
+              "x": 194,
+              "y": 295,
+              "w": 56,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o2",
+            "ekran": "ana",
+            "tur": "kontrast",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "bolge": "",
+            "metin": "Open",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 3.14,
+            "esik": 4.5,
+            "kutu": {
+              "x": 582,
+              "y": 295,
+              "w": 56,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o3",
+            "ekran": "ana",
+            "tur": "kontrast",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "bolge": "",
+            "metin": "Open",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 3.14,
+            "esik": 4.5,
+            "kutu": {
+              "x": 970,
+              "y": 295,
+              "w": 56,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o4",
+            "ekran": "ana",
+            "tur": "kontrast",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(4) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "bolge": "",
+            "metin": "Open",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 3.14,
+            "esik": 4.5,
+            "kutu": {
+              "x": 194,
+              "y": 977,
+              "w": 56,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o5",
+            "ekran": "ana",
+            "tur": "kontrast",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(5) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "bolge": "",
+            "metin": "Open",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 3.14,
+            "esik": 4.5,
+            "kutu": {
+              "x": 612,
+              "y": 977,
+              "w": 56,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o6",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > span:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Taslak",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 11,
+            "esik": 12.5,
+            "kutu": {
+              "x": 150,
+              "y": 509,
+              "w": 60,
+              "h": 19
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o7",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > span:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Draft",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 11,
+            "esik": 12.5,
+            "kutu": {
+              "x": 573,
+              "y": 509,
+              "w": 55,
+              "h": 19
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o8",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > span:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Taslak",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 11,
+            "esik": 12.5,
+            "kutu": {
+              "x": 926,
+              "y": 509,
+              "w": 60,
+              "h": 19
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o9",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(4) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > span:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Draft",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 11,
+            "esik": 12.5,
+            "kutu": {
+              "x": 185,
+              "y": 1191,
+              "w": 55,
+              "h": 19
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o10",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(5) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > span:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Taslak",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 11,
+            "esik": 12.5,
+            "kutu": {
+              "x": 568,
+              "y": 1220,
+              "w": 60,
+              "h": 19
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o11",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "360 px · TR",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 24,
+              "y": 143,
+              "w": 360,
+              "h": 16
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o12",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "bolge": "",
+            "metin": "NO",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 335,
+              "y": 178,
+              "w": 32,
+              "h": 32
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o13",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "← Çağrılara Geri Dön",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 29,
+              "y": 238,
+              "w": 350,
+              "h": 16
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o14",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Horizon Europe",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 54,
+              "y": 295,
+              "w": 132,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o15",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "bolge": "",
+            "metin": "Open",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 194,
+              "y": 295,
+              "w": 56,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o16",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(3)",
+            "bolge": "",
+            "metin": "RIA",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 258,
+              "y": 295,
+              "w": 43,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o17",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "HORIZON-CL5-2027-D3-01",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 54,
+              "y": 391,
+              "w": 300,
+              "h": 14
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o18",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Bu özet yapay zekâ tarafından üretilmiş",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 75,
+              "y": 534,
+              "w": 258,
+              "h": 34
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o19",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(1) > h3:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Son tarihler",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 54,
+              "y": 680,
+              "w": 300,
+              "h": 18
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o20",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "360 px · EN",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 412,
+              "y": 143,
+              "w": 360,
+              "h": 16
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o21",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "bolge": "",
+            "metin": "NO",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 723,
+              "y": 178,
+              "w": 32,
+              "h": 32
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o22",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "← Back to Calls",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 417,
+              "y": 238,
+              "w": 350,
+              "h": 16
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o23",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Horizon Europe",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 442,
+              "y": 295,
+              "w": 132,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o24",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "bolge": "",
+            "metin": "Open",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 582,
+              "y": 295,
+              "w": 56,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o25",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(3)",
+            "bolge": "",
+            "metin": "RIA",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 646,
+              "y": 295,
+              "w": 43,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o26",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "HORIZON-CL5-2027-D3-01",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 442,
+              "y": 391,
+              "w": 300,
+              "h": 14
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o27",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "This summary is an AI-generated draft. I",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 463,
+              "y": 534,
+              "w": 258,
+              "h": 34
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o28",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(1) > h3:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Deadlines",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 442,
+              "y": 680,
+              "w": 300,
+              "h": 18
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o29",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(3) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "390 px · TR",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 800,
+              "y": 143,
+              "w": 390,
+              "h": 16
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o30",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "bolge": "",
+            "metin": "NO",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 1141,
+              "y": 178,
+              "w": 32,
+              "h": 32
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o31",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "← Çağrılara Geri Dön",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 805,
+              "y": 238,
+              "w": 380,
+              "h": 16
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o32",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Horizon Europe",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 830,
+              "y": 295,
+              "w": 132,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o33",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "bolge": "",
+            "metin": "Open",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 970,
+              "y": 295,
+              "w": 56,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o34",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(3)",
+            "bolge": "",
+            "metin": "RIA",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 1034,
+              "y": 295,
+              "w": 43,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o35",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "HORIZON-CL5-2027-D3-01",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 830,
+              "y": 391,
+              "w": 330,
+              "h": 14
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o36",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Bu özet yapay zekâ tarafından üretilmiş",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 851,
+              "y": 534,
+              "w": 288,
+              "h": 34
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o37",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(1) > h3:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Son tarihler",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 830,
+              "y": 680,
+              "w": 330,
+              "h": 18
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o38",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(4) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "390 px · EN",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 24,
+              "y": 825,
+              "w": 390,
+              "h": 16
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o39",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(4) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "bolge": "",
+            "metin": "NO",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 365,
+              "y": 860,
+              "w": 32,
+              "h": 32
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o40",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(4) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "← Back to Calls",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 29,
+              "y": 920,
+              "w": 380,
+              "h": 16
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o41",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(4) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Horizon Europe",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 54,
+              "y": 977,
+              "w": 132,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o42",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(4) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "bolge": "",
+            "metin": "Open",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 194,
+              "y": 977,
+              "w": 56,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o43",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(4) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(3)",
+            "bolge": "",
+            "metin": "RIA",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 258,
+              "y": 977,
+              "w": 43,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o44",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(4) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "HORIZON-CL5-2027-D3-01",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 54,
+              "y": 1073,
+              "w": 330,
+              "h": 14
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o45",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(4) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "This summary is an AI-generated draft. I",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 75,
+              "y": 1216,
+              "w": 288,
+              "h": 34
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o46",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(4) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(1) > h3:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Deadlines",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 54,
+              "y": 1362,
+              "w": 330,
+              "h": 18
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o47",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(5) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "320 px · TR · yeniden akış (WCAG 1.4.10)",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 442,
+              "y": 825,
+              "w": 320,
+              "h": 16
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o48",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(5) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "bolge": "",
+            "metin": "NO",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 713,
+              "y": 860,
+              "w": 32,
+              "h": 32
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o49",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(5) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "← Çağrılara Geri Dön",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 447,
+              "y": 920,
+              "w": 310,
+              "h": 16
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o50",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(5) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Horizon Europe",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 472,
+              "y": 977,
+              "w": 132,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o51",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(5) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2)",
+            "bolge": "",
+            "metin": "Open",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 612,
+              "y": 977,
+              "w": 56,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o52",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(5) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(3)",
+            "bolge": "",
+            "metin": "RIA",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 676,
+              "y": 977,
+              "w": 43,
+              "h": 22
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o53",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(5) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "HORIZON-CL5-2027-D3-01",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 472,
+              "y": 1102,
+              "w": 260,
+              "h": 14
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o54",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(5) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Bu özet yapay zekâ tarafından üretilmiş",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 493,
+              "y": 1245,
+              "w": 218,
+              "h": 34
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o55",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(5) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(1) > h3:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Son tarihler",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 472,
+              "y": 1430,
+              "w": 260,
+              "h": 18
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o56",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > table:nth-of-type(1) > thead:nth-of-type(1) > tr:nth-of-type(1) > th:nth-of-type(1)",
+            "bolge": "",
+            "metin": "Çerçeve",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 25,
+              "y": 1593,
+              "w": 61,
+              "h": 25
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o57",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > table:nth-of-type(1) > thead:nth-of-type(1) > tr:nth-of-type(1) > th:nth-of-type(2)",
+            "bolge": "",
+            "metin": "Sekme",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 85,
+              "y": 1593,
+              "w": 111,
+              "h": 25
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o58",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > table:nth-of-type(1) > thead:nth-of-type(1) > tr:nth-of-type(1) > th:nth-of-type(3)",
+            "bolge": "",
+            "metin": "Kutu (G×Y px)",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 196,
+              "y": 1593,
+              "w": 98,
+              "h": 25
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o59",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > table:nth-of-type(1) > thead:nth-of-type(1) > tr:nth-of-type(1) > th:nth-of-type(4)",
+            "bolge": "",
+            "metin": "Satır",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 294,
+              "y": 1593,
+              "w": 43,
+              "h": 25
+            },
+            "w": 1440,
+            "tema": "koyu"
+          },
+          {
+            "id": "o60",
+            "ekran": "ana",
+            "tur": "yazi",
+            "adres": "body > div:nth-of-type(1) > table:nth-of-type(1) > thead:nth-of-type(1) > tr:nth-of-type(1) > th:nth-of-type(5)",
+            "bolge": "",
+            "metin": "Taşma",
+            "hal": [
+              "1440·koyu",
+              "1440·acik"
+            ],
+            "deger": 12,
+            "esik": 12.5,
+            "kutu": {
+              "x": 337,
+              "y": 1593,
+              "w": 52,
+              "h": 25
+            },
+            "w": 1440,
+            "tema": "koyu"
+          }
+        ],
+        "hashler": {
+          "ana": "fnv1a64-65a3e586713b891d"
+        },
+        "hatalar": []
+      }
+    }
+  ],
+  "proje": "nexagrant",
+  "takim": "gnd"
+}

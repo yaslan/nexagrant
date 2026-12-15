@@ -1,3 +1,4 @@
+import { yieldToEventLoop } from './yield-to-event-loop';
 import {
   classifyPair,
   normaliseOrgName,
@@ -38,8 +39,6 @@ export interface DuplicatePair {
  * 31–55 ms at worst (68 ms in review). The spikes are GC/JIT, still far from the 2 s `maxWait`.
  */
 export const COMPARISONS_PER_SLICE = 5_000;
-
-const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /** The list order: strongest first, then by the pair's ids, so equal pairs never swap between renders. */
 function before(x: DuplicatePair, y: DuplicatePair): boolean {

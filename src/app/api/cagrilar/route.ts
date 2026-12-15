@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { internalError } from '@/lib/api-error';
-import { SediaAdapter, type SediaSearchOptions } from '@/lib/adapters/sedia';
+import { SediaAdapter, type SediaSearchOptions, type SediaTopic } from '@/lib/adapters/sedia';
+import { parseTopicCode } from '@/lib/calls/resolve-topic';
+import { pinExactFirst } from '@/lib/calls-relevance';
 import { translateTopicsBatch } from '@/lib/translation';
 import { requireTenantApi } from '@/lib/tenant';
 import { ngGateResponse } from '@/lib/billing/nexagrant/route-gate';
@@ -39,11 +41,21 @@ const PageParamSchema = z
   .pipe(z.number().max(CAGRILAR_MAX_PAGE_NUMBER));
 
 /**
+ * The call with this exact topic code, from SEDIA, or null when SEDIA has no such topic or did not
+ * answer. Read only: it does not store the call (the nightly K1 job writes Topic, and this route
+ * never does).
+ */
+async function exactTopicFor(code: string, signal: AbortSignal): Promise<SediaTopic | null> {
+  const lookup = await new SediaAdapter().findTopicByIdentifier(code, { signal });
+  return lookup.status === 'found' ? lookup.topic : null;
+}
+
+/**
  * Total time one search may take, SEDIA and translation together
  * (TASK-MUS7OVUMOJZP3). SEDIA had no timeout and translation queues behind a
  * process-wide limit, so the calls page could stay on "loading" for good. What
  * is left of the budget after SEDIA goes to translation; once it runs out the
- * topics go back in English with `translated: false`.
+ * topics go back in English with `translated: false` and `translationPartial: true`.
  */
 export const CAGRILAR_BUDGET_MS = 20_000;
 
@@ -182,19 +194,40 @@ export async function GET(request: NextRequest) {
     // and send that status on. The total stays SEDIA's count, which is an upper bound whenever
     // a row can be dropped (totalIsUpperBound).
     let processedTopics = filterByEffectiveStatus(result.topics, requestedStatuses, new Date());
+
+    // NG-462 K-2: a search that is a full topic code finds that call on page 1 even when SEDIA's
+    // relevance puts it on a later page. The exact lookup is one SEDIA call that is not cached.
+    // A call that is not found or SEDIA not answering leaves the page as it was.
+    if (page === 1) {
+      const code = parseTopicCode(text);
+      if (code) {
+        const exact = await exactTopicFor(code, signal);
+        const exactInStatus = exact ? filterByEffectiveStatus([exact], requestedStatuses, new Date())[0] ?? null : null;
+        processedTopics = pinExactFirst(processedTopics, exactInStatus, CAGRILAR_MAX_PAGE_SIZE);
+      }
+    }
+
     const totalIsUpper = totalIsUpperBound(requestedStatuses);
     let translated = false;
+    let translationPartial = false;
 
     // If requested language is Turkish, translate titles & descriptions to Turkish,
-    // within what is left of the budget. A partial translation is thrown away so
-    // the list is never half Turkish, half English; the list then stays English
-    // with `translated: false` (MyMemory quota, timeout or error). Texts that were
-    // translated before come from translation.ts's cache, so only new ones are sent.
-    if (lang === 'tr' && processedTopics.length > 0 && !signal.aborted) {
-      const batch = await translateTopicsBatch(processedTopics, 'tr', signal);
-      if (!signal.aborted && batch.untranslated === 0) {
-        processedTopics = batch.items;
-        translated = true;
+    // within what is left of the budget. A text the service could not translate, or
+    // one kept English by a cost cap, stays in its original English; the texts that
+    // did translate are kept (NG-486 B3). `translationPartial` tells the page to show
+    // the "devamı İngilizce" note. A cancelled batch is not applied at all.
+    // Texts that were translated before come from translation.ts's cache.
+    if (lang === 'tr' && processedTopics.length > 0) {
+      // Until a batch answers, the list is not known to be Turkish, so the note is shown.
+      translationPartial = true;
+      if (!signal.aborted) {
+        const batch = await translateTopicsBatch(processedTopics, 'tr', signal);
+        if (!signal.aborted) {
+          const cutByCap = batch.overBudget > 0;
+          processedTopics = batch.items;
+          translated = batch.untranslated === 0 && !cutByCap;
+          translationPartial = !translated;
+        }
       }
     }
 
@@ -221,6 +254,7 @@ export async function GET(request: NextRequest) {
       pageSize: result.pageSize,
       topics: withTopicTrl(processedTopics, trlByIdentifier),
       translated,
+      translationPartial,
     });
   } catch (error) {
     // If the client aborted the request (closed page, cancelled, etc), the signal fires and

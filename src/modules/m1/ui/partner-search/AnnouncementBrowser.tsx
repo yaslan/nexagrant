@@ -68,6 +68,8 @@ function Browser({
   const tNg = useTranslations('ngGate');
   const [loadingMore, setLoadingMore] = useState(false);
   const [quota, setQuota] = useState<PartnerSearchQuotaState | undefined>(undefined);
+  // NG-458: false only when the server said the ingestor is switched off; undefined = not told.
+  const [ingestionEnabled, setIngestionEnabled] = useState<boolean | undefined>(undefined);
   const abort = useRef<AbortController | null>(null);
 
   const fetchPage = useCallback(
@@ -98,6 +100,7 @@ function Browser({
       setTotal(meta.total);
       setPage(meta.page);
       setQuota(meta.quota);
+      setIngestionEnabled(meta.ingestionEnabled);
       setStatus('ready');
     } else if (result.kind === 'quota') {
       setQuota(result.quota);
@@ -311,7 +314,17 @@ function Browser({
                 ? t('list.resultsThisWeek', { count: visible.length })
                 : t('list.results', { count: total })}
             </p>
-            {visible.length === 0 ? (
+            {visible.length === 0 && ingestionEnabled === false ? (
+              // NG-458: an empty list while the ingestor is off is not "no match"; say why.
+              <div
+                role="status"
+                className="rounded-xl border border-dashed border-amber-300 bg-amber-50/60 p-6 text-center text-xs text-amber-900"
+                data-testid="ps-ingestion-off"
+              >
+                <p className="font-semibold">{t('list.ingestionOffTitle')}</p>
+                <p className="mt-1">{t('list.ingestionOffBody')}</p>
+              </div>
+            ) : visible.length === 0 ? (
               <p className="rounded-xl border border-dashed border-border p-6 text-center text-xs text-muted" data-testid="ps-empty">
                 {t('list.empty')}
               </p>

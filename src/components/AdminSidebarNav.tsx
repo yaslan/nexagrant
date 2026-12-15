@@ -21,7 +21,8 @@ import {
   Network,
   Route,
   Users,
-  BarChart3
+  BarChart3,
+  Database
 } from 'lucide-react';
 import type { ModuleCounts } from '@/lib/modules/registry';
 
@@ -129,6 +130,15 @@ export default function AdminSidebarNav({ locale, moduleCounts }: AdminSidebarNa
       desc: tPartnerSearch('navDesc'),
       icon: Network,
       badge: 'PS',
+    },
+    {
+      // NG-457: the import console the consortium "Aday Bul" message sends a platform admin to.
+      key: 'cordis',
+      href: `/${locale}/admin/cordis`,
+      label: t('cordisLabel'),
+      desc: t('cordisDesc'),
+      icon: Database,
+      badge: 'K2',
     },
     {
       key: 'leads',

@@ -17,8 +17,24 @@
 
 import crypto from 'node:crypto';
 
+import { Role } from '@prisma/client';
+
 import { getEntitlements } from '@/lib/billing';
 import type { TenantTx } from '@/lib/db';
+
+/**
+ * The Membership rows that take a plan seat. NG-61 (K-patron 04.12.2026, decision 1): an EXPERT
+ * is not a seat, so an expert invitation does not use up the plan. Every seat count goes through
+ * this one filter (here, the usage counter, the billing page); a second copy would drift.
+ */
+export function seatMembershipWhere(tenantId: string): { tenantId: string; role: { not: Role } } {
+  return { tenantId, role: { not: Role.EXPERT } };
+}
+
+/** The same rule for a pending invitation: an EXPERT invitation takes no seat either. */
+export function seatInvitationRole(): { role: { not: Role } } {
+  return { role: { not: Role.EXPERT } };
+}
 
 export interface SeatUsage {
   /** Seats the plan (plus add-ons and `seatsExtra`) grants. */
@@ -73,10 +89,10 @@ export async function readSeatUsage(tx: TenantTx, tenantId: string, email: strin
   // Sequential, not Promise.all: all three run on the one connection that holds
   // this transaction, and pg does not run queries on a client concurrently.
   const entitlements = await getEntitlements(tenantId, tx);
-  const members = await tx.membership.count({ where: { tenantId } });
+  const members = await tx.membership.count({ where: seatMembershipWhere(tenantId) });
   const pendingInvitations = await tx.invitation.count({
     // An accepted invitation's seat is the member it became (TASK-MUN2793A57Z9I).
-    where: { tenantId, expires: { gt: new Date() }, acceptedAt: null, NOT: { email } },
+    where: { tenantId, expires: { gt: new Date() }, acceptedAt: null, NOT: { email }, ...seatInvitationRole() },
   });
   return { limit: entitlements.seats, members, pendingInvitations };
 }

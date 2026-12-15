@@ -1,6 +1,7 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
-import { prisma } from '@/lib/db';
+import type { Prisma, PrismaClient, User } from '@prisma/client';
+import { systemDbClient } from '@/lib/db';
 import { logger } from '@/lib/logger';
+import { dbTxMaxWaitMs } from '@/lib/env';
 
 /**
  * The one sanctioned way out of a tenant scope (TASK-MTVTPVTEBCF5Z, slice 6).
@@ -192,7 +193,45 @@ export async function withSystemScopeOn<T>(
     // The brand is minted here and nowhere else — beside the statement that
     // makes the claim true.
     return callback(tx as SystemTx);
+  }, {
+    // Same wait as withTenantOn (DB_TX_MAX_WAIT_MS, default 2000). Without this
+    // the Auth.jwt membership lookup kept Prisma's 2 s default (NG-274).
+    // timeout is left at Prisma's default; the scope itself is unchanged.
+    maxWait: dbTxMaxWaitMs,
   });
+}
+
+/** The values a registration may give the new "User" row. Nothing else reaches the database. */
+export type IdentityUserInput = {
+  email: string;
+  name?: string | null;
+  image?: string | null;
+  emailVerified?: Date | null;
+  locale?: 'tr' | 'en' | null;
+};
+
+/**
+ * NG-529 (ADR-0013 option C) — creates one "User" row INSIDE the caller's transaction.
+ *
+ * The identity tables ("User", "Account") refuse every write outside a sealed system scope
+ * (prisma/rls.sql, identity_write_guard). Three registrations create the user in a transaction
+ * that must stay one transaction with the tenant, membership and consent rows that follow it
+ * (invitation accept, invite-code OAuth registration, credentials registration), and
+ * `withSystemScope` opens its OWN transaction, so it cannot be used there.
+ *
+ * The app role cannot seal a scope (enter_system_scope is refused for fabrika_app), so the write
+ * goes through `public.identity_create_user`: a SECURITY DEFINER function owned by fabrika_system
+ * that seals for its own INSERT and writes the caller's scope settings back before it returns.
+ * The caller's tenant scope and its atomicity are unchanged. The function cannot set
+ * isPlatformAdmin, update an existing row or return a seal; the superadmin is promoted in a
+ * separate platform-admin scope (scripts/create-superadmin.ts). Checks: prisma/rls.sql.
+ */
+export async function createIdentityUserIn(tx: Prisma.TransactionClient, input: IdentityUserInput): Promise<User> {
+  const [row] = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT public.identity_create_user(${input.email}::text, ${input.name ?? null}::text, ${input.image ?? null}::text,
+                                       ${input.emailVerified ?? null}::timestamptz, ${input.locale ?? null}::text) AS id`;
+  if (!row) throw new Error('identity_create_user returned no id');
+  return tx.user.findUniqueOrThrow({ where: { id: row.id } });
 }
 
 /**
@@ -210,5 +249,7 @@ export async function withSystemScope<T>(
   context: string,
   callback: (tx: SystemTx) => Promise<T>
 ): Promise<T> {
-  return withSystemScopeOn(prisma, purpose, context, callback);
+  // ADR-0013 (K-591685 = A): the second pool, logged in as fabrika_system. The app pool
+  // (fabrika_app) is refused by enter_system_scope, so a sealed scope cannot be opened there.
+  return withSystemScopeOn(systemDbClient(), purpose, context, callback);
 }

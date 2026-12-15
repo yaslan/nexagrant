@@ -1,0 +1,30 @@
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByTestId('concept-note-save')
+    Expected: visible
+    Timeout: 10000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 10000ms
+      - waiting for getByTestId('concept-note-save')
+
+
+      72 |
+      73 |     // Save and the way back are there before any draft exists.
+    > 74 |     await expect(page.getByTestId('concept-note-save')).toBeVisible();
+         |                                                         ^
+      75 |     await expect(page.getByTestId('concept-note-back')).toHaveAttribute('href', `/tr/main/pipeline/${OPP_ID}`);
+      76 |
+--
+    test-results/concept-note-ai-draft-conc-5bc85-eps-the-edit-note-is-listed-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/concept-note-ai-draft-conc-5bc85-eps-the-edit-note-is-listed-chromium/error-context.md
+
+    Error Context: test-results/concept-note-ai-draft-conc-5bc85-eps-the-edit-note-is-listed-chromium/error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/concept-note-ai-draft-conc-5bc85-eps-the-edit-note-is-listed-chromium/trace.zip
+    Usage:
+

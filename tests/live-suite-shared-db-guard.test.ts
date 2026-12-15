@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { isRolledBackSqlArgument } from './helpers/rolled-back-probe';
 
 /**
  * FO-366 F3: tests/helpers/live-db-role.test.ts proves `usedDatabaseName` works; nothing
@@ -186,8 +187,10 @@ export function unscopedDeletes(file: string, source: string): string[] {
     }
     if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) {
       const text = ts.isTemplateExpression(node) ? [node.head.text, ...node.templateSpans.map((span) => span.literal.text)].join(' ') : node.text;
-      if (/\bTRUNCATE\s+(TABLE\s+)?["\w]/i.test(text)) hits.push(`TRUNCATE: ${text.trim().slice(0, 80)}`);
-      if (/\bDELETE\s+FROM\b/i.test(text) && !/\bWHERE\b/i.test(text)) hits.push(`DELETE without WHERE: ${text.trim().slice(0, 80)}`);
+      // A statement refused on purpose is exempt only as the sql argument of rolledBack(...) (NG-126 Ö-1).
+      const refusedOnPurpose = isRolledBackSqlArgument(node);
+      if (!refusedOnPurpose && /\bTRUNCATE\s+(TABLE\s+)?["\w]/i.test(text)) hits.push(`TRUNCATE: ${text.trim().slice(0, 80)}`);
+      if (!refusedOnPurpose && /\bDELETE\s+FROM\b/i.test(text) && !/\bWHERE\b/i.test(text)) hits.push(`DELETE without WHERE: ${text.trim().slice(0, 80)}`);
     }
     ts.forEachChild(node, visit);
   };
@@ -199,32 +202,46 @@ export function unscopedDeletes(file: string, source: string): string[] {
  * Hits that are deliberate. Each needs a reason; an entry whose hit has gone fails below, so the list
  * cannot rot into a blanket pass.
  */
-const UNSCOPED_ALLOWED: Record<string, { hit: string; reason: string }> = {
-  'tests/auditevent-immutable.live.test.ts': {
+const UNSCOPED_ALLOWED: Array<{ file: string; hit: string; reason: string }> = [
+  {
+    file: 'tests/auditevent-immutable.live.test.ts',
     hit: 'TRUNCATE: TRUNCATE "AuditEvent"',
     reason:
       'run over fabrika_app (assertAppConnection pins the role), which has SELECT and INSERT only on AuditEvent; the test asserts ' +
       '42501 and that the fixture row survives (NG-40). The statement is the thing under test, never expected to execute.',
   },
-  'tests/m17-interreg-analyses.live.test.ts': {
+  {
+    file: 'tests/m17-interreg-analyses.live.test.ts',
     hit: 'TRUNCATE: TRUNCATE "InterregRubricCriterion"',
     reason:
       'run over state.rls (fabrika_app), which has SELECT only on the rubric tables; the test asserts "permission denied" ' +
       'and then that the seeded grid is intact (se-fb D3). The statement is the thing under test, never expected to execute.',
   },
-};
+  {
+    file: 'tests/identity-write-guard.live.test.ts',
+    hit: 'TRUNCATE: TRUNCATE "Account" outside a system scope is refused, and the rows survive',
+    reason:
+      'a test title, not SQL: it names TRUNCATE in prose, and this scan reads every string literal of a live suite. Nothing executes from it.',
+  },
+  {
+    file: 'tests/identity-write-guard.live.test.ts',
+    hit: 'TRUNCATE: identity_write_guard is registered for TRUNCATE on both tables (tgtype bit 32)',
+    reason:
+      'a test title, not SQL: it names TRUNCATE in prose, and this scan reads every string literal of a live suite. Nothing executes from it.',
+  },
+];
 
 describe('live suites never delete without a scope, whatever database they name (FO-376 N2)', () => {
   const found = liveSuites().flatMap((file) => unscopedDeletes(file, readFileSync(path.join(ROOT, file), 'utf8')).map((hit) => ({ file, hit })));
 
   it('no live suite has an unscoped delete outside the reasoned allow list', () => {
-    const allowed = new Set(Object.entries(UNSCOPED_ALLOWED).map(([file, entry]) => `${file} ${entry.hit}`));
+    const allowed = new Set(UNSCOPED_ALLOWED.map((entry) => `${entry.file} ${entry.hit}`));
     expect(found.map((f) => `${f.file} ${f.hit}`).filter((line) => !allowed.has(line))).toEqual([]);
   });
 
   it('every allow-list entry still matches, and says why', () => {
-    for (const [file, entry] of Object.entries(UNSCOPED_ALLOWED)) {
-      expect(found, `${file} no longer has the allowed hit; remove the entry`).toContainEqual({ file, hit: entry.hit });
+    for (const entry of UNSCOPED_ALLOWED) {
+      expect(found, `${entry.file} no longer has the allowed hit; remove the entry`).toContainEqual({ file: entry.file, hit: entry.hit });
       expect(entry.reason.length).toBeGreaterThan(20);
     }
   });

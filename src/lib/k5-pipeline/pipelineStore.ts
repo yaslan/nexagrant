@@ -4,6 +4,8 @@ import type { OppStatus } from '@prisma/client';
 export interface NoteEntry {
   id: string;
   text: string;
+  /** Session user id of the author, set by the server; never taken from the browser. */
+  authorId?: string;
   authorName: string;
   authorAvatar: string;
   createdAt: string;
@@ -32,6 +34,12 @@ export interface OpportunityItem {
   g0Passed?: boolean | null;
   notes?: string | null;
   notesList?: NoteEntry[];
+  /**
+   * Every note on the card, which can be more than `notesList` holds: the database loader keeps
+   * only the newest N (NG-467). Absent on the in-memory path, where `notesList` is the whole set;
+   * read it through `noteCountOf`, never directly.
+   */
+  noteCount?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -50,6 +58,7 @@ const ROLE_LABELS: Record<string, string> = {
   WRITER: 'Yazar',
   MEMBER: 'Üye',
   GUEST_PARTNER: 'Misafir Ortak',
+  EXPERT: 'Uzman',
 };
 
 /** Exactly the `Membership` columns this module reads (see the `select` below). */
@@ -196,11 +205,6 @@ export function updateInMemoryOpportunityScore(tenantId: string, id: string, g0S
   return true;
 }
 
-export function addInMemoryOpportunityNote(tenantId: string, id: string, note: NoteEntry): boolean {
-  const found = findScoped(tenantId, id);
-  if (!found) return false;
-  if (!found.notesList) found.notesList = [];
-  found.notesList.push(note);
-  found.updatedAt = new Date();
-  return true;
-}
+// No note writer here (NG-455): notes are rows in `OpportunityNote`
+// (src/lib/k5-pipeline/opportunity-notes.ts). A note written to this buffer was answered as saved
+// and was gone on the next page load; during an outage the note action now reports the failure.

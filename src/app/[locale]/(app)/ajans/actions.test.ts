@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 /**
  * B-1 (TASK-MUM17YBJVAHRR): what the browser receives from the list actions —
@@ -25,17 +25,41 @@ vi.mock('@/lib/db', () => ({
   prisma: {},
   withTenant: (_tenantId: string, fn: (t: typeof tx) => unknown) => fn(tx),
 }));
+const session = vi.hoisted(() => ({ role: 'MEMBER' as string }));
 vi.mock('@/lib/tenant', () => ({
-  requireTenantAction: async () => ({ tenantId: 'agency-a', userId: 'u1', role: 'TENANT_MEMBER' }),
+  requireTenantAction: async () => ({ tenantId: 'agency-a', userId: 'u1', role: session.role }),
   requirePlatformAdmin: async () => ({ userId: 'admin' }),
 }));
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
 
+const LIST_ACTIONS = [
+  ['ajans listInviteCodes', async () => (await import('./actions')).listInviteCodes()],
+  ['B1 listAgencyInviteCodesAction', async () => (await import('@/lib/agency/actions')).listAgencyInviteCodesAction()],
+] as const;
+
+describe('invite-code list actions: role door (NG-440)', () => {
+  for (const [name, call] of LIST_ACTIONS) {
+    test(`${name}: a GUEST_PARTNER is refused before any code is read`, async () => {
+      session.role = 'GUEST_PARTNER';
+      tx.agencyInviteCode.findMany.mockClear();
+      await expect(call()).rejects.toThrow();
+      expect(tx.agencyInviteCode.findMany).not.toHaveBeenCalled();
+    });
+    test(`${name}: an unknown role (EXPERT, not in the enum yet) is refused`, async () => {
+      session.role = 'EXPERT';
+      tx.agencyInviteCode.findMany.mockClear();
+      await expect(call()).rejects.toThrow();
+      expect(tx.agencyInviteCode.findMany).not.toHaveBeenCalled();
+    });
+  }
+});
+
 describe('invite-code list actions', () => {
-  test.each([
-    ['ajans listInviteCodes', async () => (await import('./actions')).listInviteCodes()],
-    ['B1 listAgencyInviteCodesAction', async () => (await import('@/lib/agency/actions')).listAgencyInviteCodesAction()],
-  ])('%s: status per code, no usedCount in the response', async (_name, call) => {
+  beforeEach(() => {
+    session.role = 'MEMBER';
+  });
+
+  test.each(LIST_ACTIONS)('%s: status per code, no usedCount in the response', async (_name, call) => {
     const res = await call();
     const wire = JSON.stringify(res);
     expect(wire).not.toMatch(/usedCount|"used|left|exhausted|maxUses/);

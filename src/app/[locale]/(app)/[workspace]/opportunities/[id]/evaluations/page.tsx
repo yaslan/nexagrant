@@ -58,7 +58,7 @@ export default async function EvaluationsPage({
   // Tenant-scoped lookup: findUnique by a guessable id would cross tenants.
   const opp = await withTenant<OpportunityWithEvaluations | null>(tenantId, (tx) =>
     tx.opportunity.findFirst({
-      where: { id, tenantId },
+      where: { id, tenantId, deletedAt: null },
       select: {
         id: true,
         title: true,

@@ -23,6 +23,7 @@ const values = {
 const step = (day: number, over: Partial<DraftedOutreachStep> = {}): DraftedOutreachStep => ({
   id: `step-${day}`,
   seatId: 'seat-a',
+  seriesId: 'series-1',
   organizationId: 'org-1',
   day,
   dueAt: new Date('2026-12-05T08:00:00Z'),
@@ -57,13 +58,11 @@ describe('buildSeatDraftView (NG-422 K2-3)', () => {
     expect(view!.subject).toBe('Consortium invitation for {callCode} — Grid Flex');
   });
 
-  it('mailto has an EMPTY recipient and carries the filled subject and body (RFC 6068 encoding)', () => {
+  it('the view carries the filled subject and body and no mailto link (NG-97: sent from the app)', () => {
     const view = buildSeatDraftView(step(1), templates, values)!;
-    expect(view.mailto.startsWith('mailto:?subject=')).toBe(true);
-    expect(view.mailto).toContain(encodeURIComponent(view.subject));
-    expect(view.mailto).toContain('&body=');
-    expect(view.mailto).not.toMatch(/mailto:[^?]/);
-    expect(view.mailto).not.toContain('+');
+    expect(view.subject).toContain('HORIZON-CL5-2024-D3-01-05');
+    expect(view.body).toContain('Fraunhofer-Gesellschaft');
+    expect(view).not.toHaveProperty('mailto');
   });
 
   it('dueAt is the UTC instant as ISO text', () => {

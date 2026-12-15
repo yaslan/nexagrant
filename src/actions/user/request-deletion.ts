@@ -101,14 +101,17 @@ export async function requestAccountDeletion(): Promise<DeletionRequestResult> {
     );
 
     const requestedAt = new Date();
-    await prisma.user.update({
-      where: { id: userId },
-      data: {
-        deletionRequestedAt: requestedAt,
-        deletedAt: requestedAt,
-        deletionReason: 'subject_request',
-      },
-    });
+    // NG-126: "User" is written only in a sealed system scope (identity_write_guard).
+    await withSystemScope('subject-scoped', 'request-deletion.markUser', (tx) =>
+      tx.user.update({
+        where: { id: userId },
+        data: {
+          deletionRequestedAt: requestedAt,
+          deletedAt: requestedAt,
+          deletionReason: 'subject_request',
+        },
+      })
+    );
 
     const purgeAt = addDays(requestedAt, DELETION_GRACE_PERIOD_DAYS);
 
@@ -153,10 +156,13 @@ export async function cancelAccountDeletion(): Promise<DeletionRequestResult> {
       (tx) => tx.membership.findMany({ where: { userId }, select: { tenantId: true } })
     );
 
-    await prisma.user.update({
-      where: { id: userId },
-      data: { deletionRequestedAt: null, deletedAt: null, deletionReason: null },
-    });
+    // NG-126: "User" is written only in a sealed system scope (identity_write_guard).
+    await withSystemScope('subject-scoped', 'cancel-deletion.unmarkUser', (tx) =>
+      tx.user.update({
+        where: { id: userId },
+        data: { deletionRequestedAt: null, deletedAt: null, deletionReason: null },
+      })
+    );
 
     await recordErasureAudit(
       userId,

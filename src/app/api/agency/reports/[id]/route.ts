@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { withTenant } from '@/lib/db';
 import { requireTenantApi } from '@/lib/tenant';
+import { asRole, can } from '@/lib/rbac';
 import { isAgencyTenant } from '@/lib/agency/funnel';
 import { agencyReportCsv, agencyReportHtml, readAgencyReportIn } from '@/lib/agency/report';
 import type { ExportLocale } from '@/lib/document-exporter';
@@ -18,6 +19,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const auth = await requireTenantApi();
   if (!auth.ok) return auth.response;
   const { tenantId } = auth.scope;
+  // NG-440: the region report is the agency panel's data, so it needs `agency_read` (MEMBER and up).
+  // A guest partner gets 403 before any tenant read; this check comes first on purpose.
+  if (!can(asRole(auth.scope.role), 'agency_read')) {
+    return NextResponse.json({ error: 'Forbidden', code: 'FORBIDDEN_ROLE' }, { status: 403 });
+  }
   if (!(await isAgencyTenant(tenantId))) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
   const { id } = await params;

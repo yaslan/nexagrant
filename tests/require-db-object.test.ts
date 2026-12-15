@@ -51,7 +51,7 @@ describe('gate-lock.mjs sets FONBRIDGE_GATE_RUN for gate:core only (NG-350)', ()
     const root = mkdtempSync(path.join(os.tmpdir(), 'ng350-gate-'));
     try {
       mkdirSync(path.join(root, 'scripts'));
-      for (const f of ['gate-lock.mjs', 'gate-cache.mjs']) {
+      for (const f of ['gate-lock.mjs', 'gate-cache.mjs', 'gate-preflight.mjs']) {
         writeFileSync(path.join(root, 'scripts', f), readFileSync(path.join(script, f)));
       }
       const out = path.join(root, 'flag.txt');
@@ -60,7 +60,7 @@ describe('gate-lock.mjs sets FONBRIDGE_GATE_RUN for gate:core only (NG-350)', ()
       const res = spawnSync(process.execPath, [path.join(root, 'scripts', 'gate-lock.mjs'), ...args.map((a) => a.replace('$OUT', out))], {
         cwd: root,
         encoding: 'utf8',
-        env: { ...baseEnv, FONBRIDGE_GATE_LOCK_DIR: path.join(root, 'lock'), FONBRIDGE_GATE_NO_CACHE: '1', FONBRIDGE_GATE_PASS_DIR: path.join(root, 'pass') },
+        env: { ...baseEnv, FONBRIDGE_GATE_LOCK_DIR: path.join(root, 'lock'), FONBRIDGE_GATE_NO_CACHE: '1', FONBRIDGE_GATE_PASS_DIR: path.join(root, 'pass'), FONBRIDGE_GATE_PREFLIGHT: '0' },
       });
       return { status: res.status, stderr: res.stderr, flag: readFileSync(out, 'utf8') };
     } finally {

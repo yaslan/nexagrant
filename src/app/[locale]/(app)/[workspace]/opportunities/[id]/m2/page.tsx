@@ -30,7 +30,7 @@ export default async function OpportunityM2Page({
   // Find the opportunity
   const opp = await withTenant<{ id: string; title: string } | null>(tenantId, (tx) =>
     tx.opportunity.findFirst({
-      where: { id, tenantId, workspace: { slug: workspace } },
+      where: { id, tenantId, deletedAt: null, workspace: { slug: workspace } },
       include: { workspace: true }
     })
   );
@@ -69,6 +69,7 @@ export default async function OpportunityM2Page({
         schema={templateSections(template?.schema) as Parameters<typeof ConceptNoteEditor>[0]['schema']}
         initialContent={(note?.content as unknown as Record<string, string>) || {}}
         noteId={note?.id}
+        backHref={`/${locale}/${workspace}/pipeline/${opp.id}`}
       />
     </div>
   );

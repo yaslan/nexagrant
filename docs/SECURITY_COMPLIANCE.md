@@ -198,5 +198,5 @@ Kalıcı imha **yalnızca** bu iştedir; hiçbir API yolu doğrudan hard-delete 
 - Olay müdahale: 72 saat bildirim prosedürü (GDPR), KVKK Kurulu bildirimi.
 
 ## 6. Lisanslar
-- CORDIS / F&T verisi: AB açık veri (CC BY 4.0) — atıf ürün içinde; türev metrikler Fabrika'nın.
+- CORDIS / F&T verisi: AB açık veri (CC BY 4.0) — atıf ürün içinde; türev metrikler NexaGrant'ın.
 - Çalışma programı PDF'leri: Komisyon belgesi; RAG için kullanım, yeniden yayım yok.

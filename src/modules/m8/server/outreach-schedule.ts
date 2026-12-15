@@ -1,3 +1,4 @@
+// Lock order (NG-553): ConsortiumSeat first, then the series' OutreachStep rows by ascending id — every writer of steps follows it.
 import { randomUUID } from 'node:crypto';
 import { isPresentId } from '@/lib/required-id';
 import type { OutreachOutcome, SeatStatus } from '@prisma/client';
@@ -128,6 +129,28 @@ export function planOutreachSeries(args: {
 }
 
 /**
+ * NG-553: locks every step of these series, by ascending id, before any of them is written. The
+ * "Gönderdim" mark (outreach-sent.ts) locks a series the same way; a writer that took the rows in
+ * another order (heap order, or the plan's cancel-then-close order) could hold one row the mark
+ * waits for while it waits for one the mark holds, and Postgres would kill one of them (40P01).
+ *
+ * Assumptions the writers rely on (NG-564 Ö3): a series never gains a PENDING row after it opened
+ * (`startOutreachSeries` creates the whole schedule in one `createMany`, and a re-invite opens a new
+ * series, never adds to an old one), and a step never goes back to PENDING once it left PENDING.
+ * The lock above covers the rows that exist when it is taken; these two rules are what keep the set
+ * of rows fixed for the rest of the transaction. Break either and the lock order needs a new review.
+ */
+async function lockSeriesSteps(tx: TenantTx, tenantId: string, seriesIds: readonly string[]): Promise<void> {
+  if (seriesIds.length === 0) return;
+  await tx.$queryRaw`SELECT "id" FROM "OutreachStep" WHERE "tenantId" = ${tenantId} AND "seriesId" = ANY(${[...seriesIds]}::text[]) ORDER BY "id" FOR UPDATE`;
+}
+
+/** NG-553: the seat paths' half of the lock order: the seat's pending steps, by ascending id. */
+async function lockPendingSeatSteps(tx: TenantTx, tenantId: string, seatId: string): Promise<void> {
+  await tx.$queryRaw`SELECT "id" FROM "OutreachStep" WHERE "tenantId" = ${tenantId} AND "seatId" = ${seatId} AND "status" = 'PENDING' ORDER BY "id" FOR UPDATE`;
+}
+
+/**
  * Opens the series of an invitation that was just written. Runs in the invite's transaction,
  * after the seat UPDATE, so the seat row is locked: two invites of the same organisation queue on
  * it and the second one sees the first one's steps and opens nothing.
@@ -147,6 +170,7 @@ export async function startOutreachSeries(
   if (!isPresentId(tenantId) || !isPresentId(seatId) || !isPresentId(organizationId)) {
     throw new Error('startOutreachSeries: tenantId, seatId and organizationId are required');
   }
+  await lockPendingSeatSteps(tx, tenantId, seatId);
   await tx.outreachStep.updateMany({
     where: { tenantId, seatId, status: 'PENDING', organizationId: { not: organizationId } },
     data: { status: 'CANCELLED', outcome: 'SUPERSEDED', doneAt: now },
@@ -180,6 +204,7 @@ export async function stopOutreachForSeat(
   if (!isPresentId(tenantId) || !isPresentId(seatId)) {
     throw new Error('stopOutreachForSeat: tenantId and seatId are required');
   }
+  await lockPendingSeatSteps(tx, tenantId, seatId);
   const result = await tx.outreachStep.updateMany({
     where: { tenantId, seatId, status: 'PENDING' },
     data: { status: 'CANCELLED', outcome, doneAt: now },
@@ -235,10 +260,15 @@ export async function runTenantOutreachSteps(
 
   const seriesIds = [...new Set(due.map((s) => s.seriesId))];
   const seatIds = [...new Set(due.map((s) => s.seatId))];
+  // NG-553: the whole page in one statement, so the run takes its step locks by ascending id across
+  // series too (a seat path can span two series of one seat). The pending rows and the seats are read
+  // after the lock; every write below stays conditional on PENDING.
+  await lockSeriesSteps(tx, tenantId, seriesIds);
   const [pending, seats] = await Promise.all([
     tx.outreachStep.findMany({
       where: { tenantId, status: 'PENDING', seriesId: { in: seriesIds } },
       select: { id: true, seriesId: true },
+      orderBy: { id: 'asc' },
     }),
     tx.consortiumSeat.findMany({
       where: { tenantId, id: { in: seatIds } },

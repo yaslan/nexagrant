@@ -1,4 +1,4 @@
-// Fabrika — Prisma schema (MVP scope + v1.1 tables marked)
+// NexaGrant — Prisma schema (MVP scope + v1.1 tables marked)
 // Conventions: PascalCase singular models, camelCase fields, tenantId on every tenant-scoped table.
 // Money: Int minor units + currency. Timestamps UTC.
 
@@ -16,6 +16,7 @@ datasource db {
 // ───────────────────────── Tenancy & identity ─────────────────────────
 
 model Tenant {
+  expertAssignments ExpertAssignment[]
   id            String   @id @default(cuid())
   name          String
   slug          String   @unique
@@ -61,6 +62,7 @@ model Tenant {
   interregAnalyses InterregAnalysis[]
   orgReadiness  OrgReadiness[]
   projectIdeas  ProjectIdea[]
+  contactLogs   ContactLog[]
   notificationPreferences NotificationPreference[]
   notificationEmailItems  NotificationEmailItem[]
   // M18 Client Pipeline (NG-143). Tenant-level; no workspace scope (lead assumption, K4).
@@ -83,6 +85,8 @@ model Tenant {
   agency        Tenant?  @relation("AgencyMembers", fields: [agencyId], references: [id], onDelete: SetNull)
   agencyMembers Tenant[] @relation("AgencyMembers")
   agencyInviteCodes AgencyInviteCode[]
+  // NG-54: the first messages this tenant sent, by recipient hash (cross-tenant 14-day rule).
+  firstContacts FirstContact[]
   @@index([deletedAt])
   @@index([agencyId])
 }
@@ -131,6 +135,7 @@ enum OrgType {
 }
 
 model User {
+  expertAssignments ExpertAssignment[]
   id            String   @id @default(cuid())
   email         String   @unique
   emailVerified DateTime?
@@ -158,8 +163,14 @@ model User {
   interregAnalyses   InterregAnalysis[]
   internalApprovals  InternalApproval[]
   agreedBudgetShares PartnerBudgetShare[]
+  ndaSignedSeats     ConsortiumSeat[] @relation("SeatNdaSignedBy")
+  withdrawnSeats     ConsortiumSeat[] @relation("SeatWithdrawnBy")
   createdProjectIdeas ProjectIdea[]
   decisions          DecisionLog[]
+  contactLogs        ContactLog[]
+  opportunityNotes   OpportunityNote[]
+  assignedOpportunityTasks OpportunityTask[] @relation("OpportunityTaskAssignee")
+  createdOpportunityTasks  OpportunityTask[] @relation("OpportunityTaskCreatedBy")
   @@index([deletionRequestedAt])
   @@index([deletedAt])
 }
@@ -229,6 +240,8 @@ enum Role {
   WRITER
   MEMBER
   GUEST_PARTNER
+  /// NG-61: spec Uzman. Not a seat (billing/seat-limit.ts); reads and approves only what it is assigned (ExpertAssignment).
+  EXPERT
 }
 
 model Workspace {
@@ -256,6 +269,8 @@ model TenantProfile {
   embedding     Unsupported("vector(1536)")?
   embeddingHash String?  // sha256 of the text `embedding` was made from (src/lib/scoring/embeddings.ts)
   updatedAt     DateTime @updatedAt
+  /// NG-61 (K-patron 04.12.2026): tenant opt-in for the Uzman call-eligibility approval. Default off.
+  expertEligibilityApprovalEnabled Boolean @default(false)
   tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 }
 
@@ -656,6 +671,15 @@ model PicLookupBudget {
   updatedAt DateTime @updatedAt
 }
 
+// NG-543: a fixed request window that every app process shares (the lift POST of an e-mail opt-out).
+// `bucket` is a SHA-256 of the caller's bucket name, never the name. Global (no tenantId), policy-less like
+// PicLookupBudget. Written only by src/lib/rate-limit-window.ts. See prisma/migrations/add-rate-limit-window.sql.
+model RateLimitWindow {
+  bucket          String   @id
+  windowStartedAt DateTime
+  count           Int      @default(0)
+}
+
 model Programme {
   id        String @id          // "HE", "DEP", "EUROSTARS", "CETP", "DUT", "ERASMUS", "EIT", "EUREKA", "TUBITAK"
   name      String
@@ -665,6 +689,7 @@ model Programme {
 }
 
 model Call {
+  expertAssignments ExpertAssignment[]
   id           String   @id @default(cuid())
   programmeId  String
   callIdentifier String @unique   // e.g. HORIZON-CL5-2026-09
@@ -819,6 +844,9 @@ model SystemAlert {
   @@index([createdAt])
   @@index([source, createdAt])
   @@index([resolvedAt, createdAt])
+  // NG-551: one more index that Prisma cannot express (expression + partial), so it lives
+  // only in prisma/migrations/add-systemalert-dedupe-key-index.sql and `db push` leaves it alone:
+  // "SystemAlert_dedupeKey_open_idx" ON ((meta #> '{alertDedupeKey}'), "createdAt") WHERE "resolvedAt" IS NULL.
 }
 
 /// AKTAR-MURBCJ0A-1 — a post on the public blog (/tr/blog, landing BlogSection).
@@ -1010,6 +1038,38 @@ model ExpertPreRegAttempt {
   @@index([ipHash, createdAt])
 }
 
+/// NG-54 (lawyer Q6, 2026-12-08): the platform-wide "do not write to me" list. No tenant: a
+/// block binds every tenant, indefinitely, until the person lifts it. `subjectHash` is
+/// HMAC-SHA256(CONTACT_SUBJECT_HASH_KEY, normalised address), never the address: a keyless hash
+/// of an address is reversed with a dictionary. Deliberately no FK to LeadContact, so the
+/// 6-month purge of a hidden contact (lawyer Q4) cannot take the block with it.
+/// SYSTEM_WIDE, RLS on with `system_scope` only (SYSTEM_SCOPE_POLICY); read and written only in
+/// withSystemScope('subject-scoped') by src/lib/email/first-contact-store.ts.
+/// Migration: prisma/migrations/add-first-contact-rules.sql.
+model ContactBlock {
+  subjectHash String   @id
+  /// Which path recorded it: 'opt-out-link' | 'manual'. A fixed identifier, never free text.
+  source      String
+  createdAt   DateTime @default(now())
+}
+
+/// NG-54 (lawyer Q5, 2026-12-08): one row per first message a tenant sent to a person, keyed by
+/// the same HMAC as ContactBlock. Read across tenants (withSystemScope('subject-scoped')) for
+/// one yes/no question only: did ANOTHER tenant send this person a first message inside the
+/// cooldown (PlatformSetting `first_contact_cooldown_days`)? Which tenant it was is never
+/// returned. Tenant-scoped otherwise (tenant_isolation). Written only by
+/// src/lib/email/first-contact-store.ts claimFirstContact.
+model FirstContact {
+  id          String   @id @default(cuid())
+  tenantId    String
+  subjectHash String
+  sentAt      DateTime
+  createdAt   DateTime @default(now())
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  @@index([subjectHash, sentAt])
+  @@index([tenantId, sentAt])
+}
+
 /// NG-9 (FE-1.5): one row per cookie choice a visitor saves (banner or preference panel).
 /// The proof of consent KVKK / GDPR art. 7(1) asks for, kept in our own database. No
 /// account and no tenant: `visitorId` is a random UUID minted in the browser when the
@@ -1117,11 +1177,16 @@ model CordisProject {
   contentUpdateDate  DateTime?
   rawJson            Json?
   importedAt         DateTime   @default(now())
+  // NG-50: to_tsvector('english', title || ' ' || objective), kept by a DB trigger (no importer
+  // writes it). Read by src/lib/k2-cordis/similar-projects.ts.
+  // Migration: prisma/migrations/add-cordis-project-search-vector.sql (trigger + backfill).
+  searchVector       Unsupported("tsvector")?
 
   participations     CordisParticipation[]
   topics             CordisProjectTopic[]
   scivocs            CordisProjectSciVoc[]
 
+  @@index([searchVector], type: Gin, map: "CordisProject_searchVector_idx")
   @@index([startDate])
   @@index([masterCall])
   @@index([framework])
@@ -1394,6 +1459,7 @@ model PartnerSearchQuotaUsage {
 // ───────────────────────── K5 Pipeline (tenant-scoped) ─────────────────────────
 
 model Opportunity {
+  expertAssignments ExpertAssignment[]
   id           String   @id @default(cuid())
   tenantId     String
   workspaceId  String
@@ -1431,6 +1497,9 @@ model Opportunity {
   meetingBriefs MeetingBrief[]
   internalApproval InternalApproval?
   decisionLog  DecisionLog[]
+  contactLogs  ContactLog[]
+  noteEntries  OpportunityNote[]
+  tasks        OpportunityTask[]
   @@unique([id, tenantId])
   @@index([deletedAt])
 }
@@ -1487,11 +1556,28 @@ model ConsortiumSeat {
   memberStageAt  DateTime?
   loiReceivedAt  DateTime?
   loiDocumentUrl String?
+  // NG-390 (K-589950 = A): the seated member's NDA. Recorded through
+  // src/modules/m8/server/seat-member-records.ts; cleared when another organisation takes the seat
+  // or the member withdraws. G1 refuses a critical seat without it (G1_NO_NDA) when the tenant's
+  // `requireNdaForCriticalSeats` is on (src/lib/gates/g1-rules.ts).
+  ndaSignedAt    DateTime?
+  ndaSignedById  String?
+  ndaSignedBy    User?    @relation("SeatNdaSignedBy", fields: [ndaSignedById], references: [id], onDelete: SetNull)
+  // NG-390 (K-589952 = A): the last withdrawal of a member from this seat. The withdrawal reopens
+  // the seat (status OPEN, member cleared); these columns keep who left, when and why.
+  withdrawnAt             DateTime?
+  withdrawalReason        String?
+  withdrawnById           String?
+  withdrawnBy             User?    @relation("SeatWithdrawnBy", fields: [withdrawnById], references: [id], onDelete: SetNull)
+  withdrawnOrganizationId String?
+  withdrawnPartnerOrgId   String?
   opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
   budgetShare   PartnerBudgetShare?
   outreachSteps OutreachStep[]
   @@unique([id, tenantId])
   @@index([tenantId, opportunityId])
+  @@index([ndaSignedById])
+  @@index([withdrawnById])
 }
 
 /// NG-53 (BE-12, spec §6): the follow-up calendar of one seat invitation. An invite opens a
@@ -1643,6 +1729,94 @@ model DecisionLog {
   @@index([decidedById])
 }
 
+// NG-56 (BE-15, spec §17.3): the contact log of an opportunity. Append-only; the one writer is
+// src/lib/contact-log/records.ts (recordContactLog). A row that names a person (`leadContactId`)
+// is person-data processing: the writer refuses it unless the opportunity has an APPLY decision
+// and is not WITHDRAWN. A row without one is organisation-level and needs no decision. The
+// composite key is the tenant boundary: a foreign key check does not go through RLS.
+// NG-563: `leadContact` models the (leadContactId, tenantId) → LeadContact FK that
+// add-contact-log.sql creates. Without it `prisma db push` dropped that FK on every re-run (and on
+// live before apply-migrations put it back). MATCH SIMPLE: a NULL leadContactId skips the check,
+// so an organisation-level row is still accepted.
+model ContactLog {
+  id            String         @id @default(cuid())
+  tenantId      String
+  opportunityId String
+  channel       ContactChannel
+  leadContactId String?
+  summary       String
+  contactedAt   DateTime
+  createdById   String?
+  createdAt     DateTime       @default(now())
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  opportunity   Opportunity    @relation(fields: [opportunityId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  createdBy     User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  leadContact   LeadContact?   @relation(fields: [leadContactId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  @@index([tenantId, opportunityId, contactedAt])
+  @@index([tenantId, leadContactId])
+  @@index([createdById])
+}
+
+enum ContactChannel {
+  EMAIL
+  PHONE
+  MEETING
+  OTHER
+}
+
+// NG-455 — the notes posted on a pipeline card. Append-only: the one writer is
+// src/lib/k5-pipeline/opportunity-notes.ts (addOpportunityNote, and createOpportunity for the
+// first note). `authorUserId` is the session user, never a value from the browser (NG-450); NULL
+// on a note backfilled from Opportunity.notes (its author was never recorded) or whose author
+// account was erased. The composite key is the tenant boundary: a foreign key check does not go
+// through RLS. `Opportunity.notes` stays as the creation-time text; the board reads this table.
+model OpportunityNote {
+  id            String      @id @default(cuid())
+  tenantId      String
+  opportunityId String
+  authorUserId  String?
+  text          String
+  createdAt     DateTime    @default(now())
+  opportunity   Opportunity @relation(fields: [opportunityId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  author        User?       @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
+  @@index([tenantId, opportunityId, createdAt])
+  @@index([authorUserId])
+}
+
+// NG-464 — a task on a pipeline card: a title, the tenant member it is assigned to, a due instant
+// and a status. Composite (opportunityId, tenantId) foreign key, as OpportunityNote: a foreign key
+// check does not go through RLS. The assignee and the creator are plain user references, SET NULL
+// when the account is erased; that the assignee is a member of this tenant (and of the card's
+// workspace) is checked by the server action, not by the browser (src/lib/k5-pipeline/opportunity-tasks.ts).
+// `dueAt` is UTC; `dueTz` is the IANA zone the person who set it was in (CLAUDE.md rule 10).
+model OpportunityTask {
+  id              String                @id @default(cuid())
+  tenantId        String
+  opportunityId   String
+  title           String
+  assigneeUserId  String?
+  dueAt           DateTime?
+  dueTz           String?
+  status          OpportunityTaskStatus @default(TODO)
+  doneAt          DateTime?
+  createdByUserId String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  opportunity     Opportunity           @relation(fields: [opportunityId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  assignee        User?                 @relation("OpportunityTaskAssignee", fields: [assigneeUserId], references: [id], onDelete: SetNull)
+  createdBy       User?                 @relation("OpportunityTaskCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  @@index([tenantId, opportunityId, createdAt])
+  @@index([tenantId, assigneeUserId, status])
+  @@index([assigneeUserId])
+  @@index([createdByUserId])
+}
+
+enum OpportunityTaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+}
+
 enum DecisionKind {
   APPLY
   WITHDRAW
@@ -1655,6 +1829,10 @@ enum SeatStatus {
   INVITED
   CONFIRMED
   DECLINED
+  // NG-390 (K-589952 = A): a member that left the consortium. The withdrawal action reopens the seat
+  // (OPEN) and keeps the record on the seat's withdrawal columns; a WITHDRAWN seat is never filled for
+  // G1 and may be offered again by an invite.
+  WITHDRAWN
 }
 
 // NG-364: the four member stages of the consortium screen (NG-20 F1), in order.
@@ -1718,6 +1896,13 @@ enum EvidenceScanStatus {
   ERROR
 }
 
+/// NG-468: where Evidence.orgType came from. CORDIS = derived from the tenant's PIC;
+/// USER = chosen or corrected by a member.
+enum EvidenceOrgTypeSource {
+  CORDIS
+  USER
+}
+
 model Evidence {
   id                 String               @id @default(cuid())
   tenantId           String
@@ -1756,6 +1941,15 @@ model Evidence {
   scannedAt          DateTime?
   scanSignature      String?
   scanAttempts       Int                  @default(0)
+
+  // Organisation type of the record (NG-468, K-590630 = C). CORDIS-derived when the
+  // tenant's PIC matches a CordisOrganization (activityType + sme, src/lib/org-type.ts),
+  // otherwise chosen by a user, who may also correct a CORDIS value. NULL = not stated
+  // (every row from before this column). orgTypeSource says where the value came from;
+  // both are NULL together or set together (CHECK in the migration).
+  // prisma/migrations/add-evidence-org-type.sql
+  orgType            OrgType?
+  orgTypeSource      EvidenceOrgTypeSource?
 
   // YZ & OCR Metadata
   ocrText            String?              @db.Text
@@ -1985,6 +2179,10 @@ model AuditEvent {
   createdAt DateTime @default(now())
   tenant    Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   @@index([tenantId, createdAt])
+  // NG-544: the opt-out lookups (src/lib/email/opt-out-store.ts) filter on `target`, and the
+  // table is append-only. Live builds it with CREATE INDEX CONCURRENTLY BEFORE `prisma db push`:
+  // prisma/migrations/add-audit-event-target-index.sql, docs/RELEASE_CHECKLIST.md §3.1 step 0c.
+  @@index([target, createdAt])
 }
 
 // The idempotency key of a payment-provider webhook delivery (ADR-0003).
@@ -2868,6 +3066,7 @@ model LeadContact {
   tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   organization    LeadOrganization @relation(fields: [organizationId, tenantId], references: [id, tenantId], onDelete: Cascade)
   primaryForDeals Deal[]
+  contactLogs     ContactLog[]
 
   @@unique([id, tenantId])
   @@unique([tenantId, sourceRef])
@@ -3088,4 +3287,32 @@ model LeadEligibilityReport {
   @@index([tenantId, organizationId, createdAt])
   @@index([callId])
   @@index([deletedAt])
+}
+
+/// NG-61: one expert (Role EXPERT) seated on one shared Call or one tenant Opportunity.
+/// Exactly one of callId / opportunityId is set (CHECK in add-expert-assignment.sql).
+/// Under tenant_isolation only; the per-user narrowing is in the app layer (isAssigned), S1 decision 4.
+model ExpertAssignment {
+  id                   String       @id @default(cuid())
+  tenantId             String
+  userId               String
+  callId               String?
+  opportunityId        String?
+  assignedById         String?
+  assignedAt           DateTime     @default(now())
+  revokedAt            DateTime?
+  revokedById          String?
+  eligibilityDecision  String?      // APPROVED | REJECTED; call rows only (CHECK)
+  eligibilityDecidedAt DateTime?
+  eligibilityNote      String?
+  tenant               Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user                 User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Restrict (NG-61 design §2, CRW-NG D1): a shared Call with assignment or decision rows cannot be
+  /// deleted from under them; FK actions bypass RLS and would drop every tenant's record.
+  call                 Call?        @relation(fields: [callId], references: [id], onDelete: Restrict)
+  opportunity          Opportunity? @relation(fields: [opportunityId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@index([tenantId, userId])
+  @@index([tenantId, callId])
+  @@index([tenantId, opportunityId])
 }

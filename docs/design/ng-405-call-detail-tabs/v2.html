@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NG-405 · Seçenek B — yatay kaydırmalı sekme şeridi</title>
+<!--
+  NG-405 / PR #483 (task/ng-13). Seçenek B: tek satır, etiketler kırılmaz, şerit yatay kayar; seçilen sekme görünür alana getirilir.
+  Token'lar src/app/globals.css'ten birebir; yazı tipi yığını --font-sans ile aynı (Public Sans yüklenmiyor, uygulama da sistem yazısıyla çiziyor).
+  ?only=360-tr  → tek çerçeve (ekran görüntüsü için) · &tab=history → o sekme seçili · &font=verdana → geniş yazı tipi stres testi
+-->
+<style>
+:root{
+  --ground:#F4F6F8;--surface:#FFFFFF;--surface-hover:#F1F5F9;--ink:#0F172A;--ink-2:#334155;--muted:#5B6B7F;--line:#E2E8F0;
+  --accent:#012C9C;--accent-ink:#012C9C;--accent-light:rgba(1,44,156,.12);--amber:#D97706;--amber-ink:#92400E;--ok:#059669;--ok-ink:#065F46;
+  --font-sans:'Public Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+  --font-heading:'Newsreader',Georgia,serif;--font-mono:'IBM Plex Mono',Menlo,Monaco,Consolas,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#E9EDF2;font-family:var(--font-sans);color:var(--ink)}
+body.verdana{--font-sans:Verdana,sans-serif}
+.doc{max-width:1900px;margin:0 auto;padding:24px}
+.doc h1{font-family:var(--font-heading);font-size:26px;margin:0 0 4px}
+.doc .lead{color:var(--ink-2);font-size:14px;max-width:900px;line-height:1.5;margin:0 0 20px}
+.row{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start}
+.cap{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin:0 0 6px}
+
+/* ---- telefon çerçevesi: genişlik = CSS viewport ---- */
+.phone{background:var(--ground);border:1px solid #CBD5E1;border-radius:18px;overflow:hidden;box-shadow:0 6px 24px rgba(15,23,42,.10)}
+.bar{height:56px;background:var(--surface);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 16px}
+.bar .logo{font-family:var(--font-heading);font-weight:700;color:var(--accent);font-size:18px}
+.bar .av{width:32px;height:32px;border-radius:50%;background:var(--accent);color:#fff;font-size:12px;font-weight:700;display:grid;place-items:center}
+.page{padding:16px 4px 24px}
+.back{font-size:12px;color:var(--accent);margin:0 0 16px 0;padding-left:0}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:24px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.chip{font-size:12px;font-weight:600;padding:2px 10px;border-radius:999px;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line)}
+.chip.a{background:rgba(1,44,156,.15);color:var(--accent-ink);border-color:rgba(1,44,156,.2)}
+.chip.o{background:rgba(5,150,105,.15);color:var(--ok-ink)} /* PR #483 text-ok = 3.14:1; metin için --ok-ink */
+.card h2.t{font-family:var(--font-heading);font-size:24px;line-height:1.2;margin:0 0 8px}
+.mono{font-family:var(--font-mono);font-size:12px;color:var(--muted);margin:0 0 16px}
+.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 20px;border-radius:8px;background:var(--accent);color:#fff;font-size:14px;font-weight:600;margin-bottom:24px}
+.ai{border:1px solid var(--line);background:var(--ground);border-radius:12px;padding:16px 20px;margin-bottom:24px}
+.ai b{font-family:var(--font-heading);font-size:16px}
+.ai .bd{display:inline-block;margin-left:8px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--amber-ink);background:rgba(217,119,6,.15);border:1px solid rgba(217,119,6,.3);padding:1px 8px;border-radius:999px}
+.ai p{font-size:12px;color:var(--muted);margin:6px 0 0;line-height:1.4}
+
+/* ---- SEÇENEK B: yatay kaydırmalı sekme şeridi ---- */
+/* Şerit kartın iç boşluğunu taşar (-24 px), kesik sekme kartın kenarında görünür: "devamı var" ipucu. */
+.tabs-host{margin:0 -24px}
+.strip{position:relative}
+[role=tablist]{
+  display:flex;flex-wrap:nowrap;gap:4px;overflow-x:auto;overscroll-behavior-x:contain;
+  padding:0 24px;scroll-padding-inline:24px;scroll-snap-type:x proximity;
+  scrollbar-width:none;border-bottom:1px solid var(--line);
+}
+[role=tablist]::-webkit-scrollbar{display:none}
+[role=tab]{
+  appearance:none;background:none;border:0;margin:0 0 -1px;cursor:pointer;font:inherit;flex:none;scroll-snap-align:start;
+  min-height:44px;padding:0 16px;                      /* bugünkü Tabs: min-h-11 px-4 text-sm */
+  font-size:14px;font-weight:500;color:var(--muted);white-space:nowrap;
+  border-bottom:2px solid transparent;
+}
+[role=tab]:hover{color:var(--ink);background:var(--surface-hover)}
+[role=tab][aria-selected=true]{color:var(--accent-ink);font-weight:600;border-bottom-color:var(--accent-ink)}
+[role=tab]:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:4px}
+/* Kenar soluklaşması + ok: yalnız o yönde içerik varsa görünür; dekoratif (aria-hidden), dokunma hedefi değil */
+.fade{position:absolute;top:0;bottom:1px;width:40px;pointer-events:none;display:flex;align-items:center;opacity:0;transition:opacity .15s;color:var(--muted);font-size:16px}
+.fade.l{left:0;justify-content:flex-start;padding-left:6px;background:linear-gradient(90deg,var(--surface) 45%,rgba(255,255,255,0))}
+.fade.r{right:0;justify-content:flex-end;padding-right:6px;background:linear-gradient(270deg,var(--surface) 45%,rgba(255,255,255,0))}
+.fade.on{opacity:1}
+.panels{padding:0 24px}
+@media (prefers-reduced-motion:reduce){.fade{transition:none}}
+[role=tabpanel]{padding-top:16px;font-size:14px;color:var(--ink-2);line-height:1.5}
+[role=tabpanel]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+[role=tabpanel] h3{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin:0 0 8px}
+.over{outline:2px dashed #DC2626!important}
+
+/* ---- ölçüm tablosu ---- */
+table.m{border-collapse:collapse;font-size:12px;margin-top:24px;background:#fff}
+table.m th,table.m td{border:1px solid var(--line);padding:4px 8px;text-align:left}
+table.m th{background:var(--ground)}
+.pass{color:#065F46;font-weight:700}.fail{color:#B91C1C;font-weight:700}
+body.only .doc{padding:0}body.only .doc>h1,body.only .doc>.lead,body.only .cap,body.only table.m{display:none}
+body.only .phone{border:0;border-radius:0;box-shadow:none}
+</style>
+</head>
+<body>
+<div class="doc">
+  <h1>Seçenek B — yatay kaydırmalı sekme şeridi</h1>
+  <p class="lead">Sekmeler bugünkü ölçüde (14 px, 44 px yükseklik, 16 px yan boşluk) tek satırda kalır. Etiketler kırılmaz. Sığmayan sekmeler için şerit parmakla yatay kayar. Kart kenarındaki kesik sekme ve soluklaşma (›) "devamı var" ipucu verir. Seçilen ya da klavyeyle odaklanan sekme görünür alana kaydırılır. Sekmeye tıklayın ya da odaklayıp ok tuşları, Home ve End ile gezin. "Görünür" sütunu, sayfa açıldığında sekmenin ne kadarının ekranda olduğunu gösterir.</p>
+  <div class="row" id="frames"></div>
+  <table class="m" id="metrics"><thead><tr><th>Çerçeve</th><th>Sekme</th><th>Kutu (G×Y px)</th><th>Görünür</th><th>Taşma</th><th>≥44 px</th></tr></thead><tbody></tbody></table>
+</div>
+
+<template id="frame">
+  <div>
+    <p class="cap"></p>
+    <div class="phone">
+      <div class="bar"><span class="logo">NexaGrant</span><span class="av">NO</span></div>
+      <div class="page">
+        <p class="back"></p>
+        <div class="card">
+          <div class="chips"><span class="chip a">Horizon Europe</span><span class="chip o">Open</span><span class="chip">RIA</span></div>
+          <h2 class="t"></h2>
+          <p class="mono">HORIZON-CL5-2027-D3-01</p>
+          <span class="btn"></span>
+          <div class="ai"><b></b><span class="bd"></span><p></p></div>
+          <div class="tabs-host"><div class="strip"><div role="tablist"></div><span class="fade l" aria-hidden="true">‹</span><span class="fade r" aria-hidden="true">›</span></div><div class="panels"></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script>
+const L = {
+  tr:{label:'Çağrı detay bölümleri',tabs:['Özet','Mali kurallar','Belgeler','Değişiklik geçmişi'],back:'← Çağrılara Geri Dön',title:'Yenilenebilir hidrojen için depolama pilotları',add:'Fırsatlara / Pipet\'e Ekle',ai:'YZ özeti',draft:'Taslak',note:'Bu özet yapay zekâ tarafından üretilmiş bir taslaktır. Karar metni değildir.',
+      panels:['<h3>Son tarihler</h3><p><b>Aşama 1:</b> Brüksel saati: 15 Oca 2027, 17:00</p>','<p><b>Proje başına bütçe:</b> bilinmiyor</p><p><b>Beklenen proje sayısı:</b> bilinmiyor</p>','<p>Bu çağrı için henüz belge yok.</p>','<p>Değişiklik kaydı henüz bu ekrana bağlı değil; bağlandığında bu çağrıdaki değişiklikler burada listelenecek.</p>']},
+  en:{label:'Call detail sections',tabs:['Summary','Financial rules','Documents','Change history'],back:'← Back to Calls',title:'Storage pilots for renewable hydrogen',add:'Add to Pipeline',ai:'AI summary',draft:'Draft',note:'This summary is an AI-generated draft. It is not a decision text.',
+      panels:['<h3>Deadlines</h3><p><b>Stage 1:</b> Brussels time: 15 Jan 2027, 17:00</p>','<p><b>Budget per project:</b> unknown</p><p><b>Expected projects:</b> unknown</p>','<p>No documents for this call yet.</p>','<p>Change records are not connected to this screen yet.</p>']}
+};
+const IDS=['summary','rules','documents','history'];
+const q=new URLSearchParams(location.search);
+if(q.get('font')==='verdana')document.body.classList.add('verdana');
+let frames=[[360,'tr'],[360,'en'],[390,'tr'],[390,'en'],[320,'tr']];
+if(q.get('only')){const [w,l]=q.get('only').split('-');frames=[[+w,l]];document.body.classList.add('only');}
+const startTab=Math.max(0,IDS.indexOf(q.get('tab')||'summary'));
+let uid=0;
+
+function build(w,lang){
+  const s=L[lang],n=document.getElementById('frame').content.cloneNode(true),root=n.firstElementChild,id='f'+(uid++);
+  root.querySelector('.cap').textContent=`${w} px · ${lang.toUpperCase()}${w===320?' · yeniden akış (WCAG 1.4.10)':''}`;
+  root.querySelector('.phone').style.width=w+'px';
+  root.querySelector('.phone').lang=lang;
+  root.querySelector('.back').textContent=s.back;
+  root.querySelector('.t').textContent=s.title;
+  root.querySelector('.btn').textContent=s.add;
+  root.querySelector('.ai b').textContent=s.ai;root.querySelector('.ai .bd').textContent=s.draft;root.querySelector('.ai p').textContent=s.note;
+  const list=root.querySelector('[role=tablist]'),panels=root.querySelector('.panels');
+  list.setAttribute('aria-label',s.label);
+  const tabs=IDS.map((k,i)=>{
+    const b=document.createElement('button');
+    b.type='button';b.setAttribute('role','tab');b.id=`${id}-tab-${k}`;b.setAttribute('aria-controls',`${id}-panel-${k}`);b.textContent=s.tabs[i];
+    list.appendChild(b);
+    const p=document.createElement('div');p.setAttribute('role','tabpanel');p.id=`${id}-panel-${k}`;p.setAttribute('aria-labelledby',b.id);p.tabIndex=0;p.innerHTML=s.panels[i];
+    panels.appendChild(p);
+    return [b,p];
+  });
+  const fl=root.querySelector('.fade.l'),fr=root.querySelector('.fade.r');
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function fades(){
+    const max=list.scrollWidth-list.clientWidth;
+    fl.classList.toggle('on',list.scrollLeft>1);
+    fr.classList.toggle('on',list.scrollLeft<max-1);
+  }
+  list.addEventListener('scroll',fades,{passive:true});
+  function reveal(b,smooth){
+    // scrollIntoView sayfayı da dikey kaydırabilir; yalnız şeridin scrollLeft'ini oynat.
+    const pad=24,l=b.offsetLeft-list.offsetLeft,r=l+b.offsetWidth;
+    let x=list.scrollLeft;
+    if(l-pad<x)x=l-pad;else if(r+pad>x+list.clientWidth)x=r+pad-list.clientWidth;
+    list.scrollTo({left:Math.max(0,x),behavior:smooth&&!reduce?'smooth':'auto'});
+  }
+  function select(i,focus,smooth=true){
+    tabs.forEach(([b,p],j)=>{const on=i===j;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1;p.hidden=!on;});
+    if(focus)tabs[i][0].focus({preventScroll:true});
+    reveal(tabs[i][0],smooth);
+  }
+  root._fades=fades;
+  tabs.forEach(([b],i)=>b.addEventListener('click',()=>select(i,false)));
+  list.addEventListener('keydown',e=>{
+    const cur=tabs.findIndex(([b])=>b.getAttribute('aria-selected')==='true'),last=tabs.length-1;
+    const t={ArrowRight:cur===last?0:cur+1,ArrowLeft:cur===0?last:cur-1,Home:0,End:last}[e.key];
+    if(t===undefined)return;e.preventDefault();select(t,true);
+  });
+  document.getElementById('frames').appendChild(n);
+  select(startTab,false,false);fades();
+  return {w,lang,list,tabs:tabs.map(([b])=>b)};
+}
+
+const built=frames.map(([w,l])=>build(w,l));
+function measure(){
+  const tb=document.querySelector('#metrics tbody');tb.innerHTML='';
+  built.forEach(f=>f.tabs.forEach(b=>{
+    const r=b.getBoundingClientRect(),v=f.list.getBoundingClientRect();
+    const vis=Math.max(0,Math.min(r.right,v.right)-Math.max(r.left,v.left))/r.width;
+    const over=b.scrollWidth>b.clientWidth+0.5;
+    const ok=r.height>=44&&r.width>=44;
+    const pct=Math.round(vis*100);
+    tb.insertAdjacentHTML('beforeend',`<tr><td>${f.w} ${f.lang.toUpperCase()}</td><td>${b.textContent}</td><td>${r.width.toFixed(1)}×${r.height.toFixed(1)}</td><td class="${pct===100?'pass':pct===0?'fail':''}">%${pct}</td><td class="${over?'fail':'pass'}">${over?'VAR':'yok'}</td><td class="${ok?'pass':'fail'}">${ok?'evet':'HAYIR'}</td></tr>`);
+  }));
+  document.body.dataset.measured='1';
+}
+(document.fonts?document.fonts.ready:Promise.resolve()).then(()=>requestAnimationFrame(measure));
+</script>
+</body>
+</html>

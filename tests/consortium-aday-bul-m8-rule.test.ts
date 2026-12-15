@@ -22,7 +22,11 @@ vi.mock('@/lib/tenant', () => ({
   requireTenantAction: async () => ({ tenantId: 't1', role: 'owner' }),
 }));
 vi.mock('next/cache', () => ({ revalidatePath: () => undefined }));
-vi.mock('@/lib/modules/access', () => ({ checkModuleAccess: async () => ({ allowed: true }) }));
+// NG-555: the M8 write gate is covered by tests/modules/m8-write-gate.test.ts; here it lets writes through.
+vi.mock('@/lib/modules/access', () => ({
+  checkModuleAccess: async () => ({ allowed: true }),
+  assertModuleWrite: async () => undefined,
+}));
 vi.mock('@/lib/scoring/consortium', () => ({
   detectConflicts: async () => [],
   scoreCandidatesForSeat: (...args: unknown[]) => h.scoreCandidatesForSeat(...args),
@@ -66,12 +70,13 @@ describe('consortium Aday Bul = M8 Aday Bul (K-579560=A)', () => {
     const { findCandidates } = await import(
       '../src/app/[locale]/(app)/[workspace]/pipeline/[id]/consortium/actions'
     );
-    const rows = await findCandidates('seat1');
+    const { candidates: rows, reason } = await findCandidates('seat1');
 
     expect(h.generateSeatCandidates).toHaveBeenCalledWith('opp1', 'seat1', 't1', 5);
     expect(h.scoreCandidatesForSeat).not.toHaveBeenCalled();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ organizationId: 'org-a', rank: 1, score: 80 });
+    expect(reason).toBeNull();
   });
 });
 

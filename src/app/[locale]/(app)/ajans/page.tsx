@@ -1,6 +1,6 @@
 import { forbidden } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
-import { requireTenantPage } from '@/lib/tenant';
+import { requireTenantPageRole } from '@/lib/page-role';
 import { asRole, can } from '@/lib/rbac';
 import { withTenant } from '@/lib/db';
 import { getAgencyFunnel, isAgencyTenant, type FunnelBreakdown } from '@/lib/agency/funnel';
@@ -46,7 +46,9 @@ export default async function AgencyPage({
 }) {
   const { locale } = await params;
   const { il, kirilim } = await searchParams;
-  const scope = await requireTenantPage(locale);
+  // NG-440: MEMBER and up (`agency_read`). A guest partner of the agency tenant gets the 403 screen
+  // before any agency read; the page was open to every seated role before.
+  const scope = await requireTenantPageRole(locale, 'agency_read');
   if (!(await isAgencyTenant(scope.tenantId))) forbidden();
 
   const t = await getTranslations({ locale, namespace: 'agency' });

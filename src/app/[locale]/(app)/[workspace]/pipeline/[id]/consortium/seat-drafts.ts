@@ -1,12 +1,12 @@
-import { buildMailto, fillTemplate, type OutreachTemplateId } from '@/modules/m1/outreach';
+import { fillTemplate, type OutreachTemplateId } from '@/modules/m1/outreach';
 import { outreachStepKind, outreachTemplateFor } from '@/modules/m8/server/outreach-schedule';
 import type { DraftedOutreachStep } from '@/modules/m8/server/outreach-drafts';
 
 /**
  * NG-422 (K2-3): what the consortium screen shows for a DRAFTED step. The text is written from
- * the m1 first-contact template (`invite` on day 1, `followup` on the reminders) and nothing is
- * sent: `mailto` opens the user's own mail client with an EMPTY recipient, because a seat holds no
- * address to send to (docs/DATA_MODEL.md §38).
+ * the m1 first-contact template (`invite` on day 1, `followup` on the reminders). Nothing is sent
+ * from here by default: NG-97 sends an approved draft from the app (FirstMessageSender), and the
+ * recipient address is typed at send time because a seat holds no address (docs/DATA_MODEL.md §38).
  */
 
 export type DraftKind = 'INVITE' | 'REMINDER';
@@ -18,7 +18,6 @@ export interface SeatDraftView {
   dueAt: string;
   subject: string;
   body: string;
-  mailto: string;
 }
 
 export type OutreachTemplateSet = Record<OutreachTemplateId, { subject: string; body: string }>;
@@ -52,7 +51,6 @@ export function buildSeatDraftView(
     dueAt: step.dueAt.toISOString(),
     subject,
     body,
-    mailto: buildMailto(subject, body),
   };
 }
 

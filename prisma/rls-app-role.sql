@@ -1,4 +1,4 @@
--- Fabrika: RLS-subject application role (fabrika_app).
+-- NexaGrant: RLS-subject application role (fabrika_app).
 --
 -- Why this exists: the local `fabrika` role is SUPERUSER + BYPASSRLS, so the 36
 -- tenant_isolation policies installed by prisma/rls.sql are never evaluated
@@ -81,6 +81,18 @@ BEGIN
   --     Same for the PIC question's daily budget: a deleted day would reset the count (FO-389).
   IF to_regclass('public."PicLookupBudget"') IS NOT NULL THEN
     EXECUTE format('REVOKE DELETE, TRUNCATE ON public."PicLookupBudget" FROM %I', app_role);
+  END IF;
+  --     Same for the shared request windows: a deleted row would reset a window (NG-543).
+  IF to_regclass('public."RateLimitWindow"') IS NOT NULL THEN
+    EXECUTE format('REVOKE DELETE, TRUNCATE ON public."RateLimitWindow" FROM %I', app_role);
+  END IF;
+  --     NG-54: the first-contact ledger is append-only (a deleted row reopens the
+  --     cross-tenant cooldown) and a contact block is deleted, never edited.
+  IF to_regclass('public."FirstContact"') IS NOT NULL THEN
+    EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON public."FirstContact" FROM %I', app_role);
+  END IF;
+  IF to_regclass('public."ContactBlock"') IS NOT NULL THEN
+    EXECUTE format('REVOKE UPDATE, TRUNCATE ON public."ContactBlock" FROM %I', app_role);
   END IF;
   -- 3b. PlatformSetting is written only by set_platform_setting() (platform-setting-
   --     write-guard.sql, FO-65 F2). Step 3 above would grant DML again on a re-run.

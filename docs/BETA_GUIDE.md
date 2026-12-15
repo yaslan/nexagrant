@@ -1,4 +1,4 @@
-# Fabrika Beta Programı — Tasarım Ortağı Rehberi
+# NexaGrant Beta Programı — Tasarım Ortağı Rehberi
 
 > Sürüm: 1.0 · Tarih: 2026-09-06 · Dil: Türkçe (İngilizcesi: [`BETA_GUIDE.en.md`](./BETA_GUIDE.en.md))
 > Kapsam: E11 · Beta (10 tasarım ortağı, 8 hafta) — bkz. [`ROADMAP.md`](./ROADMAP.md) § E11
@@ -9,7 +9,7 @@
 
 | Başlık | Değer |
 |---|---|
-| Program | Fabrika Beta — Tasarım Ortağı Programı |
+| Program | NexaGrant Beta — Tasarım Ortağı Programı |
 | Süre | 8 hafta · **2026-09-07 → 2026-11-01** |
 | Ortak sayısı | 10 tasarım ortağı (KOBİ, üniversite TTO, danışmanlık, araştırma merkezi) |
 | Ücret | Beta boyunca ücretsiz (Ekip planı yetkileri + 500 YZ kredisi) |
@@ -21,7 +21,7 @@
 
 ## 1. Program nedir?
 
-Fabrika, Avrupa fonları (Ufuk Avrupa, Digital Europe, Eurostars) için **çok kiracılı proje pipeline
+NexaGrant, Avrupa fonları (Ufuk Avrupa, Digital Europe, Eurostars) için **çok kiracılı proje pipeline
 platformudur**: çağrı istihbaratı, kapı (stage-gate) modeli, konsorsiyum eşleştirme, kanıt yönetimi ve
 teklif üretim iş akışları tek yerde toplanır.
 

@@ -13,6 +13,12 @@ import { listDecisions } from '@/lib/k5-pipeline/withdrawal';
 
 import { OpportunityDetailClient, type DecisionEntry, type G0Display, type OpportunityView } from './client';
 import type { EffortEntry } from './effort';
+import {
+  listOpportunityTasks,
+  listTaskAssignees,
+  type TaskAssignee,
+  type TaskEntry,
+} from '@/lib/k5-pipeline/opportunity-tasks';
 import { moduleGate } from '@/lib/modules/guard';
 
 /**
@@ -28,6 +34,7 @@ type OpportunityRow = {
   status: string;
   intendedRole: string | null;
   ownerId: string | null;
+  workspaceId: string;
   g0ReapprovalRequiredAt: Date | null;
 };
 
@@ -69,6 +76,8 @@ export default async function OpportunityDetailPage({
     opp: OpportunityRow | null;
     g0: G0Computation | null;
     efforts: EffortEntry[];
+    tasks: TaskEntry[];
+    taskAssignees: TaskAssignee[];
     savedG0: SavedG0Decision | null;
   }>(tenantId, async (tx) => {
     // findFirst + tenantId, never findUnique on a guessable id, and `deletedAt: null` so a
@@ -83,10 +92,11 @@ export default async function OpportunityDetailPage({
         status: true,
         intendedRole: true,
         ownerId: true,
+        workspaceId: true,
         g0ReapprovalRequiredAt: true,
       },
     });
-    if (!opp) return { opp: null, g0: null, efforts: [], savedG0: null };
+    if (!opp) return { opp: null, g0: null, efforts: [], tasks: [], taskAssignees: [], savedG0: null };
 
     // Past G0 the box shows the saved decision, not the live number (NG-69). Same ordering as
     // gates/evaluate.ts: newest first, erased rows are no decision.
@@ -131,7 +141,11 @@ export default async function OpportunityDetailPage({
 
     // The live score is only computed at G0; past G0 the box shows the saved decision (NG-69).
     const g0 = opp.stage === 'G0' ? await computeG0ForOpportunity(tx, tenantId, id) : null;
-    return { opp, g0, efforts, savedG0 };
+
+    // NG-464: the card's tasks, and who can be assigned one (live members reaching its workspace).
+    const tasks = await listOpportunityTasks(tx, tenantId, id);
+    const taskAssignees = await listTaskAssignees(tx, tenantId, opp.workspaceId);
+    return { opp, g0, efforts, tasks, taskAssignees, savedG0 };
   });
 
   if (!loaded.opp) notFound();
@@ -178,6 +192,8 @@ export default async function OpportunityDetailPage({
       g0={g0}
       savedG0={loaded.savedG0}
       efforts={loaded.efforts}
+      tasks={loaded.tasks}
+      taskAssignees={loaded.taskAssignees}
       decisions={decisions}
       canArchive={canArchive}
       backHref={`/${locale}/${workspace}/pipeline`}

@@ -18,6 +18,7 @@
 import 'dotenv/config'; // tsx does not load .env on its own (standalone runs)
 import { resolvePlanId } from '../src/lib/billing/catalog';
 import { prisma } from '../src/lib/db';
+import { withSystemScope } from '../src/lib/system-scope';
 
 /** The demo tenant's plan — the mid tier, resolved through the catalogue. */
 const DEMO_PLAN_ID = resolvePlanId('team');
@@ -96,11 +97,15 @@ export default async function seedTenantWorkspace() {
     // Upsert on email (the unique key a human types); bind the membership to the
     // id the database actually holds — a seat created by another seeder keeps its
     // own id, and using `seat.id` blindly would create an orphan membership.
-    const user = await prisma.user.upsert({
-      where: { email: seat.email },
-      update: { name: seat.name, locale: 'tr' },
-      create: { id: seat.id, email: seat.email, name: seat.name, locale: 'tr' },
-    });
+    // User is an identity table: the write goes through the sealed system scope
+    // (identity_write_guard refuses it under the bare tenant path).
+    const user = await withSystemScope('platform-admin', 'seed-tenant-workspace.seatUser', (tx) =>
+      tx.user.upsert({
+        where: { email: seat.email },
+        update: { name: seat.name, locale: 'tr' },
+        create: { id: seat.id, email: seat.email, name: seat.name, locale: 'tr' },
+      })
+    );
     await prisma.membership.upsert({
       where: { tenantId_userId: { tenantId: TENANT_ID, userId: user.id } },
       update: { role: seat.role },
@@ -109,17 +114,19 @@ export default async function seedTenantWorkspace() {
   }
 
   // 4. Demo superadmin seat — same upsert shape, plus the platform-admin flag.
-  const adminUser = await prisma.user.upsert({
-    where: { email: DEMO_ADMIN_SEAT.email },
-    update: { name: DEMO_ADMIN_SEAT.name, locale: 'tr', isPlatformAdmin: true },
-    create: {
-      id: DEMO_ADMIN_SEAT.id,
-      email: DEMO_ADMIN_SEAT.email,
-      name: DEMO_ADMIN_SEAT.name,
-      locale: 'tr',
-      isPlatformAdmin: true,
-    },
-  });
+  const adminUser = await withSystemScope('platform-admin', 'seed-tenant-workspace.adminUser', (tx) =>
+    tx.user.upsert({
+      where: { email: DEMO_ADMIN_SEAT.email },
+      update: { name: DEMO_ADMIN_SEAT.name, locale: 'tr', isPlatformAdmin: true },
+      create: {
+        id: DEMO_ADMIN_SEAT.id,
+        email: DEMO_ADMIN_SEAT.email,
+        name: DEMO_ADMIN_SEAT.name,
+        locale: 'tr',
+        isPlatformAdmin: true,
+      },
+    })
+  );
   await prisma.membership.upsert({
     where: { tenantId_userId: { tenantId: TENANT_ID, userId: adminUser.id } },
     update: { role: DEMO_ADMIN_SEAT.role },
@@ -166,9 +173,11 @@ export default async function seedTenantWorkspace() {
  * demo data hang off them.
  */
 export async function rollbackTenantWorkspace() {
-  const { count } = await prisma.user.deleteMany({
-    where: { email: { in: [...BETA_SEATS.map((s) => s.email), DEMO_ADMIN_SEAT.email] } },
-  });
+  const { count } = await withSystemScope('platform-admin', 'seed-tenant-workspace.rollbackUsers', (tx) =>
+    tx.user.deleteMany({
+      where: { email: { in: [...BETA_SEATS.map((s) => s.email), DEMO_ADMIN_SEAT.email] } },
+    })
+  );
   console.log(`Rolled back ${count} beta seat(s).`);
 }
 

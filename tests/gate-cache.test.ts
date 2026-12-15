@@ -181,6 +181,7 @@ describe('gate önbelleği (FO-348 K3, K5)', () => {
       PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ''}`,
       FAKE_PNPM_LOG: fakeLog,
       FONBRIDGE_GATE_LOCK_DIR: lockDir,
+      FONBRIDGE_GATE_PREFLIGHT: '0', // NG-477: sahte repo (git remote ve .env yok); ön koşul kapalı, kilit ve önbellek davranışı test edilir
       FONBRIDGE_GATE_PASS_DIR: passDir,
       FONBRIDGE_GATE_BASE: 'base',
       ...extra,

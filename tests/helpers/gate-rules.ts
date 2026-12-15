@@ -23,6 +23,15 @@ export function setAgreedBudgetShareRule(on: boolean): () => void {
   };
 }
 
+/** NG-390: the G1 NDA rule, switched like the budget-share rule. Returns the restore function. */
+export function setNdaRule(on: boolean): () => void {
+  const before = DEFAULT_GATE_RULES.G1.requireNdaForCriticalSeats;
+  DEFAULT_GATE_RULES.G1.requireNdaForCriticalSeats = on;
+  return () => {
+    DEFAULT_GATE_RULES.G1.requireNdaForCriticalSeats = before;
+  };
+}
+
 /** Turns the rule on for every test of the enclosing `describe` (or file) and restores it after each. */
 export function withLetterOfIntentRule(on: boolean): void {
   let restore: (() => void) | undefined;

@@ -84,6 +84,7 @@ export const RG_SEATS: Record<Role, { id: string; email: string }> = {
   WRITER: { id: 'ng64-role-gate-writer', email: 'writer@ng64-role-gate.e2e.fabrika.test' },
   MEMBER: { id: 'ng64-role-gate-member', email: 'member@ng64-role-gate.e2e.fabrika.test' },
   GUEST_PARTNER: { id: 'ng64-role-gate-guest', email: 'guest@ng64-role-gate.e2e.fabrika.test' },
+  EXPERT: { id: 'ng61-role-gate-expert', email: 'expert@ng64-role-gate.e2e.fabrika.test' },
 };
 
 const MODULES = ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M11'];

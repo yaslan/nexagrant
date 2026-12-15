@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { isIPv4, isIPv6 } from 'node:net';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
-import { prisma } from '@/lib/db';
+import { prisma, systemDbClient } from '@/lib/db';
 import { logger } from '@/lib/logger';
 import { toReadinessCode } from '@/lib/readiness/account';
 import { TR_PROVINCES } from '@/lib/readiness/provinces';
@@ -19,7 +19,7 @@ import {
   type PublicLeadResult,
 } from './public-lead-policy';
 import { transferRecipientFor } from './transfer-org';
-import { leadTransferConsentEnabled } from '@/lib/env';
+import { authSecret, leadTransferConsentEnabled } from '@/lib/env';
 
 export * from './public-lead-policy';
 
@@ -185,11 +185,6 @@ export function hashClientIp(ip: string | null, secret: string | null | undefine
   return createHmac('sha256', key).update(ipBucket(ip)).digest('hex');
 }
 
-function authSecret(): string | null {
-  // Same source NextAuth signs sessions with (src/lib/agency/registration-invite-cookie.ts).
-  return process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || null;
-}
-
 export interface SubmitPublicLeadOptions {
   ip?: string | null;
   now?: Date;
@@ -239,7 +234,7 @@ export async function submitPublicLead(raw: unknown, options: SubmitPublicLeadOp
 
   const now = options.now ?? new Date();
   const ipHash = hashClientIp(options.ip ?? null, options.secret === undefined ? authSecret() : options.secret);
-  const db = options.db ?? prisma;
+  const db = options.db ?? systemDbClient();
 
   let written: { result: PublicLeadResult; forwardId: string | null };
   try {
@@ -369,7 +364,7 @@ export interface PublicLeadRow {
  * Newest first. The caller must already have checked requirePlatformAdmin().
  * NG-175: PublicLead is RLS system_scope only, so the read runs in the 'platform-admin' scope.
  */
-export async function listPublicLeads(db: PrismaClient = prisma): Promise<{ rows: PublicLeadRow[]; total: number }> {
+export async function listPublicLeads(db: PrismaClient = systemDbClient()): Promise<{ rows: PublicLeadRow[]; total: number }> {
   const [rows, total] = await withSystemScopeOn(db, 'platform-admin', 'public-lead.admin-list', (tx) => Promise.all([
     tx.publicLead.findMany({
       orderBy: { createdAt: 'desc' },

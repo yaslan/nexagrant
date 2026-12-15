@@ -1,115 +1,153 @@
-# Fabrika — Avrupa Proje Fabrikası SaaS
+<p align="center"><img src="logo.png" alt="NexaGrant" width="160"></p>
 
-KOBİ, danışmanlık ve üniversite proje ofisleri için Avrupa fonlarına sürekli başvuru pipeline'ı. Çok kiracılı, modüler (güncel modül listesi ve sayısı `src/lib/modules/registry.ts` → `getModuleCounts()`), yönetici tarafından açılıp kapatılabilen modüller; abonelik + eklenti + hizmet + veri/API gelir modeli (pazar yeri kaldırıldı, ADR-0005).
+# NexaGrant — AB Proje Kapısı SaaS
+
+KOBİ'ler, danışmanlık firmaları ve üniversite proje ofisleri için Avrupa fonlarına (Ufuk Avrupa, EIC,
+Eurostars, Erasmus+, Digital Europe, EIT, Interreg…) **sürekli** başvuru pipeline'ı: çağrı tarama, ortak
+istihbaratı, konsorsiyum eşleştirme, teklif üretimi, sahte değerlendirme ve G0→G4 karar kapıları tek
+platformda.
+
+- **Çok kiracılı:** kiracı ayrımı uygulama katmanında (`withTenant()`); RLS politikaları CI'da ayrı bir
+  NOBYPASSRLS rolüyle sınanır.
+- **Modüler:** modüller yönetici tarafından plana/eklentiye göre açılıp kapatılır. Güncel liste ve sayı:
+  `src/lib/modules/registry.ts` → `getModuleCounts()`.
+- **Gelir modeli:** abonelik + modül eklentileri + hizmet paketleri + veri/API lisansı (pazar yeri
+  kaldırıldı, ADR-0005).
+- **Diller:** arayüz Türkçe (varsayılan) ve İngilizce (`next-intl`, `messages/`).
+- **Alan adı:** `nexagrant.com`.
+
+> Ürün adı tek yerde tutulur: `src/lib/brand.ts` → `PRODUCT_NAME`. Kodda ya da metin kataloğunda adı
+> elle yazma; katalogda `{brand}` yer tutucusunu kullan. Ad geçmişi (Fabrika → FonBridge → NexaGrant,
+> 31.10.2026) o dosyanın başında anlatılır. Konteyner, volume, veritabanı ve rol adları (`fabrika-*`,
+> `fabrika_app`…) **kalıcı kimliklerdir** ve bilerek değiştirilmedi.
+
+## Teknoloji
+
+| Katman | Seçim |
+|---|---|
+| Web | Next.js 16 (App Router, RSC, Server Actions) · React 19 · TypeScript (strict) |
+| Arayüz | Tailwind CSS 4 · shadcn/ui · react-hook-form + zod |
+| Veri | PostgreSQL 16 + pgvector · Prisma 7 |
+| Zamanlanmış işler | graphile-worker (Postgres üzerinde kendi kuyruğumuz, ADR-0008) |
+| Veri işçisi | Python / FastAPI (`workers/cordis`, CORDIS içe aktarma) |
+| E-posta | kendi SMTP'miz (nodemailer, `src/lib/email/mailer.ts`) |
+| Ödeme | Stripe · iyzico |
+| Test | Vitest · Playwright · Lighthouse a11y kapısı |
+| Paket yöneticisi | pnpm 11 |
 
 ## Belgeler (önce bunları oku)
-1. `PROJECT.md` — tek doğruluk kaynağı (hedefler, roller, katmanlar, modüller, kapılar, stack, kabul kriterleri)
-2. `CLAUDE.md` — Claude Code çalışma kuralları
-3. `docs/BUSINESS_MODEL.md` — iş ve gelir modeli
-4. `docs/ARCHITECTURE.md` · `docs/DATA_MODEL.md` · `prisma/schema.prisma`
-5. `docs/MODULES.md` · `docs/BILLING.md` · `docs/API.md` · `docs/SECURITY_COMPLIANCE.md` · `docs/UI_GUIDE.md`
-6. `docs/ROADMAP.md` — epikler ve sprintler; buradan görev al
 
-## Claude Code ile başlangıç
-```bash
-git init fabrika && cd fabrika        # bu klasörü kopyala
-claude                                # Claude Code'u aç
-> PROJECT.md ve CLAUDE.md'yi oku, docs/ROADMAP.md E0'ı uygula.
+1. [`PROJECT.md`](PROJECT.md) — tek doğruluk kaynağı (hedefler, roller, katmanlar, modüller, kapılar, kabul kriterleri)
+2. [`CLAUDE.md`](CLAUDE.md) — çalışma kuralları, komutlar, tuzaklar (insanlar ve ajanlar için)
+3. [`docs/BUSINESS_MODEL.md`](docs/BUSINESS_MODEL.md) — iş ve gelir modeli
+4. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md) · `prisma/schema.prisma`
+5. [`docs/MODULES.md`](docs/MODULES.md) · [`docs/BILLING.md`](docs/BILLING.md) · [`docs/API.md`](docs/API.md) · [`docs/SECURITY_COMPLIANCE.md`](docs/SECURITY_COMPLIANCE.md) · [`docs/UI_GUIDE.md`](docs/UI_GUIDE.md)
+6. [`docs/ROADMAP.md`](docs/ROADMAP.md) — epikler, sprintler ve açık kararlar
+7. [`docs/adr/`](docs/adr) — mimari kararlar · [`docs/GATE.md`](docs/GATE.md) — kalite kapısı · [`docs/E2E_TESTING.md`](docs/E2E_TESTING.md)
+8. Canlıya geçiş: [`deploy/vps/RUNBOOK.md`](deploy/vps/RUNBOOK.md) (Hostinger VPS, FO-244) · [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md)
+
+Claude Code komutları (`.claude/commands/`): `/new-module`, `/add-table`, `/review-rls`, `/gate-rule`, `/i18n-check`.
+
+## Depo yapısı
+
 ```
-Komutlar: `/new-module`, `/add-table`, `/review-rls`, `/gate-rule`, `/i18n-check` (`.claude/commands/`).
+src/app/          Next.js rotaları: [locale]/(public) · (app)/[workspaceSlug] · admin · api
+src/modules/      iş modülleri (m0…), her biri manifest + server + ui
+src/lib/          auth, billing, jobs, email, modules, rls, brand…
+prisma/           schema.prisma, rls.sql, migrations/ (ek SQL dosyaları), seed
+workers/cordis/   Python veri işçisi (FastAPI)
+messages/         tr.json, en.json
+scripts/          db kurulumu, RLS denetimleri, iş tetikleyicileri, gate
+tests/            vitest (canlı DB testleri dahil) ve tests/e2e (Playwright)
+deploy/           vps/ (canlı yığın), cpanel/ (eski hazırlık)
+docs/             belgeler, ADR'ler, hukuk metinleri
+```
 
 ## Yerel çalıştırma
 
+Gerekenler: Node.js 22+, pnpm 11 (`corepack enable`), Docker, host'ta `psql` (macOS: `brew install libpq`).
+
 ```bash
+git clone https://github.com/yaslan/nexagrant.git && cd nexagrant
 cp .env.example .env           # prisma, vitest ve docker compose .env'i okur (.env.local'ı değil)
 perl -pi -e "s|^AUTH_SECRET=\$|AUTH_SECRET=$(openssl rand -base64 32)|" .env   # boş AUTH_SECRET'i doldurur
 docker compose config -q       # rc=0 olmalı; AUTH_SECRET boşsa burada düşer
 docker compose up -d --wait    # postgres+pgvector (:5433), redis (:6379), mailpit (smtp :1025, arayüz :8025)
 pnpm install
-pnpm db:setup                  # boş DB'yi CI sırasıyla kurar (scripts/db-setup.sh); host'ta psql ister, tekrar koşulabilir
+pnpm hooks:install             # pre-commit + pre-push kancaları
+pnpm db:setup                  # boş DB'yi CI sırasıyla kurar (scripts/db-setup.sh); tekrar koşulabilir
 pnpm dev                       # Next.js :3000
 pnpm test                      # .env'i vitest.config.mts kendisi yükler; `source .env` gerekmez
 ```
 
-- **Yerel görsel yükleme (blog kapağı):** `pnpm storage:up` MinIO'yu `storage` profilinde kaldırır (API :9000, konsol :9001) ve
-  iki bucket'ı kurar: `fabrika` (özel) ve `fabrika-public` (anonim okuma). Tekrar çalıştırmak güvenlidir. Uygulamanın görmesi için
-  `.env.local`'a `R2_ENDPOINT=http://localhost:9000`, `R2_REGION=us-east-1`, `R2_ACCESS_KEY_ID=minioadmin`,
-  `R2_SECRET_ACCESS_KEY=minioadmin`, `R2_BUCKET=fabrika`, `R2_PUBLIC_BUCKET=fabrika-public`,
-  `R2_PUBLIC_HOST=http://localhost:9000/fabrika-public` ekleyin, sonra `pnpm dev`'i yeniden başlatın. Yalnız geliştirme için; canlıda R2 ya da Supabase Storage kullanılır.
-- **Kurulum sırası CI ile aynı**: CI "Prepare database" de `pnpm db:setup` çağırır. `pnpm db:migrate`
-  (`prisma migrate dev`) ve `prisma migrate deploy` bu depoda kullanılmaz; `prisma.config.ts` onları hiçbir şey uygulamadan durdurur. Neden: `prisma/migrations` temel tabloları kurmaz,
-  `db push` üstüne yazılmış ek dosyalardır (`add-m10-dual-approval-persistence` → `relation
-  "FollowupDoc" does not exist`). `db:rls-role` `db:rls`'ten önce gelmeli. `apply-migrations.sh`
-  host'ta `psql` ister (macOS: `brew install libpq`); `PSQL=` ile başka ikili verilebilir.
-- **AUTH_SECRET.** En az 32 karakter; yoksa sunucu açılmaz (`src/lib/auth-secret.ts`).
-  `docker compose` da boş `AUTH_SECRET` ile **her** komutta düşer (`required variable AUTH_SECRET
-  is missing a value`), yalnız DB'yi başlatırken bile: compose değişkenleri profil süzgecinden
-  önce bütün dosya için çözer ve `fabrika-web` bunu zorunlu tutar. `perl` satırı yalnız değer boşsa
-  yazar; elle de doldurabilirsin (`openssl rand -base64 32`).
-- **Portlar.** Bu makinede 5432 başka bir projenin Postgres'inde (yuyt-postgres). Fabrika'nın
-  Postgres'i host'ta **5433**'te. Portlar env ile değişir: `FABRIKA_PG_PORT`, `FABRIKA_REDIS_PORT`,
-  `FABRIKA_SMTP_PORT`, `FABRIKA_MAILPIT_PORT`, `FABRIKA_WEB_PORT` (compose bunları kabuktan ya da
-  `.env`'den okur). `.env.example`'daki URL'ler varsayılan 5433'ü gösterir; portu değiştirirsen
-  `.env`'deki 3 URL'yi (`DATABASE_URL`, `DATABASE_URL_MIGRATE`, `DATABASE_URL_RLS_TEST`) de çevir.
-- **Redis ve Mailpit.** Compose ikisini de kaldırır ama uygulama bugün ikisini de kullanmıyor:
-  `src/` `REDIS_URL` okumuyor. E-posta 29.09.2026'dan beri kendi SMTP'mizden (nodemailer,
-  `src/lib/email/mailer.ts`, `fe9fd31c`) gidiyor; Resend kaldırıldı. Ayarlar `SMTP_*` env'inde
-  (`.env.example`). Yerelde Mailpit'e göndermek için `SMTP_HOST=localhost`, `SMTP_PORT=1025`
-  (arayüz :8025). `SMTP_HOST` boşsa e-posta gönderilmez ve üretimde `SystemAlert` yazılır.
-  Canlıda: `mail.nexagrant.com` (Hostinger; posta kutusu henüz açılmadı), gönderici `info@nexagrant.com` — kurulum ve DNS: `docs/SMTP-SUNUCU.md`.
-- **Sabit adlar.** Konteyner adları (`fabrika-postgres`…) ve volume adları (`fabrika_pgdata`,
-  `fabrika_redisdata`) sabit; `-p` ile başka proje adı vermek bunları **değiştirmez**. İkinci,
-  izole bir yığın (ör. temiz klonda deneme) için adları da değiştiren ek bir `-f` dosyası kullan,
-  yoksa paylaşılan `fabrika-postgres`/`fabrika_pgdata` ile çakışır.
-- **Testler ve env.** `pnpm test` `.env`'i okur, ama kabukta tanımlı bir değişken `.env`'i ezer
-  (CI'da `.env` yok; URL'ler job'un `env:`'inden gelir). `NODE_ENV` `.env`'den alınmaz. Canlı DB
-  isteyen testler DB yoksa, yanlış DB cevap verirse ya da kimlik doğrulama düşerse **hata verir**,
-  atlanmaz (K-6).
-- **Paylaşılan dev sunucusu.** :3000'deki `pnpm dev` ortak sunucudur (şu an leed-fb'nin); ikinci bir
-  `pnpm dev` açma, kapatma. Bir commit'i izole denemek için ayrı worktree + boş port kullan.
-- **Şema değişince.** `prisma/schema.prisma` ya da migration değiştiren iş `pnpm prisma generate`
-  koşar ve :3000 sunucusunun yeniden başlatılmasını ister; ayaktaki süreç eski Prisma istemcisini
-  tutar ve yeni alanlar "yok" gibi davranır (bkz. `docs/ROADMAP.md`, `BRIEF_NOT_PERSISTED`).
-- **Uygulama konteyneri.** `fabrika-web` `app` profilinde: `docker compose --profile app up -d`.
-  Varsayılan `up` onu başlatmaz, çünkü :3000 dev sunucusunda.
+Sık kullanılan komutlar:
 
-### Yerel Inngest (cron'lar ve elle tetikleme)
+| Komut | İş |
+|---|---|
+| `pnpm lint && pnpm typecheck` | statik denetim |
+| `pnpm test` / `pnpm test:e2e` | birim + canlı DB testleri / Playwright |
+| `pnpm i18n:check` | tr/en katalog eşitliği |
+| `pnpm rls:check` · `pnpm rls:verify` | RLS politikası denetimi / canlı ölçüm |
+| `pnpm gate` | tam kalite kapısı (pre-push bunu koşar; ayrıntı `docs/GATE.md`) |
+| `pnpm jobs:worker` | zamanlanmış iş işçisi (aşağıya bak) |
 
-Zamanlanmış işler (`src/lib/inngest/jobs/`, ör. `agency-monthly-report`) `/api/inngest` üzerinden
-koşar. Yerelde iki şey gerekir: `.env`'de `INNGEST_DEV=1` (`.env.example`'da hazır) ve Inngest dev
-sunucusu.
+### Notlar
+
+- **Kurulum sırası CI ile aynı.** CI "Prepare database" adımı da `pnpm db:setup` çağırır. `pnpm db:migrate`
+  (`prisma migrate dev`) ve `prisma migrate deploy` bu depoda **kullanılmaz**; `prisma.config.ts` onları
+  hiçbir şey uygulamadan durdurur. Neden: `prisma/migrations` temel tabloları kurmaz, `db push` üstüne
+  yazılmış ek dosyalardır. `db:rls-role` `db:rls`'ten önce gelmeli. `apply-migrations.sh` host'ta `psql`
+  ister; `PSQL=` ile başka ikili verilebilir.
+- **AUTH_SECRET.** En az 32 karakter; yoksa sunucu açılmaz (`src/lib/auth-secret.ts`). `docker compose`
+  da boş `AUTH_SECRET` ile **her** komutta düşer (yalnız DB'yi başlatırken bile): compose değişkenleri
+  profil süzgecinden önce bütün dosya için çözer ve `fabrika-web` bunu zorunlu tutar.
+- **Portlar.** Postgres host'ta **5433**'tedir (5432 çoğu makinede başka bir Postgres'te). Portlar env ile
+  değişir: `FABRIKA_PG_PORT`, `FABRIKA_REDIS_PORT`, `FABRIKA_SMTP_PORT`, `FABRIKA_MAILPIT_PORT`,
+  `FABRIKA_WEB_PORT`. Portu değiştirirsen `.env`'deki 3 URL'yi (`DATABASE_URL`, `DATABASE_URL_MIGRATE`,
+  `DATABASE_URL_RLS_TEST`) de çevir.
+- **E-posta.** Kendi SMTP'mizden gider (Resend 29.09.2026'da kaldırıldı). Ayarlar `SMTP_*` env'inde.
+  Yerelde Mailpit'e göndermek için `SMTP_HOST=localhost`, `SMTP_PORT=1025` (arayüz :8025). `SMTP_HOST`
+  boşsa e-posta gönderilmez ve üretimde `SystemAlert` yazılır. Canlı kurulum: `docs/SMTP-SUNUCU.md`.
+- **Redis.** Compose kaldırır ama uygulama bugün kullanmıyor (`src/` `REDIS_URL` okumuyor); canlı yığında
+  Redis yok.
+- **Yerel görsel yükleme (blog kapağı).** `pnpm storage:up` MinIO'yu `storage` profilinde kaldırır (API
+  :9000, konsol :9001) ve iki bucket kurar: `fabrika` (özel) ve `fabrika-public` (anonim okuma). Uygulamanın
+  görmesi için `.env.local`'a `R2_ENDPOINT=http://localhost:9000`, `R2_REGION=us-east-1`,
+  `R2_ACCESS_KEY_ID=minioadmin`, `R2_SECRET_ACCESS_KEY=minioadmin`, `R2_BUCKET=fabrika`,
+  `R2_PUBLIC_BUCKET=fabrika-public`, `R2_PUBLIC_HOST=http://localhost:9000/fabrika-public` ekleyip
+  `pnpm dev`'i yeniden başlat. Yalnız geliştirme için; canlıda Cloudflare R2 kullanılır.
+- **Sabit adlar.** Konteyner (`fabrika-postgres`…) ve volume adları (`fabrika_pgdata`, `fabrika_redisdata`)
+  sabit; `-p` ile başka proje adı vermek bunları **değiştirmez**. İkinci, izole bir yığın için adları da
+  değiştiren ek bir `-f` dosyası kullan.
+- **Testler ve env.** Kabukta tanımlı bir değişken `.env`'i ezer (CI'da `.env` yok). `NODE_ENV` `.env`'den
+  alınmaz. Canlı DB isteyen testler DB yoksa ya da yanlış DB cevap verirse **hata verir**, atlanmaz.
+- **Paylaşılan dev sunucusu.** Aynı makinede birden çok kişi/ajan çalışıyorsa :3000'deki `pnpm dev` ortak
+  sunucudur; ikincisini açma. Bir commit'i izole denemek için ayrı worktree + boş port + ayrı DB kullan
+  (`CLAUDE.md` → "Worktree'de gate").
+- **Şema değişince.** `prisma/schema.prisma` ya da migration değiştiren iş `pnpm prisma generate` koşar
+  ve dev sunucusunu yeniden başlatır; ayaktaki süreç eski Prisma istemcisini tutar.
+- **Uygulama konteynerleri.** `fabrika-web` ve `fabrika-worker` `app` profilindedir:
+  `docker compose --profile app up -d`. Varsayılan `up` onları başlatmaz.
+
+### Zamanlanmış işler (graphile-worker)
+
+Cron'lar ve arka plan işleri Inngest'ten kendi kuyruğumuza taşındı (ADR-0008). İş listesi ve zamanlama:
+`src/lib/jobs/schedule.ts`. İşçi web uygulamasının yanında ayrı bir süreç olarak koşar:
 
 ```bash
-grep -q '^INNGEST_DEV=' .env || printf '\nINNGEST_DEV=1\n' >> .env   # eski .env'ler için; sonra pnpm dev'i yeniden başlat
-curl -s -o /dev/null -w '%{http_code}\n' localhost:3000/api/inngest   # 200 olmalı
-npx --yes inngest-cli@latest dev -u http://localhost:3000/api/inngest   # arayüz: http://localhost:8288
+pnpm jobs:worker                                              # crontab'ı kaydeder ve kuyruktaki işleri koşar
+pnpm jobs:enqueue -- agency-monthly-report --period 2026-11   # bir işi elle kuyruğa ekler (işçi ayaktayken alır)
 ```
 
-- **INNGEST_DEV yoksa 500.** SDK varsayılan olarak bulut kipindedir; boş `INNGEST_SIGNING_KEY` ile
-  `/api/inngest` her istekte `{"code":"internal_server_error"}` döner ve yerelde hiçbir cron çalışmaz.
-  `.env` değişikliği ayaktaki `pnpm dev`'e yansımaz, sunucu yeniden başlamalı.
-- **Portlar.** Dev sunucusu :8288 (arayüz + API) ve :8289 (bağlantı); başka portta çalışan uygulama
-  için `-u http://localhost:<port>/api/inngest`. Dev sunucusu kapalıyken de uç 200 döner, yalnız
-  fonksiyonlar tetiklenmez.
-- **Elle tetikleme.** Arayüzde Functions → `agency-monthly-report` → **Invoke** (veri `{}` kalabilir):
-  cron yolu koşar, dönem son kapanan aydır. Belirli dönem için **Send test event** ile
-  `{"name":"agency/report.generate","data":{"period":"YYYY-MM"}}` gönder; yalnız son kapanan ay kabul
-  edilir. Runs sekmesi koşu kimliğini ve çıktısını gösterir (ör. `{"generated":7,"period":"2026-08"}`;
-  ikinci koşu `skipped` sayar). Koşu yerel DB'ye gerçekten yazar. Cron'lar dev sunucusu açıkken
-  zamanında da koşar.
-- **Canlı/staging.** `INNGEST_DEV`'i kaldır (ya da `0`), `INNGEST_SIGNING_KEY` ve
-  `INNGEST_EVENT_KEY`'i Inngest panelinden doldur. Anahtarları `.env.example`'a yazma.
-- **Üretim derlemesi dev kipine girmez.** `next build` çıktısında istemci her zaman bulut kipindedir
-  (`src/lib/inngest/client.ts`, imzasız istek 401) ve `INNGEST_DEV` açıkken sunucu hiç başlamaz
-  (`src/lib/env.ts`). Yerelde `pnpm build && pnpm start` için `INNGEST_DEV=0 pnpm start`.
-  Docker imajına `.env` girmez (`.dockerignore`); ayarlar konteyner ortamından gelir.
+- `JOBS_CRON_ENABLED` boşsa üretim dışında açıktır; `false` cron'ları kapatır, elle eklenenler yine koşar.
+- Aynı veritabanına birden çok işçi bağlanabilir; her cron tıkı yine bir kez koşar.
+- Bazı işlerin doğrudan betiği de var: `pnpm jobs:k1`, `pnpm jobs:k2 -- --month 2026-09`, `pnpm jobs:partner-search`.
 
 ### Elle kurulmuş fabrika-postgres'i compose'a devretme
 
-Bu makinedeki `fabrika-postgres` konteyneri compose'suz, elle kuruldu (aynı imaj, host :5433,
-volume `fabrika_pgdata`). Compose aynı konteyner adını ve aynı volume'u kullanır, ama elle kurulan
-konteyneri sahiplenmez: o dururken `docker compose up` "container name already in use" der.
-Veri volume'da; konteyner ya da volume **silinmez**. Adımlar (kimse DB'yi kullanmıyorken):
+Compose'suz, elle kurulmuş bir `fabrika-postgres` konteyneri varsa (aynı imaj, host :5433, volume
+`fabrika_pgdata`) compose onu sahiplenmez ve `docker compose up` "container name already in use" der.
+Veri volume'dadır; konteyner ya da volume **silinmez**. Adımlar (kimse DB'yi kullanmıyorken):
 
 ```bash
 docker compose config --volumes                      # pgdata → fabrika_pgdata olmalı
@@ -122,10 +160,8 @@ pnpm test                                            # yeşil
 ```
 
 Geri alma: `docker compose stop postgres-vector && docker compose rm -f postgres-vector`, sonra
-`docker rename fabrika-postgres-manual fabrika-postgres && docker start fabrika-postgres`. Volume
-iki yolda da aynıdır. Devir doğrulandıktan sonra `fabrika-postgres-manual` konteyneri (volume değil)
-`docker rm` ile kaldırılabilir. Redis ve mailpit yeni; `docker compose up -d redis mailpit` ile ayrıca
-başlatılabilir.
+`docker rename fabrika-postgres-manual fabrika-postgres && docker start fabrika-postgres`. Devir
+doğrulandıktan sonra `fabrika-postgres-manual` konteyneri (volume değil) `docker rm` ile kaldırılabilir.
 
 ### İkinci yerel veritabanı: `fabrika_head`
 
@@ -162,3 +198,10 @@ Konteyner yoksa: `docker volume create fabrika_head_pgdata && docker run -d --na
 --restart unless-stopped -e POSTGRES_DB=fabrika_head -e POSTGRES_USER=fabrika -e POSTGRES_PASSWORD=fabrika
 -v fabrika_head_pgdata:/var/lib/postgresql/data -p 127.0.0.1:5590:5432 pgvector/pgvector:pg16`.
 Host her yerde `127.0.0.1` (FO-203). `localhost` yazma: `-p` yalnız IPv4'ü yayımlar.
+
+## Katkı
+
+- Dallar `dev`'den açılır, PR `dev`'e gider; `main`'e sürüm PR'ı ile geçer.
+- Kod, şema ve commit mesajları İngilizce; kullanıcıya görünen her metin `messages/tr.json` ve `en.json`'da.
+- Push'tan önce `pnpm gate` yeşil olmalı (pre-push kancası koşar; `--no-verify` kullanılmaz).
+- Ayrıntılı kurallar: [`CLAUDE.md`](CLAUDE.md).

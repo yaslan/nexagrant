@@ -151,6 +151,16 @@ export const NG_ROUTE_BINDINGS: readonly NgRouteBinding[] = [
     module: 'M1',
     moduleGuardFile: CORDIS_GUARD,
   },
+  {
+    kind: 'route',
+    feature: 'similar_projects',
+    route: '/api/cordis/similar-projects',
+    file: 'src/app/api/cordis/similar-projects/route.ts',
+    method: 'GET',
+    action: 'view_partner_search',
+    module: 'M1',
+    moduleGuardFile: CORDIS_GUARD,
+  },
 ];
 
 /**
@@ -206,6 +216,7 @@ export const NG_KEY_ROUTES: readonly NgKeyRoute[] = [
   { door: 'cordis', file: 'src/app/api/cordis/organizations/route.ts', feature: 'partner_search', action: PARTNER_KEY_ACTION },
   { door: 'cordis', file: 'src/app/api/cordis/organizations/[id]/route.ts', feature: 'partner_search', action: PARTNER_KEY_ACTION },
   { door: 'cordis', file: 'src/app/api/cordis/projects/route.ts', feature: 'similar_projects', action: PARTNER_KEY_ACTION },
+  { door: 'cordis', file: 'src/app/api/cordis/similar-projects/route.ts', feature: 'similar_projects', action: PARTNER_KEY_ACTION },
 ];
 
 /** Features with no product route to gate today, each with the reason. */
@@ -238,6 +249,17 @@ const CONSORTIUM_CLIENT =
 const ADMIN_CLIENT = 'Platform admin client component: it only renders data from the platform-admin page or actions beside it.';
 const REEXPORT_GATED =
   'Re-exports a page that is gated by ngPageGate (partner_search) or excused above; this file reads nothing itself.';
+/**
+ * NG-472 (NG-468 review Ö-1): library files that read the partner table for one reason only, and
+ * that the reverse-coverage scan therefore does not count as partner readers. The reason is the
+ * same as the one-row excuse in NG_DATA_FILE_EXCEPTIONS, but it is per FILE, not per route: the
+ * scan stops at the file, so its importers are not flagged through it. Any other file that imports
+ * it is still checked on its own. The test reads each entry and fails if the file is gone.
+ */
+export const NG_PIC_ONLY_READERS: Readonly<Record<string, string>> = {
+  'src/lib/evidence/org-type-source.ts':
+    "Evidence pack (M3, NG-468): reads the activityType/sme of one CordisOrganization row, the tenant's own PIC (Tenant.pic), to set a new Evidence row's organisation type. Not a search, no other organisation; same footing as settings/profile.",
+};
 
 export const NG_DATA_FILE_EXCEPTIONS: Readonly<Record<string, string>> = {
   'src/app/[locale]/(app)/[workspace]/opportunities/[id]/matching/page.tsx': M8_CONSORTIUM,

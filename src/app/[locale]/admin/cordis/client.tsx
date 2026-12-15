@@ -15,8 +15,17 @@ import {
   Play,
   FileCheck,
   FolderGit2,
+  ListPlus,
 } from 'lucide-react';
-import { handleRunCordisSync, handleRunCordisLiveDelta, handleTestRagQuery, handleRunCordisImportAction, handleGetK2Status } from './actions';
+import {
+  handleRunCordisSync,
+  handleRunCordisLiveDelta,
+  handleTestRagQuery,
+  handleRunCordisImportAction,
+  handleGetK2Status,
+  handleQueueK2Import,
+  type QueueK2ImportResult,
+} from './actions';
 import { cordisImportFailureCode, type CordisImportFailureCode } from '@/lib/k2-cordis/failure-codes';
 
 interface CordisMetrics {
@@ -107,6 +116,9 @@ export function CordisRagAdminClient({ metrics: initialMetrics, initialK2Status 
   const [limitInput, setLimitInput] = useState<string>('5000');
   const [isImporting, setIsImporting] = useState(false);
   const [importResult, setImportResult] = useState<K2ImportResult | null>(null);
+  // NG-457: the queued K2 job (the scheduled one), as opposed to the in-request trial import.
+  const [isQueueing, setIsQueueing] = useState(false);
+  const [queueResult, setQueueResult] = useState<QueueK2ImportResult | null>(null);
 
   // Sync state
   const [isSyncing, setIsSyncing] = useState(false);
@@ -140,6 +152,20 @@ export function CordisRagAdminClient({ metrics: initialMetrics, initialK2Status 
       setImportResult({ success: false, errorCode: 'IMPORT_FAILED' });
     } finally {
       setIsImporting(false);
+    }
+  };
+
+  const handleQueueK2 = async () => {
+    setIsQueueing(true);
+    setQueueResult(null);
+    try {
+      setQueueResult(await handleQueueK2Import());
+    } catch (err) {
+      // A thrown action carries no text worth showing; the server log has the cause.
+      console.error('[admin/cordis] queue action failed', err);
+      setQueueResult({ ok: false, error: 'enqueue_failed' });
+    } finally {
+      setIsQueueing(false);
     }
   };
 
@@ -362,8 +388,44 @@ export function CordisRagAdminClient({ metrics: initialMetrics, initialK2Status 
               </div>
             )}
 
-            {/* Run Controls */}
-            <div className="pt-2 flex flex-col md:flex-row items-center justify-between gap-4 border-t border-border">
+            {/* NG-457: queue the scheduled K2 job; the job worker runs it, not this request. */}
+            <div className="pt-2 border-t border-border space-y-3">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <span className="text-xs font-bold text-ink block">{t('k2.queueTitle')}</span>
+                  <p className="text-muted text-xs mt-0.5 max-w-xl">{t('k2.queueBody')}</p>
+                </div>
+                <button
+                  onClick={handleQueueK2}
+                  disabled={isQueueing}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-6 py-2.5 rounded-xl transition text-xs shadow-md flex items-center gap-2 w-full md:w-auto justify-center shrink-0"
+                >
+                  <ListPlus className="w-4 h-4" />
+                  <span>{isQueueing ? t('k2.queueImportBusy') : t('k2.queueImport')}</span>
+                </button>
+              </div>
+              {queueResult && (
+                <div
+                  data-testid="k2-queue-result"
+                  role={queueResult.ok ? 'status' : 'alert'}
+                  className={`p-3 rounded-xl text-xs ${
+                    queueResult.ok
+                      ? 'bg-emerald-50 border border-emerald-200 text-emerald-900'
+                      : 'bg-red-50 border border-red-200 text-red-900'
+                  }`}
+                >
+                  {!queueResult.ok
+                    ? t('k2.queueFailed')
+                    : queueResult.added
+                    ? t('k2.queued', { month: queueResult.month })
+                    : t('k2.alreadyQueued')}
+                </div>
+              )}
+            </div>
+
+            {/* Run Controls: a limited trial import, run inside the request. */}
+            <span className="text-xs font-bold text-ink-2 block pt-2 border-t border-border">{t('k2.testImportTitle')}</span>
+            <div className="flex flex-col md:flex-row items-center justify-between gap-4">
               <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
                 <div>
                   <label className="text-xs font-bold text-ink-2 block mb-1">{t('k2.dataset')}</label>

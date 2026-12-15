@@ -75,11 +75,23 @@ describe('spec role mapping', () => {
 });
 
 describe('roles with no code counterpart', () => {
-  test('Denetçi and Uzman map to nothing and are flagged', () => {
-    for (const specRole of ['DENETCI', 'UZMAN'] as const) {
-      expect(codeRolesForSpecRole(specRole), specRole).toEqual([]);
-      expect(SPEC_ROLE_MAPPING[specRole].status, specRole).toBe('none');
-    }
+  test('Denetçi maps to nothing and is flagged', () => {
+    expect(codeRolesForSpecRole('DENETCI')).toEqual([]);
+    expect(SPEC_ROLE_MAPPING.DENETCI.status).toBe('none');
+  });
+
+  /**
+   * NG-61 (this test changed on purpose; it was "Uzman maps to nothing" in PR #271): Uzman now
+   * has its code role, EXPERT. It reads what is assigned and gives the call eligibility decision,
+   * and nothing wider.
+   */
+  test('Uzman maps to EXPERT: assigned reads and call eligibility, no proposal read', () => {
+    expect(codeRolesForSpecRole('UZMAN')).toEqual([Role.EXPERT]);
+    expect(SPEC_ROLE_MAPPING.UZMAN.status).toBe('partial');
+    expect(can(Role.EXPERT, 'view_assigned')).toBe(true);
+    expect(can(Role.EXPERT, 'approve_call_eligibility')).toBe(true);
+    expect(can(Role.EXPERT, 'view_proposal')).toBe(false);
+    expect(can(Role.EXPERT, 'manage_users')).toBe(false);
   });
 
   /**
@@ -99,7 +111,7 @@ describe('roles with no code counterpart', () => {
   });
 
   test('a role outside the enum gets nothing', () => {
-    for (const name of ['DENETCI', 'UZMAN', 'AUDITOR', 'EXPERT']) {
+    for (const name of ['DENETCI', 'AUDITOR', 'UZMAN']) {
       expect(can(name as Role, 'view_proposal'), name).toBe(false);
     }
   });

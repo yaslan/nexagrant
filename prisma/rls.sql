@@ -1,4 +1,4 @@
--- Fabrika RLS policies. Apply with: pnpm db:rls  (psql -f prisma/rls.sql)
+-- NexaGrant RLS policies. Apply with: pnpm db:rls  (psql -f prisma/rls.sql)
 -- App role must NOT have BYPASSRLS. Each request runs: SET LOCAL app.tenant_id = '<id>';
 -- Tenant-scoped tables (keep in sync with schema.prisma; scripts/check-rls.ts verifies)
 DO $$
@@ -19,7 +19,8 @@ BEGIN
     'NotificationPreference','NotificationEmailItem',
     'LeadOrganization','LeadContact','LeadMatch','Deal','DealActivity','DealTask',
     'ServicePackage','ServiceQuote','FunderRule','LeadEligibilityReport',
-    'NgSubscription','NgAiQuotaHold','CallAiSummary','OutreachStep'
+    'NgSubscription','NgAiQuotaHold','CallAiSummary','OutreachStep','ExpertAssignment','OpportunityNote','OpportunityTask',
+    'ContactLog','FirstContact'
   ] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
@@ -136,6 +137,7 @@ BEGIN
     'CordisOrganization','CordisParticipation','CordisPartnerProfile','CordisProject',
     'CordisProjectSciVoc','CordisProjectTopic','ModuleCatalog','PartnerProfileSnapshot',
     'PartnerSearchAnnouncement','PartnerSearchIngestionRun','PartnerSearchTopicStat','PicLookupBudget','PlatformSetting','Programme',
+    'RateLimitWindow',
     'RawFetch','Session','SystemAlert','Tenant','Topic','TopicStat',
     'UnmatchedOrganization','User','VerificationToken'
   ] LOOP
@@ -280,10 +282,14 @@ INSERT INTO fabrika_private.system_scope_key (secret)
 -- variable-length field between pid/timestamp and the closing secret, so two
 -- different purposes never hash the same input (NG-187). A NULL purpose gives a
 -- NULL seal, which matches nothing.
+-- SECURITY DEFINER (NG-529, ADR-0013 option C): the key table is readable by its owner only, so the
+-- seal is computed as the owner and a caller needs only EXECUTE. Granted to fabrika_system below
+-- (identity_create_user runs as that role). Still no grant to fabrika_app.
 CREATE OR REPLACE FUNCTION fabrika_private.system_scope_seal(purpose text)
 RETURNS text
 LANGUAGE sql
 STABLE
+SECURITY DEFINER
 PARALLEL RESTRICTED
 SET search_path = pg_catalog
 AS $fn$
@@ -321,6 +327,15 @@ BEGIN
       USING ERRCODE = 'invalid_parameter_value';
   END IF;
 
+  -- ADR-0013 (K-591685 = A): only the system role (fabrika_system, second pool in
+  -- src/lib/system-scope.ts) or the owner may seal a scope. Inside a SECURITY DEFINER
+  -- function current_user is the OWNER, so the caller is read from session_user (the
+  -- login role). fabrika_app is refused here, which is what closes the injection path.
+  IF NOT (session_user = 'fabrika_system' OR pg_has_role(session_user, current_user, 'USAGE')) THEN
+    RAISE EXCEPTION 'enter_system_scope: login role % may not seal a system scope (ADR-0013)', session_user
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
   -- is_local => true: transaction-scoped. There is deliberately no
   -- exit_system_scope() — COMMIT and ROLLBACK are the exit, so a caller cannot
   -- leak the scope by forgetting to close it. The seal is what makes the flag
@@ -338,11 +353,17 @@ COMMENT ON FUNCTION public.enter_system_scope(text) IS
 -- Nobody by default; the app role by name. Guarded because prisma/rls.sql runs
 -- on databases where `pnpm db:rls-role` has not been run yet, and the grant is
 -- re-asserted from prisma/rls-app-role.sql for the opposite order.
+-- ADR-0013 (K-591685 = A): the app role gets NO execute here. Sealing belongs to
+-- fabrika_system (prisma/rls-system-role.sql), reached through its own pool. The
+-- REVOKE below also withdraws a grant that an earlier run of this file gave fabrika_app.
 REVOKE ALL ON FUNCTION public.enter_system_scope(text) FROM PUBLIC;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_app') THEN
-    EXECUTE 'GRANT EXECUTE ON FUNCTION public.enter_system_scope(text) TO fabrika_app';
+    EXECUTE 'REVOKE ALL ON FUNCTION public.enter_system_scope(text) FROM fabrika_app';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_system') THEN
+    EXECUTE 'GRANT EXECUTE ON FUNCTION public.enter_system_scope(text) TO fabrika_system';
   END IF;
 END $$;
 
@@ -414,6 +435,11 @@ AS $fn$
               AND ((tbl = to_regclass('public."PublicLead"')) IS NOT TRUE
                    OR coalesce(current_setting('app.system_scope_purpose', true), '')
                         IN ('public-intake', 'platform-admin', 'cross-tenant-job'))
+              -- NG-54 Ö-2 (lawyer Q6): the platform-wide do-not-write list opens only for the
+              -- person's own request (subject-scoped), the platform console and the retention job.
+              AND ((tbl = to_regclass('public."ContactBlock"')) IS NOT TRUE
+                   OR coalesce(current_setting('app.system_scope_purpose', true), '')
+                        IN ('subject-scoped', 'platform-admin', 'cross-tenant-job'))
               -- NG-9: the cookie consent records (anonymous visitor id) open only for the banner's
               -- write, the platform-admin console and a retention job. NG-367 Ö-3: the write
               -- has its own purpose; public-intake no longer reaches this table.
@@ -432,7 +458,26 @@ AS $fn$
 $fn$;
 
 COMMENT ON FUNCTION public.system_scope_open(regclass) IS
-  'system_scope RLS predicate: app.system_scope is on AND (caller holds the table owner''s privileges OR app.system_scope_token is this transaction''s seal from enter_system_scope). Purpose public-intake opens only ExpertPreRegistration, ExpertFounderCounter, ExpertPreRegAttempt and PublicLead (FO-52, FO-26, NG-175); purpose cookie-consent opens only CookieConsentRecord (NG-367); ExpertPreRegistration and ExpertPreRegAttempt open only for public-intake, platform-admin, platform-aggregate and cross-tenant-job (FO-92); PublicLead only for public-intake, platform-admin and cross-tenant-job (NG-175); CookieConsentRecord only for cookie-consent, platform-admin and cross-tenant-job (NG-9, NG-367); ProvinceLeadRoute only for platform-admin and cross-tenant-job (NG-175); expert-directory opens nothing here (NG-52; its one read is the view ExpertDirectoryEntry, NG-188). TASK-MUOGMQK3JAH4Y.';
+  'system_scope RLS predicate: app.system_scope is on AND (caller holds the table owner''s privileges OR app.system_scope_token is this transaction''s seal from enter_system_scope). Purpose public-intake opens only ExpertPreRegistration, ExpertFounderCounter, ExpertPreRegAttempt and PublicLead (FO-52, FO-26, NG-175); purpose cookie-consent opens only CookieConsentRecord (NG-367); ExpertPreRegistration and ExpertPreRegAttempt open only for public-intake, platform-admin, platform-aggregate and cross-tenant-job (FO-92); PublicLead only for public-intake, platform-admin and cross-tenant-job (NG-175); ContactBlock only for subject-scoped, platform-admin and cross-tenant-job (NG-54); CookieConsentRecord only for cookie-consent, platform-admin and cross-tenant-job (NG-9, NG-367); ProvinceLeadRoute only for platform-admin and cross-tenant-job (NG-175); expert-directory opens nothing here (NG-52; its one read is the view ExpertDirectoryEntry, NG-188). TASK-MUOGMQK3JAH4Y.';
+-- ADR-0013 (decision, dev): fabrika_system is not the table owner, so the owner-only path above
+-- refuses its writes. The plan catalogue (Plan, PlanVersion, PlanFeature) is written by the
+-- platform console through withSystemScope('platform-admin') (src/lib/billing/plan-repository.ts).
+-- platform_admin_write opens INSERT/UPDATE/DELETE for that purpose and for nothing else: the seal
+-- comes from enter_system_scope, which only fabrika_system may call, and the purpose must be
+-- 'platform-admin'. The platform_no_* policies above stay as they are.
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['Plan','PlanVersion','PlanFeature'] LOOP
+    EXECUTE format('DROP POLICY IF EXISTS platform_admin_write ON %I', t);
+    EXECUTE format(
+      'CREATE POLICY platform_admin_write ON %I FOR ALL
+         USING ((SELECT public.system_scope_open(%L::regclass)) AND coalesce(current_setting(''app.system_scope_purpose'', true), '''') = ''platform-admin'')
+         WITH CHECK ((SELECT public.system_scope_open(%L::regclass)) AND coalesce(current_setting(''app.system_scope_purpose'', true), '''') = ''platform-admin'')',
+      t, '"' || t || '"', '"' || t || '"');
+  END LOOP;
+END $$;
+
 
 -- The policy itself, over every table that already carries one of the two
 -- tenant policies. Derived from pg_policies rather than a third hand-kept table
@@ -561,6 +606,32 @@ BEGIN
     CREATE POLICY system_scope ON public."CookieConsentRecord"
       USING ((SELECT public.system_scope_open('"CookieConsentRecord"'::regclass)))
       WITH CHECK ((SELECT public.system_scope_open('"CookieConsentRecord"'::regclass)));
+  END IF;
+END $$;
+
+-- ContactBlock (NG-54, lawyer Q6 2026-12-08): the platform-wide "do not write to me" list,
+-- keyed by an HMAC of the address (never the address). No tenant; read and written only inside
+-- withSystemScope('subject-scoped') (src/lib/email/first-contact-store.ts). Skipped on a database
+-- whose chain has not created the table yet; prisma/migrations/add-first-contact-rules.sql has
+-- the same block.
+DO $$
+BEGIN
+  IF to_regclass('public."ContactBlock"') IS NOT NULL THEN
+    ALTER TABLE public."ContactBlock" ENABLE ROW LEVEL SECURITY;
+    DROP POLICY IF EXISTS system_scope ON public."ContactBlock";
+    CREATE POLICY system_scope ON public."ContactBlock"
+      USING ((SELECT public.system_scope_open('"ContactBlock"'::regclass)))
+      WITH CHECK ((SELECT public.system_scope_open('"ContactBlock"'::regclass)));
+    -- A block is lifted by deleting it, never edited; db:rls-role grants UPDATE on every table.
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_app') THEN
+      REVOKE UPDATE, TRUNCATE ON public."ContactBlock" FROM fabrika_app;
+    END IF;
+  END IF;
+  -- FirstContact (NG-54, lawyer Q5): append-only for the app; a deleted row would reopen the
+  -- cooldown for other tenants. Its policies come from the tenant loop above.
+  IF to_regclass('public."FirstContact"') IS NOT NULL
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_app') THEN
+    REVOKE UPDATE, DELETE, TRUNCATE ON public."FirstContact" FROM fabrika_app;
   END IF;
 END $$;
 
@@ -725,6 +796,65 @@ BEGIN
   END IF;
 END $$;
 
+-- NG-432 (S2 of NG-61 decision 4): expert_self. The database half of "an expert reads only what is
+-- assigned to them". withTenantOn sets app.user_id beside app.tenant_id (src/lib/db.ts). When that
+-- user is an EXPERT member of the current tenant, these RESTRICTIVE policies AND with
+-- tenant_isolation and keep only:
+--   ExpertAssignment  the expert's own rows (live or revoked: its own history);
+--   Opportunity       opportunities with a live opportunity seat of that expert;
+--   Proposal          the proposal of such an opportunity.
+-- Every other session is untouched: app.user_id empty (jobs, system scope, anything that does not
+-- name a user) or a user whose membership here is not EXPERT makes the first operand true, so the
+-- policy adds nothing. Restrictive policies can only remove rows, so tenant isolation is never
+-- loosened. The expert test is uncorrelated (a sub-SELECT on current_setting only), so Postgres
+-- runs it once per statement as an InitPlan; the row half rides ExpertAssignment's
+-- (tenantId, opportunityId) and (tenantId, userId) indexes.
+-- app.user_id is a placeholder setting like app.tenant_id: the app role can set it to anything,
+-- including ''. This is a guard against a missing application check (isAssigned,
+-- passesExpertOpportunityGate), not against SQL injection, which could clear it.
+-- Mirrored byte for byte in prisma/migrations/add-expert-self-rls.sql; rollback in its .down.sql.
+DO $$
+BEGIN
+  IF to_regclass('public."ExpertAssignment"') IS NOT NULL
+     AND to_regclass('public."Opportunity"') IS NOT NULL
+     AND to_regclass('public."Proposal"') IS NOT NULL THEN
+    DROP POLICY IF EXISTS expert_self ON public."ExpertAssignment";
+    CREATE POLICY expert_self ON public."ExpertAssignment" AS RESTRICTIVE FOR ALL
+      USING ((SELECT NOT EXISTS (SELECT 1 FROM public."Membership" m
+                                  WHERE m."tenantId" = current_setting('app.tenant_id', true)
+                                    AND m."userId" = nullif(current_setting('app.user_id', true), '')
+                                    AND m.role = 'EXPERT'))
+             OR "userId" = current_setting('app.user_id', true))
+      WITH CHECK ((SELECT NOT EXISTS (SELECT 1 FROM public."Membership" m
+                                       WHERE m."tenantId" = current_setting('app.tenant_id', true)
+                                         AND m."userId" = nullif(current_setting('app.user_id', true), '')
+                                         AND m.role = 'EXPERT'))
+                  OR "userId" = current_setting('app.user_id', true));
+    DROP POLICY IF EXISTS expert_self ON public."Opportunity";
+    CREATE POLICY expert_self ON public."Opportunity" AS RESTRICTIVE FOR ALL
+      USING ((SELECT NOT EXISTS (SELECT 1 FROM public."Membership" m
+                                  WHERE m."tenantId" = current_setting('app.tenant_id', true)
+                                    AND m."userId" = nullif(current_setting('app.user_id', true), '')
+                                    AND m.role = 'EXPERT'))
+             OR EXISTS (SELECT 1 FROM public."ExpertAssignment" ea
+                         WHERE ea."tenantId" = "Opportunity"."tenantId"
+                           AND ea."opportunityId" = "Opportunity"."id"
+                           AND ea."userId" = current_setting('app.user_id', true)
+                           AND ea."revokedAt" IS NULL));
+    DROP POLICY IF EXISTS expert_self ON public."Proposal";
+    CREATE POLICY expert_self ON public."Proposal" AS RESTRICTIVE FOR ALL
+      USING ((SELECT NOT EXISTS (SELECT 1 FROM public."Membership" m
+                                  WHERE m."tenantId" = current_setting('app.tenant_id', true)
+                                    AND m."userId" = nullif(current_setting('app.user_id', true), '')
+                                    AND m.role = 'EXPERT'))
+             OR EXISTS (SELECT 1 FROM public."ExpertAssignment" ea
+                         WHERE ea."tenantId" = "Proposal"."tenantId"
+                           AND ea."opportunityId" = "Proposal"."opportunityId"
+                           AND ea."userId" = current_setting('app.user_id', true)
+                           AND ea."revokedAt" IS NULL));
+  END IF;
+END $$;
+
 -- NG-183 (NG-175 review Düşük-1): on the system_scope tables above (system_scope policy,
 -- no tenant policy) system_scope is the ONLY policy. Policies are permissive and OR
 -- together, so a stray one — even FOR SELECT USING (true) — would open the personal data
@@ -765,6 +895,63 @@ BEGIN
   END LOOP;
 END $$;
 
+-- ---------------------------------------------------------------------------
+-- NG-126 (R-d): the identity tables are written only inside a sealed system scope.
+--
+-- "User" and "Account" have no tenantId, so they are policy-less with RLS off (block near the
+-- top of this file): any session of the app role could INSERT an "Account" row linking a stranger's
+-- Google sub to any user, or UPDATE "User".email and take the account over by sign-in. A statement
+-- trigger closes that with the mechanism the rest of this file already uses, nothing new:
+--
+--   * the table owner passes, exactly as in system_scope_open(): it can DISABLE the trigger
+--     anyway, so stopping it buys nothing. That is the seed, scripts/apply-migrations.sh, the
+--     SECURITY DEFINER functions, and the local `fabrika` role every test and seed runs as.
+--   * anyone else passes only in a SEALED system scope (enter_system_scope(), checked by
+--     system_scope_sealed(); a plain SET app.system_scope = 'on' has no seal) whose purpose is one
+--     of the three that write identity rows: 'subject-scoped' (sign-in, registration, the data
+--     subject's own deletion), 'cross-tenant-job' (the stale-relationship digest claim),
+--     'platform-admin'. The read-only and intake purposes cannot write them.
+--
+-- In code: withSystemScope (src/lib/system-scope.ts) at every write site, and createIdentityUserIn (NG-529 C) for the three registrations that call identity_create_user;
+-- `pnpm rls:bypass-check` CHECK D counts them. FOR EACH STATEMENT, so the cost is one check
+-- per statement whatever the row count; TRUNCATE included. Re-runnable: CREATE OR REPLACE +
+-- DROP TRIGGER IF EXISTS. Trigger functions are not EXECUTE-checked when fired, so PUBLIC
+-- loses EXECUTE on it (nobody needs to call it by hand).
+CREATE OR REPLACE FUNCTION public.identity_write_guard()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog
+AS $fn$
+BEGIN
+  IF pg_has_role(current_user, (SELECT c.relowner FROM pg_class c WHERE c.oid = TG_RELID), 'USAGE') THEN
+    RETURN NULL;
+  END IF;
+  IF coalesce(current_setting('app.system_scope', true) = 'on', false)
+     AND public.system_scope_sealed()
+     AND coalesce(current_setting('app.system_scope_purpose', true), '')
+           IN ('subject-scoped', 'cross-tenant-job', 'platform-admin') THEN
+    RETURN NULL;
+  END IF;
+  RAISE EXCEPTION '% on "%" refused: identity tables are written only inside a sealed system scope (NG-126)',
+    TG_OP, TG_TABLE_NAME
+    USING ERRCODE = 'insufficient_privilege';
+END
+$fn$;
+
+REVOKE ALL ON FUNCTION public.identity_write_guard() FROM PUBLIC;
+
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['User', 'Account'] LOOP
+    IF to_regclass(format('public.%I', t)) IS NOT NULL THEN
+      EXECUTE format('DROP TRIGGER IF EXISTS identity_write_guard ON public.%I', t);
+      EXECUTE format('CREATE TRIGGER identity_write_guard BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON public.%I '
+                     'FOR EACH STATEMENT EXECUTE FUNCTION public.identity_write_guard()', t);
+    END IF;
+  END LOOP;
+END $$;
+
 -- No function of this schema is callable through Supabase's Data API roles
 -- (TASK-MUOG51GJ3PUOG R-S2, crw2-fb Ö-2). The policies above call
 -- system_scope_open/system_scope_sealed as the querying role, and the pricing
@@ -788,12 +975,16 @@ BEGIN
     SELECT p.oid::regprocedure
       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
      WHERE n.nspname = 'public'
-       AND p.proname IN ('lifetime_licence_count', 'system_scope_sealed', 'system_scope_open', 'close_own_province_routes')
+       AND p.proname IN ('lifetime_licence_count', 'system_scope_sealed', 'system_scope_open', 'close_own_province_routes', 'first_contact_purge', 'rate_limit_window_purge')
        AND pg_has_role(current_user, p.proowner, 'USAGE')
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', f);
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_app') THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO fabrika_app', f);
+    END IF;
+    -- ADR-0013: the policy predicates run as the querying role, so the system role needs them too.
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_system') THEN
+      EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO fabrika_system', f);
     END IF;
   END LOOP;
 
@@ -810,4 +1001,125 @@ BEGIN
       EXECUTE format('REVOKE ALL ON FUNCTION %s FROM %I', f, r);
     END LOOP;
   END LOOP;
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- NG-529 (ADR-0013 option C): the one identity write the app role may request.
+--
+-- The app role (fabrika_app) used to write "User" through withSystemScopeIn, which called
+-- enter_system_scope in the caller's transaction and was refused for that role (42501). The
+-- three registrations that need the new user to stay in one transaction with its tenant and
+-- consent rows now call this function instead, inside that same transaction.
+--
+--   * Owner: fabrika_system, the one role that may seal (ADR-0013). SECURITY DEFINER, search_path
+--     pinned, so the body runs as that role and cannot be re-pointed by the caller.
+--   * Seal for THIS statement only: it seals purpose 'subject-scoped' itself, inserts, then writes
+--     back the three settings the caller's transaction had. No seal and no flag survives the call,
+--     so the tenant scope the caller holds is unchanged afterwards (tests/identity-create-user.live.test.ts).
+--   * Input checks are the only guard on the values: e-mail shape and length, name without control
+--     characters, image as https URL, locale from the two shipped locales. A failed check raises and
+--     writes nothing. The mutation test (tests/identity-create-user.live.test.ts) proves the checks bite.
+--   * What it can NOT do, by construction: set isPlatformAdmin (no parameter; the superadmin is
+--     promoted in a separate platform-admin scope), update or delete an existing row, touch
+--     "Account", or return a seal. It returns the new row's id and nothing else.
+--   * EXECUTE: fabrika_app only (PUBLIC revoked). Granted only when fabrika_system exists, so on a
+--     database without the role the call fails closed (42501) rather than running as the owner.
+--
+-- Known residual (ADR-0013 §injection): an injection under fabrika_app can call this function with any
+-- valid e-mail address and create a "User" row for it. It cannot take over an existing row or link an
+-- Account, but a pre-created row for someone else's address is a squatting risk, see the ADR.
+CREATE OR REPLACE FUNCTION public.identity_create_user(
+  p_email          text,
+  p_name           text,
+  p_image          text,
+  p_email_verified timestamptz,
+  p_locale         text
+)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $fn$
+DECLARE
+  v_id      text;
+  v_flag    text := coalesce(current_setting('app.system_scope', true), '');
+  v_purpose text := coalesce(current_setting('app.system_scope_purpose', true), '');
+  v_token   text := coalesce(current_setting('app.system_scope_token', true), '');
+BEGIN
+  IF p_email IS NULL
+     OR length(p_email) NOT BETWEEN 3 AND 254
+     OR p_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$' THEN
+    RAISE EXCEPTION 'identity_create_user: e-mail is not a valid address'
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  IF p_name IS NOT NULL AND (length(p_name) > 200 OR p_name ~ '[[:cntrl:]]') THEN
+    RAISE EXCEPTION 'identity_create_user: name is too long or contains control characters'
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  IF p_image IS NOT NULL AND (length(p_image) > 2048 OR p_image !~ '^https://[^[:space:]]+$') THEN
+    RAISE EXCEPTION 'identity_create_user: image must be an https URL'
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  IF p_locale IS NOT NULL AND p_locale NOT IN ('tr', 'en') THEN
+    RAISE EXCEPTION 'identity_create_user: locale % is not supported', p_locale
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  -- NG-529 Ö-1: emailVerified is caller-supplied. Only NULL or a sign-in-time value is accepted (the callers pass
+  -- new Date() or null); a back-dated or far-future stamp is refused. An injected session can still stamp now():
+  -- closing that needs a trusted provider step (ADR-0013 §8).
+  IF p_email_verified IS NOT NULL
+     AND (p_email_verified < now() - interval '10 minutes' OR p_email_verified > now() + interval '1 minute') THEN
+    RAISE EXCEPTION 'identity_create_user: emailVerified must be NULL or a sign-in-time value'
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+
+  -- The seal for this call's own purpose, is_local => true: it ends with the transaction and is
+  -- written back below, so the caller's transaction is not sealed after the call returns.
+  PERFORM set_config('app.system_scope_token', fabrika_private.system_scope_seal('subject-scoped'), true);
+  PERFORM set_config('app.system_scope', 'on', true);
+  PERFORM set_config('app.system_scope_purpose', 'subject-scoped', true);
+
+  v_id := 'u' || replace(gen_random_uuid()::text, '-', '');
+  INSERT INTO public."User" (id, email, "emailVerified", image, name, locale, "createdAt", "updatedAt")
+    VALUES (v_id, p_email, p_email_verified, p_image, p_name, coalesce(p_locale, 'tr'), now(), now());
+
+  PERFORM set_config('app.system_scope', v_flag, true);
+  PERFORM set_config('app.system_scope_purpose', v_purpose, true);
+  PERFORM set_config('app.system_scope_token', v_token, true);
+  RETURN v_id;
+END
+$fn$;
+
+COMMENT ON FUNCTION public.identity_create_user(text, text, text, timestamptz, text) IS
+  'NG-529 (ADR-0013 C): inserts one "User" row for a registration inside the caller''s transaction. Owner fabrika_system; seals subject-scoped for this INSERT only and restores the caller''s scope settings. Validates e-mail, name, image, locale and emailVerified (NULL or within 10 minutes back / 1 minute ahead of now()). Cannot set isPlatformAdmin, update or link rows, or return a seal. EXECUTE: fabrika_app only.';
+
+REVOKE ALL ON FUNCTION public.identity_create_user(text, text, text, timestamptz, text) FROM PUBLIC;
+
+DO $$
+DECLARE
+  -- A non-superuser may hand a function to a role only when that role can CREATE in the schema.
+  -- fabrika_system does not get CREATE on public for good: it is granted and revoked again inside
+  -- this one block (one transaction), so no other session ever sees it. The caller must also be a
+  -- member of fabrika_system: prisma/rls-system-role.sql step 4 (pnpm db:rls-role) makes the
+  -- schema owner one. Without it this ALTER fails and db:rls stops, loudly (NG-529).
+  transient_create boolean := false;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_system') THEN
+    IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+       AND (SELECT proowner FROM pg_proc WHERE oid = 'public.identity_create_user(text, text, text, timestamptz, text)'::regprocedure)
+           <> 'fabrika_system'::regrole
+       AND NOT has_schema_privilege('fabrika_system', 'public', 'CREATE') THEN
+      EXECUTE 'GRANT CREATE ON SCHEMA public TO fabrika_system';
+      transient_create := true;
+    END IF;
+    EXECUTE 'ALTER FUNCTION public.identity_create_user(text, text, text, timestamptz, text) OWNER TO fabrika_system';
+    IF transient_create THEN
+      EXECUTE 'REVOKE CREATE ON SCHEMA public FROM fabrika_system';
+    END IF;
+    EXECUTE 'GRANT USAGE ON SCHEMA fabrika_private TO fabrika_system';
+    EXECUTE 'GRANT EXECUTE ON FUNCTION fabrika_private.system_scope_seal(text) TO fabrika_system';
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_app') THEN
+      EXECUTE 'GRANT EXECUTE ON FUNCTION public.identity_create_user(text, text, text, timestamptz, text) TO fabrika_app';
+    END IF;
+  END IF;
 END $$;

@@ -32,6 +32,9 @@ export const JOB_IDS = [
   'cookie-consent-cleanup',
   'public-lead-stuck',
   'expert-prereg-cleanup',
+  'first-contact-cleanup',
+  'rate-limit-window-cleanup',
+  'lead-contact-purge',
   'k1-topic-match',
   'k1-embeddings',
   'm4-stale-relationships',
@@ -93,6 +96,11 @@ export const SCHEDULE: readonly ScheduledJob[] = [
   { id: 'cookie-consent-cleanup', cron: '40 3 * * *', maxAttempts: 5, fill: '6h', missedTickAlert: true },
   // FO-50: pre-registrations older than EXPERT_PREREG_RETENTION_DAYS (365).
   { id: 'expert-prereg-cleanup', cron: '55 3 * * *', maxAttempts: 5, fill: '6h', missedTickAlert: true },
+  // NG-502 Ö-4: FirstContact rows older than FIRST_CONTACT_RETENTION_DAYS (365, the longest cooldown).
+  { id: 'first-contact-cleanup', cron: '25 3 * * *', maxAttempts: 5, fill: '6h', missedTickAlert: true },
+  // NG-556 Ö-1: RateLimitWindow rows whose window started more than 1 day ago (pseudonymous lift times).
+  { id: 'rate-limit-window-cleanup', cron: '10 3 * * *', maxAttempts: 5, fill: '6h', missedTickAlert: true },
+  { id: 'lead-contact-purge', cron: '5 4 * * *', maxAttempts: 5, fill: '6h', missedTickAlert: true },
   // ADR-0011 §3.4: notifications older than 90 days.
   { id: 'notifications-retention', cron: '50 3 * * *', maxAttempts: 5, fill: '6h', missedTickAlert: true },
   // FO-195: M17 document text, 30 days from each slot's own upload (ADR-0010 §M17).

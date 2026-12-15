@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useTransition, useMemo, useEffect } from 'react';
+import React, { useState, useTransition, useMemo, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { Gate } from '@prisma/client';
@@ -13,9 +13,14 @@ import {
   getSuggestedTopics
 } from './actions';
 import type { NoteEntry, OpportunityItem, WorkspaceMember } from '@/lib/k5-pipeline/pipelineStore';
+import { BOARD_NOTES_PER_OPPORTUNITY, noteCountOf } from '@/lib/k5-pipeline/board-notes';
 import { errorMessage } from '@/lib/errors';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { useGateReasonText } from '@/lib/hooks/use-gate-reason-text';
+import type { OpportunityPrefill } from '@/lib/calls/opportunity-prefill';
+import { formatMinorWhole } from '@/lib/money';
+import { ZonedDateTime } from '@/components/calls/ZonedDateTime';
+import { getWorkspaceRoute } from '@/lib/routes';
 
 interface KanbanBoardProps {
   /**
@@ -26,6 +31,11 @@ interface KanbanBoardProps {
   opportunities: OpportunityItem[];
   workspace?: string;
   locale?: string;
+  /**
+   * NG-454: set when the page is reached from a call's "Proje Fırsatına Dönüştür" (`?fromCall=`).
+   * Built on the server from the topic record; the create form opens with it.
+   */
+  prefill?: OpportunityPrefill | null;
 }
 
 /**
@@ -39,6 +49,15 @@ const nextToastId = () => (toastSequence += 1);
 /** The intended-role filter above the board; matches the <option> values. */
 type RoleFilter = 'all' | 'coordinator' | 'partner';
 
+/** Load state of the signed-in user's author row (NG-475). `ready` means the author is known. */
+type MembersStatus = 'loading' | 'ready' | 'error' | 'noMember';
+
+/**
+ * How long a failed mount-time action waits before it is reported (NG-481). Long enough for a
+ * client navigation away from the board to commit, short enough that a real failure still shows.
+ */
+const LEAVE_GRACE_MS = 1500;
+
 const GATES: { key: Gate; color: string }[] = [
   { key: 'G0', color: 'border-t-blue-500' },
   { key: 'G1', color: 'border-t-teal-500' },
@@ -48,13 +67,10 @@ const GATES: { key: Gate; color: string }[] = [
 ];
 
 /**
- * One card's note draft. `authorId` is REQUIRED, deliberately: the author
- * `<select>` below is controlled on this field, and React downgrades a
- * controlled select to an uncontrolled one the moment its `value` is
- * `undefined`. Making the field optional would legalise that; keeping it total
- * pushes the burden onto whoever writes the record — which is where it belongs.
+ * One card's note draft. Only the text: the author is the signed-in user, set by
+ * the server, so the draft has nothing else to carry (TASK-NG-450).
  */
-export type NoteInput = { text: string; authorId: string };
+export type NoteInput = { text: string };
 
 /**
  * Colour of the card's G0 score badge, decided by the latest G0 gate decision (NG-69).
@@ -68,32 +84,39 @@ export function g0BadgeTone(g0Passed: boolean | null | undefined): 'ok' | 'amber
 }
 
 /**
- * Clear a card's note text after the note has been posted, without dropping who
- * was writing it.
- *
- * This used to be `{ ...prev[oppId], text: '' }` inline. `prev[oppId]` is
- * `NoteInput | undefined`, and spreading the undefined case produced
- * `{ text: '' }` with no `authorId`. That object is truthy, so the
- * `noteInputs[opp.id] || { text: '', authorId: ... }` repair further down never
- * fired; the missing field reached the controlled select as `value={undefined}`
- * and made the card's next note fall back to `members[0]` — silently posting it
- * under the wrong name.
+ * Clear a card's draft after its note has been posted. Other cards' drafts are
+ * left as they are.
  */
-export function clearNoteText(
-  prev: Record<string, NoteInput>,
-  oppId: string,
-  fallbackAuthorId: string
-): Record<string, NoteInput> {
-  return {
-    ...prev,
-    [oppId]: { text: '', authorId: prev[oppId]?.authorId ?? fallbackAuthorId },
-  };
+export function clearNoteText(prev: Record<string, NoteInput>, oppId: string): Record<string, NoteInput> {
+  return { ...prev, [oppId]: { text: '' } };
+}
+
+// The viewer's zone never changes during a page view, so there is nothing to subscribe to.
+const noSubscribe = () => () => {};
+const readViewerTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
+
+/**
+ * When a note was posted, in the viewer's own time zone (CLAUDE.md rule 10). A stored note carries
+ * an ISO instant; the server and the hydration pass render it in UTC, so the first client render
+ * matches the server markup, and the viewer's zone applies right after. Anything that is not an
+ * ISO instant is shown as it is: `new Date('06.12.2026 21:00')` would read it as June.
+ */
+export function NoteTime({ iso, locale, className }: { iso: string; locale: string; className?: string }) {
+  const timeZone = useSyncExternalStore(noSubscribe, readViewerTz, () => 'UTC');
+  const date = /^\d{4}-\d{2}-\d{2}T/.test(iso) ? new Date(iso) : null;
+  if (!date || Number.isNaN(date.getTime())) return <span className={className}>{iso}</span>;
+  return (
+    <time dateTime={iso} className={className}>
+      {new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short', timeZone }).format(date)}
+    </time>
+  );
 }
 
 export default function KanbanBoard({
   opportunities: initialOpps,
   workspace = 'default',
   locale = 'tr',
+  prefill = null,
 }: KanbanBoardProps) {
   const t = useTranslations('pipeline');
   const tBoard = useTranslations('pipelineBoard');
@@ -105,23 +128,91 @@ export default function KanbanBoard({
   // Real tenant members and live call topics — fetched once on mount, since this
   // client component has no server context of its own to read them with.
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
+  // The signed-in user's own row: the only author a note can have (TASK-NG-450).
+  const [currentMember, setCurrentMember] = useState<WorkspaceMember | null>(null);
+  // NG-475: loading / ready / error. "Ekle" is passive unless ready, and error shows a reason and a retry.
+  // NG-480: noMember when the load worked but the user has no member row here; a retry cannot fix that.
+  const [membersStatus, setMembersStatus] = useState<MembersStatus>('loading');
   const [suggestedTopics, setSuggestedTopics] = useState<{ identifier: string; title: string }[]>([]);
+  // NG-480: the suggested-topic chips are optional, so a failed load only replaces them with a short note.
+  const [suggestedTopicsFailed, setSuggestedTopicsFailed] = useState(false);
+
+  // NG-481: false once the board has unmounted. Leaving the board (e.g. its "Konsorsiyum" link) while a
+  // mount-time action is in flight makes Next send that action to the next page, which answers with a
+  // non-RSC body, so the promise rejects with "An unexpected response was received from the server."
+  // That rejection, and any late result, is ignored once the board is gone; every other failure is shown.
+  const mountedRef = useRef(false);
+
+  // The rejection can land while the board is still mounted, before the next page commits (seen in the
+  // NG-459 run: the URL had not even changed yet). So a failure is reported only after a short grace:
+  // if the board is still there by then it is a real failure, logged and shown; if not, the user left.
+  const reportUnlessLeft = useCallback((report: () => void) => {
+    window.setTimeout(() => {
+      if (mountedRef.current) report();
+    }, LEAVE_GRACE_MS);
+  }, []);
+
+  // A failed or rejected load leaves the status at error (with a retry). Success without the signed-in
+  // user's own row is noMember: no note can be authored without it, and loading again will not add it.
+  const loadMembers = useCallback(() => {
+    getOpportunityFormMembers()
+      .then((res) => {
+        if (!mountedRef.current) return;
+        if (!res.success) {
+          setMembersStatus('error');
+          return;
+        }
+        if (!res.currentMember) {
+          setMembers(res.members);
+          setMembersStatus('noMember');
+          return;
+        }
+        setMembers(res.members);
+        setCurrentMember(res.currentMember);
+        setMembersStatus('ready');
+      })
+      .catch((err: unknown) => {
+        reportUnlessLeft(() => {
+          console.warn(`[pipeline board] member list failed to load: ${errorMessage(err)}`);
+          setMembersStatus('error');
+        });
+      });
+  }, [reportUnlessLeft]);
+  const retryMembers = () => {
+    setMembersStatus('loading');
+    loadMembers();
+  };
 
   useEffect(() => {
-    getOpportunityFormMembers().then((res) => {
-      if (res.success) setMembers(res.members);
-    });
-    getSuggestedTopics().then((res) => {
-      if (res.success) setSuggestedTopics(res.topics);
-    });
-  }, []);
+    mountedRef.current = true;
+    loadMembers();
+    getSuggestedTopics()
+      .then((res) => {
+        if (!mountedRef.current) return;
+        if (res.success) {
+          setSuggestedTopics(res.topics);
+          setSuggestedTopicsFailed(false);
+        } else {
+          setSuggestedTopicsFailed(true);
+        }
+      })
+      .catch((err: unknown) => {
+        reportUnlessLeft(() => {
+          console.warn(`[pipeline board] suggested topics failed to load: ${errorMessage(err)}`);
+          setSuggestedTopicsFailed(true);
+        });
+      });
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [loadMembers, reportUnlessLeft]);
 
   // Expanded cards state (default minimized for clean high-density view)
   const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
   const [allExpanded, setAllExpanded] = useState(false);
 
   // New Note Input State per Card
-  const [noteInputs, setNoteInputs] = useState<Record<string, { text: string; authorId: string }>>({});
+  const [noteInputs, setNoteInputs] = useState<Record<string, NoteInput>>({});
 
   const toggleExpand = (oppId: string) => {
     setExpandedCardIds((prev) => ({ ...prev, [oppId]: !prev[oppId] }));
@@ -142,8 +233,28 @@ export default function KanbanBoard({
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
   const [ownerFilter, setOwnerFilter] = useState<string>('all');
 
-  // Modal State
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  // Modal State. Opened on arrival when the page came from a call (NG-454).
+  const [isModalOpen, setIsModalOpen] = useState(prefill !== null);
+  const [callPrefill, setCallPrefill] = useState<OpportunityPrefill | null>(prefill);
+
+  // The `?fromCall=` query only seeds the form once: dropped from the address after a save or a
+  // cancel, so a reload does not open the form again. `history` rather than the router: a router
+  // navigation would re-render the page on the server and resolve the call again. The state
+  // argument must be null: Next syncs its router only then; with its own state object passed back
+  // it keeps the old URL and restores `?fromCall` on the next refresh (seen in the NG-454 e2e).
+  const dismissCallPrefill = () => {
+    if (!callPrefill) return;
+    setCallPrefill(null);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('fromCall')) {
+      url.searchParams.delete('fromCall');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
+  };
+  const closeCreateModal = () => {
+    setIsModalOpen(false);
+    dismissCallPrefill();
+  };
 
   // Full-Window Modal State
   const [selectedOppId, setSelectedOppId] = useState<string | null>(null);
@@ -191,8 +302,8 @@ export default function KanbanBoard({
 
   // New Opportunity Form
   const [formData, setFormData] = useState({
-    title: '',
-    topicId: '',
+    title: prefill?.status === 'found' ? prefill.title : '',
+    topicId: prefill?.code ?? '',
     intendedRole: 'coordinator',
     ownerId: '',
     notes: '',
@@ -299,8 +410,8 @@ export default function KanbanBoard({
     const cardInput = noteInputs[oppId];
     if (!cardInput || !cardInput.text.trim()) return;
 
-    const author = members.find((m) => m.id === cardInput.authorId) || members[0];
-    if (!author) {
+    // The author is the signed-in user; the server sets it again from the session.
+    if (!currentMember) {
       showToast(t('board.membersNotLoaded'), 'error');
       return;
     }
@@ -308,28 +419,26 @@ export default function KanbanBoard({
 
     startTransition(async () => {
       try {
-        const res = await addOpportunityNote({
-          opportunityId: oppId,
-          text,
-          authorName: author.name,
-          authorAvatar: author.avatar,
-        });
+        const res = await addOpportunityNote({ opportunityId: oppId, text });
 
-        if (res.success && res.note) {
+        if (res.success) {
+          const note = res.note;
           setOpps((prev) =>
             prev.map((o) => {
               if (o.id === oppId) {
                 const existingNotes = o.notesList || [];
-                return { ...o, notesList: [...existingNotes, res.note] };
+                return { ...o, notesList: [...existingNotes, note], noteCount: noteCountOf(o) + 1 };
               }
               return o;
             })
           );
 
           // Clear note input text for this card
-          setNoteInputs((prev) => clearNoteText(prev, oppId, author.id));
+          setNoteInputs((prev) => clearNoteText(prev, oppId));
 
-          showToast(t('board.noteAdded', { author: author.name }), 'success');
+          showToast(t('board.noteAdded', { author: note.authorName }), 'success');
+        } else {
+          showToast(t('board.noteFailed'), 'error');
         }
       } catch (err) {
         console.error(err);
@@ -360,7 +469,7 @@ export default function KanbanBoard({
         if (res.success && res.opportunity) {
           setOpps((prev) => [res.opportunity, ...prev]);
           setExpandedCardIds((prev) => ({ ...prev, [res.opportunity.id]: true }));
-          setIsModalOpen(false);
+          closeCreateModal();
           setFormData({
             title: '',
             topicId: '',
@@ -439,6 +548,10 @@ export default function KanbanBoard({
       {toast && (
         <div className="fixed top-5 right-5 z-50 animate-in slide-in-from-top-2">
           <div
+            // Announced by screen readers: an error interrupts, a confirmation waits its turn.
+            role={toast.type === 'error' ? 'alert' : 'status'}
+            data-testid="pipeline-toast"
+            data-toast-type={toast.type}
             className={`px-4 py-3 rounded-xl shadow-lg border text-sm font-semibold flex items-center gap-2 ${
               toast.type === 'success'
                 ? 'bg-ok/15 text-ok-ink border-ok/30'
@@ -572,7 +685,8 @@ export default function KanbanBoard({
               <div className="p-3 flex-1 overflow-y-auto space-y-3 min-h-[160px]">
                 {stageOpps.map((opp) => {
                   const isCoord = (opp.intendedRole || 'coordinator').toLowerCase() === 'coordinator';
-                  const currentMember = members.find((m) => m.id === opp.ownerId) || {
+                  // Named `ownerMember`, not `currentMember`: the latter is the signed-in user (state above).
+                  const ownerMember = members.find((m) => m.id === opp.ownerId) || {
                     name: opp.ownerName || t('board.unassigned'),
                     avatar: '👤',
                   };
@@ -580,7 +694,8 @@ export default function KanbanBoard({
                   const isSelected = selectedOppId === opp.id;
 
                   const notesList: NoteEntry[] = opp.notesList || [];
-                  const cardNoteInput = noteInputs[opp.id] || { text: '', authorId: members[0]?.id ?? '' };
+                  const noteCount = noteCountOf(opp);
+                  const cardNoteInput: NoteInput = noteInputs[opp.id] || { text: '' };
 
                   return (
                     <div
@@ -621,23 +736,24 @@ export default function KanbanBoard({
                           {!isExpanded && (
                             <span
                               className="text-[10px] font-semibold bg-ground border border-border text-ink-2 px-1.5 py-0.5 rounded flex items-center gap-1 truncate max-w-[90px]"
-                              title={`Atanan: ${currentMember.name}`}
+                              title={`Atanan: ${ownerMember.name}`}
                             >
-                              <span>{currentMember.avatar}</span>
-                              <span className="truncate">{currentMember.name.split(' ')[0]}</span>
+                              <span>{ownerMember.avatar}</span>
+                              <span className="truncate">{ownerMember.name.split(' ')[0]}</span>
                             </span>
                           )}
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
                           {/* Notes Count Badge */}
-                          {notesList.length > 0 && (
+                          {noteCount > 0 && (
                             <span
                               className="text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded-full flex items-center gap-0.5"
-                              title={`${notesList.length} Not Var`}
+                              title={t('board.noteCount', { count: noteCount })}
+                              data-testid={`pipeline-note-count-${opp.id}`}
                             >
                               <span>💬</span>
-                              <span>{notesList.length}</span>
+                              <span>{noteCount}</span>
                             </span>
                           )}
 
@@ -722,7 +838,7 @@ export default function KanbanBoard({
                           <div className="flex items-center justify-between bg-ground/80 border border-border rounded-lg px-2.5 py-1 text-[11px] min-w-0 overflow-hidden">
                             <span className="text-muted text-[10px] font-semibold shrink-0">{t('board.assignee')}</span>
                             <div className="flex items-center gap-1 min-w-0 overflow-hidden max-w-[170px]">
-                              <span className="text-xs shrink-0">{currentMember.avatar}</span>
+                              <span className="text-xs shrink-0">{ownerMember.avatar}</span>
                               <select
                                 value={opp.ownerId || ''}
                                 onChange={(e) => handleAssignOwner(opp.id, e.target.value)}
@@ -743,7 +859,7 @@ export default function KanbanBoard({
                             <div className="flex items-center justify-between text-[11px] font-bold text-ink">
                               <span>{t('board.notesHeading')}</span>
                               <span className="text-[10px] text-muted font-normal">
-                                {t('board.noteCount', { count: notesList.length })}
+                                {t('board.noteCount', { count: noteCount })}
                               </span>
                             </div>
 
@@ -758,9 +874,9 @@ export default function KanbanBoard({
                                     <div className="flex items-center justify-between text-[10px] text-muted font-medium">
                                       <span className="font-bold text-ink flex items-center gap-1">
                                         <span>{note.authorAvatar || '👤'}</span>
-                                        <span>{note.authorName}</span>
+                                        <span>{note.authorName || t('board.noteUnknownAuthor')}</span>
                                       </span>
-                                      <span className="font-mono text-[9px]">{note.createdAt}</span>
+                                      <NoteTime iso={note.createdAt} locale={locale} className="font-mono text-[9px]" />
                                     </div>
                                     <p className="text-ink-2 leading-tight">{note.text}</p>
                                   </div>
@@ -776,27 +892,51 @@ export default function KanbanBoard({
                             <div className="bg-ground border border-border rounded-xl p-2 space-y-2">
                               <div className="flex items-center justify-between gap-1 text-[10px]">
                                 <span className="text-muted font-semibold">{t('board.noteAuthor')}</span>
-                                <select
+                                {/* Read-only: the author is the signed-in user (TASK-NG-450). */}
+                                <span
+                                  id={`note-author-card-${opp.id}`}
                                   data-testid={`pipeline-note-author-${opp.id}`}
-                                  value={cardNoteInput.authorId}
-                                  onChange={(e) =>
-                                    setNoteInputs((prev) => ({
-                                      ...prev,
-                                      [opp.id]: {
-                                        ...cardNoteInput,
-                                        authorId: e.target.value,
-                                      },
-                                    }))
-                                  }
-                                  className="bg-surface border border-border rounded px-1.5 py-0.5 text-ink font-bold focus:outline-none"
+                                  className="font-bold text-ink flex items-center gap-1"
                                 >
-                                  {members.map((m) => (
-                                    <option key={m.id} value={m.id}>
-                                      {m.avatar} {m.name}
-                                    </option>
-                                  ))}
-                                </select>
+                                  <span>{currentMember?.avatar ?? '👤'}</span>
+                                  <span>
+                                    {currentMember?.name ??
+                                      (membersStatus === 'loading' ? t('board.membersLoading') : '—')}
+                                  </span>
+                                </span>
                               </div>
+                              {membersStatus === 'error' && (
+                                <div className="flex items-center justify-between gap-2 text-[10px] text-red-700">
+                                  <span
+                                    id={`note-author-error-card-${opp.id}`}
+                                    data-testid={`pipeline-note-author-error-${opp.id}`}
+                                    role="alert"
+                                  >
+                                    {t('board.membersLoadFailed')}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    data-testid={`pipeline-note-author-retry-${opp.id}`}
+                                    onClick={(e) => {
+                                      // The card itself opens the detail modal on click; a retry must not.
+                                      e.stopPropagation();
+                                      retryMembers();
+                                    }}
+                                    className="font-bold underline cursor-pointer shrink-0"
+                                  >
+                                    {t('board.membersRetry')}
+                                  </button>
+                                </div>
+                              )}
+                              {membersStatus === 'noMember' && (
+                                <p
+                                  id={`note-author-error-card-${opp.id}`}
+                                  data-testid={`pipeline-note-author-nomember-${opp.id}`}
+                                  className="text-[10px] text-red-700"
+                                >
+                                  {t('board.membersNoOwnRow')}
+                                </p>
+                              )}
 
                               <div className="flex items-center gap-1.5">
                                 <input
@@ -825,7 +965,16 @@ export default function KanbanBoard({
                                   data-testid={`pipeline-note-add-${opp.id}`}
                                   type="button"
                                   onClick={() => handleAddNote(opp.id)}
-                                  disabled={!cardNoteInput.text.trim()}
+                                  // Passive until the member list (the note's author) has loaded (NG-475).
+                                  // While it has not, the author row above says why (loading, or the load error).
+                                  disabled={!currentMember || !cardNoteInput.text.trim()}
+                                  aria-describedby={
+                                    currentMember
+                                      ? undefined
+                                      : membersStatus === 'error' || membersStatus === 'noMember'
+                                        ? `note-author-error-card-${opp.id}`
+                                        : `note-author-card-${opp.id}`
+                                  }
                                   className="bg-accent hover:opacity-90 disabled:opacity-40 text-white font-bold text-[10px] px-2.5 py-1.5 rounded-lg transition shrink-0 cursor-pointer"
                                 >
                                   {t('board.addNote')}
@@ -1012,9 +1161,19 @@ export default function KanbanBoard({
                                   <div className="flex items-center justify-between text-xs font-bold text-ink">
                                     <span>💬 {t('modal.notesTitle')}</span>
                                     <span className="text-xs text-muted font-medium">
-                                      {t('modal.notesCount', { count: notesList.length })}
+                                      {t('modal.notesCount', { count: noteCount })}
                                     </span>
                                   </div>
+
+                                  {/* NG-467 B-1: the board holds only the newest notes; say so, since search only sees these. */}
+                                  {noteCount > notesList.length && (
+                                    <p
+                                      className="text-[11px] text-muted bg-ground/30 border border-border/50 rounded-lg px-2.5 py-1.5"
+                                      data-testid={`pipeline-notes-limited-${opp.id}`}
+                                    >
+                                      {t('modal.notesLimited', { limit: BOARD_NOTES_PER_OPPORTUNITY })}
+                                    </p>
+                                  )}
 
                                   {notesList.length > 0 ? (
                                     <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
@@ -1027,9 +1186,9 @@ export default function KanbanBoard({
                                           <div className="flex items-center justify-between text-[11px] text-muted">
                                             <span className="font-bold text-ink flex items-center gap-1.5">
                                               <span className="text-sm">{note.authorAvatar || '👤'}</span>
-                                              <span>{note.authorName}</span>
+                                              <span>{note.authorName || t('board.noteUnknownAuthor')}</span>
                                             </span>
-                                            <span className="font-mono text-[10px]">{note.createdAt}</span>
+                                            <NoteTime iso={note.createdAt} locale={locale} className="font-mono text-[10px]" />
                                           </div>
                                           <p className="text-ink-2 leading-relaxed">{note.text}</p>
                                         </div>
@@ -1045,27 +1204,50 @@ export default function KanbanBoard({
                                   <div className="bg-ground border border-border rounded-xl p-3 space-y-2.5">
                                     <div className="flex items-center justify-between text-xs">
                                       <span className="text-muted font-semibold">{t('modal.noteAuthor')}:</span>
-                                      <select
+                                      {/* Read-only: the author is the signed-in user (TASK-NG-450). */}
+                                      <span
+                                        id={`note-author-modal-${opp.id}`}
                                         data-testid={`pipeline-note-author-${opp.id}`}
-                                        value={cardNoteInput.authorId}
-                                        onChange={(e) =>
-                                          setNoteInputs((prev) => ({
-                                            ...prev,
-                                            [opp.id]: {
-                                              ...cardNoteInput,
-                                              authorId: e.target.value,
-                                            },
-                                          }))
-                                        }
-                                        className="bg-surface border border-border rounded-lg px-2 py-1 text-xs text-ink font-bold focus:outline-none"
+                                        className="font-bold text-ink flex items-center gap-1.5"
                                       >
-                                        {members.map((m) => (
-                                          <option key={m.id} value={m.id}>
-                                            {m.avatar} {m.name}
-                                          </option>
-                                        ))}
-                                      </select>
+                                        <span>{currentMember?.avatar ?? '👤'}</span>
+                                        <span>
+                                          {currentMember?.name ??
+                                            (membersStatus === 'loading' ? t('board.membersLoading') : '—')}
+                                        </span>
+                                      </span>
                                     </div>
+                                    {membersStatus === 'error' && (
+                                      <div className="flex items-center justify-between gap-2 text-xs text-red-700">
+                                        <span
+                                          id={`note-author-error-modal-${opp.id}`}
+                                          data-testid={`pipeline-note-author-error-${opp.id}`}
+                                          role="alert"
+                                        >
+                                          {t('board.membersLoadFailed')}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          data-testid={`pipeline-note-author-retry-${opp.id}`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            retryMembers();
+                                          }}
+                                          className="font-bold underline cursor-pointer shrink-0"
+                                        >
+                                          {t('board.membersRetry')}
+                                        </button>
+                                      </div>
+                                    )}
+                                    {membersStatus === 'noMember' && (
+                                      <p
+                                        id={`note-author-error-modal-${opp.id}`}
+                                        data-testid={`pipeline-note-author-nomember-${opp.id}`}
+                                        className="text-xs text-red-700"
+                                      >
+                                        {t('board.membersNoOwnRow')}
+                                      </p>
+                                    )}
 
                                     <div className="flex items-center gap-2">
                                       <input
@@ -1094,7 +1276,15 @@ export default function KanbanBoard({
                                         data-testid={`pipeline-note-add-${opp.id}`}
                                         type="button"
                                         onClick={() => handleAddNote(opp.id)}
-                                        disabled={!cardNoteInput.text.trim()}
+                                        // Passive until the member list (the note's author) has loaded (NG-475).
+                                        disabled={!currentMember || !cardNoteInput.text.trim()}
+                                        aria-describedby={
+                                          currentMember
+                                            ? undefined
+                                            : membersStatus === 'error' || membersStatus === 'noMember'
+                                              ? `note-author-error-modal-${opp.id}`
+                                              : `note-author-modal-${opp.id}`
+                                        }
                                         className="bg-accent hover:opacity-90 disabled:opacity-40 text-white font-bold text-xs px-4 py-2 rounded-xl transition shrink-0 cursor-pointer"
                                       >
                                         {t('modal.addNote')}
@@ -1110,7 +1300,7 @@ export default function KanbanBoard({
                                 <div className="bg-ground/50 border border-border rounded-xl p-4 space-y-3">
                                   <div className="text-xs font-bold text-ink">{t('modal.assignedTo')}</div>
                                   <div className="flex items-center gap-2.5 bg-surface border border-border rounded-xl p-3">
-                                    <span className="text-2xl">{currentMember.avatar}</span>
+                                    <span className="text-2xl">{ownerMember.avatar}</span>
                                     <div className="flex-1 min-w-0">
                                       <select
                                         value={opp.ownerId || ''}
@@ -1155,7 +1345,7 @@ export default function KanbanBoard({
                                   <div className="text-xs font-bold text-ink">{t('modal.modulesTitle')}</div>
                                   <div className="grid grid-cols-1 gap-1.5">
                                     <Link
-                                      href={`/${locale}/${workspace}/pipeline/${opp.id}/concept-note`}
+                                      href={getWorkspaceRoute('opportunityConceptNote', locale, workspace, opp.id)}
                                       className="text-xs bg-surface border border-border hover:border-accent hover:text-accent-ink rounded-lg p-2.5 flex items-center justify-between transition font-medium"
                                     >
                                       <span className="flex items-center gap-2">
@@ -1165,7 +1355,7 @@ export default function KanbanBoard({
                                       <span>→</span>
                                     </Link>
                                     <Link
-                                      href={`/${locale}/${workspace}/pipeline/${opp.id}/consortium`}
+                                      href={getWorkspaceRoute('opportunityConsortium', locale, workspace, opp.id)}
                                       className="text-xs bg-surface border border-border hover:border-accent hover:text-accent-ink rounded-lg p-2.5 flex items-center justify-between transition font-medium"
                                     >
                                       <span className="flex items-center gap-2">
@@ -1175,7 +1365,7 @@ export default function KanbanBoard({
                                       <span>→</span>
                                     </Link>
                                     <Link
-                                      href={`/${locale}/${workspace}/pipeline/${opp.id}/evaluations`}
+                                      href={getWorkspaceRoute('opportunityEvaluations', locale, workspace, opp.id)}
                                       className="text-xs bg-surface border border-border hover:border-accent hover:text-accent-ink rounded-lg p-2.5 flex items-center justify-between transition font-medium"
                                     >
                                       <span className="flex items-center gap-2">
@@ -1185,7 +1375,7 @@ export default function KanbanBoard({
                                       <span>→</span>
                                     </Link>
                                     <Link
-                                      href={`/${locale}/${workspace}/pipeline/${opp.id}/documents`}
+                                      href={getWorkspaceRoute('opportunityDocuments', locale, workspace, opp.id)}
                                       className="text-xs bg-surface border border-border hover:border-accent hover:text-accent-ink rounded-lg p-2.5 flex items-center justify-between transition font-medium"
                                     >
                                       <span className="flex items-center gap-2">
@@ -1195,7 +1385,7 @@ export default function KanbanBoard({
                                       <span>→</span>
                                     </Link>
                                     <Link
-                                      href={`/${locale}/${workspace}/pipeline/${opp.id}/application`}
+                                      href={getWorkspaceRoute('opportunityApplication', locale, workspace, opp.id)}
                                       className="text-xs bg-surface border border-border hover:border-accent hover:text-accent-ink rounded-lg p-2.5 flex items-center justify-between transition font-medium"
                                     >
                                       <span className="flex items-center gap-2">
@@ -1286,7 +1476,7 @@ export default function KanbanBoard({
                 </p>
               </div>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={closeCreateModal}
                 className="text-muted hover:text-ink text-lg font-bold p-1 transition-colors"
               >
                 ✕
@@ -1311,6 +1501,50 @@ export default function KanbanBoard({
                 />
               </div>
 
+              {/* NG-454: the call this opportunity comes from. Deadline and budget are the topic
+                  record's (shown, not copied into the opportunity: the record stays the source). */}
+              {callPrefill?.status === 'found' && (
+                <div
+                  data-testid="pipeline-create-from-call"
+                  className="rounded-xl border border-accent/30 bg-accent/5 p-3 text-xs space-y-1.5"
+                >
+                  <div className="font-bold text-accent">{t('board.fromCall.heading')}</div>
+                  <div className="flex gap-2">
+                    <span className="text-muted min-w-24">{t('board.fromCall.code')}</span>
+                    <span className="font-mono text-ink" data-testid="pipeline-create-call-code">{callPrefill.code}</span>
+                  </div>
+                  <div className="flex gap-2">
+                    <span className="text-muted min-w-24">{t('board.fromCall.deadline')}</span>
+                    <span className="text-ink" data-testid="pipeline-create-call-deadline">
+                      {callPrefill.deadlineAt ? (
+                        <ZonedDateTime iso={callPrefill.deadlineAt} locale={locale} zone={callPrefill.deadlineTz} />
+                      ) : (
+                        t('board.fromCall.unknown')
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex gap-2">
+                    <span className="text-muted min-w-24">{t('board.fromCall.budget')}</span>
+                    <span className="text-ink font-semibold" data-testid="pipeline-create-call-budget">
+                      {callPrefill.budgetPerProjectCents !== null
+                        ? formatMinorWhole(callPrefill.budgetPerProjectCents, callPrefill.currency, locale)
+                        : t('board.fromCall.unknown')}
+                    </span>
+                  </div>
+                </div>
+              )}
+              {callPrefill && callPrefill.status !== 'found' && (
+                <div
+                  data-testid="pipeline-create-call-notice"
+                  role="status"
+                  className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-ink"
+                >
+                  {callPrefill.status === 'unavailable'
+                    ? t('board.fromCall.unavailable', { code: callPrefill.code })
+                    : t('board.fromCall.notFound', { code: callPrefill.code })}
+                </div>
+              )}
+
               {/* Assigned Responsible User */}
               <div>
                 <label className="block text-xs font-bold text-ink mb-1">
@@ -1321,7 +1555,16 @@ export default function KanbanBoard({
                   onChange={(e) => setFormData({ ...formData, ownerId: e.target.value })}
                   className="w-full text-xs bg-ground border border-border rounded-xl p-3 text-ink font-semibold focus:outline-none focus:ring-2 focus:ring-accent"
                 >
-                  {members.length === 0 && <option value="">{t('board.membersLoading')}</option>}
+                  {/* Not "Yükleniyor…" for good once the load has failed (NG-480): the reason, as on the note box. */}
+                  {members.length === 0 && (
+                    <option value="" data-testid="pipeline-create-owner-empty">
+                      {membersStatus === 'loading'
+                        ? t('board.membersLoading')
+                        : membersStatus === 'error'
+                          ? t('board.membersLoadFailed')
+                          : '—'}
+                    </option>
+                  )}
                   {members.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.avatar} {m.name} — ({m.role})
@@ -1340,6 +1583,7 @@ export default function KanbanBoard({
                 </div>
                 <input
                   type="text"
+                  data-testid="pipeline-create-topic"
                   placeholder={t('board.topicPlaceholder')}
                   value={formData.topicId}
                   onChange={(e) => setFormData({ ...formData, topicId: e.target.value })}
@@ -1364,6 +1608,11 @@ export default function KanbanBoard({
                     ))}
                   </div>
                 )}
+                {suggestedTopicsFailed && (
+                  <p data-testid="pipeline-suggested-topics-error" className="mt-2 text-[10px] text-muted">
+                    {t('board.suggestedLoadFailed')}
+                  </p>
+                )}
               </div>
 
               {/* Role */}
@@ -1384,10 +1633,12 @@ export default function KanbanBoard({
 
               {/* Initial Note */}
               <div>
-                <label className="block text-xs font-bold text-ink mb-1">
+                <label htmlFor="pipeline-create-notes" className="block text-xs font-bold text-ink mb-1">
                   {t('board.initialNoteLabel')}
                 </label>
                 <textarea
+                  id="pipeline-create-notes"
+                  data-testid="pipeline-create-notes"
                   rows={2}
                   placeholder={t('board.initialNotePlaceholder')}
                   value={formData.notes}
@@ -1400,7 +1651,7 @@ export default function KanbanBoard({
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-border">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={closeCreateModal}
                   className="px-4 py-2.5 text-xs font-semibold border border-border rounded-xl hover:bg-surface-hover text-ink-2 transition"
                 >
                   {t('board.cancel')}

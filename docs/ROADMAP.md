@@ -410,7 +410,7 @@ Açık (FO-265): **K1** hedef kitle (yalnız CONSULTANCY/AGENCY mı), **K2** fiy
 
 ## Açık kararlar (yanıtlanmadan varsayılmaz)
 
-1. Marka adı ve alan adı (çalışma adı "Fabrika").
+1. Marka adı ve alan adı (çalışma adı "Fabrika"). **[KAPANDI 31.10.2026 — patron]** Ürün adı **NexaGrant**, alan adı `nexagrant.com` (FO-233, FO-275; `src/lib/brand.ts`).
 2. Neon mu Supabase mi (RLS ve pgvector ikisinde de var; Supabase Auth kullanılmayacak, Auth.js kalacak). ✅ **KAPANDI — K-584515 = A, veritabanı Supabase'te kalır (ADR-0012).**
 3. ✅ **KAPANDI.** Inngest (yönetilen) mi BullMQ+Redis (kendi) mi — MVP'de Inngest önerilirdi. **[KARAR 29.09 — patron]** Kendi iş kuyruğumuza geçildi, Inngest kalktı. **Sonuç:** araç graphile-worker; ADR-0008 "Uygulandı" (TASK-MUMT3PGX5OK8P, §9; Inngest kodu `5ed2261a` ile çıktı); ayrıntı `docs/INNGEST.md`. _Tarihli kayıt, 29.09'daki o günkü plan (artık geçerli değil, "sürüyor" diye okunmasın):_ "Araç seçimi (pg-boss / graphile-worker / cron) ADR + spike ile yapılacak: uygulama TASK-MUMLFDTNQ53VJ'de sürüyor (todo, devop-fb)." Bu kartın bugünkü panodaki durumu burada kontrol edilmedi.
    **Açık kalan (ayrı):** aylık `k2-monthly-cordis` işi gerçek içe aktarıma (`runCordisImport`) bağlı değil — NG-225, yapılmadı (bkz. E6).
@@ -481,6 +481,11 @@ kopyalanmaz (kopyalanan liste bayatlar).
 
 Ayrıca §21: Anthropic, OpenAI, Google, Microsoft, Stripe, Resend, Cloudflare için repoda
 **imzalı SCC/ek sözleşme bulunamadı** — bu da kapanış kapsamında. **karar 29.09:** Microsoft, Resend ve Sentry üründen çıkıyor (kart kodları yukarıda, uygulama sürüyor); kalan dış hizmetler Google, Anthropic, OpenAI, Cloudflare (R2, pilotta isteğe bağlı), anahtara bağlı PostHog; Stripe pilotta yok. Envanter §21 kod değişince güncellenir. **güncel 29.09:** Resend kodda kaldırıldı (`fe9fd31c`); envanter §17, §18, §21 e-posta satırları "kendi SMTP, sağlayıcı patron belirleyecek" diye güncellendi (TASK-MUMO301VCLCWR).
+
+### NG-555 karar kaydı (2026-12-12, sec-gnd fix1)
+
+- **K-0016** — İlk mesaj gönderimi (`POST /api/outreach/first-message`) M1 modül kapısından geçer: kapalı modül ya da plan dışı → 403 `MODULE_OFF` / `PLAN_UPGRADE_REQUIRED`; yalnız okuma planı → 403 `READ_ONLY_PLAN`; kapı e-posta gönderiminden önce çalışır. Kod: `src/app/api/outreach/first-message/route.ts` (NG-555 Ö-5).
+- **K-0022** — Takip adımları M8 kapalıyken durur, modül açılınca kaldığı yerden devam eder. Durum: M8 yazma yolları (koltuk aksiyonları, Aday Bul, takip adımı işaretleme) NG-555 ile kapılandı; zamanlanmış `m8-outreach-steps` işinin ModuleState'e bakıp bakmadığı bu turda doğrulanmadı (REVIEW-NG555-crw5 Ö-6, ayrı kart).
 
 ## Riskler (teknik)
 

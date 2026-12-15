@@ -1,3 +1,10 @@
+// NG-555: the M8 write gate is tested in tests/modules/m8-write-gate.test.ts. The tests below check other rules
+// and their tenants have no ModuleState M8 row, so this file lets the write gate through (other exports kept).
+vi.mock('@/lib/modules/access', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/modules/access')>()),
+  assertModuleWrite: async () => undefined,
+}));
+
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
@@ -212,6 +219,7 @@ describe('consortium findCandidates on a pilot tenant', () => {
     // Written by the current matcher, so every reader shows and uses them (K-580035=A).
     expect(after.every((r) => seatBreakdownWriter(r.breakdown) === 'match')).toBe(true);
     // The action returns what it wrote.
-    expect(returned.map((r) => r.id).sort()).toEqual(after.map((r) => r.id).sort());
+    expect(returned.reason).toBeNull();
+    expect(returned.candidates.map((r) => r.id).sort()).toEqual(after.map((r) => r.id).sort());
   });
 });

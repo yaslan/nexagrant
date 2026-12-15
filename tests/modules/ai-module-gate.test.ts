@@ -42,6 +42,8 @@ const h = vi.hoisted(() => {
     aiUsageLogCreate: vi.fn(),
     creditLedgerCreate: vi.fn(),
     creditLedgerAggregate: vi.fn(),
+    // NG-501: settleAiReservation looks the reservation up in the usage transaction; no row here.
+    creditLedgerFindFirst: vi.fn(),
     opportunityFindFirst: vi.fn(),
     conceptTemplateFindFirst: vi.fn(),
     topicFindUnique: vi.fn(),
@@ -117,7 +119,7 @@ vi.mock('@/lib/db', async (importOriginal) => {
       $executeRaw: async () => 0,
       moduleState: { findMany: h.moduleStateFindMany },
       aiUsageLog: { create: h.aiUsageLogCreate },
-      creditLedger: { create: h.creditLedgerCreate, aggregate: h.creditLedgerAggregate },
+      creditLedger: { create: h.creditLedgerCreate, aggregate: h.creditLedgerAggregate, findFirst: h.creditLedgerFindFirst },
       opportunity: { findFirst: h.opportunityFindFirst },
       conceptNote: {
         create: h.conceptNoteCreate,
@@ -222,6 +224,7 @@ beforeEach(() => {
   h.creditLedgerAggregate.mockResolvedValue({ _sum: { delta: 500 } });
   h.aiUsageLogCreate.mockResolvedValue({ id: 'usage-1' });
   h.creditLedgerCreate.mockResolvedValue({ id: 'ledger-1' });
+  h.creditLedgerFindFirst.mockResolvedValue(null);
 
   h.opportunityFindFirst.mockResolvedValue({ id: 'opp-1', title: 'Smart Grids', topicId: null });
   h.conceptTemplateFindFirst.mockResolvedValue({

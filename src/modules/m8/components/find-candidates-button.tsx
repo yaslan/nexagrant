@@ -67,7 +67,12 @@ export default function FindCandidatesButton({
         <p role="alert" className="text-xs text-red-700 dark:text-red-400 max-w-xs text-right">
           {/* An ended pilot gets its own sentence, not "could not compute". The
               action answers a code only: the caught error stays in the server log. */}
-          {errorText(state.code, () => (state.code === 'seatNotFound' ? t('seatNotFound') : t('computeFailed')))}
+          {errorText(state.code, () => {
+            // NG-555 (Ö-4): a module refusal says why nothing was computed; it is not "try again".
+            if (state.code === 'moduleOff') return t('moduleOff');
+            if (state.code === 'readOnlyPlan') return t('readOnlyPlan');
+            return state.code === 'seatNotFound' ? t('seatNotFound') : t('computeFailed');
+          })}
         </p>
       )}
     </form>

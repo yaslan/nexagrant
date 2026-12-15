@@ -1,0 +1,29 @@
+## lint
+$ eslint
+lint exit=0
+## typecheck
+$ tsc --noEmit
+typecheck exit=0
+## i18n:check
+  Baseline allows:  161 in 10 file(s)
+
+✅ i18n check passed: both catalogs agree, every key used in src/ resolves, and no file gained hard-coded text.
+
+i18n exit=0
+## test
+[90mstderr[2m | tests/m9-brief-persistence.test.ts[2m > [22m[2mgenerateMeetingBrief — persistence[2m > [22m[2ma failed write is reported as a failure, never as a saved brief
+[22m[39m[M9 generateMeetingBrief] DB write failed: insert failed: RLS
+[22m[39m[ERROR] billing identity write failed connection refused {"tenantId":"tenant-1"}
+[22m[39m[authenticateApiKey] key lookup failed: connection refused
+[90mstderr[2m | tests/api/v1-opportunities.test.ts[2m > [22m[2mGET /api/v1/opportunities[2m > [22m[2manswers a failed query with 500, never with fabricated rows
+[22m[39m[/api/v1/opportunities] query failed: connect ECONNREFUSED
+ [32m✓[39m tests/consortium-page-query-failed-i18n.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+[90mstderr[2m | tests/workspace-scoped-writes.test.ts[2m > [22m[2mcreateOpportunity refuses what is not a workspace slug, before the database[2m > [22m[2ma query the database refuses is a refusal, not an outage: CREATE_FAILED, nothing buffered
+[22m[39m[alerts-sweep] call change fan-out stale check failed: stale write failed
+[22m[39m[alerts-sweep] call change fan-out stale check failed: stale write failed
+[90mstderr[2m | tests/calls-topic-trl.test.ts[2m > [22m[2mlookupTopicTrl[2m > [22m[2ma failed read leaves every TRL unknown instead of failing the list
+[22m[39m[WARN] [calls-topic-trl] Topic.trl lookup failed; TRL shown as unknown {"error":"column \"trl\" does not exist"}
+[90mstderr[2m | tests/pipeline-note-author-session.test.ts[2m > [22m[2maddOpportunityNote: success means a saved row (NG-455)[2m > [22m[2manswers NOTE_SAVE_FAILED, not success, when the write throws
+[2m Test Files [22m [1m[32m703 passed[39m[22m[2m | [22m[33m4 skipped[39m[90m (707)[39m
+[2m      Tests [22m [1m[32m10024 passed[39m[22m[2m | [22m[33m76 skipped[39m[90m (10100)[39m
+test exit=0

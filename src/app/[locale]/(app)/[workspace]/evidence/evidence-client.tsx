@@ -9,7 +9,9 @@ import {
   getPresignedUploadUrlAction,
   confirmEvidenceUploadAction,
   deleteEvidence,
+  setEvidenceOrgTypeAction,
 } from './actions';
+import { ORG_TYPES, type OrgTypeSourceValue, type OrgTypeValue } from '@/lib/org-type';
 import { calculateEvidenceHealthScore, HealthScoreResult } from '@/lib/evidence-health';
 import { evidenceBadge } from '@/lib/evidence-status';
 import { evidenceCsv } from '@/lib/evidence/evidence-csv';
@@ -54,6 +56,9 @@ export interface EvidenceItemData {
   /** NG-264 (a): the infected object was really removed (evidence.scan.object_removed, objectDeleted true). */
   scanObjectRemoved?: boolean;
   ocrText?: string | null;
+  /** NG-468: organisation type; null = not stated. Source: CORDIS (tenant PIC) or USER. */
+  orgType?: OrgTypeValue | null;
+  orgTypeSource?: OrgTypeSourceValue | null;
   tags?: string[];
   createdAt?: Date | string;
   claimLinks?: Array<{
@@ -442,6 +447,34 @@ export default function EvidenceClient({ initialData, locale = 'tr' }: EvidenceC
     }
     setItems((prev) => prev.filter((i) => i.id !== id));
     if (selectedDoc?.id === id) setSelectedDoc(null);
+  };
+
+  // NG-468: a member sets, corrects or clears the organisation type. The screen shows what the
+  // server wrote (type and source), never its own guess; a refusal leaves the row as it was.
+  const [orgTypeSaving, setOrgTypeSaving] = useState<boolean>(false);
+  const [orgTypeError, setOrgTypeError] = useState<string | null>(null);
+  const handleOrgTypeChange = async (id: string, value: string) => {
+    const orgType = (ORG_TYPES as readonly string[]).includes(value) ? (value as OrgTypeValue) : null;
+    setOrgTypeSaving(true);
+    setOrgTypeError(null);
+    let res: Awaited<ReturnType<typeof setEvidenceOrgTypeAction>>;
+    try {
+      res = await setEvidenceOrgTypeAction({ evidenceId: id, orgType });
+    } catch (err) {
+      setOrgTypeSaving(false);
+      const text = errorText(err, null);
+      if (text === null) throw err;
+      setOrgTypeError(text);
+      return;
+    }
+    setOrgTypeSaving(false);
+    if (!res.success) {
+      setOrgTypeError(t('orgType.saveFailed'));
+      return;
+    }
+    const patch = { orgType: res.orgType, orgTypeSource: res.orgTypeSource };
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)));
+    setSelectedDoc((prev) => (prev && prev.id === id ? { ...prev, ...patch } : prev));
   };
 
   const exportCSV = () => {
@@ -911,7 +944,10 @@ export default function EvidenceClient({ initialData, locale = 'tr' }: EvidenceC
                 </h3>
               </div>
               <button
-                onClick={() => setSelectedDoc(null)}
+                onClick={() => {
+                  setSelectedDoc(null);
+                  setOrgTypeError(null);
+                }}
                 className="text-muted hover:text-ink font-bold text-xl p-1"
               >
                 ✕
@@ -946,6 +982,34 @@ export default function EvidenceClient({ initialData, locale = 'tr' }: EvidenceC
                   <span className="text-muted">{t('ui.confidentialityLabel')}</span>
                   <span className="font-mono text-xs text-accent font-bold">{selectedDoc.confidentiality || 'INTERNAL'}</span>
                 </div>
+                <div className="flex justify-between items-center gap-2" data-testid="evidence-org-type">
+                  <label htmlFor="evidence-org-type-select" className="text-muted">{t('orgType.label')}</label>
+                  <div className="flex items-center gap-2">
+                    <select
+                      id="evidence-org-type-select"
+                      data-testid="evidence-org-type-select"
+                      value={selectedDoc.orgType ?? ''}
+                      disabled={orgTypeSaving}
+                      onChange={(e) => void handleOrgTypeChange(selectedDoc.id, e.target.value)}
+                      className="bg-surface border border-border rounded-lg px-2 py-1 text-xs text-ink disabled:opacity-60"
+                    >
+                      <option value="">{t('orgType.notStated')}</option>
+                      {ORG_TYPES.map((value) => (
+                        <option key={value} value={value}>{t(`orgType.options.${value}`)}</option>
+                      ))}
+                    </select>
+                    <span
+                      data-testid="evidence-org-type-source"
+                      data-source={selectedDoc.orgTypeSource ?? 'NONE'}
+                      className="text-[10px] font-semibold text-muted"
+                    >
+                      {selectedDoc.orgTypeSource ? t(`orgType.source.${selectedDoc.orgTypeSource}`) : t('orgType.source.NONE')}
+                    </span>
+                  </div>
+                </div>
+                {orgTypeError && (
+                  <p role="alert" data-testid="evidence-org-type-error" className="text-bad text-[11px]">{orgTypeError}</p>
+                )}
               </div>
 
               <div>

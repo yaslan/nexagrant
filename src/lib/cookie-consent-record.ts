@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { PrismaClient } from '@prisma/client';
-import { prisma } from '@/lib/db';
+import { prisma, systemDbClient } from '@/lib/db';
 import { withSystemScopeOn } from '@/lib/system-scope';
 import { COOKIE_CHOICES, COOKIE_POLICY_VERSION, type CookieChoice } from '@/lib/cookie-consent';
 
@@ -55,7 +55,7 @@ export type RecordResult = { kind: 'created' } | { kind: 'invalid' } | { kind: '
 /** Advisory-lock key per visitor; the prefix keeps it apart from every other hashed key. */
 const visitorLockKey = (visitorId: string) => `cookie-consent:${visitorId}`;
 
-export async function recordCookieConsent(body: unknown, db: PrismaClient = prisma, now: Date = new Date()): Promise<RecordResult> {
+export async function recordCookieConsent(body: unknown, db: PrismaClient = systemDbClient(), now: Date = new Date()): Promise<RecordResult> {
   const parsed = cookieConsentInput.safeParse(body);
   if (!parsed.success) return { kind: 'invalid' };
   const data = parsed.data;

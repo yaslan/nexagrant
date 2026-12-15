@@ -4,7 +4,8 @@ import { isPresentId } from '../required-id';
 import { DEFAULT_GATE_RULES } from '../scoring/defaults';
 import { clearStoredG0, computeG0ForOpportunity, g0EvidencePayload, persistG0 } from '../scoring/g0-compute';
 import type { GateReason } from './reasons';
-import { g1ConsortiumFacts, g1SeatsWithoutAgreedShare, readG1BudgetShares, readG1Candidates, type G1Seat } from './g1-consortium';
+import { g1ConsortiumFacts, g1SeatsWithoutAgreedShare, g1SeatsWithoutNda, readG1BudgetShares, readG1Candidates, type G1Seat } from './g1-consortium';
+import { resolveG1Rules } from './g1-rules';
 
 export type GateEvaluationResult = {
   passed: boolean;
@@ -60,7 +61,31 @@ export async function evaluateGate(
   tenantId: string,
   decidedBy: string = 'system'
 ): Promise<GateEvaluationResult> {
-  return withTenant(tenantId, (tx) => runGate(tx, opportunityId, gateId, tenantId, decidedBy, true));
+  return withTenant(tenantId, (tx) => runGate(tx, opportunityId, gateId, tenantId, decidedBy, true, true));
+}
+
+/**
+ * NG-390 (CRW K1): after a consortium change that can only reopen a seat (a withdrawal), G1 is run
+ * again on the new facts, in the caller's transaction, so the change and its decision commit together.
+ *
+ * The decision is filed, the stage is not moved. A pass here is not the user's approval of G1, so it
+ * must never move an opportunity to G1 (a G2 opportunity would fall back, a G0 one would pass G1
+ * unasked). The stage moves only through `evaluateGate`, which the user triggers.
+ *
+ * Only an opportunity past G0 has a G1 outcome to refresh. At G0 the gate has not been reached and
+ * nobody has asked for it, so nothing is filed and the function returns `null`.
+ */
+export async function recheckG1IfReached(
+  tx: TenantTx,
+  opportunityId: string,
+  tenantId: string,
+  decidedBy: string,
+): Promise<GateEvaluationResult | null> {
+  if (!isPresentId(opportunityId) || !isPresentId(tenantId)) throw new GateOpportunityNotFoundError(String(opportunityId), tenantId);
+  const opp = await tx.opportunity.findFirst({ where: { id: opportunityId, tenantId }, select: { stage: true } });
+  if (!opp) throw new GateOpportunityNotFoundError(opportunityId, tenantId);
+  if (opp.stage === 'G0') return null;
+  return runGate(tx, opportunityId, 'G1', tenantId, decidedBy, true, false);
 }
 
 /**
@@ -77,12 +102,13 @@ export async function previewGate(
   gateId: 'G0' | 'G1' | 'G2' | 'G3' | 'G4',
   tenantId: string,
 ): Promise<GateEvaluationResult> {
-  return withTenant(tenantId, (tx) => runGate(tx, opportunityId, gateId, tenantId, 'preview', false));
+  return withTenant(tenantId, (tx) => runGate(tx, opportunityId, gateId, tenantId, 'preview', false, true));
 }
 
 /**
  * The gate itself, on a client that already carries the tenant's RLS context. `persist: false` is
- * the preview: the same reads and the same rules, and nothing written.
+ * the preview: the same reads and the same rules, and nothing written. `moveStage: false` files the
+ * decision and leaves the stage alone (see `recheckG1IfReached`).
  */
 async function runGate(
   tx: TenantTx,
@@ -91,6 +117,7 @@ async function runGate(
   tenantId: string,
   decidedBy: string,
   persist: boolean,
+  moveStage: boolean,
 ): Promise<GateEvaluationResult> {
   // Prisma drops an `undefined` key from `where`: the read below would find the tenant's first
   // opportunity and the stage write would advance all of them (TASK-MUN2KUHP1BP18).
@@ -203,7 +230,11 @@ async function runGate(
       break;
     }
     case 'G1': {
-      const rules = DEFAULT_GATE_RULES.G1;
+      // NG-390: the code defaults with the tenant's own choices on top (g1-rules.ts). The screen reads
+      // the same resolution (`loadG1ConsortiumInputs`), so the two cannot disagree on a rule.
+      const rules = resolveG1Rules(
+        (await tx.tenant.findUnique({ where: { id: tenantId }, select: { settings: true } }))?.settings,
+      );
 
       // A stage says which gate was passed, and an opportunity can stand at G0 before passing it, so
       // only the decision on file can say G0 was passed. The latest one counts: the spec reopens a
@@ -290,6 +321,16 @@ async function runGate(
             code: 'G1_NO_AGREED_BUDGET_SHARE',
             values: { role: seat.roleKey },
           });
+        }
+      }
+
+      if (rules.requireNdaForCriticalSeats) {
+        // NG-390 (K-589950 = A): a seated critical member must have signed the NDA. Same seats as the
+        // other seat rules; `g1SeatsWithoutNda` is the one definition, also read by the screen.
+        const withoutNda = g1SeatsWithoutNda(seats);
+        inputs.criticalRolesWithoutNda = withoutNda.map((s) => s.roleKey);
+        for (const seat of withoutNda) {
+          refuse(`Critical role ${seat.roleKey} has no NDA on file`, { code: 'G1_NO_NDA', values: { role: seat.roleKey } });
         }
       }
       break;
@@ -384,7 +425,7 @@ async function runGate(
         data: { g0ReapprovalRequiredAt: null, g0ReapprovalChangeId: null },
       });
     }
-    if (!keepStage) {
+    if (!keepStage && moveStage) {
       await tx.opportunity.updateMany({
         where: { id: opportunityId, tenantId },
         data: { stage: gateId }

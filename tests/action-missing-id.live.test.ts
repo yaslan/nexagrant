@@ -1,3 +1,10 @@
+// NG-555: the M8 write gate is tested in tests/modules/m8-write-gate.test.ts. The tests below check other rules
+// and their tenants have no ModuleState M8 row, so this file lets the write gate through (other exports kept).
+vi.mock('@/lib/modules/access', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/modules/access')>()),
+  assertModuleWrite: async () => undefined,
+}));
+
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
@@ -253,6 +260,9 @@ type Case = [string, (id: string) => Promise<unknown>, (answer: unknown) => bool
 const refused = (a: unknown) =>
   a === null ||
   (Array.isArray(a) && a.length === 0) ||
+  // NG-457: findCandidates answers { candidates, reason }; a refused id ran nothing, so reason is null.
+  (typeof a === 'object' && a !== null && Array.isArray((a as { candidates?: unknown }).candidates) &&
+    (a as { candidates: unknown[] }).candidates.length === 0 && (a as { reason?: unknown }).reason === null) ||
   (typeof a === 'object' &&
     a !== null &&
     ('threw' in a || (a as { success?: unknown }).success === false || (a as { ok?: unknown }).ok === false));

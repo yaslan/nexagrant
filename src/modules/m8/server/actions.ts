@@ -2,6 +2,7 @@
 
 import { withTenant } from '@/lib/db';
 import { ForbiddenRoleError, requireTenantAction } from '@/lib/tenant';
+import { assertModuleWrite, ModuleAccessError } from '@/lib/modules/access';
 import { isPresentId } from '@/lib/required-id';
 import { PILOT_EXPIRED_CODE, isPilotExpired, type PilotExpiredCode } from '@/lib/pilot-expired';
 import { FORBIDDEN_ROLE_CODE, isForbiddenRole, type ForbiddenRoleCode } from '@/lib/forbidden-role';
@@ -17,10 +18,14 @@ import {
   inviteSeatCandidate,
 } from './seat-transitions';
 import { stopOutreachForSeat } from './outreach-schedule';
+import { WITHDRAWAL_REASON_MAX, recordSeatNda, withdrawSeatMember } from './seat-member-records';
+import { recheckG1IfReached } from '@/lib/gates/evaluate';
 import {
   SeatConfirmConflictError,
   SeatNotConfirmableError,
   COMPUTE_FAILED_CODE,
+  MODULE_OFF_CODE,
+  READ_ONLY_PLAN_CODE,
   SEAT_NOT_FOUND_CODE,
   SeatNotFoundError,
   type SeatCandidateErrorCode,
@@ -45,6 +50,8 @@ export async function computeSeatCandidates(opportunityId: string, seatId: strin
   // ones (`runSeatMatch`), so an expired pilot is refused here, before anything
   // is read or deleted (İNCELEME-30 B-1, TASK-MUN39FIAKFY2R).
   const { tenantId } = await requireTenantAction({ can: 'manage_workspaces' });
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the candidates are deleted and rewritten.
+  await assertModuleWrite('M8');
   // Client-supplied: with `seatId` undefined the lookup below matches any seat
   // and the rewrite clears every seat's candidates (TASK-MUMSUA77J1C6Q).
   if (!isPresentId(seatId) || !isPresentId(opportunityId)) {
@@ -77,6 +84,8 @@ export async function inviteCandidateToSeat(
   opportunityId: string
 ) {
   const { tenantId } = await requireTenantAction({ can: 'manage_workspaces' });
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the seat is offered.
+  await assertModuleWrite('M8');
   // Client-supplied: with either id missing the write below would reassign every
   // seat of the opportunity, or of the tenant (TASK-MUN2KUHP1BP18).
   if (!isPresentId(seatId) || !isPresentId(opportunityId)) {
@@ -105,6 +114,8 @@ export async function confirmSeatAssignment(seatId: string, opportunityId: strin
   if (!canConfirmSeat(role)) {
     throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
   }
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the seat is confirmed.
+  await assertModuleWrite('M8');
   if (!isPresentId(seatId) || !isPresentId(opportunityId)) {
     throw new Error('Seat not found in this workspace.');
   }
@@ -204,6 +215,8 @@ export type DeclineSeatResult =
 export async function declineSeatInvitation(input: unknown): Promise<DeclineSeatResult> {
   const { tenantId, role } = await requireTenantAction();
   if (!canDeclineSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the invitation is declined.
+  await assertModuleWrite('M8');
   const parsed = DeclineSeatInput.safeParse(input);
   if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
   const { seatId, opportunityId, expectedOrganizationId } = parsed.data;
@@ -265,6 +278,8 @@ export type SetSeatMemberStageResult =
  */
 export async function setSeatMemberStage(input: unknown): Promise<SetSeatMemberStageResult> {
   const { tenantId } = await requireTenantAction({ can: 'manage_workspaces' });
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the member stage is written.
+  await assertModuleWrite('M8');
   const parsed = MemberStageInput.safeParse(input);
   if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
   const { seatId, opportunityId, stage, loiReceivedAt, loiDocumentUrl } = parsed.data;
@@ -292,6 +307,92 @@ export async function setSeatMemberStage(input: unknown): Promise<SetSeatMemberS
     loiReceivedAt: result.data.loiReceivedAt?.toISOString() ?? null,
     loiDocumentUrl: result.data.loiDocumentUrl,
   };
+}
+
+/**
+ * NG-390: the NDA and withdrawal inputs. A reason is required for a withdrawal (plain text, the
+ * screen shows it as is); the seat and the opportunity are addressed by id, as in the other actions.
+ */
+const SeatMemberInput = z.object({
+  seatId: z.string().trim().min(1).max(64),
+  opportunityId: z.string().trim().min(1).max(64),
+  expectedOrganizationId: z.string().trim().min(1).max(64).optional(),
+});
+const WithdrawSeatMemberInput = SeatMemberInput.extend({
+  reason: z.string().trim().min(1).max(WITHDRAWAL_REASON_MAX),
+});
+
+export type SeatMemberRecordResult =
+  | { ok: true }
+  | { ok: false; code: 'INVALID_INPUT' | 'SEAT_NOT_FOUND' | 'SEAT_NOT_MEMBER' | 'SEAT_CHANGED' };
+
+/**
+ * NG-390 (K-589950 = A): records that the seated member signed the NDA. The confirm role
+ * (`manage_approvals`), as the withdrawal: the NDA is part of confirming a member; the rule itself is
+ * `recordSeatNda`'s.
+ */
+export async function recordSeatNdaAction(input: unknown): Promise<SeatMemberRecordResult> {
+  const { tenantId, userId, role } = await requireTenantAction();
+  if (!canConfirmSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the NDA is recorded.
+  await assertModuleWrite('M8');
+  const parsed = SeatMemberInput.safeParse(input);
+  if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
+  const { seatId, opportunityId, expectedOrganizationId } = parsed.data;
+
+  const outcome = await withTenant(tenantId, (tx) =>
+    recordSeatNda(tx, {
+      tenantId,
+      seatId,
+      opportunityId,
+      userId,
+      ...(expectedOrganizationId !== undefined ? { expectedOrganizationId } : {}),
+      now: new Date(),
+    }),
+  );
+  if (outcome !== 'recorded') {
+    return { ok: false, code: outcome === 'not_found' ? 'SEAT_NOT_FOUND' : outcome === 'not_member' ? 'SEAT_NOT_MEMBER' : 'SEAT_CHANGED' };
+  }
+
+  revalidatePath(CONSORTIUM_PATH, 'page');
+  return { ok: true };
+}
+
+/**
+ * NG-390 (K-589952 = A): a member withdraws from the consortium. Reverses a confirmation, so it takes
+ * the confirm role (`manage_approvals`). The withdrawal and the re-run of G1 are one transaction
+ * (NG-390 B6): G1 is re-filed on the new facts, so the gate's latest decision reflects the seat that is
+ * open again, and the stage is never moved (`recheckG1IfReached`). A failing re-run rolls the
+ * withdrawal back too, so the seat is never open with a stale decision.
+ */
+export async function withdrawSeatMemberAction(input: unknown): Promise<SeatMemberRecordResult> {
+  const { tenantId, userId, role } = await requireTenantAction();
+  if (!canConfirmSeat(role)) throw new ForbiddenRoleError(CONFIRM_SEAT_PERMISSION);
+  // NG-555 (Ö-4): M8 off or outside the plan refuses before the withdrawal is recorded.
+  await assertModuleWrite('M8');
+  const parsed = WithdrawSeatMemberInput.safeParse(input);
+  if (!parsed.success) return { ok: false, code: 'INVALID_INPUT' };
+  const { seatId, opportunityId, expectedOrganizationId, reason } = parsed.data;
+
+  const outcome = await withTenant(tenantId, async (tx) => {
+    const result = await withdrawSeatMember(tx, {
+      tenantId,
+      seatId,
+      opportunityId,
+      userId,
+      reason,
+      ...(expectedOrganizationId !== undefined ? { expectedOrganizationId } : {}),
+      now: new Date(),
+    });
+    if (result === 'withdrawn') await recheckG1IfReached(tx, opportunityId, tenantId, userId);
+    return result;
+  });
+  if (outcome !== 'withdrawn') {
+    return { ok: false, code: outcome === 'not_found' ? 'SEAT_NOT_FOUND' : outcome === 'not_member' ? 'SEAT_NOT_MEMBER' : 'SEAT_CHANGED' };
+  }
+
+  revalidatePath(CONSORTIUM_PATH, 'page');
+  return { ok: true };
 }
 
 /**
@@ -337,6 +438,10 @@ export async function computeSeatCandidatesForm(
     if (isPilotExpired(e)) return { status: 'error', code: PILOT_EXPIRED_CODE };
     if (isForbiddenRole(e)) return { status: 'error', code: FORBIDDEN_ROLE_CODE };
     if (e instanceof SeatNotFoundError) return { status: 'error', code: SEAT_NOT_FOUND_CODE };
+    // NG-555 (Ö-4): a module refusal is an answer, not a failure: no server log line, its own code.
+    if (e instanceof ModuleAccessError) {
+      return { status: 'error', code: e.reason === 'READ_ONLY_PLAN' ? READ_ONLY_PLAN_CODE : MODULE_OFF_CODE };
+    }
     console.error('[m8] computeSeatCandidatesForm failed', e);
     return { status: 'error', code: COMPUTE_FAILED_CODE };
   }

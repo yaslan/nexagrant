@@ -67,8 +67,9 @@ describe('role-based menu (NG-4): the answer of can(), one entry per permission'
     expect(menuFor(null)).toEqual(['calls', 'settings']);
   });
 
-  it('Uzman and Denetçi have no code role yet: nothing here stands in for them', () => {
-    expect(codeRolesForSpecRole('UZMAN')).toEqual([]);
+  it('Uzman maps to EXPERT, which holds no admin entry; Denetçi still has no code role', () => {
+    expect(codeRolesForSpecRole('UZMAN')).toEqual([Role.EXPERT]);
+    expect(menuFor(Role.EXPERT)).toEqual(['calls', 'expertAssignments', 'settings']);
     expect(codeRolesForSpecRole('DENETCI')).toEqual([]);
   });
 

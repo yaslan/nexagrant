@@ -1,3 +1,4 @@
+import { systemRls } from './helpers/system-role';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
 /**
@@ -30,8 +31,9 @@ import {
   type LeadIntakeRequest,
 } from '@/core/contracts/lead-intake';
 import { createEventBus, type DomainEvent } from '@/core/events';
-import { createDbClient, prisma } from '@/lib/db';
+import { createDbClient, prisma, withTenantOn } from '@/lib/db';
 import { forwardPublicLead } from '@/lib/leads/public-lead-intake';
+import { hideLeadContact } from '@/modules/m18/server/lead-contact-hide';
 import { createLeadIntakePort, leadIntakeConsentSubject } from '@/modules/m18/server/intake-repo';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { holdTestDbLock, PUBLIC_LEAD_TABLE_LOCK } from './helpers/test-db-lock';
@@ -56,7 +58,7 @@ const RUN = Math.random().toString(36).slice(2, 10);
  */
 const M18_PILOT = { moduleStates: { create: { moduleId: 'M18', status: 'PILOT' as const, changedBy: 'test fixture (NG-205)' } } };
 const NOW = new Date('2026-11-14T10:00:00Z');
-const port = createLeadIntakePort(prisma);
+const port = createLeadIntakePort(systemRls());
 const tenants: Record<'consultancy' | 'agency' | 'other' | 'sme', string> = { consultancy: '', agency: '', other: '', sme: '' };
 
 function req(over: Partial<LeadIntakeRequest> & { id: string; to: string }): LeadIntakeRequest {
@@ -177,6 +179,24 @@ describe.skipIf(!HAS_DB)('M18 lead intake', () => {
     expect(await counts(tenants.other)).toEqual(before);
   });
 
+  test('NG-516: a person hidden after landing is not named again by the duplicate answer', async () => {
+    const r = req({ id: 'hidden', to: tenants.consultancy });
+    const first = await port.accept(r);
+    expect(first.status).toBe('created');
+    if (first.status !== 'created') return;
+    const personId = first.ids.contactId!;
+    const hidden = await withTenantOn(prisma, tenants.consultancy, (tx) =>
+      hideLeadContact(tx, tenants.consultancy, null, personId, NOW)
+    );
+    expect(hidden).toEqual({ status: 'hidden' });
+    const again = await port.accept(r);
+    expect(again.status).toBe('duplicate');
+    if (again.status === 'duplicate') {
+      expect(again.ids.contactId).toBeNull();
+      expect(again.ids.dealId).toBe(first.ids.dealId); // the rest of the answer stays intact
+    }
+  });
+
   test('two concurrent requests for one public lead land once', async () => {
     const r = req({ id: 'race', to: tenants.consultancy });
     const before = await counts(tenants.consultancy);
@@ -216,7 +236,7 @@ describe.skipIf(!HAS_DB)('M18 lead intake', () => {
         transferConsentTenantId: tenants.consultancy, transferConsentOrgName: `intake-consultancy-${RUN}`,
       });
       const before = await counts(tenants.consultancy);
-      const result = await forwardPublicLead(lead.id, p, prisma);
+      const result = await forwardPublicLead(lead.id, p, systemRls());
       expect(result.status).toBe('created');
       const after = await counts(tenants.consultancy);
       expect(after.deals - before.deals).toBe(1);
@@ -232,7 +252,7 @@ describe.skipIf(!HAS_DB)('M18 lead intake', () => {
       expect(JSON.stringify(events[0])).not.toContain('example.test');
 
       // The same lead again: duplicate, no second event.
-      expect((await forwardPublicLead(lead.id, p, prisma)).status).toBe('duplicate');
+      expect((await forwardPublicLead(lead.id, p, systemRls())).status).toBe('duplicate');
       expect(events).toHaveLength(1);
     });
 
@@ -243,7 +263,7 @@ describe.skipIf(!HAS_DB)('M18 lead intake', () => {
       const p = createLeadIntakePort(prisma, bus);
       const lead = await mkLead('no');
       const before = await counts(tenants.agency);
-      expect(await forwardPublicLead(lead.id, p, prisma)).toEqual({ status: 'skipped', reason: 'transfer_consent_off' });
+      expect(await forwardPublicLead(lead.id, p, systemRls())).toEqual({ status: 'skipped', reason: 'transfer_consent_off' });
       expect(await counts(tenants.agency)).toEqual(before);
       expect(events).toHaveLength(0);
     });
@@ -251,7 +271,7 @@ describe.skipIf(!HAS_DB)('M18 lead intake', () => {
     test('flag true but no recorded version/time: still nothing', async () => {
       const lead = await mkLead('half', { transferConsent: true });
       const before = await counts(tenants.agency);
-      expect((await forwardPublicLead(lead.id, createLeadIntakePort(prisma, createEventBus()), prisma)).status).toBe('skipped');
+      expect((await forwardPublicLead(lead.id, createLeadIntakePort(systemRls(), createEventBus()), systemRls())).status).toBe('skipped');
       expect(await counts(tenants.agency)).toEqual(before);
     });
   });

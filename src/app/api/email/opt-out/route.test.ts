@@ -20,12 +20,12 @@ vi.mock('@/lib/env', async (importOriginal) => ({
 
 const { emailOptOutHash, signOptOutToken } = await import('@/lib/email/opt-out');
 
-const payload = { kind: 'unsubscribe', hash: emailOptOutHash('a@example.invalid'), source: 'invitation', tenantId: 't1' } as const;
+const payload = { kind: 'unsubscribe', hash: emailOptOutHash('a@example.invalid', SECRET), source: 'invitation', tenantId: 't1' } as const;
 const valid = signOptOutToken(payload, SECRET);
 
 /** A distinct recipient (and so a distinct token) per index. */
 function tokenFor(i: number): string {
-  return signOptOutToken({ ...payload, hash: emailOptOutHash(`r${i}@example.invalid`) }, SECRET);
+  return signOptOutToken({ ...payload, hash: emailOptOutHash(`r${i}@example.invalid`, SECRET) }, SECRET);
 }
 
 type Handler = typeof import('./route').POST;

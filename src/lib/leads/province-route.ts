@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client';
-import { prisma, type TenantTx } from '@/lib/db';
+import { prisma, systemDbClient, type TenantTx } from '@/lib/db';
 import { withSystemScopeOn, type SystemTx } from '@/lib/system-scope';
 import { parseProvince } from '@/lib/readiness/share';
 import { isIntakeTarget } from '@/modules/m18/server/intake';
@@ -73,7 +73,7 @@ export async function resolveLeadRoute(tx: SystemTx, province: string | null): P
   return route ? { match: true, tenantId: route.targetTenantId } : { match: false, reason: 'province_unmapped' };
 }
 
-export async function listProvinceLeadRoutes(db: typeof prisma = prisma): Promise<ProvinceLeadRouteRow[]> {
+export async function listProvinceLeadRoutes(db: typeof prisma = systemDbClient()): Promise<ProvinceLeadRouteRow[]> {
   return withSystemScopeOn(db, 'platform-admin', 'province-route.list', async (tx) => {
     const rows = await tx.provinceLeadRoute.findMany({ select: routeSelect, orderBy: [{ province: 'asc' }, { active: 'desc' }, { updatedAt: 'desc' }] });
     const names = await adminNames(tx, rows);
@@ -86,7 +86,7 @@ export async function listProvinceLeadRoutes(db: typeof prisma = prisma): Promis
  * tenant, NG-205), applied to every non-deleted tenant (no second copy of it as a WHERE clause), so
  * `eligibleTenant`, this list and the M18 intake cannot drift apart.
  */
-export async function listIntakeTenantOptions(db: typeof prisma = prisma): Promise<IntakeTenantOption[]> {
+export async function listIntakeTenantOptions(db: typeof prisma = systemDbClient()): Promise<IntakeTenantOption[]> {
   const tenants = await withSystemScopeOn(db, 'platform-admin', 'province-route.tenant-options', (tx) =>
     tx.tenant.findMany({ where: { deletedAt: null }, select: { id: true, name: true, ...targetSelect }, orderBy: [{ name: 'asc' }, { id: 'asc' }] })
   );
@@ -121,7 +121,7 @@ async function eligibleTenant(tx: SystemTx, tenantId: string): Promise<'ok' | 't
 export async function setProvinceLeadRoute(
   input: SetProvinceLeadRouteInput,
   actorId: string,
-  db: typeof prisma = prisma
+  db: typeof prisma = systemDbClient()
 ): Promise<ProvinceRouteResult> {
   const province = normaliseRouteProvince(input.province);
   if (!province) return { ok: false, error: 'invalid_province' };
@@ -167,7 +167,7 @@ export async function setProvinceLeadRoute(
 export async function deactivateProvinceLeadRoute(
   input: DeactivateProvinceLeadRouteInput,
   actorId: string,
-  db: typeof prisma = prisma
+  db: typeof prisma = systemDbClient()
 ): Promise<ProvinceRouteResult> {
   const province = normaliseRouteProvince(input.province);
   if (!province) return { ok: false, error: 'invalid_province' };
@@ -264,7 +264,7 @@ export async function withOwnRouteCloseOnM18Exit<T>(
 }
 
 /** Consented leads that could not be forwarded, newest first. */
-export async function listUnmatchedLeads(input: ListUnmatchedLeadsInput = {}, db: typeof prisma = prisma): Promise<UnmatchedLeadPage> {
+export async function listUnmatchedLeads(input: ListUnmatchedLeadsInput = {}, db: typeof prisma = systemDbClient()): Promise<UnmatchedLeadPage> {
   const limit = Math.min(Math.max(Math.trunc(input.limit ?? UNMATCHED_PAGE_DEFAULT) || UNMATCHED_PAGE_DEFAULT, 1), UNMATCHED_PAGE_MAX);
   const offset = Math.max(Math.trunc(input.offset ?? 0) || 0, 0);
   const where = { routeStatus: 'unmatched' } as const;

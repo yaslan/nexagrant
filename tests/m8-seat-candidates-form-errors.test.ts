@@ -15,6 +15,8 @@ import { Prisma } from '@prisma/client';
 const m = vi.hoisted(() => ({
   seat: { id: 's-1' } as { id: string } | null,
   match: vi.fn(),
+  /** NG-555 (Ö-4): when set, the module write gate refuses with the error it returns. */
+  gate: null as null | (() => Error),
 }));
 
 vi.mock('@/lib/tenant', () => ({
@@ -27,9 +29,24 @@ vi.mock('@/lib/db', () => ({
 }));
 vi.mock('@/modules/m8/server/matching', () => ({ generateSeatCandidates: m.match }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+// NG-555: the M8 write gate is covered by tests/modules/m8-write-gate.test.ts; here it lets writes
+// through unless a case sets `m.gate`. NG-559 (N-2): the real ModuleAccessError comes from
+// access-error.ts, a file with no database or session imports, so `instanceof` in the action holds
+// without a hand-written stand-in. importOriginal would pull in auth and the real db, which this file
+// does not mock, so only the class is taken from the real module.
+vi.mock('@/lib/modules/access', async () => {
+  const { ModuleAccessError } = await import('@/lib/modules/access-error');
+  return {
+    ModuleAccessError,
+    assertModuleWrite: async () => {
+      if (m.gate) throw m.gate();
+    },
+  };
+});
 
 import { computeSeatCandidatesForm } from '@/modules/m8/server/actions';
 import { SeatNotFoundError } from '@/modules/m8/server/errors';
+import { ModuleAccessError } from '@/lib/modules/access-error';
 
 /** What Prisma put in a real failure's message (tests/workspace-scoped-writes.test.ts). */
 const PRISMA_TEXT =
@@ -44,6 +61,7 @@ function form(fields: Record<string, string> = { opportunityId: 'o-1', seatId: '
 beforeEach(() => {
   m.seat = { id: 's-1' };
   m.match.mockReset();
+  m.gate = null;
 });
 
 describe('computeSeatCandidatesForm error answers', () => {
@@ -99,6 +117,23 @@ describe('computeSeatCandidatesForm error answers', () => {
       code: 'seatNotFound',
     });
     expect(m.match).not.toHaveBeenCalled();
+  });
+
+  // NG-555 (Ö-4): a module refusal is an answer. Its own code, no server log line, no matcher run.
+  test.each([
+    ['M8 off or outside the plan', 'MODULE_OFF', 'moduleOff'],
+    ['read-only plan', 'READ_ONLY_PLAN', 'readOnlyPlan'],
+  ] as const)('%s answers %s → %s, and writes no server log line', async (_name, reason, code) => {
+    m.gate = () => new ModuleAccessError('M8', 'OFF', reason);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    log.mockClear(); // an earlier case may have left its call history on the shared console spy
+    await expect(computeSeatCandidatesForm({ status: 'idle' }, form())).resolves.toEqual({
+      status: 'error',
+      code,
+    });
+    expect(log).not.toHaveBeenCalled();
+    expect(m.match).not.toHaveBeenCalled();
+    log.mockRestore();
   });
 
   test('success still reports the count', async () => {

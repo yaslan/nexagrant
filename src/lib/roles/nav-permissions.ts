@@ -26,6 +26,8 @@ export const NAV_ITEM_ACTION: Readonly<Record<string, Action>> = {
   partnerResources: 'view_partner_search',
   apiKeys: 'view_partner_search',
   approvals: 'request_dual_approval',
+  // NG-439: the expert's own list of assigned calls (uzman/atamalar), which reads the same action.
+  expertAssignments: 'view_assigned',
 };
 
 /** The entries this role is not offered. `null` (no known role) holds no action. */

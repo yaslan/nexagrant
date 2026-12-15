@@ -59,6 +59,15 @@ function servedStaticFiles(root: string = process.cwd()): string[] {
 
 const nextConfig: NextConfig = {
   output: 'standalone',
+  /**
+   * Build identity (NG-488): the git revision and the UTC build instant are frozen into the
+   * bundle here, so GET /api/health reports the commit that is really live. Set by
+   * deploy/cpanel/container-build.sh and the Dockerfile builder stage; blank when unset (`unknown`).
+   */
+  env: {
+    FB_BUILD_COMMIT: process.env.FB_BUILD_COMMIT ?? '',
+    FB_BUILD_AT: process.env.FB_BUILD_AT ?? '',
+  },
   /** D-2 (TASK-MUN66T2HM4A4E): no `X-Powered-By: Next.js` fingerprint. */
   poweredByHeader: false,
   /**

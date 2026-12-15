@@ -10,8 +10,8 @@ import {
   addInMemoryOpportunity,
   updateInMemoryOpportunityStage,
   updateInMemoryOpportunityOwner,
-  addInMemoryOpportunityNote,
   getWorkspaceMembers,
+  type NoteEntry,
   type OpportunityItem,
   type WorkspaceMember
 } from '@/lib/k5-pipeline/pipelineStore';
@@ -20,6 +20,7 @@ import { isPresentId } from '@/lib/required-id';
 import { rescoreOpportunityG0 } from '@/lib/scoring/g0-compute';
 import { canonicalTopicRef, normalizeTopicRef } from '@/lib/calls/topic-ref';
 import { withTenant } from '@/lib/db';
+import { createOpportunityNote, createFirstOpportunityNote } from '@/lib/k5-pipeline/opportunity-notes';
 import { findScopedWorkspace, isWorkspaceSlug } from '@/lib/workspaces';
 import { isDatabaseUnavailable } from '@/lib/db-unavailable';
 import { evaluateGate } from '@/lib/gates/evaluate';
@@ -108,16 +109,21 @@ const DeclareInput = z.object({
  * it has no server context — so this is the round trip that stands in for the
  * literal member array it used to import directly.
  */
-export async function getOpportunityFormMembers(): Promise<{ success: boolean; members: WorkspaceMember[] }> {
+export async function getOpportunityFormMembers(): Promise<{
+  success: boolean;
+  members: WorkspaceMember[];
+  /** The signed-in user's own member row, or null when they have none in this tenant. */
+  currentMember: WorkspaceMember | null;
+}> {
   const scope = await sessionScope();
-  if (!scope) return { success: false, members: [] };
+  if (!scope) return { success: false, members: [], currentMember: null };
 
   try {
     const members = await getWorkspaceMembers(scope.tenantId);
-    return { success: true, members };
+    return { success: true, members, currentMember: members.find((m) => m.id === scope.userId) ?? null };
   } catch (err) {
     console.warn(`[getOpportunityFormMembers] query bypassed: ${errorMessage(err)}`);
-    return { success: false, members: [] };
+    return { success: false, members: [], currentMember: null };
   }
 }
 
@@ -204,14 +210,6 @@ export async function createOpportunity(input: {
     ? members.find((m) => m.id === ownerId)
     : members.find((m) => m.id === userId);
 
-  const nowFormatted = new Date().toLocaleString('tr-TR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  });
-
   const newOpp: Omit<OpportunityItem, 'tenantId'> = {
     id: `opp-${Date.now()}`,
     workspaceId: workspaceSlug,
@@ -235,7 +233,8 @@ export async function createOpportunity(input: {
             text: notes,
             authorName: ownerName || resolvedOwner?.name || 'Atanmadı',
             authorAvatar: resolvedOwner?.avatar || '👤',
-            createdAt: nowFormatted
+            // An instant, as on a stored note: the board formats it in the viewer's time zone.
+            createdAt: new Date().toISOString()
           }
         ]
       : [],
@@ -272,7 +271,7 @@ export async function createOpportunity(input: {
         return null;
       }
 
-      return tx.opportunity.create({
+      const opportunity = await tx.opportunity.create({
         data: {
           tenantId,
           workspaceId: workspace.id,
@@ -287,6 +286,16 @@ export async function createOpportunity(input: {
           notes: notes || null
         }
       });
+      // NG-455: the "first note / strategy" field is the card's first note row, in the same
+      // transaction as the opportunity: both are filed or neither is. `Opportunity.notes` keeps the
+      // creation-time text, but the board reads notes only from `OpportunityNote`.
+      const firstNote = await createFirstOpportunityNote(tx, {
+        tenantId,
+        opportunityId: opportunity.id,
+        authorUserId: userId,
+        text: notes,
+      });
+      return { ...opportunity, notesList: firstNote ? [firstNote] : [] };
     });
 
     if (created) {
@@ -326,6 +335,7 @@ export async function createOpportunity(input: {
         status: created.status,
         g0Score: scored?.score ?? created.g0Score ?? null,
         notes: created.notes,
+        notesList: created.notesList,
         createdAt: created.createdAt,
         updatedAt: created.updatedAt
       };
@@ -398,49 +408,79 @@ export async function assignOpportunityOwner({
   return { success: true, ownerId, ownerName };
 }
 
+/**
+ * A note's text and target, validated on the server. Any other field a caller sends (an
+ * `authorName`, an `authorAvatar`) is not in the signature and zod strips it: the author is the
+ * signed-in user, never a value from the browser (TASK-NG-450).
+ */
+const AddNoteInput = z.object({
+  opportunityId: z.string().min(1),
+  text: text(2000).refine((v) => v.trim().length > 0),
+});
+
 export async function addOpportunityNote({
   opportunityId,
   text,
-  authorName,
-  authorAvatar,
 }: {
   opportunityId: string;
   text: string;
-  authorName: string;
-  authorAvatar: string;
-}) {
+}): Promise<
+  | { success: true; note: NoteEntry }
+  | {
+      success: false;
+      error: 'TENANT_SCOPE_REQUIRED' | 'INVALID_INPUT' | 'AUTHOR_UNRESOLVED' | 'OPPORTUNITY_NOT_FOUND' | 'NOTE_SAVE_FAILED';
+    }
+> {
   const scope = await sessionScope();
   if (!scope) return NO_TENANT;
   // Read-only once a free pilot has ended (src/lib/billing/pilot.ts).
   await assertTenantActionWritable(scope.tenantId);
   // The role half (rbac.ts; TASK-MUN80UOUPB2A4, FB GÜVENLİK Y-3).
   assertTenantActionRole(scope, 'edit_proposal');
-  const { tenantId } = scope;
+  const { tenantId, userId } = scope;
 
-  const nowFormatted = new Date().toLocaleString('tr-TR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const parsed = AddNoteInput.safeParse({ opportunityId, text });
+  if (!parsed.success) return INVALID_INPUT;
 
-  const noteObj = {
-    id: `note-${Date.now()}`,
-    text,
-    authorName,
-    authorAvatar,
-    createdAt: nowFormatted,
-  };
+  // The author is the member row of the session user, looked up in this tenant. A session with
+  // no membership here has no name to write under, so the note is refused rather than attributed
+  // to someone else.
+  let author: WorkspaceMember | undefined;
+  try {
+    author = (await getWorkspaceMembers(tenantId)).find((m) => m.id === userId);
+  } catch (err) {
+    console.warn(`[addOpportunityNote] author lookup failed: ${errorMessage(err)}`);
+  }
+  if (!author) return { success: false, error: 'AUTHOR_UNRESOLVED' };
 
-  addInMemoryOpportunityNote(tenantId, opportunityId, noteObj);
+  // NG-455: the note is a row in `OpportunityNote`, written in the tenant scope (RLS) under the
+  // session user. It used to go only to the process-local buffer, which never holds a
+  // database-loaded card: the `false` it returned was ignored and the board was told `success`
+  // for a note the next page load did not have. `success` now means a committed row; anything
+  // else is a refusal the board shows as an error.
+  const authorUserId = author.id;
+  let note: NoteEntry | null;
+  try {
+    note = await withTenant<NoteEntry | null>(tenantId, (tx) =>
+      createOpportunityNote(tx, {
+        tenantId,
+        opportunityId: parsed.data.opportunityId,
+        authorUserId,
+        text: parsed.data.text.trim(),
+      }),
+    );
+  } catch (err) {
+    console.warn(`[addOpportunityNote] note not saved: ${errorMessage(err)}`);
+    return { success: false, error: 'NOTE_SAVE_FAILED' };
+  }
+  if (!note) return { success: false, error: 'OPPORTUNITY_NOT_FOUND' };
 
   try {
     revalidatePath('/[locale]/(app)/[workspace]/pipeline', 'page');
     revalidatePath('/[locale]/(app)/[workspace]/firsatlar', 'page');
   } catch {}
 
-  return { success: true, note: noteObj };
+  return { success: true, note };
 }
 
 /**

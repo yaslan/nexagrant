@@ -40,12 +40,15 @@
  */
 
 import 'dotenv/config';
+import { withSystemScope } from '../src/lib/system-scope';
 
 import path from 'path';
 import fs from 'fs';
 import { issueSecretToken } from '../src/lib/secret-token';
 
 import { prisma } from '../src/lib/db';
+import { PRODUCT_NAME } from '../src/lib/brand';
+import { withNewTenantGateRules } from '../src/lib/gates/g1-rules';
 import { parseBetaRoster, isPlaceholderEmail, type BetaPartner } from '../src/lib/beta/roster';
 import { renderBetaInviteEmail } from '../src/lib/beta/invite-email';
 import {
@@ -185,15 +188,20 @@ async function applyPartner(
       orgType: partner.orgType,
       locale: partner.locale,
       timezone: partner.timezone,
-      settings: { betaCohort: 'E11', segment: partner.segment },
+      // NG-390 (K-589949 = A): created here = a new tenant; the update branch leaves an existing one alone.
+      settings: withNewTenantGateRules({ betaCohort: 'E11', segment: partner.segment }),
     },
   });
 
-  const user = await prisma.user.upsert({
-    where: { email: partner.contactEmail },
-    update: { name: partner.contactName, locale: partner.locale },
-    create: { email: partner.contactEmail, name: partner.contactName, locale: partner.locale },
-  });
+  // NG-126: a "User" write is refused outside a sealed system scope (identity_write_guard).
+  // Operator action, so 'platform-admin'; the script must not depend on which role it connects as.
+  const user = await withSystemScope('platform-admin', 'beta-onboarding.upsertUser', (tx) =>
+    tx.user.upsert({
+      where: { email: partner.contactEmail },
+      update: { name: partner.contactName, locale: partner.locale },
+      create: { email: partner.contactEmail, name: partner.contactName, locale: partner.locale },
+    })
+  );
 
   await prisma.membership.upsert({
     where: { tenantId_userId: { tenantId: tenant.id, userId: user.id } },
@@ -290,7 +298,9 @@ async function rollback(partners: BetaPartner[], apply: boolean): Promise<void> 
       include: { memberships: true },
     });
     if (user && user.memberships.length === 0) {
-      await prisma.user.delete({ where: { id: user.id } });
+      await withSystemScope('platform-admin', 'beta-onboarding.rollbackUser', (tx) =>
+        tx.user.delete({ where: { id: user.id } })
+      );
       log('rollback', `${partner.slug}: tenant + orphaned user removed`);
     } else {
       log('rollback', `${partner.slug}: tenant removed, user kept (still a member elsewhere)`);
@@ -431,7 +441,7 @@ async function main(): Promise<void> {
       }
       const outgoing = withOptOut(
         {
-          from: process.env.SMTP_FROM || `Fabrika Beta <${BETA_SUPPORT_EMAIL}>`,
+          from: process.env.SMTP_FROM || `${PRODUCT_NAME} Beta <${BETA_SUPPORT_EMAIL}>`,
           to: partner.contactEmail,
           subject: email.subject,
           html: email.html,

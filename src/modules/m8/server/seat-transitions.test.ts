@@ -19,6 +19,8 @@ function fakeTx(breakdown: unknown, seated: string | null = null, written = 1) {
   const shareUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
   const stepCreateMany = vi.fn().mockResolvedValue({ count: 4 });
   const tx = {
+    // NG-553: startOutreachSeries locks the seat's pending steps (`SELECT … FOR UPDATE`) before it writes.
+    $queryRaw: vi.fn().mockResolvedValue([]),
     consortiumSeat: { findFirst: vi.fn().mockResolvedValue({ id: 'seat-1', organizationId: seated }), updateMany },
     partnerBudgetShare: { updateMany: shareUpdateMany },
     seatCandidate: { findMany: vi.fn().mockResolvedValue([{ id: 'c-1', breakdown }]) },
@@ -48,7 +50,8 @@ describe('inviteSeatCandidate — only the current matcher’s rows (K-580035=A)
 });
 
 describe('inviteSeatCandidate — the member stage belongs to the organisation (NG-364)', () => {
-  const CLEARED = { memberStage: null, memberStageAt: null, loiReceivedAt: null, loiDocumentUrl: null };
+  // NG-390: the NDA is the member's too, so a new organisation starts without one.
+  const CLEARED = { memberStage: null, memberStageAt: null, loiReceivedAt: null, loiDocumentUrl: null, ndaSignedAt: null, ndaSignedById: null };
   type Call = { where: Record<string, unknown>; data: Record<string, unknown> };
   const written = (updateMany: ReturnType<typeof vi.fn>) => (updateMany.mock.calls[0] as [Call])[0];
 

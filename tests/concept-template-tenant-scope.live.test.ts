@@ -61,6 +61,7 @@ vi.mock('@/lib/modules/access', () => ({
 vi.mock('@/lib/llm', () => ({
   generateText: async () => 'drafted text',
   generateCompletion: async () => ({ text: 'drafted text', inputTokens: 1, outputTokens: 1, credits: 1 }),
+  embeddingConfigured: () => true,
 }));
 
 vi.mock('@/lib/rag', () => ({
@@ -201,9 +202,10 @@ describe.skipIf(!dbReachable)('ConceptTemplate reads are tenant-or-platform', ()
     it("refuses a template owned by another tenant before any LLM call", async () => {
       scope.tenantId = a.tenantId;
 
+      // NG-456: answered as NOT_FOUND instead of thrown (a throw is React #441 in production).
       await expect(
         generateConceptNoteDraft(a.opportunityId, b.ownTemplateId, {})
-      ).rejects.toThrow('Template not found');
+      ).resolves.toEqual({ ok: false, code: 'NOT_FOUND' });
 
       const notes = await db().conceptNote.findMany({
         where: { tenantId: a.tenantId, templateId: b.ownTemplateId },
@@ -214,9 +216,10 @@ describe.skipIf(!dbReachable)('ConceptTemplate reads are tenant-or-platform', ()
     it('still drafts against a platform template', async () => {
       scope.tenantId = a.tenantId;
 
-      const noteId = await generateConceptNoteDraft(a.opportunityId, platformTemplateId, {});
+      const result = await generateConceptNoteDraft(a.opportunityId, platformTemplateId, {});
+      if (!result.ok) throw new Error(`draft failed: ${result.code}`);
 
-      const note = await db().conceptNote.findFirst({ where: { id: noteId } });
+      const note = await db().conceptNote.findFirst({ where: { id: result.noteId } });
       expect(note?.tenantId).toBe(a.tenantId);
       expect(note?.templateId).toBe(platformTemplateId);
     });

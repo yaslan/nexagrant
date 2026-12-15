@@ -278,18 +278,48 @@ describe('generateCompletion — every database touch is tenant-scoped (RLS)', (
     );
     expect(writeScopeCalls).toHaveLength(2); // balance read + write transaction
     expect(mockPrisma.aiUsageLog.create).toHaveBeenCalledTimes(1);
-    expect(mockPrisma.creditLedger.create).toHaveBeenCalledTimes(1);
+    // NG-501: the reservation debit and the settle marker (both in the reserve/usage transactions above).
+    expect(mockPrisma.creditLedger.create).toHaveBeenCalledTimes(2);
   });
 });
 
 describe('generateCompletion — one usage row and one ledger row per call', () => {
-  it('writes exactly one AiUsageLog row and one CreditLedger row', async () => {
+  it('writes exactly one AiUsageLog row, one debit and one zero-delta settle marker (NG-501)', async () => {
     stubAnthropic();
 
     await generateCompletion(baseOptions);
 
     expect(mockPrisma.aiUsageLog.create).toHaveBeenCalledTimes(1);
-    expect(mockPrisma.creditLedger.create).toHaveBeenCalledTimes(1);
+    // The reservation debit, then the settle marker that tells the reconciler the result was delivered.
+    expect(mockPrisma.creditLedger.create).toHaveBeenCalledTimes(2);
+    expect(mockPrisma.creditLedger.create.mock.calls[1]![0].data).toMatchObject({ reason: 'settle:M2', delta: 0 });
+  });
+
+  it('settles a delivered reservation in the usage transaction, under the tenant lock (NG-501)', async () => {
+    stubAnthropic();
+    const executeRaw = vi.fn(async () => 0);
+    mockPrisma.withTenant.mockImplementation(async (_t: string, cb: (tx: unknown) => Promise<unknown>) =>
+      cb({ aiUsageLog: mockPrisma.aiUsageLog, creditLedger: mockPrisma.creditLedger, $executeRaw: executeRaw })
+    );
+
+    await generateCompletion(baseOptions);
+
+    const settle = mockPrisma.creditLedger.create.mock.calls[1]![0].data;
+    // The settle marker carries the same refId as the debit it closes, so the reconciler can pair them.
+    expect(settle.refId).toBe(mockPrisma.creditLedger.create.mock.calls[0]![0].data.refId);
+    expect(settle.refId).toMatch(/^M2:concept_note_draft:[0-9a-fA-F-]{36}$/);
+    // The lock is taken (lockTenantCredits runs a pg_advisory_xact_lock) before the marker is written.
+    expect(executeRaw).toHaveBeenCalled();
+  });
+
+  it('does not settle a call that delivered nothing: the refund path owns it (NG-501)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 400, text: async () => 'bad request' }));
+
+    await expect(generateCompletion(baseOptions)).rejects.toThrow(/400/);
+
+    const reasons = mockPrisma.creditLedger.create.mock.calls.map((c) => c[0].data.reason);
+    expect(reasons).not.toContain('settle:M2');
+    expect(reasons).toContain('refund:M2');
   });
 
   it('charges the ledger exactly what the usage row records, and reports it back', async () => {

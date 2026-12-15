@@ -53,6 +53,8 @@ vi.mock('@/lib/llm', () => ({
   fakeAiEnabled: () => false,
   // NG-47: the M0 call summary reads its price from the catalogue before the model call.
   resolveCredits: () => ({ credits: 1, published: false }),
+  // NG-456: M2 runs its background search only with an embedding key; on here so the context field is filled.
+  embeddingConfigured: () => true,
 }));
 vi.mock('@/lib/tenant', () => ({
   requireTenantAction: vi.fn(async () => ({ tenantId: 'tenant-1', userId: 'user-1' })),
@@ -80,6 +82,7 @@ vi.mock('@/lib/rag', async (importOriginal) => {
 });
 vi.mock('@/modules/m2/server/templates', async (importOriginal) => ({
   sectionsWithWordLimit: (await importOriginal<typeof import('@/modules/m2/server/templates')>()).sectionsWithWordLimit,
+  firstInvalidSectionKey: (await importOriginal<typeof import('@/modules/m2/server/templates')>()).firstInvalidSectionKey,
   findAccessibleTemplate: vi.fn(async () => ({ id: 'tpl-1', schema: [] })),
   templateSections: vi.fn(() => [
     { key: 'objectives', label: 'Objectives', promptKey: 'Describe the objectives.', maxWords: 250 },

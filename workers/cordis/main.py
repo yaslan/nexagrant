@@ -1,4 +1,4 @@
-"""Fabrika CORDIS worker.
+"""NexaGrant CORDIS worker.
 
 Writes the K2 CORDIS **base** tables — the same normalize surface the TypeScript
 importer (`src/lib/k2-cordis/importer.ts`) targets:
@@ -36,7 +36,7 @@ from fastapi import FastAPI, Header, Query
 from fastapi.responses import JSONResponse
 from psycopg2.extras import execute_values
 
-app = FastAPI(title="Fabrika CORDIS Worker")
+app = FastAPI(title="NexaGrant CORDIS Worker")
 
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/fabrika")
 WORKER_TOKEN = os.getenv("WORKER_TOKEN", "")

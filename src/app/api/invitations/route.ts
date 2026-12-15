@@ -3,6 +3,7 @@ import { internalError } from '@/lib/api-error';
 import { withTenant } from '@/lib/db';
 import { requireTenantApi } from '@/lib/tenant';
 import { issueSecretToken } from '@/lib/secret-token';
+import { normalizeSignupEmail } from '@/lib/signup-email';
 import type { InvitationRow } from '@/types/db-rows';
 import { assertSeatAvailable, SeatLimitReachedError, type SeatUsage } from '@/lib/billing/seat-limit';
 import { assertNgSeatAvailable, NG_PLAN_LIMIT_REACHED, NgPlanLimitError } from '@/lib/billing/nexagrant/usage';
@@ -22,7 +23,7 @@ import {
 import { withOptOut } from '@/lib/email/opt-out';
 import { OPT_OUT_SECRET_UNSET } from '@/lib/email/opt-out-secret';
 import { isEmailOptedOut } from '@/lib/email/opt-out-store';
-import { emailOptOutSecret } from '@/lib/env';
+import { contactSubjectHashKey, emailOptOutSecret } from '@/lib/env';
 import { recordAlert } from '@/lib/observability/system-alert';
 import { appUrl } from '@/lib/app-url';
 import { FORBIDDEN_ROLE_DIGEST } from '@/lib/forbidden-role';
@@ -45,6 +46,8 @@ const INVITABLE_ROLES = new Set([
   'WRITER',
   'MEMBER',
   'GUEST_PARTNER',
+  // NG-61: an expert is invited like any role; it takes no plan seat (billing/seat-limit.ts).
+  'EXPERT',
 ]);
 
 /**
@@ -96,7 +99,8 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
-    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    // NG-554 N1 — the one sign-up normaliser (see src/lib/signup-email.ts).
+    const email = typeof body?.email === 'string' ? normalizeSignupEmail(body.email) : '';
     const requestedRole = typeof body?.role === 'string' ? body.role : 'MEMBER';
 
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -122,7 +126,11 @@ export async function POST(req: Request) {
     const mailBaseUrl = invitationMailBaseUrl();
     // Read outside the tenant transaction: an unsubscribe is a NULL-tenant row
     // that a tenant session cannot see (src/lib/email/opt-out-store.ts).
-    const optedOut = mailer && mailBaseUrl ? await isEmailOptedOut(email, tenantId) : false;
+    // Without the opt-out key the check is not run here: isEmailOptedOut then
+    // reports "opted out", which would hide the NG-104 alert. The send step
+    // below refuses with OPT_OUT_SECRET_UNSET, so nothing is mailed either way.
+    const optOutKeyKnown = emailOptOutSecret() !== null;
+    const optedOut = mailer && mailBaseUrl && optOutKeyKnown ? await isEmailOptedOut(email, tenantId) : false;
 
     const result = await withTenant<{
       conflict: boolean;
@@ -144,26 +152,30 @@ export async function POST(req: Request) {
         return { conflict: true, seatLimit: null, invitation: null, tenantName: null, mailSkip: null };
       }
 
-      // The plan's seat limit (src/lib/billing/seat-limit.ts): members plus
-      // pending invitations may not exceed it.
-      try {
-        await assertSeatAvailable(tx, tenantId, email);
-      } catch (error) {
-        if (error instanceof SeatLimitReachedError) {
-          return { conflict: false, seatLimit: error.usage, invitation: null, tenantName: null, mailSkip: null };
+      // NG-61 (patron 05.12): an EXPERT is not a plan seat, so inviting one takes no seat and
+      // the two seat checks below do not run for it. Every other role counts as before.
+      if (role !== 'EXPERT') {
+        // The plan's seat limit (src/lib/billing/seat-limit.ts): members plus
+        // pending invitations may not exceed it.
+        try {
+          await assertSeatAvailable(tx, tenantId, email);
+        } catch (error) {
+          if (error instanceof SeatLimitReachedError) {
+            return { conflict: false, seatLimit: error.usage, invitation: null, tenantName: null, mailSkip: null };
+          }
+          throw error;
         }
-        throw error;
-      }
-      // NG-250: the NexaGrant plan's seat limit, for a tenant with a NexaGrant row, only with
-      // NG_SEAT_LIMIT_ENFORCED on (off until the per-plan seat counts are approved).
-      try {
-        await assertNgSeatAvailable(tx, tenantId, email);
-      } catch (error) {
-        if (error instanceof NgPlanLimitError) {
-          const ngSeatLimit = { used: error.used, limit: error.limit };
-          return { conflict: false, seatLimit: null, ngSeatLimit, invitation: null, tenantName: null, mailSkip: null };
+        // NG-250: the NexaGrant plan's seat limit, for a tenant with a NexaGrant row, only with
+        // NG_SEAT_LIMIT_ENFORCED on (off until the per-plan seat counts are approved).
+        try {
+          await assertNgSeatAvailable(tx, tenantId, email);
+        } catch (error) {
+          if (error instanceof NgPlanLimitError) {
+            const ngSeatLimit = { used: error.used, limit: error.limit };
+            return { conflict: false, seatLimit: null, ngSeatLimit, invitation: null, tenantName: null, mailSkip: null };
+          }
+          throw error;
         }
-        throw error;
       }
 
       let mailSkip: InvitationMailSkip | null = null;
@@ -363,6 +375,7 @@ async function deliverInvitationEmail(params: {
         secret,
         source: 'invitation',
         tenantId,
+        subjectHashKey: contactSubjectHashKey(),
       })
     );
     await recordMailAccepted(tenantId, invitationId, receipt?.messageId ?? null);

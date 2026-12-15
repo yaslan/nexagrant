@@ -89,6 +89,8 @@ test.describe('module entry points — reached by clicking', () => {
       'Onay Merkezi (4-Eyes)',
       'Partner REST API',
       'Üyeler',
+      'Uzmanlar',
+      'İlk mesaj',
       'Ayarlar',
     ]);
     await page.screenshot({ path: `${SHOTS}/e2e-01-sidebar-ultra-m7-off.png` });

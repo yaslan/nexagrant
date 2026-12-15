@@ -15,6 +15,8 @@ const h = vi.hoisted(() => ({
   tx: {
     opportunity: { findFirst: vi.fn() },
     consortiumSeat: { findMany: vi.fn() },
+    // NG-390: the G1 loader reads the tenant's G1 choices from Tenant.settings; none = the code defaults.
+    tenant: { findUnique: vi.fn().mockResolvedValue({ settings: null }) },
     seatCandidate: { findMany: vi.fn() },
     cordisOrganization: { findMany: vi.fn() },
     partnerSearchAnnouncement: { findMany: vi.fn() },
@@ -159,8 +161,11 @@ describe('consortium page — a draft of a declined or reassigned seat is not sh
     h.tx.outreachStep.findMany.mockResolvedValue([draft]);
     const props = await renderPage(true);
     expect(Object.keys(props?.drafts ?? {})).toEqual(['s-1']);
-    const drafts = props?.drafts as Record<string, Array<{ mailto: string }>>;
-    expect(drafts['s-1']?.[0]?.mailto.startsWith('mailto:?subject=')).toBe(true);
+    // NG-97 replaced the mailto link with the approve-and-send button: the view carries the
+    // step id and the subject/body text, not a mailto string.
+    const drafts = props?.drafts as Record<string, Array<{ id: string; subject: string }>>;
+    expect(drafts['s-1']?.[0]?.id).toBe('st-1');
+    expect(drafts['s-1']?.[0]?.subject).not.toBe('');
   });
 });
 

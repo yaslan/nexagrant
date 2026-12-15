@@ -1,10 +1,12 @@
-# ARCHITECTURE.md — Fabrika sistem mimarisi
+# ARCHITECTURE.md — NexaGrant sistem mimarisi
+
+> **Güncel durum (12.2026):** Barındırma Hostinger VPS (Docker: Caddy, web, worker, Postgres 16 + pgvector; `deploy/vps/RUNBOOK.md`, FO-244). Aşağıda Vercel, Fly.io ya da Neon geçen yerler ilk tasarımı gösterir.
 
 ## 1. Genel görünüm
 
 ```
 ┌──────────────┐   ┌────────────────────────────────────────────┐   ┌─────────────────┐
-│  Tarayıcı    │──▶│ Next.js 15 (Vercel)                         │──▶│ Postgres 16      │
+│  Tarayıcı    │──▶│ Next.js 16 (VPS, Docker)                    │──▶│ Postgres 16      │
 │  tr / en     │   │  (public) (app)/[ws] admin                  │   │ + pgvector + RLS │
 └──────────────┘   │  Server Actions · Route Handlers (/api)     │   └─────────────────┘
                    │  src/core/k1..k6 · src/modules/m1..m11      │          ▲

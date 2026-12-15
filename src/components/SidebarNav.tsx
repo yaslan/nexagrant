@@ -72,11 +72,18 @@ export default function SidebarNav({ locale, isPlatformAdmin = false, canManageM
   const allItems: NavItem[] = [
     { key: 'dashboard', href: getWorkspaceRoute('dashboard', locale, workspaceSlug), label: t('dashboard') },
     { key: 'calls', href: getWorkspaceRoute('calls', locale, workspaceSlug), label: t('calls') },
+    { key: 'expertAssignments', href: getWorkspaceRoute('expertAssignments', locale, workspaceSlug), label: t('expertAssignments') },
     ...moduleItems,
     { key: 'approvals', href: getWorkspaceRoute('approvals', locale, workspaceSlug), label: t('approvals') },
     { key: 'apiKeys', href: getWorkspaceRoute('settingsApiKeys', locale, workspaceSlug), label: t('apiKeys') },
     ...(canManageUsers
-      ? [{ key: 'members', href: getWorkspaceRoute('settingsMembers', locale, workspaceSlug), label: t('members') }]
+      ? [
+          { key: 'members', href: getWorkspaceRoute('settingsMembers', locale, workspaceSlug), label: t('members') },
+          // NG-439: the tenant admin seats experts here; same door as Members (manage_users).
+          { key: 'experts', href: getWorkspaceRoute('settingsExperts', locale, workspaceSlug), label: t('experts') },
+          // NG-511: the first-message fields (lawyer Q7) belong to the owner and admin, the `send_first_message` door.
+          { key: 'firstMessage', href: getWorkspaceRoute('settingsFirstMessage', locale, workspaceSlug), label: t('firstMessage') },
+        ]
       : []),
     {
       key: 'settings',

@@ -23,6 +23,7 @@ export const RN_SEATS: Record<Role, { id: string; email: string }> = {
   WRITER: { id: 'ng4-role-nav-writer', email: 'ng4-writer@role-nav.e2e.fabrika.test' },
   MEMBER: { id: 'ng4-role-nav-member', email: 'ng4-member@role-nav.e2e.fabrika.test' },
   GUEST_PARTNER: { id: 'ng4-role-nav-guest', email: 'ng4-guest@role-nav.e2e.fabrika.test' },
+  EXPERT: { id: 'ng61-role-nav-expert', email: 'ng61-expert@role-nav.e2e.fabrika.test' },
 };
 
 const MODULES: Record<string, ModuleStatus> = {
