@@ -133,6 +133,12 @@ export function planOutreachSeries(args: {
  * "Gönderdim" mark (outreach-sent.ts) locks a series the same way; a writer that took the rows in
  * another order (heap order, or the plan's cancel-then-close order) could hold one row the mark
  * waits for while it waits for one the mark holds, and Postgres would kill one of them (40P01).
+ *
+ * Assumptions the writers rely on (NG-564 Ö3): a series never gains a PENDING row after it opened
+ * (`startOutreachSeries` creates the whole schedule in one `createMany`, and a re-invite opens a new
+ * series, never adds to an old one), and a step never goes back to PENDING once it left PENDING.
+ * The lock above covers the rows that exist when it is taken; these two rules are what keep the set
+ * of rows fixed for the rest of the transaction. Break either and the lock order needs a new review.
  */
 async function lockSeriesSteps(tx: TenantTx, tenantId: string, seriesIds: readonly string[]): Promise<void> {
   if (seriesIds.length === 0) return;
