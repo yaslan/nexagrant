@@ -53,7 +53,7 @@ source "$(dirname "$0")/pg-app-role.sh"
 rc=0; pg_app_role_exists "$PG_CONN" "$PG_PASS" || rc=$?
 case "$rc" in
   0) ;;
-  1) fail "role fabrika_app does not exist on the target cluster; the dump's GRANTs would stop the restore midway. Create the role first (locally: pnpm db:rls-role; production: docs/RELEASE_CHECKLIST.md §4.4), then retry" ;;
+  1) fail "roles fabrika_app and fabrika_system must both exist on the target cluster; the dump's GRANTs would stop the restore midway. Create the role first (locally: pnpm db:rls-role; production: docs/RELEASE_CHECKLIST.md §4.4), then retry" ;;
   *) fail "could not query pg_roles on the target database" ;;
 esac
 

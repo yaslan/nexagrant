@@ -51,7 +51,12 @@ tmp="$dump.partial"
 # both left none behind). INT was not measured. If the script is killed and
 # pg_dump keeps running, pg_dump can write the .partial after the trap has run;
 # retention below removes such leftovers.
-cleanup() { rm -f "$tmp"; }
+# With BACKUP_AGE_RECIPIENT set, the plain dump is also removed on any exit that has
+# no finished .age file (encryption failed or the process was killed mid-way).
+cleanup() {
+  rm -f "$tmp" "$dump.age.partial"
+  if [ -n "${BACKUP_AGE_RECIPIENT:-}" ] && [ ! -s "$dump.age" ]; then rm -f "$dump"; fi
+}
 trap cleanup EXIT
 
 # Split BACKUP_DATABASE_URL (pg-url.sh). The password goes to PGPASSWORD per
@@ -66,30 +71,40 @@ log "dumping to $(basename "$dump")"
 # of what the restored database must enforce. Restore needs the roles the dump
 # grants to (fabrika_app) to exist on the target cluster (see pg-restore-drill.sh).
 # graphile_worker and pgvector objects are included (checklist §4.1).
+# Failure is logged here, not left to set -e: a full disk (ulimit -f in tests) or a lost
+# connection must print a FAIL line the cron log can alert on. The partial file goes via trap.
 PGPASSWORD="$PG_PASS" pg_dump --dbname="$PG_CONN" \
   --format=custom --no-owner \
-  --file="$tmp"
+  --file="$tmp" || fail "pg_dump failed (disk full, connection or role?); partial file removed"
 
 [ -s "$tmp" ] || fail "dump is empty"
 
 # Readability check: the TOC must parse. This does not prove the data restores;
 # scripts/backup/pg-restore-drill.sh does that.
-toc_entries="$(pg_restore --list "$tmp" | grep -c -v '^;' || true)"
+# The TOC is read into a variable first: a failing pg_restore must fail the backup,
+# not hide behind `| grep ... || true` (pipefail would be masked there).
+toc="$(pg_restore --list "$tmp")" || fail "pg_restore --list failed: the dump is unreadable"
+toc_entries="$(printf '%s\n' "$toc" | grep -c -v '^;' || true)"
 [ "$toc_entries" -gt 0 ] || fail "pg_restore --list shows no entries"
 
 mv "$tmp" "$dump"
-trap - EXIT
 
 final="$dump"
 if [ -n "${BACKUP_AGE_RECIPIENT:-}" ]; then
-  if command -v age >/dev/null 2>&1; then
-    age -r "$BACKUP_AGE_RECIPIENT" -o "$dump.age" "$dump"
+  # Encryption failure must never leave the PLAIN dump on disk (retention keeps it 7 days).
+  # Remove the plain dump and any partial .age before every failure exit below.
+  if ! command -v age >/dev/null 2>&1; then
     rm -f "$dump"
-    final="$dump.age"
-    log "encrypted with age"
-  else
-    fail "BACKUP_AGE_RECIPIENT is set but 'age' is not installed; refusing to keep a plain dump silently"
+    fail "BACKUP_AGE_RECIPIENT is set but 'age' is not installed; plain dump removed"
   fi
+  if ! age -r "$BACKUP_AGE_RECIPIENT" -o "$dump.age.partial" "$dump"; then
+    rm -f "$dump" "$dump.age.partial"
+    fail "age encryption failed (disk full or bad recipient?); plain dump and partial removed"
+  fi
+  mv "$dump.age.partial" "$dump.age"
+  rm -f "$dump"
+  final="$dump.age"
+  log "encrypted with age"
 fi
 
 # Checksum next to the file so a copy made off-server can be verified.
