@@ -1,0 +1,149 @@
+== 1. yedek (scripts/backup/pg-backup.sh)
+2026-12-15T22:01:02Z [pg-backup] dumping to fonbridge-20261215T220102Z.dump
+2026-12-15T22:01:02Z [pg-backup] ok: fonbridge-20261215T220102Z.dump 576K toc_entries=1370
+BACKUP_EXIT=0 ms=191
+total 588
+drwxr-xr-x 2 aslan aslan   4096 Dec 16 01:01 .
+drwxr-xr-x 3 aslan aslan   4096 Dec 16 01:01 ..
+-rw-r--r-- 1 aslan aslan 588792 Dec 16 01:01 fonbridge-20261215T220102Z.dump
+-rw-r--r-- 1 aslan aslan     98 Dec 16 01:01 fonbridge-20261215T220102Z.dump.sha256
+DUMP=/home/aslan/ng576-proof/backups/fonbridge-20261215T220102Z.dump
+== 2. prova (scripts/backup/pg-restore-drill.sh)
+2026-12-15T22:01:02Z [restore-drill] checksum ok
+2026-12-15T22:01:02Z [restore-drill] recreating scratch database fabrika_restore_drill
+NOTICE:  database "fabrika_restore_drill" does not exist, skipping
+2026-12-15T22:01:02Z [restore-drill] restoring fonbridge-20261215T220102Z.dump
+2026-12-15T22:01:08Z [restore-drill] comparing row counts and sample records (source vs fabrika_restore_drill)
+2026-12-15T22:01:08Z [restore-drill] table row counts and sample hashes (identical on both sides):
+    public.Account=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.AddOn=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.AddOnCatalog=9 sample=3dfaa1ddaf462023b145b4aa5a9e79ff
+    public.AgencyInviteCode=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.AiUsageLog=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.ApiKey=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.ApplicationPart=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.ApprovalRequest=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.AuditEvent=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.BlogPost=4 sample=26c918bfdfe357a69188e6784e8112ca
+    public.CalendarConnection=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Call=20 sample=a5c582428650920570f0676d7991ad7b
+    public.CallAiSummary=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.CallDocument=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Chunk=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Claim=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.ClaimEvidenceLink=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.ConceptNote=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.ConceptTemplate=7 sample=39d8f881a171b63175de27dba77ffe9c
+    public.Consent=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.ConsortiumSeat=4 sample=2a7d375028cbbbe287ca98615e16ab61
+    public.ContactBlock=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.ContactLog=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.CookieConsentRecord=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.CordisCoParticipation=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.CordisImportRun=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.CordisOrganization=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.CordisParticipation=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.CordisPartnerProfile=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.CordisProject=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.CordisProjectSciVoc=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.CordisProjectTopic=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.CreditLedger=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Criterion=4 sample=1e9c8d68e3e75bcddf046030b4b254bd
+    public.Deal=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.DealActivity=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.DealTask=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.DecisionLog=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Document=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.DualApprovalStep=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Effort=10 sample=58d84f5844d84ec79477b07c00126ea2
+    public.Evaluation=1 sample=c81ccfa30cc797eac3db868d8106fccd
+    public.Evidence=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.ExpertAssignment=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.ExpertFounderCounter=1 sample=e29e3ab17f686ce297c3e8b2883e1ca7
+    public.ExpertPreRegAttempt=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.ExpertPreRegistration=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Feedback=5 sample=c19dd5ed7baedd5751a72c8717132c50
+    public.FirstContact=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.FollowupDoc=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.FunderRule=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.GateDecision=15 sample=a992a32e4d4875ea6fce339e09f5ae0d
+    public.Interaction=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.InternalApproval=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.InterregAnalysis=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.InterregAnalysisResult=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.InterregCriterionMark=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.InterregRubric=2 sample=84e07005d4cedc7a3e490d663723bf40
+    public.InterregRubricCriterion=26 sample=e8a5edd1f604b8af154c2ffebda0adce
+    public.Invitation=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Invoice=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.LeadContact=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.LeadEligibilityReport=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.LeadMatch=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.LeadOrganization=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.LifetimeLicence=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.MeetingBrief=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Membership=11 sample=fe407a46849cef377e6ce4fda180a585
+    public.ModuleCatalog=11 sample=e2d0ca31f819121a51da36f92c9073f9
+    public.ModuleState=11 sample=dd7782c4346ac2fba72cd979e14d65ce
+    public.NgAiQuotaHold=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.NgPlan=4 sample=899e54953b47572821613d71d8da1cdd
+    public.NgPlanFeature=32 sample=ec28639c71937de6421ae7b5ca6ecbf6
+    public.NgPlanPrice=16 sample=f76fe2425d6adb5dc28c8f736545fa66
+    public.NgSubscription=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.NgTrialPolicy=2 sample=d13ea5632ce11e9d7ab07104e9f85f12
+    public.Notification=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.NotificationEmailItem=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.NotificationPreference=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Opportunity=5 sample=634ea49ec6b23f394d250513aff6cd04
+    public.OpportunityNote=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.OpportunityTask=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.OrgReadiness=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.OutreachStep=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.PartnerBudgetShare=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.PartnerOrg=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.PartnerProfileSnapshot=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.PartnerSearchAnnouncement=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.PartnerSearchIngestionRun=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.PartnerSearchQuotaUsage=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.PartnerSearchTopicStat=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.PicLookupBudget=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Plan=8 sample=f9ee40841e739a6d9101ee97b50191d9
+    public.PlanAssignment=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.PlanFeature=11 sample=836ed8b140ecda9a2750715b292d3267
+    public.PlanVersion=8 sample=b463df146186938d3547b73727fb7555
+    public.PlatformSetting=2 sample=0f651abee13c1e98a2329f2ab7dd928b
+    public.Programme=9 sample=e5a2ae99514f9934f4e19606ad17b19c
+    public.ProjectIdea=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Proposal=3 sample=45f1d9f8901bbfe8dcdd5db1f060b553
+    public.ProposalUsage=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.ProvinceLeadRoute=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.PublicLead=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.RateLimitWindow=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.RawFetch=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Relationship=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Reviewer=2 sample=f95a0e136bd8533a99980702b0abadfc
+    public.SavedSearch=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Score=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.SeatCandidate=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.ServicePackage=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.ServiceQuote=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Session=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.StripeEventLog=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Subscription=1 sample=e47f8439c9327ddb20cc0662d3714f90
+    public.SystemAlert=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Tenant=1 sample=f2013b9f554d944710e8e881242c0c46
+    public.TenantBillingIdentity=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.TenantProfile=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Topic=20 sample=7327d84e6a4d1bd114dad9fed559db55
+    public.TopicMatch=1 sample=08685e3c0d6a692234873c24d6567efc
+    public.TopicStat=3 sample=0eaef64d79462edab5fc5115f3ba4fe4
+    public.TtoPortfolioItem=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.UnmatchedOrganization=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.User=11 sample=aa892ec0fdefa36928a526728fe09787
+    public.VerificationToken=0 sample=d41d8cd98f00b204e9800998ecf8427e
+    public.Workspace=1 sample=4bc50bb6c08f70e8e51dadc881412d8d
+2026-12-15T22:01:08Z [restore-drill] ok: 127 tables, restore 6s, total 6s
+2026-12-15T22:01:08Z [restore-drill] scratch database dropped (set RESTORE_KEEP=1 to keep it)
+DRILL_EXIT=0 ms=6602
+== drill log
+2026-12-15T22:01:02Z	2026-12-15T22:01:08Z	6	ok	fonbridge-20261215T220102Z.dump	127	-

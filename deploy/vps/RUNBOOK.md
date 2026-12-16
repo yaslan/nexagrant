@@ -289,6 +289,8 @@ docker exec -i fonbridge-postgres pg_restore -l < <dosya> | grep -c 'TABLE DATA'
 
 Günlük şifreli R2 yedeği için §8.1 betiği DB-2'ye uygundur; R2 hedefi ve cron ayrı patron kararıdır.
 
+Geri dönüş planı (dört senaryo, RPO/RTO önerileri, patron kararları D1–D8): `docs/DR-DB2-ROLLBACK-PLAN.md` (NG-576). Bu makinede DB-2 geri dönüşü yalnız DNS değildir; veritabanındaki yazılar hesaba katılır.
+
 ## 5. Uygulamayı başlat (yalnız ✋ onaylı, yalnız DB-1 teyidinden sonra)
 
 Sıra §3.3 (ADR-0008 §9.2) ile aynıdır: web önce, worker `JOBS_CRON_ENABLED=false` ile, sonra `true`.
@@ -438,6 +440,8 @@ docker compose -f deploy/vps/docker-compose.prod.yml ps
 
 Her geri alma adımı canlıyı değiştirir; her biri ayrı patron onayı gerektirir. Onay bir geri almayı kapsar.
 
+> NG-576 (2026-12-16): Dört senaryo (S1 uygulama, S2 migrasyon, S3 VPS kaybı, S4 eski barındırma), her biri için RPO/RTO önerisi ve patron kararları (D1–D8) `docs/DR-DB2-ROLLBACK-PLAN.md` içinde. Aşağıdaki komutlar **belgede yazıyor, canlıda doğrulanmadı**; S3 için dış yedek (R2) bugün kurulu değildir.
+
 Uygulama geri alma (şema değişmediyse):
 
 ```bash
@@ -521,6 +525,8 @@ için `age` özel anahtarı gerekir ve bu anahtar sunucuda bulunmaz (§8.1). Hat
 yeterli. Anahtar ileride ayrı bir prova makinesinde tutulursa o makinede şu satır kullanılabilir:
 `0 10 1 * * root <çöz-ve-prova-betiği> >> /var/log/fonbridge-restore-drill.log 2>&1` (her ayın 1'i).
 Bu satır bu pakette kurulu değil.
+
+> NG-576 bulgusu (ölçüldü): `rls:verify` sistem kapsamı bağlantısını `DATABASE_URL_SYSTEM`'den (yoksa `.env`'den) okur. Hedef DB `.env`'dekinden farklıysa `DATABASE_URL`, `DATABASE_URL_RLS_TEST` ve `DATABASE_URL_SYSTEM` üçü de o DB'ye çevrilir; yalnız ilk ikisi çevrilirse exit 1 ("cannot import a snapshot from a different database"). Provanın ham çıktısı: `docs/agent-results/NG-576-de-gnd.md`.
 
 ✋ Sonra hedef DB'ye karşı `rls` ve `verify` (ops.sh'ın DATABASE_URL'ini o DB'ye çevirerek), uygulamayı yeni DB'ye
 bağla, giriş yap. Süreyi yaz (RTO ölçümü). `docs/RELEASE_CHECKLIST.md` §4.2 ve §4.4 ayrıntılı adımları verir.
