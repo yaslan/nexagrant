@@ -104,6 +104,11 @@ Saklama (karar 2026-12-16, patron): yerelde 7 gün (betik), R2'de **30 gün** (y
 | D6 | `age` özel anahtarı ve R2 token'ı (K8) | Patron kasası / başka | Patron kasası; token `Object Read & Write`, yalnız yedek kovasına sınırlı (Cloudflare'de "yalnız yazma" izni yok; `head-object` okuma ister) | RUNBOOK §8.1, `deploy/vps/BACKUP-R2-KURULUM.md` §1. **Karar: A (patron yönetir; anahtar yalnız parola yöneticisinde, ikinci kopya ayrı yerde), kullanıcı, 2026-12-16.** |
 | D7 | Dış kalp atışı (K9) | Var / yok | Var | Yedek sessiz başarısızlığı için. **Karar: ERTELENDİ (patron ek kararı, 2026-12-16): dış servis şimdilik kurulmaz; `BACKUP_HEARTBEAT_URL` boş kalır, kod ve test yerinde durur.** **Açık risk:** yedek durursa dışarıya haber gitmez; yalnız sunucu logunda (`FAIL:` veya eksik `ok:` satırı) görünür. Seçenekler ve öneri: `deploy/vps/BACKUP-R2-KURULUM.md` §3. |
 | D8 | Yedekten geri yükleme provası sıklığı | Ayda bir / üç ayda bir | Ayda bir | RELEASE_CHECKLIST §4.2 önerisi. **Karar: A (ayda bir), kullanıcı, 2026-12-16.** |
+| D9 | Cron yeri ve zamanı (17.12.2026) | Ayrı kopya ya da canlı checkout; sunucu saati ya da UTC | Ayrı kopya; sunucu saati | **Karar: A (patron, 2026-12-17).** Cron `/opt/fonbridge-backup` kopyasından koşar; önce mevcut ayarlar yedeklenir (G0). Cron sunucu saatinde kalır: 01:30 İstanbul = 22:30 UTC; sunucu saat dilimi değişmez. Cron satırı değişmez; yalnız yorumlar düzeltildi. Ayrıntı: `deploy/vps/BACKUP-R2-KURULUM.md` §0, §2. |
+| D10 | Mevcut kova (`fonbridge-backups`) bölgesi ve saklama kuralı | Panelden oku / tahmin et | Panelden yalnız okuma ile oku | **Karar: A (patron, 2026-12-17).** Henüz okunmadı; hiçbir değer yazılmadı. Bölge okunmadan mevcut kovada geri yükleme provası koşulmaz. |
+| D11 | Mevcut hat ve AB geçişi | Hemen AB'ye geç / mevcut hat sürsün, sonra geç | Mevcut hat sürsün | **Karar: A (patron, 2026-12-17).** Mevcut hat sürer. AB kovasına (`fonbridge-db-yedek`) ancak oradaki ilk yedek doğrulanınca geçilir (G5 → G6). |
+| D12 | Canlı kovadan geri yükleme provası (RPO kanıtı) | Sonra / ayrı ve önce | Ayrı ve önce | **Karar: A (patron, 2026-12-17).** İndirme ve izole geri yükleme, canlı veritabanına dokunmadan. G0–G7'yi beklemez (G8). |
+| D13 | Eski kovanın ve eski token'ın silinmesi | Yeni kova doğrulanmadan / doğrulanınca | Yeni kova doğrulanana kadar silme yok | **Karar: A (patron, 2026-12-17).** Yeni kova doğrulanana kadar eski yedekler ve eski token dahil hiçbir şey silinmez. Eski kovanın silinmesi ayrı patron kararıdır (G9). |
 
 ## 5. Geri yükleme provası (izole DB)
 
@@ -137,10 +142,13 @@ Sınırlar (açıkça):
 ## 6a. Açık kalan doğrulamalar
 
 - Canlıda `pg_dump` süresi ve boyutu (ölçüm için ayrı patron onayı).
-- Dış yedek (R2) uçtan uca, CANLI kovadan: geri indirme, sha256 kontrolü, `age -d` ve geri yükleme. (Yükleme ve boyut eşleşmesi lider tarafından log satırıyla görüldü; geri indirme/çözme/geri yükleme görülmedi.) İzole provada (NG-579, BACKUP-R2-KURULUM.md §7) yerel S3 uyumlu depoyla denendi; gerçek R2 ile denenmedi.
+- Dış yedek (R2) uçtan uca, CANLI kovadan (karar D12: patron ayrı ve önce koşar; mevcut kovanın bölgesi D10 ile okunmadan
+  koşulmaz): geri indirme, sha256 kontrolü, `age -d` ve geri yükleme. (Yükleme ve boyut eşleşmesi lider tarafından log satırıyla görüldü; geri indirme/çözme/geri yükleme görülmedi.) İzole provada (NG-579, BACKUP-R2-KURULUM.md §7) yerel S3 uyumlu depoyla denendi; gerçek R2 ile denenmedi.
 - Hostinger/DNS tarafı S4 için: DB-1 erişilebilirliği (K13).
 
 ## 7. Değişiklik notları
 
 - 2026-12-16 (NG-576): Plan eklendi. RUNBOOK §7 ve §8'e bağlantılar ve durum notları eklendi. ADR-0012 ve RELEASE_CHECKLIST §4 güncellendi.
 - 2026-12-17 (NG-579 belge turu): Lider salt-okur ölçümüne göre günlük R2 yedeği canlıda çalışıyor. §1 (günlük R2 satırı, sonuç), §2 S3 (mevcut durum, RPO ~24 sa, doğrulanmamış geri yükleme), §3 A seçeneği, §4 D2 ve §6a güncellendi. "Otomatik yedek yoktur" ifadesi düzeltildi.
+- 2026-12-17 (NG-579 7. tur, patron kararları): §4'e D9–D13 eklendi (cron yeri/saat, mevcut kova bölgesi, AB geçiş sırası,
+  canlı kova provası, silme yasağı). §6a'da D12 notu eklendi. Canlı kova provası ve Cloudflare okuması bu turda yapılmadı.

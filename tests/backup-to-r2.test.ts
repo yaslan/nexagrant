@@ -167,3 +167,33 @@ describe('dış kalp atışı (BACKUP_HEARTBEAT_URL)', () => {
     expect(curlCalls()).toBe('');
   });
 });
+
+// Canlı gece yedeği bu biçimle koşar: backup.env yalnız altı anahtar taşır, R2_JURISDICTION YOK (bölgesiz),
+// kova adının sonunda boşluk var (sarmalanmamış atama: shell boşlukları atar). Değerler sahte.
+describe('canlı backup.env biçimi (bölgesiz kova, yeni değişken yok)', () => {
+  it('bölgesiz uç noktaya doğru kovaya yükler ve exit 0 verir', () => {
+    writeFileSync(
+      envFile,
+      [
+        'R2_BACKUP_BUCKET=fonbridge-db-yedek   ',
+        'AWS_ACCESS_KEY_ID=FAKE-KEY-ID-0000',
+        'AWS_SECRET_ACCESS_KEY=FAKE-SECRET-0000',
+        'R2_ACCOUNT_ID=acc123',
+        'BACKUP_AGE_RECIPIENT=age1testrecipientonly',
+        'BACKUP_DATABASE_URL=postgresql://fake:fake@127.0.0.1:5432/fabrika',
+        '',
+      ].join('\n'),
+    );
+    const r = run({ BACKUP_DIR: backupDir });
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    const calls = awsCalls().trim().split('\n');
+    expect(calls.length).toBeGreaterThanOrEqual(3);
+    for (const c of calls) {
+      expect(c).toContain('--endpoint-url https://acc123.r2.cloudflarestorage.com');
+    }
+    expect(awsCalls()).not.toContain('.eu.');
+    expect(awsCalls()).toContain('s3://fonbridge-db-yedek/db/');
+    expect(awsCalls()).not.toMatch(/fonbridge-db-yedek\s+\//);
+    expect(r.stdout).toContain('ok: fonbridge-TEST.dump.age');
+  });
+});

@@ -10,7 +10,16 @@ Dayanak: `deploy/vps/RUNBOOK.md` §8, `docs/RELEASE_CHECKLIST.md` §4, `docs/DR-
 **Karar (patron, 16.12.2026):** Hedef yedek kovası Cloudflare **AB yargı bölgesinde** olacak. Avukatın KVKK m.9 sorusu açık
 (`docs/legal/processing-register.md` §15); hukuki görüş gelene kadar bu açık risk olarak kayıtlıdır.
 
-**Karar (patron, 17.12.2026):** Mevcut yedek sürer. AB kovasına geçiş **sonra ve ayrı onayla** yapılır (§2).
+**Kararlar (patron, 17.12.2026; 6. rapordaki sorulara hepsi A):**
+
+1. Cron **ayrı kopyadan** (`/opt/fonbridge-backup`) çalışır. Önce mevcut ayarlar yedeklenir (G0). Canlı checkout `/opt/fonbridge` değiştirilmez.
+2. Cron **sunucu saatinde** kalır: 01:30 İstanbul = 22:30 UTC. Sunucu saat dilimi değişmez. Cron satırı (`30 1 * * *`) değişmez.
+3. Mevcut kova `fonbridge-backups`'ın **bölgesi ve saklama kuralı** yalnız okuma ile Cloudflare panelinden öğrenilir. **Henüz okunmadı**; hiçbir değer yazılmadı.
+4. **Mevcut hat sürer.** AB kovasına (`fonbridge-db-yedek`) ancak oradaki ilk yedek doğrulanınca geçilir (G5 → G6).
+5. **Canlı kovadan geri yükleme provası** yapılır: indirme ve izole geri yükleme; canlı veritabanına dokunulmaz. Bu prova G0–G7'yi **beklemez**; ayrı ve önce yapılabilir (G8, §2).
+6. Yeni kova doğrulanana kadar **eski yedekler ve eski token dahil hiçbir şey silinmez.** Eski kovanın silinmesi ayrı patron kararıdır (G9).
+
+Karar 4 uyarınca AB geçişi (G3–G6) hâlâ patron onayı bekler; mevcut hat G6'ya kadar değişmez.
 
 **Kural:** Sır değeri (anahtar, token, bağlantı dizesi, özel anahtar, dış kalp atışı adresi) sohbete, rapora,
 ekran görüntüsüne ya da bu belgeye yazılmaz. Değerleri yalnız patron, kendi SSH oturumunda girer.
@@ -24,13 +33,13 @@ doğrulanmalıdır.
 
 | Konu | Ölçülen | Bu belgede / repoda yazan | Sonuç |
 |---|---|---|---|
-| Cron | `/etc/cron.d/fonbridge-backup`, her gece 01:30 sunucu saatiyle | `fonbridge-backup.cron` "01:30 UTC" der | Sunucu saati İstanbul ise tetik 22:30 UTC. Saat dilimi doğrulanmalı |
-| Cron yolu | `/opt/fonbridge/deploy/vps/backup-to-r2.sh` (canlı checkout) | P1/P4: ayrı kopya `/opt/fonbridge-backup`; "yol /opt/fonbridge içeriyorsa dur" | Çelişki. Canlı checkout'tan koşan cron, plandaki ayrı kopya kuralıyla uyuşmuyor |
+| Cron | `/etc/cron.d/fonbridge-backup`, her gece 01:30 sunucu saatiyle | Repo yorumu (düzeltildi, 17.12) | Sunucu saatiyle 01:30; ölçümde İstanbul = 22:30 UTC | Karar 2: sunucu saatinde kalır. Cron satırı değişmez; yalnız yorumlar düzeltildi | Çözüldü (karar 2) |
+| Cron yolu | `/opt/fonbridge/deploy/vps/backup-to-r2.sh` (canlı checkout) | P1/P4: ayrı kopya `/opt/fonbridge-backup`; "yol /opt/fonbridge içeriyorsa dur" | Karar 1: cron ayrı kopyaya geçer. Önce G0 yedeği; geçiş G2 (kopya) ve G6 (cron) adımlarında |
 | Log | `/var/log/fonbridge-backup.log`; ilk kayıt 2026-12-08T17:46:55Z | §2 P2 "log yoksa oluştur" | Mevcut log korunur, silinmez |
 | Yedek anahtarları | `/etc/fonbridge/backup.env` (600, root). Anahtarlar: `R2_BACKUP_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `R2_ACCOUNT_ID`, `BACKUP_AGE_RECIPIENT`, `BACKUP_DATABASE_URL` | §2 P3 "değerleri girin" | Dosya zaten var; üzerine yazılmaz (§2 G1) |
 | Kova | `fonbridge-backups` | Yeni hedef `fonbridge-db-yedek` (AB) | Mevcut kova ayrı; adı farklı |
 | Son otomatik yedek | 2026-12-16T22:30Z, `fonbridge-20261216T223001Z.dump.age`, 9 047 840 bayt, "R2'de doğrulandı", toc_entries=1411 | — | Yükleme log'da doğrulanmış |
-| Ölçülmeyenler | Kovanın bölgesi; kovadaki saklama kuralı; bu kovadan gerçek geri yükleme | Belgelerin bazısı AB ve 30 gün varsayar | Bunlar biliniyormuş gibi yazılmaz |
+| Ölçülmeyenler | Kovanın bölgesi; kovadaki saklama kuralı; bu kovadan gerçek geri yükleme | Belgelerin bazısı AB ve 30 gün varsayar | Bunlar biliniyormuş gibi yazılmaz. Bölge ve saklama kuralı karar 3 ile panelden okunacak (henüz okunmadı) |
 
 **Sonuç:** Canlı yedek hattı var. Bu belgedeki "sıfırdan kurulum" dili kaldırıldı; asıl iş, mevcut hattı
 kesintisiz ve geri alınabilir biçimde AB kovasına taşımaktır.
@@ -55,7 +64,7 @@ test nesnesi yüklenmez (§1.1).
 **Adım 4 — Yeni yazma anahtarı.** R2 → *Manage API tokens* → *Create API token*. İzin: **Object Read & Write**
 (Admin değil). Kapsam: yalnız `fonbridge-db-yedek`. Üç değer: *Account ID*, *Access Key ID*, *Secret Access Key*.
 Parola yöneticisinde tutulur; sohbete ve ekran görüntüsüne girmez. **Mevcut token (`fonbridge-backups` için) bu adımda
-iptal edilmez**; iptal, yeni kova doğrulandıktan ve eski kovanın saklama kararı verildikten sonra ayrıca onaylanır.
+iptal edilmez**; karar 6 gereği yeni kova doğrulanana kadar iptal de silme de yapılmaz; iptal ayrıca onaylanır.
 
 **Adım 5 — age anahtarı.** Önerim: **yeni anahtar üretilmez**; mevcut özel anahtar korunur, çünkü eski yedekler (`fonbridge-backups`
 içindeki) bu anahtarla çözülebilmelidir. Yeni bir alıcı gerekirse eski açık anahtar da listede kalır (age çoklu alıcı).
@@ -67,8 +76,10 @@ içindeki) bu anahtarla çözülebilmelidir. Yeni bir alıcı gerekirse eski aç
 `sudo BACKUP_ENV_FILE=/etc/fonbridge/backup-eu.env bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh`.
 Betik yeni dosyayı ayrı yazar; mevcut `backup.env` dokunulmaz. Sonra yalnız "değerler girildi" yazın.
 
-**Adım 8 — Geri yükleme provası (G7, §5).** Yeni kovada ilk yedek doğrulandıktan sonra; ayrıca **mevcut kovadan** bir
-geri yükleme provası da (izole, canlı DEĞİL) yapılır; bu, RPO iddiasını ilk kez kanıtlar.
+**Adım 8 — Geri yükleme provası (G8, §5; karar 5).** **Mevcut kovadan** (`fonbridge-backups`) indirme ve izole geri yükleme
+provası, yeni kovayı ve G0–G7'yi beklemeden, ayrı ve önce yapılabilir. Önce bölge panelden okunur (karar 3); bölge
+tahmin edilirse yanlış bölgede kova listelenemez ve prova FAIL verir. Yeni kovanın provası G5'ten sonra yapılır.
+Bu prova RPO iddiasını ilk kez kanıtlar.
 
 **Onaylar:** Ajan, canlı sunucuda her ✋ adımı yalnız sizin onayınızla koşar (§2 "kim koşar" sütunu).
 
@@ -85,7 +96,7 @@ Silme kilidi 30 gün olduğu için **test nesnesi yüklenmez**. Doğrulama salt-
 | Yaşam döngüsü `db/` 30 gün | Cloudflare paneli: patron okur | Dur |
 | Token yalnız yeni kovaya, okuma+yazma | G4'te `head-bucket`; G5'te `head-object` (betik içinde) | Token'ı yeniden oluştur |
 | age açık anahtarı geçerli | G4: `age -r` ile yalnız şifreleme denemesi; özel anahtar gerekmez | Dur |
-| Eski kova (`fonbridge-backups`) bölgesi | Cloudflare paneli: patron okur (yalnız okuma) | Bilgi amaçlı; geçişi engellemez ama kayda geçer |
+| Eski kova (`fonbridge-backups`) bölgesi ve saklama kuralı | Karar 3: Cloudflare paneli, patron yalnız okur. **Henüz okunmadı** | Mevcut kovadan prova (G8) bölge okunmadan koşulmaz |
 
 Bu doğrulamalar dolmadan G5'e geçilmez.
 
@@ -111,8 +122,8 @@ Canlı checkout `/opt/fonbridge` olduğu gibi kalır; geçiş onu değiştirmez.
 | G5 | İlk yedek, yeni kovaya ✋ | `sudo BACKUP_ENV_FILE=/etc/fonbridge/backup-eu.env /opt/fonbridge-backup/deploy/vps/backup-to-r2.sh` (cron DEĞİŞMEZ) | `ok: fonbridge-<damga>.dump.age <n> bayt R2'de doğrulandı`; yeni kovada `db/` altında nesne | `FAIL:`; `head-object` hatası; boyut uyuşmazlığı → **kör yeniden deneme yok** | Yeni kovadaki nesne silinemez (kilit 30 gün); token'ı iptal et; eski hat etkilenmedi | ajan (onayla) |
 | G6 | Cron'u geçir ✋ | Yalnız G5 başarılıysa: `/etc/cron.d/fonbridge-backup` satırına `BACKUP_ENV_FILE=/etc/fonbridge/backup-eu.env` ön eki ve betiğin `/opt/fonbridge-backup/` yolu eklenir (değişiklik öncesi dosya G0'da kayıtlı) | `grep -c 'backup-eu.env' /etc/cron.d/fonbridge-backup` → 1 | G5 başarısız ya da G4 eksik → **geçilmez** | G0'daki kopyayı geri koy: `sudo cp -a /root/fonbridge-backup.cron.bak-<tarih> /etc/cron.d/fonbridge-backup` | ajan (onayla) |
 | G7 | Zamanlı çalışma | Cron, sunucu saatiyle 01:30; ertesi gün `sudo tail -n 20 /var/log/fonbridge-backup.log` | Yeni `ok:` satırı, yeni kovada nesne | Satır yok ya da `FAIL` → G6 geri alma | G6 geri alma | ajan (izler) |
-| G8 | Geri yükleme provası ✋ (canlı DEĞİL) | §5: iki kova için ayrı koşum (`fonbridge-db-yedek` ve `fonbridge-backups`) | `PROVA: ok`; `temizlik: konteyner kalan=0, geçici dizin kalan=no` | Herhangi `FAIL` → dur | — (izole) | **patron** |
-| G9 | Eski kovanın kaderi | Eski kovadaki yedekler, eski token'ın iptali, eski kovanın saklama/silme kararı | — | — | — | **patron** (ayrı karar; bu belge silme yetkisi vermez) |
+| G8 | Geri yükleme provası ✋ (canlı DEĞİL; karar 5) | §5: **G0–G7'den bağımsız**, önce yapılabilir. Mevcut kova `fonbridge-backups` için bölge okunmuş olmalı (karar 3). Yeni kova `fonbridge-db-yedek` için G5'ten sonra | `PROVA: ok`; `temizlik: konteyner kalan=0, geçici dizin kalan=no` | Herhangi `FAIL` → dur. Bölge okunmadan koşulmaz | — (izole) | **patron** |
+| G9 | Eski kovanın kaderi | Eski kovadaki yedekler, eski token'ın iptali, eski kovanın saklama/silme kararı | — | Karar 6: yeni kova doğrulanana kadar hiçbiri silinmez | — | **patron** (ayrı karar; bu belge silme yetkisi vermez) |
 
 **Not (G5):** Eski kova ve yeni kova aynı `db/` önekini kullanır; ad çakışması yoktur, çünkü kovalar ayrıdır.
 Eski kovaya yazım G6'ya kadar sürer. Eski yedekler G9 kararına kadar silinmez.
@@ -164,7 +175,9 @@ Adım G3  (patron, kendi SSH oturumu): sudo BACKUP_ENV_FILE=/etc/fonbridge/backu
 Paket B  (ajan, tek onay): G3b + G4 + G4b   (salt-okur kontroller; hiçbir şey yüklenmez)
 Paket C  (ajan, tek onay): G5              (yeni kovaya ilk gerçek yedek)
 Paket D  (ajan, tek onay): G6              (yalnız G5 başarılıysa; cron'u yeni kovaya geçirir)
-Adım G8  (patron): iki kova için geri yükleme provası (izole)
+Adım G8  (patron): geri yükleme provası (izole, canlı değil). G0–G7'den bağımsız, önce yapılabilir:
+         1) mevcut kova `fonbridge-backups`: bölgesi panelden okunduktan sonra `restore-drill-local.sh`
+         2) yeni kova `fonbridge-db-yedek`: G5'ten sonra; bölge sorusuna `eu`
 ```
 
 Kural: Paketler sırayla; bir paketteki herhangi bir satır `FAIL`/`DUR` ise sonraki paket koşulmaz.
@@ -235,7 +248,10 @@ bash <depo>/deploy/vps/restore-drill-local.sh
 ```
 
 Betik sırayla sorar: R2 Account ID, kova adı (Enter = `fonbridge-db-yedek`; **mevcut kova için `fonbridge-backups` yazın**),
-R2 Access Key ID ve Secret (gizli), age özel anahtar dosyasının tam yolu. Sonra:
+**R2 yargı bölgesi** (`eu` = AB kovası; Enter = bölgesiz; başka değer hemen durdurur, sır istenmez), R2 Access Key ID ve Secret
+(gizli), age özel anahtar dosyasının tam yolu. Bölge, `backup-to-r2.sh`'deki `R2_JURISDICTION` ile aynı değerlerdir.
+**Mevcut kova `fonbridge-backups` için bölge henüz bilinmiyor** (karar 3: panelden okunacak). Bölge okunmadan
+bu prova mevcut kovada koşulmaz; yanlış bölge girilirse kova listelenemez ve betik indirmeden FAIL verir. Sonra:
 
 1. En yeni `db/*.dump.age` nesnesini seçer ve indirir (yalnız okuma).
 2. **sha256'yı çözmeden önce** doğrular; uyuşmazsa durur.
@@ -249,11 +265,13 @@ R2 Access Key ID ve Secret (gizli), age özel anahtar dosyasının tam yolu. Son
 6. **Her çıkışta** (başarı ya da hata) konteyneri ve geçici dizini siler; `temizlik: konteyner kalan=…, geçici dizin
    kalan=…` satırı silindiğini kanıtlar.
 
-**Başarıda beklenen son satırlar:** `PROVA: ok …` ve `temizlik: konteyner kalan=0, geçici dizin kalan=no`.
+**Başarıda beklenen satırlar:** bölge seçimi için `yargı bölgesi=AB (R2_JURISDICTION=eu)` ya da `yargı bölgesi=bölgesiz`;
+son satırlar `PROVA: ok …` ve `temizlik: konteyner kalan=0, geçici dizin kalan=no`. Bölge geçersizse beklenen çıktı
+`FAIL: R2_JURISDICTION geçersiz (…)` ve hiçbir R2 çağrısı yoktur.
 
 Provanın canlı veritabanına ve R2'ye yazma yetkisi yoktur: betik yalnız okur ve yerel konteynere geri yükler.
 **Geri yükleme provası henüz canlı kovadan (mevcut ya da yeni) denenmedi**; RPO iddiası bu provayla kanıtlanana kadar
-"doğrulanmamış" kalır.
+"doğrulanmamış" kalır. Karar 5 gereği patron bu provayı ayrı koşacak (G8); bu turda koşulmadı (canlı kova ve gerçek R2 kullanılmadı).
 
 ---
 
@@ -266,8 +284,10 @@ Provanın canlı veritabanına ve R2'ye yazma yetkisi yoktur: betik yalnız okur
   Canlı uygulama etkilenmez.
 - Açık kalanlar: (1) kalp atışı servisi ertelendi (§3; risk kayıtlı); (2) yedek rolü `fabrika` süper kullanıcıdır; RLS'i
   atlar ama süper kullanıcı yetkisi taşır. Ayrı salt-okur yedek rolü önerilir, **ölçülmedi**; (3) KVKK m.9 hukuk
-  görüşü (bölge kararı verildi, görüş bekleniyor); (4) ADR-0013 `fabrika_system` (ayrı onay); (5) §0'daki cron yolu ve
-  saat dilimi çelişkisi (repo kopyası ile canlı checkout); (6) eski kovanın saklama ve silme kararı (G9).
+  görüşü (bölge kararı verildi, görüş bekleniyor); (4) ADR-0013 `fabrika_system` (ayrı onay); (5) **kapandı (17.12.2026,
+  karar 1–2):** cron saat dilimi sunucu saatinde kalır; cron yolu ayrı kopyaya geçer (G2 kopya, G6 cron; uygulama
+  bu adımlarda); (6) eski kovanın silme kararı (G9) **açık**; karar 6 gereği yeni kova doğrulanana kadar silinmez;
+  (7) mevcut kovanın bölgesi ve saklama kuralı (karar 3) **henüz okunmadı**.
 
 ---
 
@@ -281,3 +301,16 @@ Test anahtarı yalnız prova içindir; patron anahtarı değildir. Ölçümler v
 Betikte düzeltme öncesi (eski `restore-drill-local.sh`): `role "fabrika" does not exist` ile `pg_restore` düşüyor.
 
 Bu provada gerçek R2 ve canlı kova kullanılmadı; canlı mevcut hat (§0) bu prova ile doğrulanmış sayılmaz.
+
+---
+
+## 8. Değişiklik notu (17.12.2026, NG-579 7. tur)
+
+- Patron kararları 1–6 bu belgenin başına ve §0, §1.1, §2 (G8, G9), §5, §6 bölümlerine işlendi.
+- `restore-drill-local.sh`: R2 yargı bölgesi sorusu eklendi (`eu` = AB uç noktası; boş = bölgesiz; başka değer hemen
+  durur). Önceki sürüm her zaman AB uç noktasını kuruyordu; bölgesiz kovaya ulaşılamıyordu.
+  Test: `tests/restore-drill-local.test.ts` (önce kırmızı: bölgesiz 1 test ve geçersiz değer 1 test düştü; sonra yeşil).
+- `backup-to-r2.sh`: canlı `backup.env` biçimiyle (bölgesiz, yeni değişken yok) sahte aws ile koşan test eklendi
+  (`tests/backup-to-r2.test.ts`); mevcut betikle ilk koşuda geçti (regresyon kilidi).
+- Cron satırı (`30 1 * * *`) değişmedi; yalnız yorum satırları düzeltildi (`fonbridge-backup.cron`, `backup-to-r2.sh`,
+  `docs/RELEASE_CHECKLIST.md` §4.1).

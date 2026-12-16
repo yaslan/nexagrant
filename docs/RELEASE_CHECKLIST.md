@@ -323,7 +323,7 @@ Yerel yedek ve geri yükleme provası repoda: `pnpm backup:db` (`scripts/backup/
 ### 4.1 Günlük yedek (canlıda çalışıyor; 17.12.2026 ölçümü)
 
 - Yönetilen Postgres seçilirse: sağlayıcının otomatik günlük yedeği + PITR (en az 7 gün). Aşağıdaki mantıksal yedek yine de alınır (sağlayıcı dışı kopya).
-- Kendi sunucumuzda (canlı): cron 01:30 sunucu saatiyle (ölçümde İstanbul = 22:30 UTC). Repo dosyası (`fonbridge-backup.cron`) "01:30 UTC" yazar ve sunucu saati UTC varsayılır; bu uyuşmazlık BACKUP-R2-KURULUM.md §0'da kayıtlı. En erken iş 02:00 UTC'den önce biter (sunucu saati UTC ise).
+- Kendi sunucumuzda (canlı): cron 01:30 sunucu saatiyle (17.12.2026 ölçümü: sunucu saati İstanbul, yani 22:30 UTC). Karar (17.12.2026, patron): cron sunucu saatinde kalır; saat dilimi değişmez, cron satırı (`30 1 * * *`) değiştirilmez. Repo dosyası (`fonbridge-backup.cron`) artık "01:30 UTC" demez; yorumu sunucu saatini ve 22:30 UTC karşılığını yazar. k1-daily-calls 02:00 UTC'de koşar; yedek 22:30 UTC'de başlar. Yedeğin süresi ölçülmedi; "02:00 UTC'den önce biter" varsayımı doğrulanmadı (BACKUP-R2-KURULUM.md §0, §6).
   `pg_dump --format=custom --no-owner --file=fonbridge-$(date -u +%F).dump "$BACKUP_DATABASE_URL"`
   - `BACKUP_DATABASE_URL`: salt okur ama RLS'i atlayabilen ayrı rol (`fabrika_app` RLS yüzünden kiracı satırlarını **göremez**; onunla alınan yedek boş çıkar).
   - `graphile_worker` şeması dahil (kuyruk durumu); `pgvector` uzantısı hedefte kurulu olmalı.

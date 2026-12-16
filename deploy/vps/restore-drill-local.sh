@@ -3,7 +3,11 @@
 #
 #   bash restore-drill-local.sh
 #
-# Sorar: R2 Account ID, kova adı, Access Key ID ve Secret (gizli, ekranda görünmez), age özel anahtar dosyasının yolu.
+# Sorar: R2 Account ID, kova adı, R2 yargı bölgesi (eu = AB kovası; boş = bölgesiz), Access Key ID ve Secret
+# (gizli, ekranda görünmez), age özel anahtar dosyasının yolu.
+# Bölge, backup-to-r2.sh'deki R2_JURISDICTION ile aynı değerleri kullanır; başka bir değerde betik hemen durur.
+# Mevcut kova fonbridge-backups'ın bölgesi Cloudflare panelinden okunana kadar bilinmiyor (BACKUP-R2-KURULUM §0):
+# yanlış bölge girilirse kova listelenemez ve betik indirme yapmadan FAIL ile durur.
 # Akış:
 #   1. R2'de en yeni db/*.dump.age nesnesi seçilir ve indirilir (yalnız okuma).
 #   2. sha256, age ÇÖZMEDEN ÖNCE doğrulanır.
@@ -66,16 +70,24 @@ ask() {
   printf -v "$var" '%s' "$val"
 }
 
-printf '== Geri yükleme provası (R2 AB kovası, izole konteyner; canlı DEĞİL) ==\n'
+printf '== Geri yükleme provası (R2 kovası, izole konteyner; canlı DEĞİL) ==\n'
 ask R2_ACCOUNT_ID "R2 Account ID (32 küçük harf/rakam)" '^[0-9a-f]{32}$'
 ask BUCKET "Yedek kova adı (Enter = $DEFAULT_BUCKET)" '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$|^$'
 BUCKET="${BUCKET:-$DEFAULT_BUCKET}"
+# Yargı bölgesi: backup-to-r2.sh'deki R2_JURISDICTION ile aynı değerler. Geçersiz değerde sır istenmeden durur.
+printf 'R2 yargı bölgesi: "eu" = AB kovası; boş (Enter) = bölgesiz kova: '
+IFS= read -r JURISDICTION || fail "girdi kesildi"
+case "$JURISDICTION" in
+  "") R2_HOST_SUFFIX=""; log "yargı bölgesi=bölgesiz" ;;
+  eu) R2_HOST_SUFFIX=".eu"; log "yargı bölgesi=AB (R2_JURISDICTION=eu)" ;;
+  *) fail "R2_JURISDICTION geçersiz (\"$JURISDICTION\"); yalnız boş ya da eu" ;;
+esac
 ask KEY_ID "R2 Access Key ID (yedek kovasının anahtarı; betik yalnız okur)" '^[0-9a-f]{32}$' secret
 ask KEY_SECRET "R2 Secret Access Key" '^[^[:space:]]{32,256}$' secret
 ask AGE_KEY_FILE "age özel anahtar dosyasının tam yolu (örn. /home/<kullanici>/fonbridge-yedek-ozel.txt)" '^/.+'
 [ -f "$AGE_KEY_FILE" ] || fail "özel anahtar dosyası bulunamadı (yol kontrol edin)"
 
-ENDPOINT="${R2_ENDPOINT_URL:-https://${R2_ACCOUNT_ID}.eu.r2.cloudflarestorage.com}"
+ENDPOINT="${R2_ENDPOINT_URL:-https://${R2_ACCOUNT_ID}${R2_HOST_SUFFIX}.r2.cloudflarestorage.com}"
 export AWS_ACCESS_KEY_ID="$KEY_ID" AWS_SECRET_ACCESS_KEY="$KEY_SECRET" AWS_DEFAULT_REGION=auto
 unset KEY_ID KEY_SECRET
 

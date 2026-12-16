@@ -1,5 +1,8 @@
-# /etc/cron.d/fonbridge-backup — günlük Postgres yedeği, R2 AB kovasına (RELEASE_CHECKLIST §4.1).
-# 01:30 UTC; yedek saat 02:00 UTC'den önce biter (k1-daily-calls ile çakışmaz).
+# /etc/cron.d/fonbridge-backup — günlük Postgres yedeği, R2'ye (RELEASE_CHECKLIST §4.1). Hedef kova backup.env'e bağlı.
+# Zaman: "30 1" SUNUCU saatiyle 01:30'dur; repo UTC varsaymaz. Ölçüm (17.12.2026): sunucu saati İstanbul → 22:30 UTC.
+#   Karar (17.12.2026, patron): cron sunucu saatinde kalır, saat dilimi değişmez.
+# Çakışma: k1-daily-calls 02:00 UTC'de koşar. İstanbul ölçümünde yedek 22:30 UTC'de başlar (3,5 saat önce).
+#   Yedeğin süresi ölçülmedi; "yedek 02:00 UTC'den önce biter" varsayımı bu ölçüme bağlıdır ve doğrulanmadı.
 # Betik, canlı uygulama checkout'undan (/opt/fonbridge) AYRI bir dizinde çalışır (NG-579 P1);
 # bu yüzden yol doğrudan /opt/fonbridge-backup'tır. Kurulum (P4):
 #   sudo install -m 644 /opt/fonbridge-backup/deploy/vps/fonbridge-backup.cron /etc/cron.d/fonbridge-backup

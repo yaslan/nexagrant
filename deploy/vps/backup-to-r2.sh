@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Günlük Postgres yedeği → R2 (RELEASE_CHECKLIST §4.1). Cron: 01:30 UTC.
+# Günlük Postgres yedeği → R2 (RELEASE_CHECKLIST §4.1). Cron: sunucu saatiyle 01:30 (17.12.2026 ölçümü:
+# sunucu saati İstanbul, yani 22:30 UTC; BACKUP-R2-KURULUM §0). Bu betik saat dilimine bağlı değildir.
 #
 #   deploy/vps/backup-to-r2.sh            yedek al → R2'ye yükle → doğrula → kalp atışı
 #   deploy/vps/backup-to-r2.sh --check   KURU KİP (P6 öncesi): hiçbir şey yüklemez, yerel döküm almaz,
