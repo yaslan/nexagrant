@@ -22,6 +22,10 @@ const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
 /** Sorts before every cuid, so `order by id limit 1` picks it whenever it is committed. */
 const RACE_TENANT_ID = '0000ng580race';
 const RUNS = 2;
+/** SIGKILL wall of one `rls:verify` run (runProbe). The test budget below is derived from it. */
+const RUN_WALL_MS = 170_000;
+/** Budget for the whole test: every run can take its full wall, plus setup and cleanup. */
+const TEST_TIMEOUT_MS = RUNS * RUN_WALL_MS + 60_000;
 
 const owner = new pg.Client({ connectionString: OWNER_URL ?? 'postgresql://localhost:5432/unset', connectionTimeoutMillis: 3000 });
 const HAS_DB = Boolean(OWNER_URL && RLS_URL) && (await owner.connect().then(() => true).catch(() => false));
@@ -41,7 +45,7 @@ function runProbe(): Promise<{ status: number | null; out: string }> {
     child.stdout.on('data', (d: Buffer) => (out += d.toString()));
     child.stderr.on('data', (d: Buffer) => (out += d.toString()));
     child.on('error', reject);
-    const timer = setTimeout(() => child.kill('SIGKILL'), 170_000);
+    const timer = setTimeout(() => child.kill('SIGKILL'), RUN_WALL_MS);
     child.on('close', (status) => {
       clearTimeout(timer);
       resolveRun({ status, out });
@@ -100,5 +104,5 @@ describe.skipIf(!HAS_DB)('NG-580: ' + SUITE, () => {
 
     const after = await owner.query<{ n: number }>(`select count(*)::int as n from "Tenant" where id like 'rls-verify%' or id = $1`, [RACE_TENANT_ID]);
     expect(after.rows[0]!.n, 'probe tenants are rolled back with the probe').toBe(0);
-  }, 240_000);
+  }, TEST_TIMEOUT_MS);
 });

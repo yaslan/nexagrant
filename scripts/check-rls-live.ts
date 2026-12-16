@@ -907,7 +907,12 @@ const PROBE_ROW_PURPOSE = 'cross-tenant-job';
  * run dies mid-way (the server aborts the open transaction with the connection).
  * Tenant has no RLS policy, so the measured role can insert it as a plain application write.
  */
-async function insertProbeTenant(m: pg.Client): Promise<string> {
+async function insertProbeTenant(m: pg.Client): Promise<string | null> {
+  // efe80899 guarded this with `existing.has('Tenant')`: on a database without the Tenant table
+  // there is no tenant to point at, so the ProvinceLeadRoute probe is skipped instead of crashing
+  // the run. Same predicate here, read inside the transaction (no set threaded through callers).
+  const reg = await m.query<{ reg: string | null }>(`select to_regclass('"Tenant"')::text as reg`);
+  if (!reg.rows[0]?.reg) return null;
   const slug = `rls-verify-tenant-${randomBytes(6).toString('hex')}`;
   const r = await m.query<{ id: string }>(
     `insert into "Tenant" (id, name, slug, country, "updatedAt") values ($1, 'rls-verify probe', $1, 'TR', now()) returning id`,
