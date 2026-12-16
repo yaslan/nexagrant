@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# NG-579 · Yedek ayar dosyasını patron adına, güvenle yazar (BACKUP-R2-KURULUM.md §1 Adım 6).
+# NG-579 · Yedek ayar dosyasını patron adına, güvenle yazar (BACKUP-R2-KURULUM.md §2.1, adım P3).
 #
 #   sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh
 #
 # Patron bu betiği KENDİ SSH oturumunda çalıştırır; ajan değerleri görmez.
 # - Değerleri tek tek sorar; biçimi kontrol eder, yanlışsa yeniden sorar.
-# - Gizli değerleri (R2 anahtar sırrı) read -s ile alır: ekranda görünmez, yalnız "alındı" yazılır.
-# - Veritabanı bağlantısı, kaynak dosyadan (varsayılan /opt/fonbridge/.env, anahtar DATABASE_URL_MIGRATE)
-#   ekrana basılmadan kopyalanır. Kullanıcı adı fabrika_app ise reddedilir (yedek boş çıkar: RUNBOOK).
+# - Gizli değerleri (R2 anahtar sırrı, kalp atışı adresi) read -s ile alır: ekranda görünmez, yalnız "alındı" yazılır.
+# - Veritabanı bağlantısı, canlı DB kaynağından (varsayılan /opt/fonbridge/deploy/vps/.env.db, anahtar
+#   POSTGRES_PASSWORD) ekrana basılmadan kurulur: kullanıcı fabrika (compose POSTGRES_USER, süper kullanıcı),
+#   sunucu 127.0.0.1 (compose yalnız loopback'e yayımlar). Parola yüzde-kodlanır. Kaynak dosyada
+#   DATABASE_URL_MIGRATE aranmaz: o satır canlıda yoktur (RELEASE_CHECKLIST: kullanılmayanlar).
 # - Sonuç 600 izinli geçici dosyaya yazılır, sonra atomik olarak backup.env'in yerine geçer.
 # - Yalnız "dolu" / "BOS" kontrolü ekrana basılır; hiçbir değer basılmaz.
 # - Yolun varlığı (/etc/fonbridge) P2 ile oluşturulmuş olmalı; yoksa durur.
@@ -16,9 +18,11 @@
 set -euo pipefail
 
 ENV_FILE="${BACKUP_ENV_FILE:-/etc/fonbridge/backup.env}"
-SOURCE_FILE="${BACKUP_DB_SOURCE_FILE:-/opt/fonbridge/.env}"
-DB_SOURCE_KEY="DATABASE_URL_MIGRATE"
-APP_ROLE="fabrika_app"
+DB_SOURCE_FILE="${BACKUP_DB_SOURCE_FILE:-/opt/fonbridge/deploy/vps/.env.db}"
+DB_PASSWORD_KEY="POSTGRES_PASSWORD"
+DB_USER="fabrika"   # compose: POSTGRES_USER (süper kullanıcı; yedek için gerekli, RLS'i atlar)
+DB_NAME="fabrika"
+DB_HOST="127.0.0.1" # compose: "127.0.0.1:${PG_HOST_PORT:-5432}:5432"
 ENV_DIR="$(dirname "$ENV_FILE")"
 
 say() { printf '%s\n' "$*"; }
@@ -31,21 +35,23 @@ if [ -e "$ENV_FILE" ]; then
   [ "$ans" = "evet" ] || fail "iptal edildi; mevcut dosya değişmedi"
 fi
 
-# ask VAR "etiket" REGEX [secret|optional]
+# ask VAR "etiket" REGEX [secret] [optional]
 ask() {
   local var="$1" label="$2" re="$3" mode="${4:-}" val=""
   while :; do
-    if [ "$mode" = "secret" ]; then
+    if [[ "$mode" == *secret* ]]; then
       read -r -s -p "$label (ekranda görünmez): " val || fail "girdi kesildi"
       say ""
     else
       read -r -p "$label: " val || fail "girdi kesildi"
     fi
-    if [ -z "$val" ] && [ "$mode" = "optional" ]; then break; fi
+    if [ -z "$val" ] && [[ "$mode" == *optional* ]]; then break; fi
     if [[ "$val" =~ $re ]]; then break; fi
     say "  biçim uymuyor, tekrar deneyin"
   done
-  if [ "$mode" = "secret" ]; then say "  alındı (ekrana yazılmadı)"; fi
+  if [[ "$mode" == *secret* ]]; then
+    if [ -n "$val" ]; then say "  alındı (ekrana yazılmadı)"; else say "  boş bırakıldı"; fi
+  fi
   printf -v "$var" '%s' "$val"
 }
 
@@ -55,19 +61,44 @@ ask R2_BACKUP_BUCKET "Yedek kova adı (örn. fonbridge-db-yedek)" '^[a-z0-9][a-z
 ask BACKUP_AGE_RECIPIENT "age açık anahtarı (age1 ile başlar)" '^age1[a-z0-9]{58}$'
 ask AWS_ACCESS_KEY_ID "R2 Access Key ID" '^[0-9a-f]{32}$' secret
 ask AWS_SECRET_ACCESS_KEY "R2 Secret Access Key" '^[^[:space:]]{32,256}$' secret
-ask BACKUP_HEARTBEAT_URL "Dış kalp atışı adresi (boş bırakılabilir)" '^https://[^[:space:]]+$' optional
+ask BACKUP_HEARTBEAT_URL "Dış kalp atışı adresi (boş bırakılabilir)" '^https://[^[:space:]]+$' "secret optional"
 
-say "== Veritabanı bağlantısı (kaynak: $SOURCE_FILE, ekrana basılmaz) =="
-[ -f "$SOURCE_FILE" ] || fail "kaynak dosya yok: $SOURCE_FILE"
-db_url="$(grep -E "^${DB_SOURCE_KEY}=" "$SOURCE_FILE" | tail -n 1 | cut -d= -f2- || true)"
-db_url="${db_url#\'}"; db_url="${db_url%\'}"; db_url="${db_url#\"}"; db_url="${db_url%\"}"
-[ -n "$db_url" ] || fail "$SOURCE_FILE içinde $DB_SOURCE_KEY boş ya da yok"
-db_user="$(printf '%s' "$db_url" | sed -E 's#^postgres(ql)?://([^:/@]+).*#\2#')"
-[ "$db_user" != "$db_url" ] || fail "$DB_SOURCE_KEY biçimi tanınmadı (postgresql://...)"
-if [ "$db_user" = "$APP_ROLE" ]; then
-  fail "$DB_SOURCE_KEY uygulama rolü ($APP_ROLE) kullanıyor: yedek boş çıkar. Yedek için süper kullanıcı rolü gerekir (BACKUP-R2-KURULUM §2 P3)."
+say "== Veritabanı bağlantısı (kaynak: $DB_SOURCE_FILE, ekrana basılmaz) =="
+[ -f "$DB_SOURCE_FILE" ] || fail "kaynak dosya yok: $DB_SOURCE_FILE (canlıda deploy/vps/.env.db; RUNBOOK §2)"
+
+# Değer okuma: son eşleşen satır, satır sonu CR ve tek/çift tırnak soyulur (compose .env.db tırnaksız yazılır).
+read_env_value() {
+  local key="$1" file="$2" v
+  v="$(grep -E "^${key}=" "$file" | tail -n 1 | cut -d= -f2- || true)"
+  v="${v%$'\r'}"
+  v="${v#\"}"; v="${v%\"}"
+  printf '%s' "$v"
+}
+
+db_pass="$(read_env_value "$DB_PASSWORD_KEY" "$DB_SOURCE_FILE")"
+[ -n "$db_pass" ] || fail "$DB_SOURCE_FILE içinde $DB_PASSWORD_KEY boş ya da yok"
+db_port="$(read_env_value PG_HOST_PORT "$DB_SOURCE_FILE")"
+db_port="${db_port:-5432}"
+[[ "$db_port" =~ ^[0-9]{2,5}$ ]] || fail "PG_HOST_PORT sayı değil"
+
+# Parola yüzde-kodlanır (URL içinde güvenli). Yalnız ASCII kabul edilir: çok baytlı karakter yanlış kodlanır.
+pct_encode() {
+  local LC_ALL=C s="$1" out="" i c hex
+  for ((i = 0; i < ${#s}; i++)); do
+    c="${s:i:1}"
+    case "$c" in
+      [a-zA-Z0-9._~-]) out+="$c" ;;
+      *) printf -v hex '%%%02X' "'$c"; out+="$hex" ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+if LC_ALL=C grep -q '[^ -~]' <<< "$db_pass"; then
+  fail "$DB_PASSWORD_KEY yalnız ASCII olmalı (yüzde-kodlama için); değer gösterilmez"
 fi
-say "  kullanıcı rolü: $db_user (bağlantı dizesi alındı, ekrana yazılmadı)"
+db_url="postgresql://${DB_USER}:$(pct_encode "$db_pass")@${DB_HOST}:${db_port}/${DB_NAME}"
+unset db_pass
+say "  kullanıcı rolü: $DB_USER, adres: $DB_HOST:$db_port (bağlantı dizesi hazır, ekrana yazılmadı)"
 
 # Değerleri sourcing'e güvenli biçimde yaz: tek tırnak içinde, içerideki ' kaçışlı.
 quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
@@ -97,6 +128,7 @@ for v in BACKUP_DATABASE_URL BACKUP_AGE_RECIPIENT R2_ACCOUNT_ID R2_BACKUP_BUCKET
   val="$(set -a; . "$ENV_FILE"; set +a; eval "printf '%s' \"\${$v:-}\"")"
   if [ -n "$val" ]; then say "$v: dolu"; else say "$v: BOS"; fi
 done
+if grep -q '^BACKUP_HEARTBEAT_URL=' "$ENV_FILE"; then say "BACKUP_HEARTBEAT_URL: dolu"; else say "BACKUP_HEARTBEAT_URL: boş (dış kalp atışı kapalı; yedek yine çalışır, uyarı düşer)"; fi
 if grep -q '^R2_ENDPOINT_URL=' "$ENV_FILE"; then say "UYARI: R2_ENDPOINT_URL bulundu (yalnız test içindir)"; fi
 say "Tamam: $ENV_FILE yazıldı (izin: $(stat -c %a "$ENV_FILE" 2>/dev/null || echo ?))."
-say "Sonraki: 'sudo bash -c ...' kontrolünde 7 satır dolu olmalı; sonra yalnız 'değerler girildi' yazın."
+say "Sonraki: yukarıdaki 7 zorunlu satır 'dolu' olmalı; sonra 'değerler girildi' yazın."

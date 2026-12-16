@@ -1,8 +1,10 @@
 # DB-2 günlük yedek → R2 (AB kovası) — patron adımları ve canlı kurulum planı (NG-579)
 
-**Durum (2026-12-16):** Bu belge plandır, canlıda hiçbir adım koşulmadı; R2'de işlem yapılmadı; sır üretilmedi.
-Patron 16.12.2026'da Adım 1–5'i (kova, kilit, yaşam döngüsü, token, age anahtar çifti) tamamladığını bildirdi.
-Bunlar **patronun beyanıdır, ölçülmedi**; ilk canlı adımda doğrulanacakları §1'de yazılı. Her ✋ adım patron onayı ister.
+**Durum (2026-12-16, 2. tur düzeltmesinden sonra):** Bu belge plandır. Canlıda hiçbir adım koşulmadı; R2'de işlem
+yapılmadı; sır üretilmedi. İzole provada (§7) P3 → `--check` → P6 → P8 uçtan uca koştu; sonuçlar NG-579 raporunda.
+Adım 1–5 (kova, kilit, yaşam döngüsü, token, age anahtar çifti) için tamamlandığı **henüz bildirilmedi**; bunları
+patron yapacak ve sonucu beyan edecek. Beyan edilen her değer **ölçülmemiş** sayılır; ilk kurulumda §1.1 ile doğrulanır.
+Her ✋ adım patron onayı ister.
 Dayanak: `deploy/vps/RUNBOOK.md` §8, `docs/RELEASE_CHECKLIST.md` §4, `docs/DR-DB2-ROLLBACK-PLAN.md` §3–4 (D2, D6, D7).
 
 **Karar (patron, 16.12.2026):** Yedek kovası Cloudflare **AB yargı bölgesinde**. Avukatın KVKK m.9 sorusu açık
@@ -15,40 +17,53 @@ ekran görüntüsüne ya da bu belgeye yazılmaz. Değerleri yalnız patron, ken
 
 ---
 
-## 1. Patron adım listesi
+## 1. Patron adım listesi (yalnız patronun yapacakları)
 
 Cloudflare menü adları değişebilir; bulamazsanız Cloudflare R2 belgesinde aynı konuyu arayın.
 
-**Adım 1 — Yedek kovası (tamam, beyan).** R2 → *Create bucket*, ad `fonbridge-db-yedek`, **bölge: AB yargı bölgesi
+**Adım 1 — Yedek kovası.** R2 → *Create bucket*, ad `fonbridge-db-yedek`, **bölge: AB yargı bölgesi
 (European Union)**. Bu kovaya yalnız `https://<hesap>.eu.r2.cloudflarestorage.com` adresiyle ulaşılır
 (Cloudflare: https://developers.cloudflare.com/r2/reference/data-location/).
 
-**Adım 2 — Silme kilidi, 30 gün (tamam, beyan).** Kova → *Settings* → *Bucket Lock* → süre **30 gün**, önek **boş**
+**Adım 2 — Silme kilidi, 30 gün.** Kova → *Settings* → *Bucket Lock* → süre **30 gün**, önek **boş**
 (kovanın tamamı). Kural "sonsuza kadar" yapılmaz.
 
-**Adım 3 — 30 gün sonra sil (tamam, beyan).** Kova → *Settings* → *Object lifecycle rules* → önek **`db/`**, **30 gün**
+**Adım 3 — 30 gün sonra sil.** Kova → *Settings* → *Object lifecycle rules* → önek **`db/`**, **30 gün**
 sonra sil. Kilit ve yaşam döngüsü ikisi de 30 gün: çakışma yok (§4).
 
-**Adım 4 — Yazma anahtarı (tamam, beyan).** R2 → *Manage API tokens* → *Create API token*. İzin: **Object Read & Write**
+**Adım 4 — Yazma anahtarı.** R2 → *Manage API tokens* → *Create API token*. İzin: **Object Read & Write**
 (Admin değil). Kapsam: yalnız `fonbridge-db-yedek`. Üç değer: *Account ID*, *Access Key ID*, *Secret Access Key*.
 Parola yöneticisinde tutulur; sohbete ve ekran görüntüsüne girmez.
 
-**Adım 5 — age anahtar çifti (tamam, beyan; sizin makinenizde).** `age-keygen -o fonbridge-yedek-ozel.txt`.
+**Adım 5 — age anahtar çifti (sizin makinenizde).** `age-keygen -o fonbridge-yedek-ozel.txt`.
 Açık anahtar (`age1...`) sunucuya girilecek olandır. Özel anahtar (`AGE-SECRET-KEY-...`) sunucuya **hiç konmaz**; iki
 ayrı yerde (parola yöneticisi + şifreli USB) tutulur; masaüstündeki dosya silinir.
+
+**Adım 6 — Kalp atışı servisi (karar bekleniyor, §3).** Bir ping adresi seçip parola yöneticisine koyun.
+
+**Adım 7 — Değerleri sunucuya girmek (P3, §2.1).** Sunucuya kendi SSH oturumunuzla bağlanın ve
+`sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh` çalıştırın. Sonra yalnız "değerler girildi" yazın.
+
+**Adım 8 — Geri yükleme provası (P8, §5).** WSL Ubuntu ve Docker olan makinenizde tek komut:
+`bash <depo>/deploy/vps/restore-drill-local.sh` — betik sırları sorar, yedeği indirir, doğrular, izole konteynere
+geri yükler, sayıları basar ve her çıkışta geçici her şeyi siler.
+
+**Onaylar:** Ajan, canlı sunucuda her ✋ adımı yalnız sizin onayınızla koşar (§2 tablosundaki "kim koşar" sütunu).
+
+---
 
 ### 1.1 Beyan edilen ama henüz ölçülmeyen değerler — ilk canlı adımda nasıl doğrulanır
 
 Silme kilidi 30 gün olduğu için **test nesnesi yüklenmez**: yüklenen her nesne 30 gün silinemez. Doğrulama bu yüzden
-yalnız gerçek ilk yedekle (P6) ve salt-okur kontrollerle yapılır:
+yalnız salt-okur kontrollerle ve gerçek ilk yedekle (P6) yapılır:
 
 | Beyan | Nasıl doğrulanır | Yanlışsa |
 |---|---|---|
-| Kova AB'de | P6'dan önce: `aws s3api head-bucket --bucket fonbridge-db-yedek --endpoint-url https://<hesap>.eu.r2.cloudflarestorage.com` (token'la). Hata yoksa kova bu uç noktada var. | Dur; kova yanlış bölgede |
-| Kilit 30 gün, önek boş | Panel değeri patron tarafından okunup yazılır (API, token yetkisiyle okunamayabilir: ölçülmedi). `get-bucket-lock-configuration` denenir; desteklenmezse yalnız panel beyanı geçerli. | Dur; kilit düzeltilmeden P6 yok |
-| Yaşam döngüsü `db/` 30 gün | Panel değeri; API doğrulaması token yetkisine bağlı | Dur |
-| Token yalnız bu kovaya, okuma+yazma | P6'da `head-object` (betik içinde) okuma iznini ölçer; yetki yoksa P6 `FAIL` verir | Token'ı yeniden oluştur |
-| age açık anahtarı geçerli | Sunucuda yalnız şifreleme (P6 öncesi): betik `age -r` ile şifreler; özel anahtar gerekmez | Dur |
+| Kova AB'de | P3c (`backup-to-r2.sh --check`): `head-bucket` AB uç noktasına (`eu.r2`) yapılır; yalnız okuma, hiçbir şey yüklenmez | Dur; kova yanlış bölgede |
+| Kilit 30 gün, önek boş | Cloudflare paneli: patron okur, değeri yazar. API ile okuma token yetkisine bağlı ve bu yüzden **ölçülmedi** | Dur; kilit düzeltilmeden P6 yok |
+| Yaşam döngüsü `db/` 30 gün | Cloudflare paneli: patron okur | Dur |
+| Token yalnız bu kovaya, okuma+yazma | P3c'de `head-bucket`; P6'da `head-object` (betik içinde) okuma iznini ölçer | Token'ı yeniden oluştur |
+| age açık anahtarı geçerli | P3c: `age -r` ile yalnız şifreleme denemesi; özel anahtar gerekmez | Dur |
 
 Bu doğrulamalar dolmadan P6'ya geçilmez.
 
@@ -56,43 +71,70 @@ Bu doğrulamalar dolmadan P6'ya geçilmez.
 
 ## 2. Tek sıralı kurulum planı
 
-Sıra: **hazırlık (tamam) → sunucu dizinleri → değerler → cron → ilk yedek → geri yükleme provası**. Canlı adımların
-her biri ayrı ✋ onayla ilerler. Canlı checkout `/opt/fonbridge` **370afb8a** ile kalır; plan ona dokunmaz.
+Sıra: **hazırlık → sunucu dizinleri → değerler → kuru kontrol → ilk yedek → cron → geri yükleme provası**.
+**Cron (P4) ilk elle yedekten (P6) SONRA kurulur:** cron önce kurulursa 01:30 UTC'de onaysız, denetimsiz bir ilk
+yedek gider ve 30 gün silinemez. Canlı checkout `/opt/fonbridge` ile kalır; plan ona dokunmaz.
 
-| # | Adım | Komut (özet) | Beklenen çıktı / kanıt | Durma koşulu | Geri alma |
-|---|---|---|---|---|---|
-| P0 | Araçlar | `pg_dump --version` (≥16), `age --version`, `aws --version` (v2), `shasum -v` | Her biri sürüm satırı | Biri yoksa dur | — (yalnız eklenir) |
-| P1 | Betik kopyası ✋ | `git archive <sha> deploy/vps scripts/backup \| ssh … 'sudo tar -x -C /opt/fonbridge-backup'`; `<sha>` = NG-579 birleşik `dev` commit'i (bu belgenin PR'ı) | `sha256sum` değeri kayda geçer; `/opt/fonbridge-backup/deploy/vps/backup-env-setup.sh` var | Commit NG-579 öncesiyse dur | `sudo rm -rf /opt/fonbridge-backup` |
-| P2 | Dizin ve izinler ✋ | `sudo install -d -m 700 /etc/fonbridge /var/backups/fonbridge`; `sudo touch /var/log/fonbridge-backup.log && sudo chmod 640 /var/log/fonbridge-backup.log`; `sudo chown -R root:root /opt/fonbridge-backup` | `ls -ld /etc/fonbridge` → 700 root | İzin farklıysa dur | `sudo rm` ile geri alınır |
-| P3 | Değerler — patron girer ✋ | §2.1: `sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh` → kontrol satırları | 7 satır `dolu`; `R2_ENDPOINT_URL` uyarısı yok | Herhangi `BOS` ya da `DUR:` | `sudo shred -u /etc/fonbridge/backup.env` |
-| P3b | Salt-okur rol kontrolü ✋ | Canlı DB'de `select rolbypassrls from pg_roles where rolname = current_user` (yalnız okuma; `backup.env`'deki rol) | `t` (yedek rolü RLS'i atlar) | `f` → dur; yedek boş çıkar | — |
-| P4 | Cron ✋ | `sudo install -m 644 /opt/fonbridge-backup/deploy/vps/fonbridge-backup.cron /etc/cron.d/fonbridge-backup` (yol artık `/opt/fonbridge-backup`; sed yok) | `grep -c '/opt/fonbridge-backup/' /etc/cron.d/fonbridge-backup` → 1 | Yol `/opt/fonbridge/` içeriyorsa dur | `sudo rm /etc/cron.d/fonbridge-backup` |
-| P5 | Disk payı | `df -h /var/backups`; DB boyutu salt-okur: `select pg_size_pretty(pg_database_size(current_database()))` | Boş alan ≥ 3 × DB boyutu | Yetersizse dur | — |
-| P6 | İlk elle yedek ✋ | §1.1 doğrulamaları → `sudo /opt/fonbridge-backup/deploy/vps/backup-to-r2.sh` | `ok: fonbridge-<damga>.dump.age <n> bayt R2'de doğrulandı`; `kalp atışı gönderildi` ya da açık `UYARI` | `FAIL:` satırı; `head-object` hatası; boyut uyuşmazlığı → **kör yeniden deneme yok** | R2 nesnesi silinemez (kilit 30 gün); token'ı iptal et, P4 geri al |
-| P7 | Zamanlı çalışma | Cron 01:30 UTC; ertesi gün `sudo tail -n 20 /var/log/fonbridge-backup.log` | Yeni `ok:` satırı | Satır yok ya da `FAIL` | P4 geri alma |
-| P8 | Geri yükleme provası ✋ (canlı DEĞİL) | §5 | §5 sırası ve sonuçlar | Herhangi adım başarısız | — (izole ortam) |
-| P9 | Ayda bir prova | RUNBOOK §8.2 (ayda bir, elle) | `restore-drill.log` satırı | `fail` | — |
+"Kim koşar": **ajan** = bu depoyu yürüten ajan, yalnız patron onayından sonra; **patron** = sizin kendi oturumunuz.
 
-**Not (P6):** P6 canlı veritabanını okur ve R2'ye yazar. İlk yedek gerçek dökümdür; ayrıca test nesnesi yüklenmez (kilit).
+| # | Adım | Komut (özet) | Beklenen çıktı / kanıt | Durma koşulu | Geri alma | Kim koşar |
+|---|---|---|---|---|---|---|
+| P0 | Araçlar ✋ | §2.2 (age, AWS CLI v2; pg_dump ≥16 zaten var) | `pg_dump --version` ≥16; `age --version`; `aws --version` (v2) | Biri yok ya da imza doğrulanamadı | §2.2 | ajan (onayla) |
+| P1 | Betik kopyası ✋ | `git archive <sha> deploy/vps scripts/backup \| ssh … 'sudo tar -x -C /opt/fonbridge-backup'`; `<sha>` = NG-579'un birleşik `dev` commit'i | `sha256sum` değeri kayda geçer; `/opt/fonbridge-backup/deploy/vps/backup-env-setup.sh` var | Commit NG-579 öncesiyse dur | `sudo rm -rf /opt/fonbridge-backup` | ajan (onayla) |
+| P2 | Dizin ve izinler ✋ | `sudo install -d -m 700 /etc/fonbridge /var/backups/fonbridge`; `sudo touch /var/log/fonbridge-backup.log && sudo chmod 640 /var/log/fonbridge-backup.log`; `sudo chown -R root:root /opt/fonbridge-backup` | `ls -ld /etc/fonbridge` → 700 root | İzin farklıysa dur | `sudo rm` ile geri alınır | ajan (onayla) |
+| P3 | Değerler ✋ | §2.1: `sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh` | Zorunlu 7 satır `dolu`; `BACKUP_HEARTBEAT_URL` dolu ya da açıkça boş | Herhangi `BOS`, `DUR:` | `sudo shred -u /etc/fonbridge/backup.env` | **patron** |
+| P3b | Salt-okur rol kontrolü ✋ | Canlı DB'de: `select rolsuper, rolbypassrls from pg_roles where rolname='fabrika'` (yalnız okuma) | `true` / `true` (yedek rolü RLS'i atlar) | İkisi de `false` → dur; yedek boş çıkar | — | ajan (onayla) |
+| P3c | Kuru kontrol ✋ | `sudo /opt/fonbridge-backup/deploy/vps/backup-to-r2.sh --check` | Her satır `KONTROL ok`; son satır `KONTROL sonucu: HAZIR`; çıkış 0. Yükleme, yerel döküm, kalp atışı yok | Herhangi `KONTROL FAIL` → dur, düzelt, yeniden koş | — (yalnız okur) | ajan (onayla) |
+| P5 | Disk payı | `df -h /var/backups`; `select pg_size_pretty(pg_database_size(current_database()))` (salt-okur) | Boş alan ≥ 3 × DB boyutu (P3c bunu zaten ölçer) | P3c "boş alan yetersiz" | — | ajan (onayla) |
+| P6 | İlk elle yedek ✋ | §1.1 doğrulamaları tamam → `sudo /opt/fonbridge-backup/deploy/vps/backup-to-r2.sh` | `ok: fonbridge-<damga>.dump.age <n> bayt R2'de doğrulandı`; `kalp atışı gönderildi` ya da açık `UYARI` | `FAIL:` satırı; `head-object` hatası; boyut uyuşmazlığı → **kör yeniden deneme yok** | R2 nesnesi silinemez (kilit 30 gün); token'ı iptal et, P4 yok | ajan (onayla) |
+| P4 | Cron ✋ | `sudo install -m 644 /opt/fonbridge-backup/deploy/vps/fonbridge-backup.cron /etc/cron.d/fonbridge-backup` (yol `/opt/fonbridge-backup`; sed yok) | `grep -c '/opt/fonbridge-backup/' /etc/cron.d/fonbridge-backup` → 1 | P6 başarılı değilse **kurulmaz**; yol `/opt/fonbridge/` içeriyorsa dur | `sudo rm /etc/cron.d/fonbridge-backup` | ajan (onayla) |
+| P7 | Zamanlı çalışma | Cron 01:30 UTC; ertesi gün `sudo tail -n 20 /var/log/fonbridge-backup.log` | Yeni `ok:` satırı | Satır yok ya da `FAIL` | P4 geri alma | ajan (izler) |
+| P8 | Geri yükleme provası ✋ (canlı DEĞİL) | §5: `bash <depo>/deploy/vps/restore-drill-local.sh` (patronun WSL makinesi) | `PROVA: ok`; `temizlik: konteyner kalan=0, geçici dizin kalan=no` | Herhangi `FAIL` → dur | — (izole; canlıya dokunmaz) | **patron** |
+| P9 | Ayda bir prova | P8 aynı betik, ayda bir; ek olarak RUNBOOK §8.2 | Log satırı | `FAIL` | — | patron |
 
-### 2.1 Adım 6 — değerleri sunucuya girmek (patron, kendi SSH oturumunda; ajan görmez)
+**Not (P6):** P6 canlı veritabanını okur ve R2'ye yazar. İlk yedek gerçek dökümdür; test nesnesi yüklenmez (kilit).
+
+### 2.1 Adım P3 — değerleri sunucuya girmek (patron, kendi SSH oturumunda; ajan görmez)
 
 1. Sunucuya kendi terminalinizden bağlanın (P2 tamamlanmış olmalı).
 2. Çalıştırın: `sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh`
 3. Betik sırayla sorar: R2 Account ID, kova adı, age açık anahtarı, Access Key ID (gizli), Secret Access Key (gizli),
-   isteğe bağlı kalp atışı adresi (§3). Gizli değerler ekranda görünmez; yazılan değer gösterilmez.
-4. Veritabanı bağlantısı, sunucudaki `/opt/fonbridge/.env` içindeki `DATABASE_URL_MIGRATE` satırından **ekrana basılmadan**
-   kopyalanır. Kullanıcı `fabrika_app` ise betik reddeder (bu rol yedekte boş döküm verir).
+   isteğe bağlı kalp atışı adresi (gizli; boş bırakılabilir). Gizli değerler ekranda görünmez.
+4. Veritabanı bağlantısı, canlı `deploy/vps/.env.db` içindeki `POSTGRES_PASSWORD` değerinden **ekrana basılmadan**
+   kurulur: kullanıcı `fabrika` (compose'daki süper kullanıcı), adres `127.0.0.1:<PG_HOST_PORT veya 5432>`.
+   Kaynak dosya yoksa betik durur. Parola yüzde-kodlanır.
 5. Betik `/etc/fonbridge/backup.env` dosyasını 600 izinle yazar ve yalnız `dolu` / `BOS` satırlarını gösterir.
-6. Sonra sadece "değerler girildi" yazın. Ajan bu adımı kontrol eder; değerleri istemez.
+6. Sonra sadece "değerler girildi" yazın. Ajan P3c ile kontrol eder; değerleri istemez.
 
-### 2.2 Kalan patron adımları (sırayla, kopyalanabilir)
+### 2.2 Adım P0 — eksik araçlar (ajan, onayla; sürümler ve imza doğrulamalı)
+
+`pg_dump` zaten PGDG 16 ile gelir (P0'da yalnız sürüm). Eksikse:
+
+```bash
+# age (Ubuntu 24.04 deposu; değişiklik: /usr/bin/age)
+sudo apt-get install -y age
+age --version                       # beklenen: 1.x
+# AWS CLI v2 (resmî paket; imza doğrulamalı). Anahtar: AWS belgesindeki resmî yayımcı anahtarı; parmak izi belgeden kontrol edilir.
+cd "$(mktemp -d)"
+curl -fsSLo awscliv2.zip     https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip
+curl -fsSLo awscliv2.zip.sig https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip.sig
+gpg --import aws-cli-publickey        # AWS belgesindeki dosya; parmak izi kontrol edilmeden import edilmez
+gpg --verify awscliv2.zip.sig awscliv2.zip   # beklenen: "Good signature"
+unzip -q awscliv2.zip && sudo ./aws/install
+aws --version                          # beklenen: aws-cli/2.x
+```
+
+**Geri alma:** `sudo apt-get remove -y age`; AWS CLI için `sudo rm -rf /usr/local/aws-cli /usr/local/bin/aws /usr/local/bin/aws_completer`.
+Bu adımlar yalnız araç ekler; canlı uygulamanın paketlerine dokunmaz.
+
+### 2.3 Sonraki patron adımları (kopyalanabilir)
 
 ```text
-1) Kalp atışı servisini seçin (§3). Adresi parola yöneticisine koyun.
-2) Sunucuda: sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh   (P3, 2.1)
+1) Kalp atışı servisini seçin (§3); adresi parola yöneticisine koyun.
+2) Sunucuda (SSH): sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh     (P3)
 3) "değerler girildi" yazın.
-4) P3b, P4, P5 ve P6 için onayınızı verin (her biri ayrı).
+4) Sırayla onay verin: P0, P1, P2, P3b, P3c, P6, P4 (her biri ayrı onay).
+5) Kendi WSL makinenizde: bash <depo>/deploy/vps/restore-drill-local.sh                 (P8)
 ```
 
 ---
@@ -110,7 +152,7 @@ belgesinden doğrulanmalı):
 
 | Seçenek | Ne yapar | Artısı | Eksisi |
 |---|---|---|---|
-| A. Healthchecks.io (öneri) | Ping URL'si; periyot + tolerans; süre dolunca e-posta/bildirim | Açık kaynak, ping URL modeli betikle birebir; kurulum tek URL | Ücretsiz katmanın limitleri belgeden kontrol edilmeli |
+| A. Healthchecks.io (öneri) | Ping URL'si; periyot + tolerans; süre dolunca e-posta/bildirim | Ping URL modeli betikle birebir; kurulum tek URL | Ücretsiz katmanın limitleri belgeden kontrol edilmeli |
 | B. Better Stack Heartbeats | Heartbeat URL'si; süre dolunca uyarı | Aynı şirketin izleme ürünleriyle entegre | Hesap ve ek ürün bağımlılığı |
 | C. Cronitor | Cron izleme; ping URL | Cron'a özel arayüz | Ücretli planlar ve ayrıntılar belgeden kontrol edilmeli |
 
@@ -124,8 +166,8 @@ tolerans** ayarlanır (cron 01:30 UTC).
 
 ## 4. Silme kilidi ile 30 gün silme kuralı çakışıyor mu?
 
-Cloudflare belgesi (Bucket Lock, 2026-12-16 kontrol): kilit kuralları yaşam döngüsü kurallarına **öncelikli**; kilitli
-nesne yaşam döngüsüyle silinmez. Kilit ve yaşam döngüsü süresi ikisi de 30 gün ve önek `db/`: nesne yüklendikten
+Cloudflare belgesine göre (**bu oturumda doğrulanmadı; ilk kurulumdan önce resmî R2 belgesinden teyit edilmeli**):
+kilit kuralları yaşam döngüsü kurallarına öncelikli olmalı; kilitli nesne yaşam döngüsüyle silinmez. Kilit ve yaşam döngüsü süresi ikisi de 30 gün ve önek `db/`: nesne yüklendikten
 30 gün sonra iki koşul da dolar; silme bu andan sonra yapılır. **Çakışma yok.**
 
 - Kilit > yaşam döngüsü: silme gecikir; 30 gün hedefi tutmaz.
@@ -136,51 +178,40 @@ nesne yaşam döngüsüyle silinmez. Kilit ve yaşam döngüsü süresi ikisi de
 yapamaz. Anahtar çalınsa bile kilitli yedekler 30 gün silinemez ve üzerine yazılamaz; anahtar yeni nesne yazabilir.
 Bu kabul edilmiş risktir.
 
-**Token izni:** R2'de yalnız dört ad var: *Admin Read & Write*, *Admin Read only*, *Object Read & Write*,
-*Object Read only*. "Yalnız yazma" **yok**. En dar seçenek *Object Read & Write* + kovaya sınırlama. Nedeni: betik
+**Token izni:** Cloudflare R2 token izin adları (bu oturumda panelden doğrulanmadı; patron Create API token ekranında
+teyit eder): *Object Read & Write* ve benzeri. "Yalnız yazma" seçeneği **olmayabilir**; olmadığında en dar okuma+yazma
+seçilir. En dar seçenek *Object Read & Write* + kovaya sınırlama. Nedeni: betik
 `head-object` ile boyutu doğrular; AWS'de bu için `s3:GetObject` gerekir. R2'nin S3 uyumluluğu bu noktada ayrıca
 doğrulanmadı; P6'da ölçülecek.
 
 ---
 
-## 5. Geri yükleme provası (patron; izole ortam; canlı DEĞİL) — P8
+## 5. Geri yükleme provası (P8; patron; izole ortam; canlı DEĞİL)
 
-**Yer:** patronun makinesi ya da yalnız bu iş için açılmış izole bir VM. **Canlı sunucuda yapılmaz**; özel anahtar
-canlıda bulunmaz. Özel anahtar yalnız bu oturumda, patronun kontrolünde, geçici olarak kullanılır. Ajan anahtarı görmez,
-istemez; adımlar yalnız komut ve beklenen sonucu verir.
+**Yer:** patronun WSL Ubuntu makinesi ve Docker. **Canlı sunucuda yapılmaz**; özel anahtar canlıda bulunmaz. Ajan
+anahtarı görmez, istemez.
 
-Önce, R2 erişimini ayarlayın (değerler patronun parola yöneticisinde; komutlara yazmayın, ortam değişkeni olarak
-kendi oturumunuzda verin):
+**Tek komut:**
 
 ```bash
-export AWS_ACCESS_KEY_ID='<parola yöneticisinden>'        # yalnız bu oturum
-export AWS_SECRET_ACCESS_KEY='<parola yöneticisinden>'    # yalnız bu oturum
-export AWS_DEFAULT_REGION=auto
-EP='https://<hesap-kimligi>.eu.r2.cloudflarestorage.com'  # AB uç noktası; hesap kimliği panelden
+bash <depo>/deploy/vps/restore-drill-local.sh
 ```
 
-1. Listele ve indir (token okuma izni gerekir):
-   ```bash
-   aws s3 ls "s3://fonbridge-db-yedek/db/" --endpoint-url "$EP"
-   aws s3 cp "s3://fonbridge-db-yedek/db/<ad>.dump.age" . --endpoint-url "$EP"
-   aws s3 cp "s3://fonbridge-db-yedek/db/<ad>.dump.age.sha256" . --endpoint-url "$EP"
-   ```
-2. **Şifreli dosyayı age çözmeden önce doğrula** (sha256 dosyası çözüm sonrası kontrol edilmez; bu sıra şart):
-   ```bash
-   shasum -a 256 -c "<ad>.dump.age.sha256"     # beklenen: OK
-   ```
-3. Çöz (özel anahtar patronun makinesinde; dosya geçici):
-   ```bash
-   age -d -i fonbridge-yedek-ozel.txt -o "<ad>.dump" "<ad>.dump.age"
-   ```
-   Çözüm sonrası `fonbridge-yedek-ozel.txt` ve `<ad>.dump` izole ortamda kalır; provadan sonra silinir.
-4. Sürücü kümesi: hedef kümede `fabrika_app` **ve** `fabrika_system` rolleri olmalı (`pg-app-role.sh`). Provada
-   `CREATE ROLE fabrika_app NOLOGIN NOBYPASSRLS; CREATE ROLE fabrika_system NOLOGIN NOBYPASSRLS;`.
-5. Drill (betik repodan): `RESTORE_ADMIN_URL=… BACKUP_DATABASE_URL=… bash scripts/backup/pg-restore-drill.sh <ad>.dump` → `ok`.
-6. Gerçek geri yükleme provası: boş DB'ye `pg-restore.sh`; sonra `db:rls` ve `rls:verify --require-db`, üç URL birlikte
-   hedefe çevrilerek (RUNBOOK §8.2 adım 3).
-7. Süreyi ölçün (RTO; D3 ≤4 sa). Sonuç satırını (sayılar ve süre) yazın; hiçbir URL ya da anahtar yazılmaz.
-8. Provadan sonra: `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY`; çözülmüş dosyaları silin.
+Betik sırayla sorar: R2 Account ID, kova adı (Enter = `fonbridge-db-yedek`), R2 Access Key ID ve Secret (gizli),
+age özel anahtar dosyasının tam yolu. Sonra:
+
+1. En yeni `db/*.dump.age` nesnesini seçer ve indirir (yalnız okuma).
+2. **sha256'yı çözmeden önce** doğrular; uyuşmazsa durur.
+3. `age -d` ile geçici dizinde çözer (özel anahtar kopyalanmaz).
+4. İzole konteyner (`pgvector/pgvector:pg16`, rastgele parola, ağa yayımlanmaz) kurar; `fabrika_app` ve
+   `fabrika_system` rollerini oluşturur; `pg_restore --exit-on-error` çalıştırır.
+5. Tablo başına satır sayısı, RLS durumu ve süreyi basar. Satır içeriği ve sır basılmaz.
+6. **Her çıkışta** (başarı ya da hata) konteyneri ve geçici dizini siler; `temizlik: konteyner kalan=…, geçici dizin
+   kalan=…` satırı silindiğini kanıtlar.
+
+**Başarıda beklenen son satırlar:** `PROVA: ok …` ve `temizlik: konteyner kalan=0, geçici dizin kalan=no`.
+
+Provanın canlı veritabanına ve R2'ye yazma yetkisi yoktur: betik yalnız okur ve yerel konteynere geri yükler.
 
 ---
 
@@ -190,6 +221,15 @@ EP='https://<hesap-kimligi>.eu.r2.cloudflarestorage.com'  # AB uç noktası; hes
   (hedef kümede yoksa betik reddeder). Canlıda bu rolü oluşturmak ADR-0013 uygulamasıdır; ayrı patron onayı gerekir.
 - Geri alma: P4 cron dosyasını kaldır → yeni yedek üretilmez. R2 nesneleri kilit süresince silinemez (beklenen).
   Token'ı Cloudflare'de iptal et → yazma biter. Canlı uygulama etkilenmez.
-- Açık kalanlar: (1) kalp atışı servisi seçimi (patron, §3); (2) yedek rolü `DATABASE_URL_MIGRATE`'in BYPASSRLS
-  olduğu P3b'de ölçülecek; ayrı salt-okur yedek rolü önerilir ama **ölçülmedi**; (3) KVKK m.9 hukuk görüşü (bölge
-  kararı verildi, görüş bekleniyor); (4) ADR-0013 `fabrika_system` (ayrı onay).
+- Açık kalanlar: (1) kalp atışı servisi seçimi (patron, §3); (2) yedek rolü `fabrika` süper kullanıcıdır; RLS'i
+  atlar ama süper kullanıcı yetkisi taşır. Ayrı salt-okur yedek rolü önerilir, **ölçülmedi**; (3) KVKK m.9 hukuk
+  görüşü (bölge kararı verildi, görüş bekleniyor); (4) ADR-0013 `fabrika_system` (ayrı onay).
+
+---
+
+## 7. İzole prova (NG-579, 2026-12-16)
+
+Canlıya benzer kurulum: Postgres 16 + pgvector; süper kullanıcı `fabrika`; `fabrika_owner` süper kullanıcı değil,
+BYPASSRLS; `graphile_worker` şeması; RLS politikalı tablo. Yerel S3 uyumlu depo (`cgr.dev/chainguard/minio`).
+`.env.db` gerçek biçimde (`POSTGRES_PASSWORD`, `PG_HOST_PORT`). Ölçümler ve ham çıktılar NG-579 raporunda.
+Test kopyasında yalnız `FONBRIDGE_REPO` ve `BACKUP_DIR` satırları değişti (`/opt` ve `/var/backups` sudo ister).

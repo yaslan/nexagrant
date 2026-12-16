@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Günlük Postgres yedeği → R2 (RELEASE_CHECKLIST §4.1). Cron: 01:30 UTC.
 #
-#   deploy/vps/backup-to-r2.sh
+#   deploy/vps/backup-to-r2.sh            yedek al → R2'ye yükle → doğrula → kalp atışı
+#   deploy/vps/backup-to-r2.sh --check   KURU KİP (P6 öncesi): hiçbir şey yüklemez, yerel döküm almaz,
+#                                        kalp atışı göndermez. Araçlar, DB rolü (süper kullanıcı ya da
+#                                        BYPASSRLS), kova erişimi (head-bucket), age ile deneme şifrelemesi
+#                                        (yalnız açık anahtar), boş alan. Her madde KONTROL ok|FAIL basar.
 #
 # Sıra: scripts/backup/pg-backup.sh (pg_dump custom + pg_restore --list + SHA-256)
 # → en yeni dökümü ve .sha256 dosyasını R2 yedek kovasına kopyala → uzak boyutu yerel
@@ -53,6 +57,72 @@ case "$R2_JURISDICTION" in
   *) fail "R2_JURISDICTION geçersiz (\"$R2_JURISDICTION\"); yalnız boş ya da eu" ;;
 esac
 ENDPOINT="${R2_ENDPOINT_URL:-https://${R2_ACCOUNT_ID}${R2_HOST_SUFFIX}.r2.cloudflarestorage.com}"
+
+# KURU KİP (--check): yükleme, yerel döküm, kalp atışı yok. Yalnız okuma ve açık anahtarla deneme şifrelemesi.
+if [ "${1:-}" = "--check" ]; then
+  export AWS_DEFAULT_REGION=auto
+  rc=0
+  ok()  { log "KONTROL ok: $*"; }
+  bad() { log "KONTROL FAIL: $*"; rc=1; }
+  tmpd="$(mktemp -d)"
+  trap 'rm -rf "$tmpd"' EXIT
+
+  for t in pg_dump pg_restore psql age aws shasum; do
+    if command -v "$t" >/dev/null 2>&1; then ok "araç $t: $(command -v "$t")"; else bad "araç $t yok"; fi
+  done
+
+  # Veritabanı rolü: yedek RLS'i atlamalı (süper kullanıcı ya da BYPASSRLS); yoksa döküm boş çıkar.
+  if [ -n "${BACKUP_DATABASE_URL:-}" ] && source "$REPO/scripts/backup/pg-url.sh" && pg_url_split BACKUP_DATABASE_URL 2>/dev/null; then
+    if role_row="$(PGPASSWORD="$PG_PASS" psql "$PG_CONN" -X -A -t -c "select rolsuper::text || ' ' || rolbypassrls::text from pg_roles where rolname = current_user" 2>/dev/null)"; then
+      read -r sup byp <<< "$role_row" || true
+      if [ "${sup:-}" = "true" ] || [ "${byp:-}" = "true" ]; then
+        ok "DB rolü yedeğe uygun (süper=$sup, bypassrls=$byp); bağlantı dizesi gösterilmez"
+      else
+        bad "DB rolü RLS'i atlamıyor (süper=$sup, bypassrls=$byp): yedek boş çıkar"
+      fi
+      db_bytes="$(PGPASSWORD="$PG_PASS" psql "$PG_CONN" -X -A -t -c "select pg_database_size(current_database())" 2>/dev/null || echo 0)"
+    else
+      bad "veritabanına bağlanılamadı (BACKUP_DATABASE_URL; parola/rol/adres)"
+      db_bytes=0
+    fi
+  else
+    bad "BACKUP_DATABASE_URL ayrıştırılamadı (pg-url.sh)"
+    db_bytes=0
+  fi
+
+  # Boş alan: en az 3 × veritabanı boyutu (RUNBOOK P5).
+  mkdir -p "$BACKUP_DIR"
+  free_kb="$(df -Pk "$BACKUP_DIR" | awk 'NR==2{print $4}')"
+  need=$(( ${db_bytes:-0} * 3 ))
+  if [ $(( free_kb * 1024 )) -ge "$need" ]; then
+    ok "boş alan yeterli ($BACKUP_DIR: ${free_kb} KB, gereken ≥ $need bayt)"
+  else
+    bad "boş alan yetersiz ($BACKUP_DIR: ${free_kb} KB; gereken ≥ $need bayt)"
+  fi
+
+  # age: yalnız açık anahtarla şifreleme denemesi (özel anahtar gerekmez).
+  if printf 'fonbridge-kontrol\n' | age -r "$BACKUP_AGE_RECIPIENT" -o "$tmpd/probe.age" 2>/dev/null && [ -s "$tmpd/probe.age" ]; then
+    ok "age açık anahtarı şifreliyor (deneme dosyası üretildi ve silinecek)"
+  else
+    bad "age açık anahtarıyla şifreleme başarısız (BACKUP_AGE_RECIPIENT biçimi)"
+  fi
+
+  # Kova: yalnız erişim denemesi (nesne yüklenmez; kilit 30 gün silinmez). Hata metni bastırılır (hesap kimliği içerir).
+  if aws s3api head-bucket --bucket "$R2_BACKUP_BUCKET" --endpoint-url "$ENDPOINT" >/dev/null 2>&1; then
+    ok "kova erişilebilir (head-bucket, uç nokta: AB yargı bölgesi=${R2_JURISDICTION:-bölgesiz})"
+  else
+    bad "kova erişilemiyor (head-bucket): uç nokta, token izni ya da kova adı; ayrıntı bastırıldı"
+  fi
+
+  if [ -n "${BACKUP_HEARTBEAT_URL:-}" ]; then
+    ok "kalp atışı adresi tanımlı (kuru kipte gönderilmez)"
+  else
+    log "UYARI: dış kalp atışı kapalı (BACKUP_HEARTBEAT_URL boş)"
+  fi
+
+  if [ "$rc" -eq 0 ]; then log "KONTROL sonucu: HAZIR (P6 kapısı açık; yine de patron onayı)"; else log "KONTROL sonucu: DUR"; fi
+  exit "$rc"
+fi
 
 # 1) Yerel yedek (şifreleme ve doğrulama pg-backup.sh içinde).
 bash "$REPO/scripts/backup/pg-backup.sh"

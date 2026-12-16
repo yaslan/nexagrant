@@ -476,14 +476,23 @@ DB-1 (Supabase) için uyarlanmadı. Supabase'in yedek politikası ve bu veritaba
 
 ### 8.1 Günlük yedek (kur; yalnız yerel prova veya uyarlamadan sonra)
 
+Sıra (NG-579): P3 değerler → P3c `backup-to-r2.sh --check` → P6 ilk elle yedek → **sonra** cron. Cron ilk
+elle yedekten önce kurulmaz. Tam adım tablosu ve "kim koşar" sütunu: `deploy/vps/BACKUP-R2-KURULUM.md` §2.
+
 ```bash
-✋ sudo install -m 600 /dev/null /etc/fonbridge/backup.env   # sonra değerleri doldur
-✋ sudo install -m 644 /opt/fonbridge/deploy/vps/fonbridge-backup.cron /etc/cron.d/fonbridge-backup
+# P3: değerleri sunucuda betik sorar (gizli değerler ekranda görünmez; dosya 600 yazılır)
+✋ sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh
+# P3c: kuru kontrol (yükleme, yerel döküm, kalp atışı yok)
+✋ sudo /opt/fonbridge-backup/deploy/vps/backup-to-r2.sh --check
+# P6 sonrası (ilk elle yedek başarılıysa): cron
+✋ sudo install -m 644 /opt/fonbridge-backup/deploy/vps/fonbridge-backup.cron /etc/cron.d/fonbridge-backup
 ```
 
-`/etc/fonbridge/backup.env` içinde: `BACKUP_DATABASE_URL` (süper kullanıcı `fabrika`, `127.0.0.1`),
-`BACKUP_AGE_RECIPIENT` (açık anahtar), `R2_ACCOUNT_ID`, `R2_BACKUP_BUCKET`, `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY`, `FONBRIDGE_REPO` (ayrı kopya, ör. `/opt/fonbridge-backup`; canlı checkout'a
+`/etc/fonbridge/backup.env` (betik yazar): `BACKUP_DATABASE_URL` (kaynak: canlı `deploy/vps/.env.db` içindeki
+`POSTGRES_PASSWORD`; kullanıcı `fabrika`, `127.0.0.1:<PG_HOST_PORT veya 5432>`; parola yüzde-kodlanır),
+`BACKUP_AGE_RECIPIENT` (açık anahtar), `R2_ACCOUNT_ID`, `R2_BACKUP_BUCKET`, `R2_JURISDICTION=eu`,
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, isteğe bağlı `BACKUP_HEARTBEAT_URL` (başarıda tek GET; sır
+sayılır, log'a yazılmaz), `FONBRIDGE_REPO` (ayrı kopya, ör. `/opt/fonbridge-backup`; canlı checkout'a
 dokunulmaz). R2 token'ı **yalnız bu kovaya sınırlı, `Object Read & Write`** izniyle ayrı bir token olmalı.
 Cloudflare'de "yalnız yazma" izni **yoktur**; betik `head-object` ile boyut doğrular, bu da okuma ister
 (`s3:GetObject`). Token kovaya sınırlanır; uygulama anahtarından ayrıdır.
