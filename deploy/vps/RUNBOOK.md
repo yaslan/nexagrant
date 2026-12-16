@@ -26,7 +26,7 @@ Dosyalar (hepsi `deploy/vps/` altında):
 | `.env` (sunucuda, git'e girmez) | yalnız compose interpolasyonu: `WEB_HOST_PORT`, `PG_HOST_PORT`. RUNBOOK §2 |
 | `.env.db.example` | veritabanı sır ADLARI (`POSTGRES_PASSWORD`, `OWNER_DATABASE_URL`); değer yok. Sunucuda `.env.db` olarak kopyalanır. DB-2'de (canlı) iki satır: `POSTGRES_PASSWORD` ve `OWNER_DATABASE_URL`; `postgres` konteyneri ve `ops.sh` okur. RUNBOOK §2, §4-D |
 | `backup-to-r2.sh` | günlük `pg_dump` → yerel → R2 + boyut doğrulama (yerel Postgres için; DB-1'e uyarlanmadı, §8) |
-| `fonbridge-backup.cron` | `/etc/cron.d` girdisi (01:30 UTC) |
+| `fonbridge-backup.cron` | `/etc/cron.d` girdisi (01:30; cron sunucu saatiyle çalışır. 17.12 ölçümünde sunucu saati İstanbul: 22:30 UTC. Repo, UTC varsayıyor; ayrıntı §8.1) |
 | `bootstrap-roles.sql` | ilk kurulum rolleri (yalnız yerel prova): `fabrika_owner`, `fabrika_jobs`, pgvector |
 | `ops.sh` | DB işleri: `bootstrap` (yalnız yerel), `r1`, `diff`, `push` (yalnız boş DB), `rls-role`, `rls`, `migrate`, `seed`, `verify` |
 
@@ -54,7 +54,7 @@ Dosyalar (hepsi `deploy/vps/` altında):
 - **DB bağlantısı TLS'siz (DB-2, ölçüldü):** `SHOW ssl` = `off`; Postgres yalnız `127.0.0.1` ve compose iç
   ağında. Patron kararı A (K5). `sslmode=verify-full` ve `certs/supabase-prod-ca-2021.crt` yalnız DB-1'e
   dönülürse geçerlidir.
-- **Canlı yedek:** §8.1 betiği DB-2'ye uygundur (yerel süper kullanıcı). R2 hedefi ve cron ayrı patron kararıdır
+- **Canlı yedek (17.12.2026 düzeltmesi):** günlük R2 yedeği canlıda çalışıyor (cron; ilk kayıt 2026-12-08, son otomatik 2026-12-16T22:30Z). §8.1 betiği DB-2'ye uygundur (yerel süper kullanıcı). Kova bölgesi ve saklama kuralı ölçülmedi; AB kovası geçişi ayrı patron onayıdır
   (K14, §4-D). Bu belge, yedeğin alındığını varsaymaz.
 - **`docker compose config` sırları ekrana basar.** Çıktıyı paylaşma, log'a koyma.
 
@@ -74,7 +74,7 @@ ss -ltnp | grep -E ':(22|80|443|8443|3000|6081)\b'      # hangi servis hangi por
 free -h; swapon --show; df -h /
 docker --version; docker compose version                # yoksa "command not found" olarak kaydedilir
 id deploy 2>&1                                          # kullanıcı yoksa "no such user"
-timedatectl | grep -E 'Time zone|NTP'                   # UTC olmalı (yedek ve cron saatleri UTC)
+timedatectl | grep -E 'Time zone|NTP'                   # UTC önerilir; 17.12 ölçümünde sunucu saati İstanbul. Yedek cron'u sunucu saatiyle koşar (01:30 yerel = 22:30 UTC)
 nc -vz -w 5 smtp.hostinger.com 465                      # giden SMTP 465 erişilebilir mi (yalnız deneme)
 ```
 
@@ -280,14 +280,14 @@ dış erişim (`nc -z <sunucu-ip> 5432`) kapalı kalmalıdır.
 **Güncelleme migrasyonu:** dolu veritabanında `ops.sh push` ÇALIŞTIRILMAZ. §4-C'deki (a)–(d) sırası kullanılır;
 Supabase önkoşullarının yerine taze bir `pg_dump` yedeği alınır. (DB-2 üzerinde güncelleme henüz koşulmadı.)
 
-**Yedek (elle; cron ve R2 kurulu DEĞİL, aynı diskte durur):**
+**Yedek (elle; aynı diskte durur. 17.12.2026 düzeltmesi: günlük R2 yedeği canlıda ÇALIŞIYOR, bkz. §8.1):**
 
 ```bash
 (umask 077; docker exec fonbridge-postgres pg_dump -U fabrika -d fabrika -Fc   > /var/backups/fonbridge-db/fabrika-$(date -u +%Y%m%dT%H%M%SZ).dump)
 docker exec -i fonbridge-postgres pg_restore -l < <dosya> | grep -c 'TABLE DATA'   # 0 olmamalı
 ```
 
-Günlük şifreli R2 yedeği için §8.1 betiği DB-2'ye uygundur; R2 hedefi ve cron ayrı patron kararıdır.
+Günlük şifreli R2 yedeği canlıda çalışıyor (cron `/etc/cron.d/fonbridge-backup`; ölçüm 17.12.2026, §8.1). AB kovasına geçiş ayrı ve sonradan patron onayıyla yapılır.
 
 Geri dönüş planı (dört senaryo, RPO/RTO önerileri, patron kararları D1–D8): `docs/DR-DB2-ROLLBACK-PLAN.md` (NG-576). Bu makinede DB-2 geri dönüşü yalnız DNS değildir; veritabanındaki yazılar hesaba katılır.
 
@@ -440,7 +440,8 @@ docker compose -f deploy/vps/docker-compose.prod.yml ps
 
 Her geri alma adımı canlıyı değiştirir; her biri ayrı patron onayı gerektirir. Onay bir geri almayı kapsar.
 
-> NG-576 (2026-12-16): Dört senaryo (S1 uygulama, S2 migrasyon, S3 VPS kaybı, S4 eski barındırma), her biri için RPO/RTO önerisi ve patron kararları (D1–D8) `docs/DR-DB2-ROLLBACK-PLAN.md` içinde. Aşağıdaki komutlar **belgede yazıyor, canlıda doğrulanmadı**; S3 için dış yedek (R2) bugün kurulu değildir.
+> NG-576 (2026-12-16): Dört senaryo (S1 uygulama, S2 migrasyon, S3 VPS kaybı, S4 eski barındırma), her biri için RPO/RTO önerisi ve patron kararları (D1–D8) `docs/DR-DB2-ROLLBACK-PLAN.md` içinde. Aşağıdaki komutlar **belgede yazıyor, canlıda doğrulanmadı**.
+> NG-579 düzeltmesi (2026-12-17): S3 için dış yedek (R2) bugün **canlıda çalışıyor** (lider salt-okur ölçümü; son otomatik yedek 2026-12-16T22:30Z). Önceki "kurulu değildir" ifadesi yanlıştı. Geri yükleme bu kovadan henüz denenmedi.
 
 Uygulama geri alma (şema değişmediyse):
 
@@ -474,10 +475,18 @@ Vekil (§5.1) önce kaldırılır ya da DNS geri alınır; ikisi birden değişm
 DB-1 (Supabase) için uyarlanmadı. Supabase'in yedek politikası ve bu veritabanı için ayrı bir yedek kararı
 **✋ patron kararıdır** (K14). Bu bölüm, DB-1 için yedek alındığını varsaymaz.
 
-### 8.1 Günlük yedek (kur; yalnız yerel prova veya uyarlamadan sonra)
+### 8.1 Günlük yedek
 
-Sıra (NG-579): P3 değerler → P3c `backup-to-r2.sh --check` → P6 ilk elle yedek → **sonra** cron. Cron ilk
-elle yedekten önce kurulmaz. Tam adım tablosu ve "kim koşar" sütunu: `deploy/vps/BACKUP-R2-KURULUM.md` §2.
+**Canlı durum (lider salt-okur ölçümü, 17.12.2026):** cron çalışıyor; `/etc/cron.d/fonbridge-backup` sunucu saatiyle
+01:30 (İstanbul, 22:30 UTC) koşuyor; log `/var/log/fonbridge-backup.log`. Canlıda cron, yukarıdaki kurulum sırasından
+ÖNCE kurulmuş görünüyor ve betiği `/opt/fonbridge/deploy/vps/` altından (canlı checkout) çağırıyor; BACKUP-R2-KURULUM.md
+P1/P4 ise ayrı kopya `/opt/fonbridge-backup` ister. Bu fark kapatılmadı (bkz. BACKUP-R2-KURULUM.md §0). Aşağıdaki
+kurulum adımları, bu canlı durum düşünülerek, mevcut yedeğin üzerine yazmadan okunmalıdır.
+
+Aşağıdaki sıra (NG-579) **sıfırdan kurulum** içindir (canlıda yedek hattı yokken). Canlıda hat zaten çalışıyor; bu durumda
+değişiklik `deploy/vps/BACKUP-R2-KURULUM.md` §2'deki **geçiş** sırasıyla (G0–G9) yapılır: eski `backup.env` ve cron yedeklenir,
+yeni kova ayrı env dosyasıyla doğrulanır, cron yalnız ilk yeni yedek başarılıysa değiştirilir. Tam adım tablosu ve "kim koşar"
+sütunu aynı dosyada.
 
 ```bash
 # P3: değerleri sunucuda betik sorar (gizli değerler ekranda görünmez; dosya 600 yazılır)

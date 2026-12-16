@@ -12,14 +12,14 @@
 | DB-2 canlı veritabanı | `deploy/vps/RUNBOOK.md` §4-D: PG 16.16, yalnız `127.0.0.1` yayını, TLS yok (K5) | NG-567 ölçümü (2026-12-06) bildirmiş; bu planda yeniden ölçülmedi |
 | Yedek betiği | `scripts/backup/pg-backup.sh` (repoda VAR) | Yerel prova dışında çalıştırılmadı |
 | Yerel yedek (sunucuda, aynı disk) | RUNBOOK §4-D: elle `docker exec … pg_dump -Fc` → `/var/backups/fonbridge-db/` | **Düzenli çalıştırılıyor mu: bilinmiyor.** Bu planda ölçülmedi |
-| Günlük R2 yedeği | `deploy/vps/backup-to-r2.sh` + `fonbridge-backup.cron` (repoda VAR); RUNBOOK §4-D: "cron ve R2 kurulu DEĞİL" | **Kurulu değil** (belge bunu açıkça söylüyor) |
+| Günlük R2 yedeği | `deploy/vps/backup-to-r2.sh` + `fonbridge-backup.cron` (repoda VAR). Belge (RUNBOOK §4-D, RELEASE_CHECKLIST §4) 16.12.2026'da "kurulu değil" diyordu | **Canlıda ÇALIŞIYOR** (lider salt-okur ölçümü, 17.12.2026): `/etc/cron.d/fonbridge-backup` her gece 01:30 sunucu saati (İstanbul; UTC karşılığı 22:30); log `/var/log/fonbridge-backup.log`; ilk kayıt 2026-12-08T17:46:55Z; son otomatik yedek 2026-12-16T22:30Z, `fonbridge-20261216T223001Z.dump.age`, 9 047 840 bayt, "R2'de doğrulandı", toc_entries=1411. **Ölçülmeyenler:** kovanın bölgesi, kovadaki saklama kuralı, bu kovadan gerçek geri yükleme. Bu belgedeki repo değişiklikleri canlıya uygulanmadı. |
 | `age` şifreleme anahtarı | K8 (patron kasası) | Açık karar |
 | R2 kovası ve yazma token'ı | K8 | Açık karar |
 | Dış kalp atışı (yedek başarısızlık uyarısı) | K9 / RELEASE_CHECKLIST §5.3 | Açık karar |
 | DB-1 (Supabase) geri dönüş hedefi | K13 (proje, bölge, host teyidi yok) | **Doğrulanamadı**: DB-1'in hâlâ erişilebilir olup olmadığı belgede yazmıyor |
 | Restore provası | `pg-restore-drill.sh` (izole konteyner) | Bu planın §5'inde izole DB'de koşuldu (ham çıktı ve süre raporda) |
 
-**Sonuç:** Bugün canlıda çalışan **otomatik yedek yoktur** (belge kanıtıyla). Tek yedek, sunucunun kendi diskindeki elle alınan dökümdür; sunucu kaybında o da yok olur. Bu, aşağıdaki S3 senaryosunda RPO'yu belirsiz kılar.
+**Sonuç (17.12.2026 düzeltmesi):** Canlıda **günlük otomatik yedek ÇALIŞIYOR** ve R2'ye yazıyor (yukarıdaki satır; lider salt-okur ölçümü). Önceki sürüm "otomatik yedek yoktur" diyordu; bu yanlıştı ve düzeltildi. Yerel kopya (sunucu diski) hâlâ aynı disktedir; dış kopya R2'dedir. R2 kovasının bölgesi, saklama kuralı ve kovadan geri yükleme **ölçülmedi**; S3 RPO'su bu yüzden aşağıda yalnız "en fazla ~24 sa" olarak ve geri yükleme doğrulanmadan yazılır.
 
 ## 2. Senaryolar
 
@@ -55,15 +55,15 @@ Her senaryoda RPO = "kabul edilebilir en fazla veri kaybı" (öneri), RTO = "hiz
 ### S3 — VPS kaybı (sunucu, disk ya da container verisi yok)
 
 - **Tetikleyici:** Hostinger KVM 4 erişilemez, disk bozuk, ya da `fonbridge_pgdata` silinir.
-- **Mevcut durum:** Yerel döküm aynı diskte (§1). Disk kaybında yedek de gider. **Canlıda bu senaryo için dış yedek bugün YOKTUR** (R2 cron kurulu değil).
-- **Adımlar (dış yedek kurulduktan sonra hedeflenen hâl):**
+- **Mevcut durum (17.12.2026, lider ölçümü):** Canlıda R2'ye günlük şifreli yedek yazılıyor (§1). Yerel döküm aynı diskte; disk kaybında o gider, R2 kopyası kalır. Kovanın bölgesi ve kovadan geri yükleme **ölçülmedi**.
+- **Adımlar (mevcut R2 yedeğinden geri dönüş; geri yükleme henüz canlı kovadan denenmedi):**
   1. Yeni VPS (KVM 4 ya da yedek sağlayıcı), Docker, CloudPanel/DNS (RUNBOOK §1–§3).
   2. `.env.prod` ve `.env.db` patron kasasından yeniden girilir (RELEASE_CHECKLIST §2; `AUTH_SECRET`, `CALENDAR_ENCRYPTION_KEY` kaybı geri dönülmez).
   3. R2'den en yeni `fonbridge-<damga>.dump.age` ve `.sha256` indirilir; `age -d -i <özel-anahtar>` ile çözülür (özel anahtar sunucuda **yoktur**; patron kasasından geçici alınır).
   4. `sha256sum -c`; boş DB'ye `pg-restore.sh` (§4.4 adım 3); `db:rls`, `rls:verify --require-db`.
   5. Uygulama başlatılır; DNS gerekiyorsa yeni IP'ye (TTL 300 — RUNBOOK §3).
   6. K1 (`run-k1-daily.ts`) ve sonraki işler çalışır; silinmiş kayıtların yeniden silinmesi için `users-scheduled-deletion` ve `public-lead-cleanup` elle koşulur (RELEASE_CHECKLIST §4.1).
-- **Dış yedek kurulmadan bu senaryo için RPO tanımsızdır:** en iyi durumda ilk yedek alındığı andan bu yana, en kötü durumda tüm veri. Bu, patronun en önemli kararıdır (§4 Karar 2).
+- **RPO (günlük yedek varken):** en fazla ~24 sa (cron günlük; kayıp = son başarılı R2 yedeği ile olay anı arası). Son otomatik yedek 2026-12-16T22:30Z; bu, 17.12 ölçümündeki son kayıttır. **Doğrulanmamış:** bu RPO, R2'den gerçek bir geri yükleme ile kanıtlanmadı; yedeğin okunabilirliği (`age -d`, geri yükleme) canlı kovadan henüz denenmedi. Ayrıca yedek başarısızlığı dışarı bildirilmez (D7 ertelendi): sessiz kırılma, RPO'yu günlerce büyütebilir.
 - **RTO (öneri):** 4 saat (RELEASE_CHECKLIST §4.2 önerisi). Yeni VM kurulumu dahil; ölçülmedi.
 - **Sorumlu:** Patron (sunucu sağlayıcısı ve sırlar), de-gnd (geri yükleme ve doğrulama).
 
@@ -84,7 +84,7 @@ Her senaryoda RPO = "kabul edilebilir en fazla veri kaybı" (öneri), RTO = "hiz
 
 | Seçenek | RPO (tahmini) | Kurulum | Maliyet/risk | Öneri |
 |---|---|---|---|---|
-| A. Günlük döküm (RUNBOOK §8.1 / `backup-to-r2.sh`) | en fazla ~24 sa | Repoda hazır; R2 kovası, token, `age` anahtarı, cron gerekli | Düşük | **Başlangıç önerisi** |
+| A. Günlük döküm (RUNBOOK §8.1 / `backup-to-r2.sh`) | en fazla ~24 sa | **Canlıda çalışıyor** (17.12 ölçümü; kova `fonbridge-backups`). AB kovasına (`fonbridge-db-yedek`) geçiş ayrı ve sonradan onaylanacak (BACKUP-R2-KURULUM.md) | Düşük | **Başlangıç önerisi** (uygulanmakta) |
 | B. Günde 4 döküm (6 saatte bir) | ~6 sa | A ile aynı; cron ve saklama artar | Orta: R2 yazma sayısı ve yerel disk | Pilot yoğunlaşınca |
 | C. Sürekli arşivleme (WAL/PITR: pgBackRest ya da WAL-G) | dakikalar | Yeni araç, ayrı kart; repoda yok | Yüksek: kurulum ve işletim | Canlı yük ve kayıp toleransı netleşince |
 
@@ -97,7 +97,7 @@ Saklama (karar 2026-12-16, patron): yerelde 7 gün (betik), R2'de **30 gün** (y
 | # | Karar | Seçenekler | Öneri | Neden |
 |---|---|---|---|---|
 | D1 | RPO hedefi | ≤24 sa (A) / ≤6 sa (B) / dakikalar (C) | ≤24 sa (A) | Pilot ölçeği; C'nin işletim yükü yüksek. **Karar: A (≤ 24 sa, günlük yedek), kullanıcı, 2026-12-15 23:08.** |
-| D2 | Dış yedek (S3 için) | Kurulsun (A + R2) / kurulmasın | **Kurulsun** — S3 şu an RPO tanımsız. **Karar: A (R2'ye günlük şifreli kopya), kullanıcı, 2026-12-16.** | Yerel yedek aynı diskte |
+| D2 | Dış yedek (S3 için) | Kurulsun (A + R2) / kurulmasın | **Kurulsun.** **Karar: A (R2'ye günlük şifreli kopya), kullanıcı, 2026-12-16.** Durum (17.12): canlıda çalışıyor; AB kovası geçişi ayrı onay bekliyor (**patron kararı:** mevcut yedek sürer). | Yerel yedek aynı diskte |
 | D3 | RTO hedefi | ≤4 sa / ≤1 sa (sıcak yedek VM, ek maliyet) | ≤4 sa | RELEASE_CHECKLIST §4.2 önerisi. **Karar: A (≤ 4 sa), kullanıcı, 2026-12-15 23:09.** |
 | D4 | S4 geri dönüş yolu | (a) DNS / (b) veri taşıma / (c) bakım + karar | (c) ile başla | DB-1 teyidi (K13) yok. **Karar: C (bakım modu, sonra karar), kullanıcı, 2026-12-16.** |
 | D5 | DB-1 (Supabase) teyidi | Proje, bölge, host, erişilebilirlik | Teyit edilsin | S4 için şart. **Karar: A (canlı erişim ve son veri durumu kontrol edilsin; her okuma için ayrı onay), kullanıcı, 2026-12-16. Henüz koşulmadı.** |
@@ -137,9 +137,10 @@ Sınırlar (açıkça):
 ## 6a. Açık kalan doğrulamalar
 
 - Canlıda `pg_dump` süresi ve boyutu (ölçüm için ayrı patron onayı).
-- Dış yedek (R2) uçtan uca: yükleme, boyut eşleşmesi, geri indirme ve `age -d`.
+- Dış yedek (R2) uçtan uca, CANLI kovadan: geri indirme, sha256 kontrolü, `age -d` ve geri yükleme. (Yükleme ve boyut eşleşmesi lider tarafından log satırıyla görüldü; geri indirme/çözme/geri yükleme görülmedi.) İzole provada (NG-579, BACKUP-R2-KURULUM.md §7) yerel S3 uyumlu depoyla denendi; gerçek R2 ile denenmedi.
 - Hostinger/DNS tarafı S4 için: DB-1 erişilebilirliği (K13).
 
 ## 7. Değişiklik notları
 
 - 2026-12-16 (NG-576): Plan eklendi. RUNBOOK §7 ve §8'e bağlantılar ve durum notları eklendi. ADR-0012 ve RELEASE_CHECKLIST §4 güncellendi.
+- 2026-12-17 (NG-579 belge turu): Lider salt-okur ölçümüne göre günlük R2 yedeği canlıda çalışıyor. §1 (günlük R2 satırı, sonuç), §2 S3 (mevcut durum, RPO ~24 sa, doğrulanmamış geri yükleme), §3 A seçeneği, §4 D2 ve §6a güncellendi. "Otomatik yedek yoktur" ifadesi düzeltildi.
