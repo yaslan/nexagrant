@@ -899,6 +899,24 @@ async function expectedPolicy(
 const PROBE_ROW_PURPOSE = 'cross-tenant-job';
 
 /**
+ * NG-580: the probe's own tenant. A probe row that points at a shared Tenant (`select id from
+ * "Tenant" order by id limit 1`) fails with a foreign-key error when another test deletes that
+ * tenant between the read and the write: the read sees the committed row through the snapshot,
+ * the FK check sees it gone. This tenant is inserted INSIDE the caller's open transaction, so no
+ * other session can see or delete it, and the caller ROLLS BACK: nothing persists, also when the
+ * run dies mid-way (the server aborts the open transaction with the connection).
+ * Tenant has no RLS policy, so the measured role can insert it as a plain application write.
+ */
+async function insertProbeTenant(m: pg.Client): Promise<string> {
+  const slug = `rls-verify-tenant-${randomBytes(6).toString('hex')}`;
+  const r = await m.query<{ id: string }>(
+    `insert into "Tenant" (id, name, slug, country, "updatedAt") values ($1, 'rls-verify probe', $1, 'TR', now()) returning id`,
+    [slug]
+  );
+  return r.rows[0]!.id;
+}
+
+/**
  * NG-183 (NG-175 review Düşük-2): on an empty table "0 rows outside the scope" measured
  * nothing — a foreign `FOR SELECT USING (true)` policy on an empty PublicLead passed
  * rls:verify. So before a read is counted, the measured role writes one probe row per
@@ -958,7 +976,6 @@ async function probeSystemScopeTable(
   spec: (typeof SYSTEM_SCOPE_TABLES)[number],
   rlsOn: boolean,
   expectedRows: number,
-  tenantId: string | null,
   /** NG-569: the BYPASSRLS owner; the in-scope count is compared with its count in one snapshot. */
   truth: pg.Client
 ): Promise<{ failures: string[]; checks: string[] }> {
@@ -980,20 +997,25 @@ async function probeSystemScopeTable(
   }
 
   const id = `rls-verify-${randomBytes(6).toString('hex')}`;
-  const insert = spec.insert(id, tenantId);
-  if (!insert) {
-    checks.push(`${table}: sistem kapsamı dışında INSERT ölçülmedi — veritabanında Tenant yok`);
-  } else {
-    await m.query('begin');
-    try {
-      await m.query(...insert);
-      failures.push(`${table}: sistem kapsamı DIŞINDA INSERT kabul edildi.`);
-    } catch (e) {
-      if (isRlsViolation(e)) checks.push(`${table}: sistem kapsamı dışında INSERT reddedildi`);
-      else failures.push(`${table}: INSERT beklenmeyen hatayla düştü — ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`);
-    } finally {
-      await m.query('rollback');
+  // NG-580: the tenant the write points at is created in this same transaction and rolled back
+  // with it (see insertProbeTenant). A shared Tenant row could be deleted before the write.
+  await m.query('begin');
+  try {
+    const tenantId = await insertProbeTenant(m);
+    const insert = spec.insert(id, tenantId);
+    if (!insert) {
+      checks.push(`${table}: sistem kapsamı dışında INSERT ölçülmedi — bu tabloya yazım tanımlı değil`);
+    } else {
+      try {
+        await m.query(...insert);
+        failures.push(`${table}: sistem kapsamı DIŞINDA INSERT kabul edildi.`);
+      } catch (e) {
+        if (isRlsViolation(e)) checks.push(`${table}: sistem kapsamı dışında INSERT reddedildi`);
+        else failures.push(`${table}: INSERT beklenmeyen hatayla düştü — ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`);
+      }
     }
+  } finally {
+    await m.query('rollback');
   }
 
   if (spec.noDelete) {
@@ -1021,6 +1043,8 @@ async function probeSystemScopeTable(
       const base = Number(
         (await truth.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(table)}`)).rows[0]?.n ?? -1
       );
+      // NG-580: this attempt's own tenant; it rolls back with the attempt (40001 retry included).
+      const tenantId = await insertProbeTenant(m);
       const probe = await addProbeRows(m, [table], tenantId);
       tryFailures.push(...probe.failures);
       tryChecks.push(...probe.checks);
@@ -1330,7 +1354,7 @@ async function probePurposeTables(
     await m.query('begin isolation level repeatable read');
   }
   try {
-    const tenantId = (await m.query<{ id: string }>('select id from "Tenant" order by id limit 1')).rows[0]?.id ?? null;
+    const tenantId = await insertProbeTenant(m);
     // NG-183: one probe row per system_scope table first, so a closed purpose reads 0 of N
     // real rows instead of 0 of 0. Visible to this transaction only; rolled back below.
     const probe = await addProbeRows(
@@ -1760,7 +1784,7 @@ async function probeSealBindsPurpose(m: pg.Client): Promise<{ failures: string[]
 
   await m.query('begin');
   try {
-    const tenantId = (await m.query<{ id: string }>('select id from "Tenant" order by id limit 1')).rows[0]?.id ?? null;
+    const tenantId = await insertProbeTenant(m);
     const probe = await addProbeRows(m, tables.filter((t) => t !== 'AuditEvent'), tenantId);
     failures.push(...probe.failures);
     const expertId = `rls-verify-${randomBytes(6).toString('hex')}`;
@@ -2446,13 +2470,10 @@ async function main() {
     // The catalogue finding is reported with the behavioural ones, after the probes ran,
     // so one run shows both the drifted policy set and the read it leaks (NG-183).
     failures.push(...policySetDrift);
-    const probeTenantId = existing.has('Tenant')
-      ? ((await truth.client.query<{ id: string }>('select id from "Tenant" order by id limit 1')).rows[0]?.id ?? null)
-      : null;
     for (const spec of SYSTEM_SCOPE_TABLES) {
       if (!existing.has(spec.table)) continue;
       const rows = Number((await truth.client.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(spec.table)}`)).rows[0]?.n ?? 0);
-      const probe = await probeSystemScopeTable(sys, spec, rlsOn.has(spec.table), rows, probeTenantId, truth.client);
+      const probe = await probeSystemScopeTable(sys, spec, rlsOn.has(spec.table), rows, truth.client);
       failures.push(...probe.failures);
       checks.push(...probe.checks);
     }
