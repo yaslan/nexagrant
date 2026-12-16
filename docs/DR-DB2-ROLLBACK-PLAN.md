@@ -90,7 +90,7 @@ Her senaryoda RPO = "kabul edilebilir en fazla veri kaybı" (öneri), RTO = "hiz
 
 Ek (her seçenekte): **her güncelleme ve her migrasyon öncesi elle döküm** (RUNBOOK §4-D, §6 adım 0). Bu, sıklıktan bağımsız zorunludur.
 
-Saklama önerisi: yerelde 7 gün (betik), R2'de yaşam döngüsü kuralı (RELEASE_CHECKLIST §4.1 "4 hafta / 12 ay") — **bu katmanlar betikte yok**, kova panelinde tanımlanır. Saklama süresi KVKK imha takvimini etkiler (`docs/legal/processing-register.md`).
+Saklama (karar 2026-12-16, patron): yerelde 7 gün (betik), R2'de **30 gün** (yaşam döngüsü kuralı + Bucket Lock 30 gün; bkz. `deploy/vps/BACKUP-R2-KURULUM.md` §4). **Bu katmanlar betikte yok**, kova panelinde tanımlanır. Saklama süresi KVKK imha takvimini etkiler (`docs/legal/processing-register.md` §15, hukuk onayı bekliyor).
 
 ## 4. Patron kararı gereken maddeler
 
@@ -101,7 +101,7 @@ Saklama önerisi: yerelde 7 gün (betik), R2'de yaşam döngüsü kuralı (RELEA
 | D3 | RTO hedefi | ≤4 sa / ≤1 sa (sıcak yedek VM, ek maliyet) | ≤4 sa | RELEASE_CHECKLIST §4.2 önerisi. **Karar: A (≤ 4 sa), kullanıcı, 2026-12-15 23:09.** |
 | D4 | S4 geri dönüş yolu | (a) DNS / (b) veri taşıma / (c) bakım + karar | (c) ile başla | DB-1 teyidi (K13) yok. **Karar: C (bakım modu, sonra karar), kullanıcı, 2026-12-16.** |
 | D5 | DB-1 (Supabase) teyidi | Proje, bölge, host, erişilebilirlik | Teyit edilsin | S4 için şart. **Karar: A (canlı erişim ve son veri durumu kontrol edilsin; her okuma için ayrı onay), kullanıcı, 2026-12-16. Henüz koşulmadı.** |
-| D6 | `age` özel anahtarı ve R2 token'ı (K8) | Patron kasası / başka | Patron kasası; token yalnız yazma | RUNBOOK §8.1. **Karar: A (patron yönetir; anahtar yalnız parola yöneticisinde), kullanıcı, 2026-12-16.** |
+| D6 | `age` özel anahtarı ve R2 token'ı (K8) | Patron kasası / başka | Patron kasası; token `Object Read & Write`, yalnız yedek kovasına sınırlı (Cloudflare'de "yalnız yazma" izni yok; `head-object` okuma ister) | RUNBOOK §8.1, `deploy/vps/BACKUP-R2-KURULUM.md` §1. **Karar: A (patron yönetir; anahtar yalnız parola yöneticisinde, ikinci kopya ayrı yerde), kullanıcı, 2026-12-16.** |
 | D7 | Dış kalp atışı (K9) | Var / yok | Var | Yedek sessiz başarısızlığı için. **Karar: A (harici izleme servisi kurulsun), kullanıcı, 2026-12-16.** |
 | D8 | Yedekten geri yükleme provası sıklığı | Ayda bir / üç ayda bir | Ayda bir | RELEASE_CHECKLIST §4.2 önerisi. **Karar: A (ayda bir), kullanıcı, 2026-12-16.** |
 

@@ -483,7 +483,15 @@ DB-1 (Supabase) için uyarlanmadı. Supabase'in yedek politikası ve bu veritaba
 
 `/etc/fonbridge/backup.env` içinde: `BACKUP_DATABASE_URL` (süper kullanıcı `fabrika`, `127.0.0.1`),
 `BACKUP_AGE_RECIPIENT` (açık anahtar), `R2_ACCOUNT_ID`, `R2_BACKUP_BUCKET`, `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY`. R2 token'ı **yalnız yedek kovasına yazabilen** ayrı bir token olmalı.
+`AWS_SECRET_ACCESS_KEY`, `FONBRIDGE_REPO` (ayrı kopya, ör. `/opt/fonbridge-backup`; canlı checkout'a
+dokunulmaz). R2 token'ı **yalnız bu kovaya sınırlı, `Object Read & Write`** izniyle ayrı bir token olmalı.
+Cloudflare'de "yalnız yazma" izni **yoktur**; betik `head-object` ile boyut doğrular, bu da okuma ister
+(`s3:GetObject`). Token kovaya sınırlanır; uygulama anahtarından ayrıdır.
+
+**Ön koşul (kurulumdan önce):** kurulum adımları ve patron sırası `deploy/vps/BACKUP-R2-KURULUM.md`'de.
+Yedek kendi başına `fabrika_system` gerektirmez; geri yükleme ve drill ise hedef kümede `fabrika_app` **ve**
+`fabrika_system` rollerini ister (`scripts/backup/pg-app-role.sh`, ADR-0013). Canlıda `fabrika_system` yoksa
+geri yükleme reddedilir (fail-closed).
 
 Elle bir kez koş ve çıktıyı gör:
 
@@ -495,8 +503,13 @@ Elle bir kez koş ve çıktıyı gör:
 Kanıt olarak log satırını rapora koy. Başarısız cron çıkış kodunu `/var/log/fonbridge-backup.log`'a yazar;
 dış kalp atışı (RELEASE_CHECKLIST §5.3) patron kararıdır.
 
-**Saklama:** yerelde 7 gün (betik). R2 kovasında yaşam döngüsü kuralı (ör. 7/28/365 gün) Cloudflare
-panelinde tanımlanır; betik bu katmanları kendisi uygulamaz.
+**Saklama (karar: 2026-12-16, patron):** yerelde 7 gün (`BACKUP_KEEP_DAYS`, betik uygular). R2'de **30 gün**:
+Cloudflare'de hem yaşam döngüsü kuralı (önek `db/`, 30 gün) hem Bucket Lock (30 gün, önek boş) tanımlanır;
+betik bu katmanları uygulamaz. Çakışma analizi: `deploy/vps/BACKUP-R2-KURULUM.md` §4.
+
+**Dış izleme (D7):** betik başarısızlığını çıkış kodu ve `FAIL:` satırıyla yazar; sunucu çökerse yerel log da
+kaybolur. Dış kalp atışı (RELEASE_CHECKLIST §5.3) kurulana kadar bu yedek "izlenmiyor" sayılır. Seçenek ve öneri:
+`BACKUP-R2-KURULUM.md` §3.
 
 ### 8.2 Geri yükleme (provası, ayda bir; yerel)
 

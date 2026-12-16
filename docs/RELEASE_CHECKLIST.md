@@ -325,9 +325,11 @@ Yerel yedek ve geri yükleme provası repoda: `pnpm backup:db` (`scripts/backup/
   `pg_dump --format=custom --no-owner --file=fonbridge-$(date -u +%F).dump "$BACKUP_DATABASE_URL"`
   - `BACKUP_DATABASE_URL`: salt okur ama RLS'i atlayabilen ayrı rol (`fabrika_app` RLS yüzünden kiracı satırlarını **göremez**; onunla alınan yedek boş çıkar).
   - `graphile_worker` şeması dahil (kuyruk durumu); `pgvector` uzantısı hedefte kurulu olmalı.
-  - Saklama: 7 günlük + 4 haftalık + 12 aylık. **Sunucu dışına** kopya (R2/S3 ya da Vulut yedek alanı), şifreli (`age`/`gpg`); anahtar sunucuda değil, patronun kasasında.
-  - Başarısızlık: betik çıkış kodu ≠ 0 → `SystemAlert(source='db-backup', level='error')` + dış kalp atışı (§5.3).
-- **KVKK notu:** kişisel verinin imhası (`users-scheduled-deletion`, `public-lead-cleanup` 12 ay) yedeklerde saklama süresi kadar gecikir → yedek saklama süresi (en uzun 12 ay) `docs/legal/processing-register.md`'ye yazılmalı. Geri yüklemeden sonra imha işleri bir kez elle koşulur (`pnpm jobs:enqueue -- users-scheduled-deletion`, `-- public-lead-cleanup`) ki geri gelen silinmiş kayıtlar yeniden silinsin.
+  - Saklama (karar 2026-12-16, patron): yerelde **7 gün** (`BACKUP_KEEP_DAYS`, betik uygular); **R2'de 30 gün** (kova yaşam döngüsü kuralı, önek `db/`, + Bucket Lock 30 gün, önek boş; betik bunları uygulamaz, Cloudflare'de tanımlanır). **Sunucu dışına** kopya, `age` ile şifreli; özel anahtar sunucuda değil, patronun kasasında (iki ayrı kopya). Kurulum adımları ve çakışma analizi: `deploy/vps/BACKUP-R2-KURULUM.md`.
+  - R2 token'ı: yalnız bu kovaya sınırlı `Object Read & Write` (Cloudflare'de "yalnız yazma" izni yok; `head-object` okuma ister).
+  - Ön koşul: geri yükleme ve drill için hedef kümede `fabrika_app` **ve** `fabrika_system` (ADR-0013); yedek alımı için gerekmez.
+  - Başarısızlık: betik çıkış kodu ≠ 0 ve `FAIL:` satırı yerel log'a yazılır. **`SystemAlert(source='db-backup')` bugün kodda YOK** (bağlantı yazılmadı); DB çökerse de yazılamaz. Dış kalp atışı (§5.3) kurulana kadar yedek "izlenmiyor" sayılır.
+- **KVKK notu:** kişisel verinin imhası (`users-scheduled-deletion`, `public-lead-cleanup` 12 ay) yedeklerde saklama süresi kadar gecikir → yedek saklama süresi (R2 30 gün, yerel 7 gün) `docs/legal/processing-register.md` §15'te yazılı; hukuk onayı bekliyor. Geri yüklemeden sonra imha işleri bir kez elle koşulur (`pnpm jobs:enqueue -- users-scheduled-deletion`, `-- public-lead-cleanup`) ki geri gelen silinmiş kayıtlar yeniden silinsin.
 
 ### 4.2 Geri yükleme testi planı (canlıdan önce bir kez, sonra ayda bir)
 
