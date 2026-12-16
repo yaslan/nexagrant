@@ -106,3 +106,29 @@ describe('buildOutreachCalendars (NG-19 FE-3.3)', () => {
     expect(cal.days[0]).toMatchObject({ line: 'DRAFT_READY', markable: true });
   });
 });
+
+describe("NG-577: the app's own send on the calendar", () => {
+  const seat = { id: 'seat-1', status: 'INVITED', organizationId: 'org-1' };
+  const NOW = new Date('2026-12-16T12:00:00Z');
+  const minutesAgo = (m: number) => new Date(NOW.getTime() - m * 60_000);
+  const day1 = (over: Partial<CalendarStepRow>, s = seat) => buildOutreachCalendars([row(over)], [s], NOW)['seat-1']!.days[0]!;
+
+  it('a send in flight offers no action', () => {
+    expect(day1({ status: 'SENDING', sendClaimedAt: minutesAgo(1) })).toMatchObject({ line: 'SENDING', markable: false, draftable: false });
+  });
+
+  it('an abandoned send reads as unconfirmed before the sweep and may be marked sent, not drafted', () => {
+    expect(day1({ status: 'SENDING', sendClaimedAt: minutesAgo(14) }).line).toBe('SENDING');
+    expect(day1({ status: 'SENDING', sendClaimedAt: minutesAgo(15) })).toMatchObject({ line: 'SEND_UNCONFIRMED', markable: true, draftable: false });
+  });
+
+  it('an unconfirmed send offers both actions while the seat stands, none once it was declined', () => {
+    expect(day1({ status: 'SEND_UNCONFIRMED' })).toMatchObject({ line: 'SEND_UNCONFIRMED', markable: true, draftable: true });
+    expect(day1({ status: 'SEND_UNCONFIRMED' }, { ...seat, status: 'DECLINED' })).toMatchObject({ line: 'SEND_UNCONFIRMED', markable: false, draftable: false });
+  });
+
+  it("tells the app's send from the user's mark", () => {
+    expect(day1({ status: 'SENT', sendAcceptedAt: minutesAgo(5) })).toMatchObject({ line: 'APP_SENT', markable: false, draftable: false });
+    expect(day1({ status: 'SENT', sendAcceptedAt: null }).line).toBe('MARKED_SENT');
+  });
+});

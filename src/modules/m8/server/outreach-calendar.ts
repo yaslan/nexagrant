@@ -3,6 +3,7 @@ import type { TenantTx } from '@/lib/db';
 import { isPresentId } from '@/lib/required-id';
 import { MAX_OUTREACH_REMINDERS, OUTREACH_DAYS, outreachStepKind, type OutreachStepKind } from './outreach-schedule';
 import { closedSeriesIds, visibleDraftedSteps, type DraftSeat } from './outreach-drafts';
+import { isAbandonedSend } from './outreach-send-lease';
 
 /**
  * NG-19 (FE-3.3): the read side of the outreach calendar on a seat (Gün 1 / 5 / 10 / 14).
@@ -23,6 +24,12 @@ export type OutreachCalendarLine =
   | 'DRAFT_READY'
   /** The user marked the draft as sent (DRAFTED → SENT). */
   | 'MARKED_SENT'
+  /** The app is sending the mail right now (NG-577). */
+  | 'SENDING'
+  /** The app sent the mail and the mail server accepted it (NG-577). */
+  | 'APP_SENT'
+  /** Nobody knows whether the app's mail went out; the user settles it (NG-577). */
+  | 'SEND_UNCONFIRMED'
   /** The organisation accepted; the rest of the series is cancelled. */
   | 'ACCEPTED'
   /** The organisation declined; the rest of the series is cancelled. */
@@ -41,8 +48,10 @@ export interface OutreachCalendarDay {
   /** UTC instant as ISO text; the client formats it in the viewer's zone (seat-drafts.ts does the same). */
   dueAt: string;
   line: OutreachCalendarLine;
-  /** True only for a DRAFT_READY step whose seat still stands: the one case that may be marked sent. */
+  /** True for a DRAFT_READY or SEND_UNCONFIRMED step whose seat still stands: it may be marked sent. */
   markable: boolean;
+  /** True for a step stored as SEND_UNCONFIRMED whose seat still stands: it may go back to a draft. */
+  draftable: boolean;
 }
 
 export interface OutreachCalendar {
@@ -63,17 +72,29 @@ export interface CalendarStepRow {
   status: OutreachStepStatus;
   outcome: OutreachOutcome | null;
   createdAt: Date;
+  sendClaimedAt?: Date | null;
+  sendAcceptedAt?: Date | null;
 }
 
-/** Maps one row to its screen line. A DRAFTED row is DRAFT_READY; the markable flag is separate. */
-export function calendarLine(row: Pick<CalendarStepRow, 'status' | 'outcome'>): OutreachCalendarLine {
+/**
+ * Maps one row to its screen line. A DRAFTED row is DRAFT_READY; the markable flag is separate.
+ * An abandoned SENDING row already reads as unconfirmed: the sweep only comes with the next hourly run.
+ */
+export function calendarLine(
+  row: Pick<CalendarStepRow, 'status' | 'outcome' | 'sendClaimedAt' | 'sendAcceptedAt'>,
+  now: Date = new Date(),
+): OutreachCalendarLine {
   switch (row.status) {
     case 'PENDING':
       return 'PLANNED';
     case 'DRAFTED':
       return 'DRAFT_READY';
     case 'SENT':
-      return 'MARKED_SENT';
+      return row.sendAcceptedAt ? 'APP_SENT' : 'MARKED_SENT';
+    case 'SENDING':
+      return isAbandonedSend(row, now) ? 'SEND_UNCONFIRMED' : 'SENDING';
+    case 'SEND_UNCONFIRMED':
+      return 'SEND_UNCONFIRMED';
     case 'DONE':
       // Only the close step ends DONE, with NO_RESPONSE.
       return 'NO_RESPONSE';
@@ -96,12 +117,13 @@ function closeDay(): number {
  * The calendar of each seat: its latest series (the series whose day-1 row was created last),
  * days in OUTREACH_DAYS order. A seat with no rows gets no calendar.
  *
- * `markable` follows the same visibility rule as the drafts list (visibleDraftedSteps): a draft of a
- * seat that is no longer INVITED for that organisation is not offered for "sent".
+ * `markable` and `draftable` follow the same visibility rule as the drafts list (visibleDraftedSteps):
+ * a step of a seat that is no longer INVITED for that organisation offers no action.
  */
 export function buildOutreachCalendars(
   rows: readonly CalendarStepRow[],
   seats: readonly DraftSeat[],
+  now: Date = new Date(),
 ): Record<string, OutreachCalendar> {
   const latestBySeat = new Map<string, string>();
   const createdAtBySeries = new Map<string, number>();
@@ -118,7 +140,7 @@ export function buildOutreachCalendars(
 
   // NG-538: the same series rule as the drafts list (closedSeriesIds), so a closed series is never markable.
   const closed = closedSeriesIds(rows);
-  const visibleIds = new Set(visibleDraftedSteps(rows.filter((r) => r.status === 'DRAFTED'), seats, closed).map((s) => s.id));
+  const visibleIds = new Set(visibleDraftedSteps(rows, seats, closed).map((s) => s.id));
 
   const out: Record<string, OutreachCalendar> = {};
   for (const [seatId, seriesId] of latestBySeat) {
@@ -126,14 +148,15 @@ export function buildOutreachCalendars(
     for (const day of OUTREACH_DAYS) {
       const row = rows.find((r) => r.seatId === seatId && r.seriesId === seriesId && r.day === day);
       if (!row) continue;
-      const line = calendarLine(row);
+      const line = calendarLine(row, now);
       days.push({
         stepId: row.id,
         day,
         kind: outreachStepKind(day),
         dueAt: row.dueAt.toISOString(),
         line,
-        markable: line === 'DRAFT_READY' && visibleIds.has(row.id),
+        markable: (line === 'DRAFT_READY' || line === 'SEND_UNCONFIRMED') && visibleIds.has(row.id),
+        draftable: row.status === 'SEND_UNCONFIRMED' && visibleIds.has(row.id),
       });
     }
     out[seatId] = { seatId, seriesId, days, rule: { maxReminders: MAX_OUTREACH_REMINDERS, closeDay: closeDay() } };
@@ -155,7 +178,7 @@ export async function loadOutreachSeriesRows(
   if (ids.length === 0) return [];
   return tx.outreachStep.findMany({
     where: { tenantId, seatId: { in: ids } },
-    select: { id: true, seatId: true, seriesId: true, organizationId: true, day: true, dueAt: true, status: true, outcome: true, createdAt: true },
+    select: { id: true, seatId: true, seriesId: true, organizationId: true, day: true, dueAt: true, status: true, outcome: true, createdAt: true, sendClaimedAt: true, sendAcceptedAt: true },
     orderBy: [{ dueAt: 'asc' }, { day: 'asc' }],
   });
 }

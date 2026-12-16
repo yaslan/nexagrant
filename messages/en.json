@@ -825,6 +825,9 @@
           "PLANNED": "Planned",
           "DRAFT_READY": "Draft ready",
           "MARKED_SENT": "Sent (marked by you)",
+          "SENDING": "Sending",
+          "APP_SENT": "Sent (by the app)",
+          "SEND_UNCONFIRMED": "Sending could not be confirmed",
           "ACCEPTED": "Organisation accepted",
           "DECLINED": "Organisation declined",
           "SUPERSEDED": "Seat changed; series stopped",
@@ -832,7 +835,10 @@
           "NO_RESPONSE": "No response; series closed"
         },
         "markSent": "I sent it",
-        "markFailed": "Could not be marked. Reload the page and try again."
+        "markFailed": "Could not be marked. Reload the page and try again.",
+        "returnToDraft": "Back to draft",
+        "returnFailed": "Could not be moved back to draft. Reload the page and try again.",
+        "unconfirmedHint": "The app will not send this e-mail again. If it went out, choose “I sent it”; if not, choose “Back to draft”."
       },
       "send": {
         "button": "Approve and send",

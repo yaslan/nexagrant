@@ -48,7 +48,12 @@ export type Mailer = (message: MailMessage) => Promise<MailReceipt | void>;
 export class MailSendError extends Error {
   constructor(
     readonly code: string,
-    readonly responseCode: number | null
+    readonly responseCode: number | null,
+    /**
+     * The operating system's code behind a nodemailer one (`ECONNREFUSED` behind `ESOCKET`), or null.
+     * Not in the message: it tells a caller whether the server was reached at all (NG-577).
+     */
+    readonly systemCode: string | null = null
   ) {
     super(`smtp:${code}${responseCode ? `:${responseCode}` : ''}`);
     this.name = 'MailSendError';
@@ -140,10 +145,11 @@ export async function sendMail(
         : {}),
     });
   } catch (error) {
-    const e = error as { code?: unknown; responseCode?: unknown };
+    const e = error as { code?: unknown; responseCode?: unknown; originalCode?: unknown };
     throw new MailSendError(
       typeof e.code === 'string' ? e.code : 'unknown_error',
-      typeof e.responseCode === 'number' ? e.responseCode : null
+      typeof e.responseCode === 'number' ? e.responseCode : null,
+      typeof e.originalCode === 'string' ? e.originalCode : null
     );
   }
   // With one recipient a refusal normally throws EENVELOPE, but a server may

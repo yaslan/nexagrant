@@ -62,6 +62,8 @@ const KNOWN: Record<string, string> = {
     'NG-390: the same `seat` row as above; a nullable column read back (null or a string, never undefined), and the where also pins the id and tenantId',
   'src/modules/m8/server/seat-transitions.ts organizationId: seat.organizationId':
     'NG-420: the `seat` row findFirst read just above in declineInvitedSeat on `{ id, opportunityId, tenantId }` (ids checked by isPresentId at the top); a nullable column, so `null` or a string, never undefined; the same where also pins status INVITED, so it only narrows the row that was read',
+  'src/modules/m8/server/outreach-sent.ts status: from':
+    "NG-577: the non-null `status` column of the step lockOpenStep read under its row lock just above (one of DRAFTED, SEND_UNCONFIRMED, SENDING by then); `id` and `tenantId` beside it are checked by isPresentId at the top, so it only narrows that one row",
   'src/lib/billing/public-sector-plans.ts planVersionId: version.id': 'id of the row created one statement above',
   'src/lib/billing/subscription-sync.ts sku: skuStr': 'iterates the SKUs of AddOn rows read from the database',
   'src/lib/billing/subscription-sync.ts id: existing.id': DB_ROW,

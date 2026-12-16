@@ -1,3 +1,4 @@
+import { createServer, type AddressInfo } from 'node:net';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import nodemailer, { type SendMailOptions } from 'nodemailer';
 
@@ -146,6 +147,19 @@ describe('sendMail', () => {
     expect(failure).toBeInstanceOf(MailSendError);
     expect((failure as Error).message).toBe('smtp:EENVELOPE:550');
     expect((failure as Error).message).not.toContain(message.to);
+  });
+
+  // NG-577: the outreach sender reads this to tell "never reached the server" from "nobody knows".
+  it('keeps the system code of a refused connection, through the real SMTP transport', async () => {
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    await new Promise((resolve) => server.close(resolve));
+    const closed = { ...config, host: '127.0.0.1', port };
+    const failure = await sendMail(createSmtpTransport(closed), closed, message).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(MailSendError);
+    expect(failure).toMatchObject({ code: 'ESOCKET', systemCode: 'ECONNREFUSED' });
+    expect((failure as Error).message).toBe('smtp:ESOCKET');
   });
 
   it('treats a recipient listed as rejected as not delivered', async () => {

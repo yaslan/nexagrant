@@ -4,8 +4,9 @@ import React, { useState, useSyncExternalStore, useTransition } from 'react';
 import { useFormatter, useLocale, useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { addSeat, findCandidates, assignSeat, confirmSeat, declineSeat, getConflicts, markOutreachStepSentAction, recordNdaForSeat, withdrawMemberFromSeat } from './actions';
+import { addSeat, findCandidates, assignSeat, confirmSeat, declineSeat, getConflicts, markOutreachStepSentAction, returnOutreachStepToDraftAction, recordNdaForSeat, withdrawMemberFromSeat } from './actions';
 import type { OutreachCalendar, OutreachCalendarDay } from '@/modules/m8/server/outreach-calendar';
+import { showsUnconfirmedHint } from '@/modules/m8/outreach-unconfirmed-hint';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { useGateReasonText } from '@/lib/hooks/use-gate-reason-text';
 import { seatBreakdownWriter, seatScoreDimensionScale } from '@/lib/scoring/seat-dimension-scale';
@@ -124,8 +125,9 @@ function DueTime({ iso }: { iso: string }) {
 
 /**
  * NG-19 (FE-3.3): the Gün 1 / 5 / 10 / 14 calendar of one seat. Each line is the server's reading of
- * its OutreachStep row (outreach-calendar.ts); the only action is "Gönderdim" on a ready draft, which
- * records that the user sent it from their own mail program. Nothing is sent here, and the rules
+ * its OutreachStep row (outreach-calendar.ts). "Gönderdim" on a ready draft records that the user sent
+ * it from their own mail program; on a send the app could not confirm (NG-577) it records that the mail
+ * went out, and "Taslağa al" that it did not. Nothing is sent here, and the rules
  * (reminder cap, close on day 14) are not repeated on screen beyond the one line of text.
  */
 function OutreachCalendarView({ calendar, canMark }: { calendar: OutreachCalendar; canMark: boolean }) {
@@ -156,6 +158,19 @@ function OutreachCalendarView({ calendar, canMark }: { calendar: OutreachCalenda
     });
   };
 
+  const returnToDraft = (stepId: string) => {
+    setFailed(null);
+    startTransition(async () => {
+      try {
+        const result = await returnOutreachStepToDraftAction(stepId);
+        if (result.ok) router.refresh();
+        else setFailed(t('outreach.calendar.returnFailed'));
+      } catch (e) {
+        setFailed(errorText(e, t('outreach.calendar.returnFailed')));
+      }
+    });
+  };
+
   return (
     <section aria-labelledby={`${calendar.seatId}-calendar`} data-testid="seat-outreach-calendar" className="px-5 pb-5 text-xs">
       <h3 id={`${calendar.seatId}-calendar`} className="text-muted font-semibold mb-1">
@@ -175,18 +190,39 @@ function OutreachCalendarView({ calendar, canMark }: { calendar: OutreachCalenda
                 <div className="text-muted">
                   {t('outreach.dueLabel')}: <DueTime iso={d.dueAt} />
                 </div>
+                {showsUnconfirmedHint(line, canMark, d) && (
+                  <p data-testid="outreach-unconfirmed-hint" className="text-amber-ink">
+                    {t('outreach.calendar.unconfirmedHint')}
+                  </p>
+                )}
               </div>
-              {canMark && d.markable && line === 'DRAFT_READY' && (
-                <button
-                  type="button"
-                  onClick={() => markSent(d.stepId)}
-                  disabled={isPending}
-                  data-testid="outreach-mark-sent"
-                  className="self-start sm:self-auto rounded-md border border-border px-3 py-1.5 font-semibold text-ink hover:bg-ink/5 disabled:opacity-60"
-                >
-                  {t('outreach.calendar.markSent')}
-                  <span className="sr-only"> · {t('outreach.calendar.day', { day: d.day })}</span>
-                </button>
+              {canMark && line !== 'MARKED_SENT' && (d.markable || d.draftable) && (
+                <div className="flex shrink-0 flex-wrap gap-2 self-start sm:self-auto">
+                  {d.markable && (
+                    <button
+                      type="button"
+                      onClick={() => markSent(d.stepId)}
+                      disabled={isPending}
+                      data-testid="outreach-mark-sent"
+                      className="rounded-md border border-border px-3 py-1.5 font-semibold text-ink hover:bg-ink/5 disabled:opacity-60"
+                    >
+                      {t('outreach.calendar.markSent')}
+                      <span className="sr-only"> · {t('outreach.calendar.day', { day: d.day })}</span>
+                    </button>
+                  )}
+                  {d.draftable && (
+                    <button
+                      type="button"
+                      onClick={() => returnToDraft(d.stepId)}
+                      disabled={isPending}
+                      data-testid="outreach-return-to-draft"
+                      className="rounded-md border border-border px-3 py-1.5 font-semibold text-ink hover:bg-ink/5 disabled:opacity-60"
+                    >
+                      {t('outreach.calendar.returnToDraft')}
+                      <span className="sr-only"> · {t('outreach.calendar.day', { day: d.day })}</span>
+                    </button>
+                  )}
+                </div>
               )}
             </li>
           );

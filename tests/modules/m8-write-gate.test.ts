@@ -121,6 +121,7 @@ const WRITE_PATHS: Array<{ name: string; run: () => Promise<unknown> }> = [
   // Same class, not in the card list: writes SeatCandidate rows (found in review).
   { name: 'consortium.findCandidates', run: () => consortium.findCandidates(SEAT) },
   { name: 'consortium.markOutreachStepSentAction (NG-540)', run: () => consortium.markOutreachStepSentAction('st-1') },
+  { name: 'consortium.returnOutreachStepToDraftAction (NG-577)', run: () => consortium.returnOutreachStepToDraftAction('st-1') },
   // src/modules/m8/server/actions.ts (Ö-4 list)
   { name: 'm8.inviteCandidateToSeat', run: () => m8.inviteCandidateToSeat(SEAT, ORG, OPP) },
   { name: 'm8.confirmSeatAssignment', run: () => m8.confirmSeatAssignment(SEAT, OPP, ORG) },

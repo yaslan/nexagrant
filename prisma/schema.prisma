@@ -1596,6 +1596,9 @@ model OutreachStep {
   status         OutreachStepStatus @default(PENDING)
   outcome        OutreachOutcome?   // why it was cancelled, or NO_RESPONSE on the close step
   doneAt         DateTime?
+  sendClaimToken String?            // NG-577: who holds (or last held) the send claim
+  sendClaimedAt  DateTime?          // UTC; a SENDING row older than 15 min is abandoned
+  sendAcceptedAt DateTime?          // UTC: the mail server took the app's own mail; null = marked by the user
   createdAt      DateTime           @default(now())
   @@unique([seriesId, day])
   @@index([tenantId, status, dueAt])
@@ -1608,6 +1611,8 @@ enum OutreachStepStatus {
   SENT
   CANCELLED
   DONE
+  SENDING // NG-577: claimed by a run, the mail is on its way
+  SEND_UNCONFIRMED // NG-577: nobody knows whether the mail went out; a user settles it
 }
 
 enum OutreachOutcome {
