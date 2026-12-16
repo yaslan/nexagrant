@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { addSeat, findCandidates, assignSeat, confirmSeat, declineSeat, getConflicts, markOutreachStepSentAction, returnOutreachStepToDraftAction, recordNdaForSeat, withdrawMemberFromSeat } from './actions';
 import type { OutreachCalendar, OutreachCalendarDay } from '@/modules/m8/server/outreach-calendar';
+import { showsUnconfirmedHint } from '@/modules/m8/outreach-unconfirmed-hint';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { useGateReasonText } from '@/lib/hooks/use-gate-reason-text';
 import { seatBreakdownWriter, seatScoreDimensionScale } from '@/lib/scoring/seat-dimension-scale';
@@ -189,7 +190,7 @@ function OutreachCalendarView({ calendar, canMark }: { calendar: OutreachCalenda
                 <div className="text-muted">
                   {t('outreach.dueLabel')}: <DueTime iso={d.dueAt} />
                 </div>
-                {line === 'SEND_UNCONFIRMED' && (
+                {showsUnconfirmedHint(line, canMark, d) && (
                   <p data-testid="outreach-unconfirmed-hint" className="text-amber-ink">
                     {t('outreach.calendar.unconfirmedHint')}
                   </p>

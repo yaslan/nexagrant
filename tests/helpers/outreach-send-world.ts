@@ -68,7 +68,10 @@ export async function openOutreachSendWorld(
     runTenant: (id, cb) => withTenantOn(rls, id, cb),
     async tenant(label) {
       const slug = `${run}-${label}`;
-      const t = await admin.tenant.create({ data: { name: slug, slug, country: 'TR', kind: 'ORGANIZATION' }, select: { id: true } });
+      // NG-577 B1: an explicit id that sorts after `demo-tenant`. `scripts/check-rls-live.ts` probes the
+      // smallest tenant id; a cuid (starts with `c`) would sort before `demo-tenant` and get picked.
+      // The root fix is NG-580; this only keeps this suite's tenants out of that probe.
+      const t = await admin.tenant.create({ data: { id: slug, name: slug, slug, country: 'TR', kind: 'ORGANIZATION' }, select: { id: true } });
       tenants.push(t.id);
       const u = await admin.user.create({ data: { email: `${slug}@example.test`, name: slug }, select: { id: true } });
       users.push(u.id);

@@ -147,6 +147,9 @@ export async function settleOutreachSend(
   });
   if (!row) return false;
   const late = row.status === 'SEND_UNCONFIRMED' || row.status === 'DRAFTED';
+  // NG-577 Ö3, deliberate: a late `not_sent` (the sweep already moved the row to SEND_UNCONFIRMED, or the
+  // timeout did) is dropped, and the row stays unconfirmed for the user. Dropping it means no second send,
+  // the safe direction; the cost is one unconfirmed line the user must settle by hand.
   if (row.status !== 'SENDING' && !(result === 'sent' && late)) return false;
 
   if (result !== 'sent') {
