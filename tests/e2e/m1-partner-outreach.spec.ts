@@ -73,15 +73,34 @@ const EXPECTED_HOSTS: Record<string, string> = {
   een: 'een.ec.europa.eu',
   idealist: 'www.ideal-ist.eu',
   greenet: 'greenet-partner-search-tool.b2match.io',
-  linkedin: 'www.linkedin.com',
 };
+
+// NG-525: the mailto draft needs the five Q7 parts on the tenant (a missing part closes the link).
+// The demo tenant's settings are remembered in beforeAll and put back in afterAll.
+const Q7_SETTINGS = {
+  senderOrganization: 'K4 Gönderen Kurum',
+  senderPerson: 'K4 Koordinatör',
+  dataSource: 'Kurumların kamuya açık iletişim bilgileri',
+  purpose: 'Ortaklık ve proje konsorsiyumu daveti',
+  privacyPolicyUrl: 'https://example.com/gizlilik',
+} as const;
+let tenantSettingsBefore: unknown = null;
 
 test.describe('M1 partner card — K4 outreach', () => {
   test.beforeAll(async () => {
     await seedIdentity({ ...MEMBER, workspaceIds: [] });
     await seed();
+    const tenant = await prisma.tenant.findUnique({ where: { id: MEMBER.tenantId }, select: { settings: true } });
+    tenantSettingsBefore = tenant?.settings ?? null;
+    await prisma.tenant.update({
+      where: { id: MEMBER.tenantId },
+      data: {
+        settings: { ...((tenantSettingsBefore ?? {}) as Record<string, unknown>), firstContact: Q7_SETTINGS } as never,
+      },
+    });
   });
   test.afterAll(async () => {
+    await prisma.tenant.update({ where: { id: MEMBER.tenantId }, data: { settings: (tenantSettingsBefore ?? {}) as never } });
     await rollback();
     await cleanupIdentity([MEMBER.userId]);
     await prisma.$disconnect();
@@ -99,7 +118,6 @@ test.describe('M1 partner card — K4 outreach', () => {
       await context.route('https://een.ec.europa.eu/**', route => route.fulfill(mockFulfill));
       await context.route('https://www.ideal-ist.eu/**', route => route.fulfill(mockFulfill));
       await context.route('https://greenet-partner-search-tool.b2match.io/**', route => route.fulfill(mockFulfill));
-      await context.route('https://www.linkedin.com/**', route => route.fulfill(mockFulfill));
 
       await signIn(page, locale);
 
@@ -116,6 +134,9 @@ test.describe('M1 partner card — K4 outreach', () => {
         expect(new URL(href).host).toBe(host);
         expect(decodeURIComponent(href)).not.toContain('@');
       }
+      // Spec D2 l.14: no LinkedIn link on the card.
+      await expect(page.getByTestId('outreach-link-linkedin')).toHaveCount(0);
+      await expect(search.locator('a[href*="linkedin"]')).toHaveCount(0);
       await expect(page.getByTestId('outreach-link-ft').locator('a')).toHaveAttribute(
         'href',
         /partner-search\?keywords=K4%20Test%20Hydrogen%20Institute$/,

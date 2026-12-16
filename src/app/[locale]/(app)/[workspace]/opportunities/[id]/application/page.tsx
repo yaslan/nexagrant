@@ -1,7 +1,7 @@
 import React from 'react';
 import { notFound } from 'next/navigation';
 import { withTenant } from '@/lib/db';
-import { requireTenantPage } from '@/lib/tenant';
+import { requireTenantPageRole } from '@/lib/page-role';
 import { ApplicationClient, type ApplicationPartItem } from './client';
 import { moduleGate } from '@/lib/modules/guard';
 
@@ -11,9 +11,9 @@ export default async function ApplicationPage({
   params: Promise<{ locale: string; workspace: string; id: string }>;
 }) {
   const { locale, id } = await params;
+  const { tenantId } = await requireTenantPageRole(locale, 'view_proposal');
   const locked = await moduleGate('M11', locale);
   if (locked) return locked;
-  const { tenantId } = await requireTenantPage(locale);
 
   // findFirst + tenantId, not findUnique by id: an opportunity id is
   // guessable, and findUnique would happily return another tenant's row.
@@ -28,7 +28,7 @@ export default async function ApplicationPage({
   // client only learns whether a link exists, from a filter on the hash.
   const found = await withTenant(tenantId, async (tx) => {
     const opportunity = await tx.opportunity.findFirst({
-      where: { id, tenantId },
+      where: { id, tenantId, deletedAt: null },
       include: { applicationParts: { select: { id: true, part: true, content: true } } }
     });
     if (!opportunity) return null;

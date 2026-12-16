@@ -1,6 +1,7 @@
 import 'dotenv/config';
 
 import { prisma } from '../src/lib/db';
+import { PRODUCT_NAME } from '../src/lib/brand';
 import Stripe from 'stripe';
 
 // Initialize Stripe with the secret key from environment
@@ -26,7 +27,7 @@ async function syncPlans() {
     } catch (_e) {
       product = await stripe.products.create({
         id: productId,
-        name: `Fabrika - ${plan.name}`,
+        name: `${PRODUCT_NAME} - ${plan.name}`,
       });
       console.log(`Created Stripe product for plan: ${plan.id}`);
     }
@@ -75,7 +76,7 @@ async function syncAddOns() {
     } catch (_e) {
       product = await stripe.products.create({
         id: productId,
-        name: `Fabrika Add-on - ${addon.name}`,
+        name: `${PRODUCT_NAME} Add-on - ${addon.name}`,
       });
       console.log(`Created Stripe product for add-on: ${addon.sku}`);
     }

@@ -272,6 +272,8 @@ okunmadı (ve okunmamalı).
    `yasinaslan.com.tr` (`admin@` — platform yöneticisi kimliği, `src/lib/auth.ts:30`).
    Aydınlatma metninin başvuru kanalı olarak hangisini göstereceği **karar konusudur**.
 
+   **Güncel durum (30.10.2026, FO-233, patron):** canlı alan adı `nexagrant.com`; gönderici `info@nexagrant.com`, SMTP `mail.nexagrant.com`. Bu belgedeki 29.09.2026 kayıtları ve ölçümler tarihsel olarak `fonbridge.com`'a aittir.
+
 ---
 
 ## 5. Ölçülemeyenler — ve nasıl ölçülür
@@ -448,3 +450,5 @@ grep -rn "usfinbridge\.com\|fabrika\.app\|fabrika\.dev" src/ --include="*.ts" --
 
 **Not:** `.env`, `.env.local` ve benzeri dosyalar **bilinçli olarak okunmadı**; `INVOICE_SUPPLIER_*`
 canlı değerleri bu analizin girdisi değildir (§5).
+
+> **01.11.2026: ürün adı NexaGrant'e geçti, v4.** Bu analiz tarihlidir ve yukarıdaki metin değiştirilmedi. Uzman ön kayıt rızası `kvkk-v4`, DPA 1.4, işleme envanteri 1.1 ve ajans kanalı eki 0.5-taslak ürün adını NexaGrant olarak taşır (FO-332); tüzel kişi unvanı, KEP ve tarihli kayıtlar aynı kaldı.

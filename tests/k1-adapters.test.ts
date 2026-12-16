@@ -121,6 +121,40 @@ describe('SediaAdapter.normalizeResult', () => {
     expect(topic.ageInDays).toBeNull();
     expect(topic.eligibility.eligibleCountries).toEqual([]);
   });
+
+  // NG-13 K1-2: an unpublished field is null, never an invented default that reaches the screen and the DB.
+  it('leaves typeOfAction null when the payload has no typesOfAction', () => {
+    const topic = adapter.normalizeResult(
+      { metadata: { identifier: ['X-2'], title: ['No type'], status: ['31094502'] } },
+      NOW
+    );
+    expect(topic.typeOfAction).toBeNull();
+    expect(JSON.stringify(topic)).not.toContain('"Grant"');
+  });
+
+  it('leaves frameworkProgramme null when neither frameworkProgramme nor programmeDivision is present', () => {
+    const topic = adapter.normalizeResult(
+      { metadata: { identifier: ['X-3'], title: ['No programme'], status: ['31094502'] } },
+      NOW
+    );
+    expect(topic.frameworkProgramme).toBeNull();
+    expect(JSON.stringify(topic)).not.toContain('"EU Funding"');
+  });
+
+  it('uses programmeDivision when frameworkProgramme is absent', () => {
+    const topic = adapter.normalizeResult(
+      {
+        metadata: {
+          identifier: ['X-4'],
+          title: ['Division only'],
+          status: ['31094502'],
+          programmeDivision: ['Digital Europe'],
+        },
+      },
+      NOW
+    );
+    expect(topic.frameworkProgramme).toBe('Digital Europe');
+  });
 });
 
 describe('SediaAdapter.fetchSediaTopics', () => {

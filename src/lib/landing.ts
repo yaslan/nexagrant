@@ -11,10 +11,12 @@ import { getWorkspaceRoute } from '@/lib/routes';
  * open:
  *   - evaluate_gates  → dashboard
  *   - view_proposal   → pipeline board
+ *   - view_assigned   → the expert's assigned calls (NG-439; EXPERT used to land on notifications)
  *   - anyone else     → notifications (no role gate)
  */
 export function landingPathFor(role: Role | null | undefined, locale: string, workspace = 'default'): string {
   if (can(role, 'evaluate_gates')) return getWorkspaceRoute('dashboard', locale, workspace);
   if (can(role, 'view_proposal')) return getWorkspaceRoute('pipeline', locale, workspace);
+  if (can(role, 'view_assigned')) return getWorkspaceRoute('expertAssignments', locale, workspace);
   return getWorkspaceRoute('notifications', locale, workspace);
 }

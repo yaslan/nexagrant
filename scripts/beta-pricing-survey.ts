@@ -49,6 +49,7 @@ import { renderPricingSurveyEmail } from '../src/lib/beta/pricing-survey-email';
 import { buildReportData, parsePricingResponses } from '../src/lib/beta/pricing-analysis';
 import { renderPricingReport } from '../src/lib/beta/pricing-report';
 import { BETA_SUPPORT_EMAIL } from '../src/lib/beta/constants';
+import { PRODUCT_NAME } from '../src/lib/brand';
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const PLACEHOLDER_FORM = 'https://forms.gle/REPLACE-ME';
@@ -123,7 +124,7 @@ function formatDate(iso: string, locale: SurveyLocale, timezone: string): string
 /** The CSV an operator fills in from the Google Sheets export. */
 function responseTemplate(partners: readonly BetaPartner[], workshop: string): string {
   const lines = [
-    '# Fabrika E11.4 — pricing survey responses (TASK-MTQ3DZS6W6DFC).',
+    '# NexaGrant E11.4 — pricing survey responses (TASK-MTQ3DZS6W6DFC).',
     '#',
     '# STATUS: FIXTURE  <-- change to REAL once these are actual partner answers.',
     '# The analyser reads this line and banners the report accordingly, so a pipeline',
@@ -207,7 +208,7 @@ async function render(opts: Options): Promise<void> {
       const smtp = smtpConfigFromEnv();
       if (!smtp) throw new Error('--send requires SMTP_HOST in the environment');
       await sendMail(createSmtpTransport(smtp), smtp, {
-        from: process.env.SMTP_FROM || `Fabrika Beta <${BETA_SUPPORT_EMAIL}>`,
+        from: process.env.SMTP_FROM || `${PRODUCT_NAME} Beta <${BETA_SUPPORT_EMAIL}>`,
         to: partner.contactEmail,
         subject: email.subject,
         html: email.html,

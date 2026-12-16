@@ -19,6 +19,7 @@
  * official score.
  */
 import 'dotenv/config';
+import { withSystemScope } from '../src/lib/system-scope';
 
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
@@ -65,7 +66,10 @@ async function main(): Promise<void> {
     select: { id: true },
   });
   await prisma.creditLedger.create({ data: { tenantId: tenant.id, delta: args.maxCredits, reason: 'purchase' } });
-  const user = await prisma.user.create({ data: { email: `${stamp}@example.com`, name: stamp } });
+  // NG-126: identity write, sealed scope (operator CLI, 'platform-admin').
+  const user = await withSystemScope('platform-admin', 'm17-calibrate.testUser', (tx) =>
+    tx.user.create({ data: { email: `${stamp}@example.com`, name: stamp } })
+  );
   await prisma.membership.create({ data: { tenantId: tenant.id, userId: user.id, role: 'MEMBER' } });
   const owner = { tenantId: tenant.id, userId: user.id };
 

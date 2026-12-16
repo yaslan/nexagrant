@@ -3,10 +3,14 @@ import Google from "next-auth/providers/google";
 import Credentials from "next-auth/providers/credentials";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import type { Adapter, AdapterAccount, AdapterSession, AdapterUser } from "next-auth/adapters";
+import { decode as decodeSessionJwt } from "next-auth/jwt";
+import { cookies } from "next/headers";
 import type { OrgType, Role } from "@prisma/client";
 import { prisma } from "./db";
-import { withSystemScope } from "./system-scope";
-import { env } from "./env";
+import { createIdentityUserIn, withSystemScope, type SystemTx } from "./system-scope";
+import { withoutOAuthTokens } from "./oauth-account-tokens";
+import { alertIdentityWriteRefused } from "./identity-guard-alert";
+import { authSessionSecret, env, signupInviteOnly } from "./env";
 import { errorMessage } from '@/lib/errors';
 import { PRODUCT_NAME } from './brand';
 import { acknowledgementMatchesCurrent } from './legal/consent-documents';
@@ -17,6 +21,7 @@ import {
 import { clearRegistrationProvinceCookie, readRegistrationProvince } from './registration-province-cookie';
 import { clearRegistrationReadinessCookie, readRegistrationReadiness } from './registration-readiness-cookie';
 import { readinessSettings, toReadinessCode } from './readiness/account';
+import { withNewTenantGateRules } from './gates/g1-rules';
 import { toTenantProvince } from './province';
 import { recordAlert } from './observability/system-alert';
 import {
@@ -33,10 +38,12 @@ import {
 import {
   bootstrapOAuthTenant,
   decideOAuthSignIn,
+  normalizeSignupEmail,
   probeInviteCode,
   registerOAuthUserWithInvite,
 } from './oauth-registration';
 import { readParkedInvitation } from './invitations/accept-cookie';
+import { startNgTrialAtRegistration } from './billing/nexagrant/repository';
 import { readInvitationForSignIn, registerInvitedOAuthUser } from './invitations/accept';
 import {
   PLATFORM_ADMIN_DEMO_EMAIL,
@@ -100,6 +107,21 @@ const DEMO_PROFILES: Record<string, { orgName: string; orgType: OrgType; role: R
 };
 
 const baseAdapter = PrismaAdapter(prisma);
+
+/**
+ * NG-126 — "User" and "Account" refuse any write outside a sealed system scope
+ * (prisma/rls.sql, identity_write_guard). Every adapter write to them goes
+ * through this one call: the signing-in person's own identity row, so
+ * 'subject-scoped'. Kept to the single statement each caller hands it.
+ */
+function inIdentityScope<T>(context: string, write: (tx: SystemTx) => Promise<T>): Promise<T> {
+  return withSystemScope('subject-scoped', context, write);
+}
+
+/** The Prisma adapter's own rule for a partial update: an `undefined` field is left alone. */
+function stripUndefined<T extends Record<string, unknown>>(data: T): Partial<T> {
+  return Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
 
 /**
  * The Prisma adapter with every call wrapped so a database outage degrades to a
@@ -209,15 +231,36 @@ const safeAdapter: Adapter = {
         await clearRegistrationAcknowledgementCookie();
       }
     }
+    // NG-536 F2 — the plain registration (no invitation, no code) is the only
+    // write on this path that needs nothing from the person. signIn already
+    // refuses it while SIGNUP_INVITE_ONLY is on; this is the same rule at the
+    // write itself. It sits outside the try below, whose catch turns a DB error
+    // into a fake user: a refusal must never become one.
+    if (signupInviteOnly()) {
+      throw new Error('registration refused: sign-up is invite-only (SIGNUP_INVITE_ONLY)');
+    }
     try {
-      const created = await baseAdapter.createUser!(user);
+      const created = await inIdentityScope('auth.adapter.createUser', (tx) =>
+        tx.user.create({
+          data: {
+            // NG-536 F3 — the same normalisation as decideOAuthSignIn.
+            email: normalizeSignupEmail(user.email),
+            name: user.name ?? null,
+            image: user.image ?? null,
+            emailVerified: user.emailVerified ?? null,
+          },
+        })
+      );
       createdByAdapter.set(created.id, 'pending');
       return created;
     } catch (e) {
       console.warn(`[AuthAdapter.createUser] DB error/fallback: ${errorMessage(e)}`);
       return {
         id: `user-oauth-${Date.now()}`,
-        email: user.email,
+        // NG-536 F3 — the fallback returns the address as it would have been stored.
+        // NG-554 N5 — no address in, no address out: `normalizeSignupEmail` is
+        // not called on undefined (it would throw inside this catch).
+        email: user.email ? normalizeSignupEmail(user.email) : user.email,
         name: user.name || user.email?.split("@")[0],
         image: user.image,
         emailVerified: new Date(),
@@ -251,13 +294,38 @@ const safeAdapter: Adapter = {
   // The Adapter contract lets these return either the row or nothing; the
   // wrappers normalise the adapter's `void` to `undefined` (the same value at
   // runtime) so one arm of the union covers both the success and the fallback.
+  // NG-126: the provider's refresh/access/id tokens are dropped before the row
+  // is written (src/lib/oauth-account-tokens.ts), and the write runs in the
+  // sealed scope the "Account" guard trigger asks for.
   async linkAccount(account: AdapterAccount): Promise<AdapterAccount | undefined> {
+    const kept = withoutOAuthTokens(account);
     try {
-      return (await baseAdapter.linkAccount!(account)) ?? undefined;
+      await inIdentityScope('auth.adapter.linkAccount', (tx) => tx.account.create({ data: kept }));
+      return kept;
     } catch (e) {
+      // NG-126 O-2: a guard refusal means the trigger or the role setup is wrong, not a flaky
+      // database. The sign-in still continues (unchanged), but the missing Account row is an
+      // operator problem, so it becomes a SystemAlert instead of a log line only.
+      await alertIdentityWriteRefused(e, account.provider);
       console.warn(`[AuthAdapter.linkAccount] DB error/fallback: ${errorMessage(e)}`);
-      return account;
+      return kept;
     }
+  },
+  // NG-126: the three remaining identity writes of the Prisma adapter, same
+  // statements as @auth/prisma-adapter, in the sealed scope. Not wrapped in a
+  // fallback: they were not before either.
+  async updateUser({ id, ...data }: Partial<AdapterUser> & Pick<AdapterUser, 'id'>) {
+    return inIdentityScope('auth.adapter.updateUser', (tx) =>
+      tx.user.update({ where: { id }, data: stripUndefined(data) })
+    );
+  },
+  async deleteUser(id: string) {
+    await inIdentityScope('auth.adapter.deleteUser', (tx) => tx.user.delete({ where: { id } }));
+  },
+  async unlinkAccount(providerAccount: Pick<AdapterAccount, 'provider' | 'providerAccountId'>) {
+    await inIdentityScope('auth.adapter.unlinkAccount', (tx) =>
+      tx.account.delete({ where: { provider_providerAccountId: providerAccount } })
+    );
   },
   async createSession(session: { sessionToken: string; userId: string; expires: Date }) {
     try {
@@ -335,6 +403,66 @@ function requestedTenantOf(session: unknown): string | null {
 }
 
 /**
+ * NG-515 — Auth.js's session cookie names: `__Secure-` on https, plain on http
+ * (@auth/core lib/utils/cookie.js). Each is also the JWT's salt.
+ */
+const SESSION_COOKIE_NAMES = ["__Secure-authjs.session-token", "authjs.session-token"] as const;
+
+type CookieJar = { get(name: string): { value: string } | undefined };
+
+/** A session cookie, whole or in the `.0`, `.1`, … chunks Auth.js splits a large one into. */
+function readSessionCookie(jar: CookieJar, name: string): string | null {
+  const whole = jar.get(name)?.value;
+  if (whole) return whole;
+  let joined = "";
+  for (let i = 0; ; i++) {
+    const chunk = jar.get(`${name}.${i}`)?.value;
+    if (!chunk) break;
+    joined += chunk;
+  }
+  return joined || null;
+}
+
+/**
+ * NG-515 — the user Auth.js would link a new OAuth account to: the `sub` of
+ * this browser's session JWT, decoded with the same secret and salt Auth.js
+ * uses (`handleLoginOrRegister` → `jwt.decode` → `getUser(sub)`). Null when
+ * nobody is signed in, the cookie does not decode, or the user is gone — the
+ * cases where Auth.js links nothing either. A user that cannot be read comes
+ * back with no address, which decideOAuthSignIn refuses (fail closed).
+ */
+export async function readSignedInUser(): Promise<{ id: string; email: string | null } | null> {
+  // NG-518: the same list authConfig.secret gets; a rotation must not split the two (see authSessionSecret).
+  const secret = authSessionSecret();
+  if (!secret) return null;
+  let jar: CookieJar;
+  try {
+    jar = await cookies();
+  } catch {
+    return null;
+  }
+  for (const name of SESSION_COOKIE_NAMES) {
+    const value = readSessionCookie(jar, name);
+    if (!value) continue;
+    let sub: unknown;
+    try {
+      sub = (await decodeSessionJwt({ token: value, secret, salt: name }))?.sub;
+    } catch {
+      continue;
+    }
+    if (typeof sub !== "string" || sub === "") continue;
+    try {
+      const user = await prisma.user.findUnique({ where: { id: sub }, select: { id: true, email: true } });
+      if (user) return user;
+    } catch (e) {
+      console.warn(`[Auth.signIn] signed-in user lookup failed, refusing to link: ${errorMessage(e)}`);
+      return { id: sub, email: null };
+    }
+  }
+  return null;
+}
+
+/**
  * The whole configuration, exported so the live test can run the real
  * callbacks, adapter and events behind a fake OAuth provider
  * (tests/oauth-registration.live.test.ts, TASK-MUM676F010E9G). Nothing else
@@ -347,7 +475,9 @@ export const authConfig = {
   // No fallback: a literal here was a signing key anyone with the repository
   // could use to mint a session for any user, and it silenced Auth.js's own
   // MissingSecret check. Startup refuses to run without it (src/instrumentation.ts).
-  secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET,
+  // NG-518: the same source as readSignedInUser (src/lib/env.ts authSessionSecret). `undefined`
+  // with no key keeps Auth.js's MissingSecret check.
+  secret: authSessionSecret() ?? undefined,
   basePath: "/api/auth",
   pages: {
     // İNCELEME-12 Ö-1 (TASK-MUM74FUB1DRCM) — ADR-0006: an OAuth sign-in starts
@@ -372,6 +502,10 @@ export const authConfig = {
       // in src/lib/oauth-registration.ts). Google is the only OAuth provider
       // (ADR-0006, owner decision 29.09: Microsoft Entra removed).
       allowDangerousEmailAccountLinking: true,
+      // NG-514 / TASK-MXEUPVUYJTJVK — without this Google reuses the browser's
+      // open Google session, so after a sign-out a different person silently
+      // gets the previous account. select_account forces the chooser each time.
+      authorization: { params: { prompt: "select_account" } },
     }),
     // TASK-MULSCEK4JHK8X — this provider checks no password, so it is only
     // registered when demo sign-in is on. Off, `/api/auth/callback/credentials`
@@ -400,7 +534,8 @@ export const authConfig = {
         readiness: { label: "Readiness result", type: "text" },
       },
       async authorize(credentials) {
-        const email = (credentials?.email as string)?.trim()?.toLowerCase();
+        // NG-536 F3 — the one sign-up normaliser (see src/lib/signup-email.ts).
+        const email = typeof credentials?.email === "string" ? normalizeSignupEmail(credentials.email) : "";
         if (!email) return null;
 
         const acknowledgement = credentials?.acknowledgement;
@@ -448,6 +583,9 @@ export const authConfig = {
             // With an invite code the stamp must name the agency addendum too
             // (TASK-MUM676F010E9G): a stamp from a screen that never showed it
             // cannot open an account linked to an agency.
+            // NG-531 — the same stop for the credentials (demo) registration.
+            if (signupInviteOnly()) return null;
+
             if (!acknowledgementMatchesCurrent(acknowledgement, { agency: inviteCode !== null })) {
               console.warn(
                 '[Auth.authorize] registration refused: privacy notice and terms were not acknowledged, or the version acknowledged is no longer current'
@@ -457,18 +595,14 @@ export const authConfig = {
 
             // Auto create user and organization
             user = await prisma.$transaction(async (tx) => {
-              const newUser = await tx.user.create({
-                data: {
-                  email,
-                  name: computedName,
-                  locale: "tr",
-                  // No `isPlatformAdmin` here, ever. A demo seat's admin right
-                  // is the `demoAdmin` claim (jwt callback), which dies with the
-                  // flag. Written to the row it outlived the flag, and with
-                  // `allowDangerousEmailAccountLinking` the Google account on
-                  // that address became a platform admin (TASK-MULU7GVFBTRXX K-2).
-                },
-              });
+              // NG-529 (ADR-0013 C): "User" is written by identity_create_user, inside THIS
+              // transaction so the user stays atomic with its tenant and consent.
+              // No `isPlatformAdmin` here, ever. A demo seat's admin right is the
+              // `demoAdmin` claim (jwt callback), which dies with the flag. Written to the
+              // row it outlived the flag, and with `allowDangerousEmailAccountLinking` the
+              // Google account on that address became a platform admin (TASK-MULU7GVFBTRXX K-2).
+              // The function has no parameter for it, so it cannot be set from here either.
+              const newUser = await createIdentityUserIn(tx, { email, name: computedName, locale: "tr" });
 
               // FB KAMU B1 — the code is used in THIS transaction, so a
               // registration that fails later gives the use back. Every kind
@@ -488,7 +622,8 @@ export const authConfig = {
                   orgType: demoProfile?.orgType || "SME",
                   province,
                   // B6 — the scorecard result, only with the person's tick.
-                  settings: readinessSettings(readiness),
+                  // NG-390 (K-589949 = A): a new tenant starts with the NDA and budget-share G1 rules on.
+                  settings: withNewTenantGateRules(readinessSettings(readiness)),
                   // No plan is written: a tenant without a subscription is on
                   // Discover (FALLBACK_PLAN_ID), which is what a code grants.
                   agencyId,
@@ -501,6 +636,8 @@ export const authConfig = {
               // `withTenant` and what was silently relying on a superuser
               // connection before this call existed.
               await bindTransactionToTenant(tx, tenant.id);
+              // NG-57: the NexaGrant trial (14 days; a municipality 30) starts with the account.
+              await startNgTrialAtRegistration(tx, { tenantId: tenant.id, orgType: tenant.orgType });
 
               const workspace = await tx.workspace.create({
                 data: {
@@ -623,6 +760,14 @@ export const authConfig = {
               where: { provider_providerAccountId: { provider, providerAccountId } },
               select: { userId: true },
             })) !== null,
+          // NG-517 — who a linked provider account belongs to (by id, for the session check).
+          accountOwnerId: async (provider, providerAccountId) =>
+            (
+              await prisma.account.findUnique({
+                where: { provider_providerAccountId: { provider, providerAccountId } },
+                select: { userId: true },
+              })
+            )?.userId ?? null,
           userExistsByEmail: async (email) =>
             (await prisma.user.findUnique({ where: { email }, select: { id: true } })) !== null,
           readInvite: readRegistrationInvite,
@@ -631,6 +776,9 @@ export const authConfig = {
           noteRejection: (code) => noteInviteRejection(prisma, code),
           clearInvite: clearRegistrationInviteCookie,
           readInvitation: readInvitationForSignIn,
+          // NG-515 — a signed-in browser must not link another person's account.
+          readSignedInUser,
+          signupInviteOnly,
         }
       );
       // İNCELEME-13 B-1 — the plain acknowledgement belongs to the one

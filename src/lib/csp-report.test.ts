@@ -90,8 +90,77 @@ describe('ReportLimiter', () => {
     expect(l.take(null, 1)).toBe(false);
   });
 
+  it('NG-367 Ö-1: a client over its own limit does not use up the global window', () => {
+    const l = new ReportLimiter(3, 10, 1000);
+    // One client hammers far past both limits.
+    const flood = Array.from({ length: 50 }, () => l.take('flood', 0));
+    expect(flood.filter(Boolean)).toHaveLength(3);
+    // Only its 3 admitted requests count: 7 other clients still get in, the 8th does not.
+    const others = Array.from({ length: 8 }, (_, i) => l.take(`other-${i}`, 1));
+    expect(others).toEqual([true, true, true, true, true, true, true, false]);
+  });
+
+  it('NG-367 Ö-1: a request refused by the global window still counts against its client', () => {
+    const l = new ReportLimiter(2, 1, 1000);
+    expect(l.take('a', 0)).toBe(true);
+    expect(l.take('a', 0)).toBe(false); // global full
+    expect(l.take('a', 0)).toBe(false); // client full too: 3 > 2
+    expect(l.take('a', 1000)).toBe(true); // next window
+  });
+
+  it('NG-367 B-1: once the global window is full, new clients are refused without growing the client map', () => {
+    const l = new ReportLimiter(20, 300, 60_000);
+    // 10,000 distinct clients (e.g. rotating IPv6 /64s) inside one window.
+    const admitted = Array.from({ length: 10_000 }, (_, i) => l.take(`c${i}`, 0)).filter(Boolean);
+    expect(admitted).toHaveLength(300);
+    // Only clients that were admitted against the global window are tracked.
+    expect(l.trackedClients).toBe(300);
+    // A tracked client hammering past its own limit adds no entries either.
+    for (let i = 0; i < 100; i++) l.take('c0', 1);
+    expect(l.trackedClients).toBe(300);
+    // The next window starts empty.
+    expect(l.take('fresh', 60_000)).toBe(true);
+    expect(l.trackedClients).toBe(1);
+  });
+
   it('defaults are the documented ones', () => {
     expect([PER_CLIENT_LIMIT, GLOBAL_LIMIT, WINDOW_MS, MAX_REPORT_BYTES]).toEqual([20, 300, 60_000, 8192]);
+  });
+
+  it('NG-376 Ö-B: a per-client or global limit that is not an integer >= 1 throws RangeError', () => {
+    const bad = [0, -1, -300, 1.5, Number.NaN, Number.POSITIVE_INFINITY];
+    for (const v of bad) {
+      expect(() => new ReportLimiter(v, 300, 1000)).toThrow(RangeError);
+      expect(() => new ReportLimiter(20, v, 1000)).toThrow(RangeError);
+    }
+  });
+
+  it('NG-376 Ö-B: the smallest valid limits (1) are accepted and enforced', () => {
+    const l = new ReportLimiter(1, 1, 1000);
+    expect(l.take('a', 0)).toBe(true);
+    expect(l.take('a', 0)).toBe(false);
+  });
+
+  it('NG-376 Ö-A: a full global window logs one line per window, with no client data', () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const l = new ReportLimiter(100, 2, 1000);
+    expect([l.take('10.0.0.1', 0), l.take('10.0.0.2', 0)]).toEqual([true, true]);
+    expect(warn).not.toHaveBeenCalled();
+    // Refused three times in the same window: still one line.
+    expect([l.take('10.0.0.3', 0), l.take('10.0.0.4', 1), l.take('10.0.0.1', 2)]).toEqual([false, false, false]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('[report-limiter] global window full', { globalLimit: 2, windowMs: 1000 });
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/10\.0\.0\./);
+    // Next window fills again: a second line for that window.
+    expect([l.take('x', 1000), l.take('y', 1000), l.take('z', 1000)]).toEqual([true, true, false]);
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('NG-376 Ö-A: a client refused by its own limit does not count as a full global window', () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const l = new ReportLimiter(1, 100, 1000);
+    expect([l.take('a', 0), l.take('a', 0)]).toEqual([true, false]);
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 

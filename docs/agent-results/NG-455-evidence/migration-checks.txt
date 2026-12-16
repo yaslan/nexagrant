@@ -1,0 +1,15 @@
+## migration second run (idempotent) + backfill check
+NOTICE:  relation "Opportunity_id_tenantId_key" already exists, skipping
+NOTICE:  relation "OpportunityNote" already exists, skipping
+NOTICE:  relation "OpportunityNote_tenantId_opportunityId_createdAt_idx" already exists, skipping
+NOTICE:  relation "OpportunityNote_authorUserId_idx" already exists, skipping
+second apply: OK
+t|t
+tenant_isolation|("tenantId" = current_setting('app.tenant_id'::text, true))
+system_scope|( SELECT system_scope_open('"OpportunityNote"'::regclass) AS system_scope_open)
+OpportunityNote_authorUserId_fkey
+OpportunityNote_opportunityId_tenantId_fkey
+OpportunityNote_pkey
+## backfill: opportunities with notes vs initial note rows
+1
+1

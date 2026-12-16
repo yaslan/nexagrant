@@ -19,6 +19,10 @@ Tüm rotalar `/api/v1/*`; JSON; zod doğrulama; hata biçimi `{ error: { code, m
 | GET | `/partner-search/announcements?topic&country&type&orgType&q&page` | Partner Search ilanları (geri çekilenler hariç; Discover/Basic ayda 10 sorgu, sonra 429) | M1 (FO-61) |
 | GET | `/organizations/:pic/announcements?…aynı filtreler` | Bir kurumun ilanları (aynı sayaç) | M1 (FO-61) |
 | GET | `/topics/:identifier/partner-signal` | `{ total, requests, offers, byCountry, byOrgType, trCount }` — sayaçtan düşmez | M1 (FO-61) |
+| GET | `/topics/:identifier/documents` | Çağrı belge arşivi `{ topicIdentifier, documents: [{ id, name, kind, sourceUrl, storageUrl, retrievedAt }] }`; `:identifier` SEDIA kimliği ya da konu id'si | K1 (NG-47) |
+| POST | `/topics/:identifier/documents` `{ documents: [{ name, kind, sourceUrl, storageUrl?, contentHash?, retrievedAt }] }` | Belge kaydı, `(konu, sourceUrl)` üzerinde idempotent; yalnız `https`; en çok 50 belge; **yalnız platform yöneticisi** (tablo paylaşımlı), diğerlerine 403 | K1 (NG-47) |
+| GET/POST | `/topics/:identifier/summary?locale=tr\|en` | YZ özeti, her zaman `label: "DRAFT"` (taslak / iç ön değerlendirme) + `source`, `sourceVersion`, `modelVersion`, `generatedAt`, `stale`. POST üretir: `src/lib/llm.ts`, eylem `M0:call-summary`, 1 kredi; kredi yoksa 402 `NO_CREDITS`, boş yanıt 502 `EMPTY_SUMMARY` | M0 (NG-47) |
+| GET | `/topics/:identifier/detail?locale=tr\|en` | `CallDetailData` (`src/core/contracts/call-detail.ts`): belgeler + özet + hazırlık süresi uyarısı (`deadlineAt` UTC + `deadlineTz` ile, eşik 60 gün) | K1/M0 (NG-47) |
 | GET | `/partner-search/announcements/export?format=csv\|json&…filtreler` | Ultra dışa aktarma; kaynak + CC BY 4.0 notu dosyada; en çok 10.000 satır, kesilirse JSON `truncated: true` ve CSV'de `# Truncated` satırı; yalnız oturum | M1 (FO-61) |
 | GET/POST/PATCH | `/relationships`, `/relationships/:id/interactions` | Odak kişi | M4 |
 | GET/POST/PATCH/DELETE | `/evidence` | Kanıt | M3 |

@@ -117,19 +117,37 @@
       "check": "D",
       "file": "src/actions/user/request-deletion.ts",
       "subject": "system-scope:subject-scoped",
+      "count": 6,
+      "kind": "system-scope",
+      "class": "subject-scoped",
+      "reason": "Three GDPR Art. 17 reads. (1) The subject row WITH its nested `memberships` select — a nested read of the tenant-scoped Membership table obeys RLS exactly like a top-level one, so outside a scope it returns [] and the sole-owner warning below silently stops warning; this shape is invisible to CHECK A, which reads the accessor. (2) The sole-owner count, asked per tenant but for EVERY tenant the subject is in, one scope around the whole loop so N tenants do not mean N transactions. (3) cancelAccountDeletion listing the subject's tenants to revalidate them, where: { userId }. TASK-MULUJ8O4JH1PF: (4) the erasure requested/cancelled AuditEvent for a subject with no tenant. AuditEvent is strict now; the tenant-less row belongs to no tenant and is written only in system scope, where /admin/audit reads it. The per-tenant rows are withTenant. NG-126: (5) the deletion mark and (6) its cancellation on the subject's own \"User\" row. User is SYSTEM_WIDE (no tenant), and prisma/rls.sql identity_write_guard refuses any User write outside a sealed system scope, so the app role must enter one for the data subject's own row, where: { id: userId }."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/email/first-contact-store.ts",
+      "subject": "system-scope:subject-scoped",
+      "count": 3,
+      "kind": "system-scope",
+      "class": "subject-scoped",
+      "reason": "NG-54, lawyer answers Q5/Q6 of 2026-12-08. Every query is about ONE person, keyed by the HMAC of their address (CONTACT_SUBJECT_HASH_KEY), across all tenants. (1) decide(): the 14-day first-contact rule must see whether ANOTHER tenant wrote to the person, which tenant_isolation hides; it reads ContactBlock (tenant-less, system_scope only) and FirstContact rows of that one hash, returns only ok / blocked / wait (never the other tenant's id or date) and, for a claim, inserts the caller's own tenant row under an advisory lock. (2) blockContact writes the platform-wide block of one hash. (3) unblockContactBySubject deletes the block of one hash, the person's own choice via a signed link."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/email/opt-out-store.ts",
+      "subject": "system-scope:subject-scoped",
       "count": 4,
       "kind": "system-scope",
       "class": "subject-scoped",
-      "reason": "Three GDPR Art. 17 reads. (1) The subject row WITH its nested `memberships` select — a nested read of the tenant-scoped Membership table obeys RLS exactly like a top-level one, so outside a scope it returns [] and the sole-owner warning below silently stops warning; this shape is invisible to CHECK A, which reads the accessor. (2) The sole-owner count, asked per tenant but for EVERY tenant the subject is in, one scope around the whole loop so N tenants do not mean N transactions. (3) cancelAccountDeletion listing the subject's tenants to revalidate them, where: { userId }. TASK-MULUJ8O4JH1PF: (4) the erasure requested/cancelled AuditEvent for a subject with no tenant. AuditEvent is strict now; the tenant-less row belongs to no tenant and is written only in system scope, where /admin/audit reads it. The per-tenant rows are withTenant."
+      "reason": "NG-42 e-mail opt-out. The recipient of a first message has no account and no session, so there is no tenant to bind. (1) recordOptOut writes the choice: an unsubscribe is a NULL-tenant AuditEvent row because it binds every tenant, and a tenant session can neither read nor write NULL-tenant rows under tenant_isolation. (2) isEmailOptedOut reads that same row before a send: under withTenant it returns nothing and an unsubscribed address would keep receiving mail. (3) NG-502 liftOptOut: the recipient lifts their own block. It deletes the ContactBlock row for the subject hash and appends NULL-tenant email.resubscribed rows (append-only, no AuditEvent is deleted); the authority is the signed resubscribe token verified in the route. (4) NG-502 B-1 resubscribeBlocked: the public request for a lift link by address. It reads the ContactBlock row for the subject hash and the NULL-tenant opt-out rows for the two address hashes, and returns only a boolean that decides whether a mail is sent (never returned to the requester). It writes nothing; the address is not stored or returned, and the only effect is a mail to that same address. The queries are keyed by the hash of one address (the data subject's own choice, not a user id), return only an id or a count, and the authority for each write is the signed token verified in the route. The clock read for signing a lift link (B-1) needs no scope: it reads clock_timestamp() only, with no table and no tenant."
     },
     {
       "check": "D",
       "file": "src/lib/jobs/tasks/users-scheduled-deletion.ts",
       "subject": "system-scope:subject-scoped",
-      "count": 3,
+      "count": 4,
       "kind": "system-scope",
       "class": "subject-scoped",
-      "reason": "The erasure sweep. (1) dueUsers, again for its nested `memberships` select: empty under fabrika_app means every erasure audit is written with no tenant attribution — a silently weaker audit trail, not an error. (2) One scope around the eight detach/delete statements, all `where: { userId }` with no tenantId anywhere, so scoping per tenant would mean enumerating tenants from the row set about to change. Under fabrika_app each reports count: 0 and the sweep announces a completed erasure having deleted nothing. One transaction also means a crash halfway cannot leave a half-erased person. The per-tenant erasure audit write is NOT here: it knows its tenant and now uses withTenant. TASK-MULUJ8O4JH1PF: (3) the user.erased AuditEvent for a subject with no tenant — the record that an irreversible purge happened (docs/DATA_MODEL.md §1). Strict AuditEvent refuses a NULL tenantId outside system scope, and before this card every tenant could read it."
+      "reason": "The erasure sweep. (1) dueUsers, again for its nested `memberships` select: empty under fabrika_app means every erasure audit is written with no tenant attribution — a silently weaker audit trail, not an error. (2) One scope around the eight detach/delete statements, all `where: { userId }` with no tenantId anywhere, so scoping per tenant would mean enumerating tenants from the row set about to change. Under fabrika_app each reports count: 0 and the sweep announces a completed erasure having deleted nothing. One transaction also means a crash halfway cannot leave a half-erased person. The per-tenant erasure audit write is NOT here: it knows its tenant and now uses withTenant. TASK-MULUJ8O4JH1PF: (3) the user.erased AuditEvent for a subject with no tenant — the record that an irreversible purge happened (docs/DATA_MODEL.md §1). Strict AuditEvent refuses a NULL tenantId outside system scope, and before this card every tenant could read it. NG-126: (4) the final `user.delete` of the erased subject, where: { id: userId }. identity_write_guard (prisma/rls.sql) refuses any User/Account write outside a sealed system scope; the cascade clears Account, Session and Membership with it."
     },
     {
       "check": "D",
@@ -139,6 +157,15 @@
       "kind": "system-scope",
       "class": "platform-admin",
       "reason": "Platform admins triage across tenants. The file states it and the route is gated by the admin layout; each action re-checks the role with requirePlatformAdmin(). Under fabrika_app the board renders an empty and entirely convincing 'no feedback' screen."
+    },
+    {
+      "check": "D",
+      "file": "src/app/[locale]/admin/cordis/actions.ts",
+      "subject": "system-scope:platform-admin",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "NG-457 handleQueueK2Import: the Admin Console trigger that queues the scheduled k2-monthly-cordis job (HORIZON import + M1 partner profiles) instead of running the import inside the request. requirePlatformAdmin() runs first, before enqueueJob and before the scope opens; a tenant user is refused with PlatformAdminRequiredError and nothing is queued or written. The only tenant-less write is one AuditEvent (tenantId NULL, actorId = the platform admin, type cordis.k2_import.queued, data {month, added}); AuditEvent is strict tenant_isolation, so it can only be written under system_scope, the same way as admin/partner-search. The job body reads and writes no tenant rows (CORDIS catalogues are SYSTEM_WIDE). Moving the audit row into a tenant scope is not possible: there is no tenant on this action."
     },
     {
       "check": "D",
@@ -184,6 +211,24 @@
       "kind": "system-scope",
       "class": "platform-admin",
       "reason": "The module console renders a tenant x module grid; the read is unfiltered on purpose and the page groups by s.tenantId afterwards. Under fabrika_app it returns nothing and every cell renders as 'off' — a wrong grid, not an empty one. Its former sibling in admin/modules/actions.ts turned out to be a different question (one named tenant) and is now plain withTenant, closing the proposed card K-2."
+    },
+    {
+      "check": "D",
+      "file": "src/app/[locale]/admin/users/page.tsx",
+      "subject": "system-scope:platform-admin",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "The platform user list (NG-10 / FE-1.6). User is a platform table with no RLS, but the row shows a tenant-scoped relation (_count of memberships), which under fabrika_app comes back 0 without a scope. The read is unfiltered on purpose (take 100, newest first) and read-only; the page sits behind the admin layout's notFound() check and requirePlatformAdmin is not repeated here, so the sanctioned escape is only the membership count."
+    },
+    {
+      "check": "D",
+      "file": "src/app/[locale]/admin/modules/actions.ts",
+      "subject": "system-scope:platform-admin",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "NG-215 (SEC NG-205 D-1): updateTenantModuleStatus, after requirePlatformAdmin(). Only a write that leaves the tenant's M18 closed to its own people (isOpenToTenantMembers false: OFF, DEV or ON, directly or by an OFF cascade) runs here; every other flip stays plain withTenant. The tenant's ModuleState upserts and module.state.changed AuditEvents (all named by the tenantId argument) and deactivateRoutesOfClosedTarget (src/lib/leads/province-route.ts: that tenant's active ProvinceLeadRoute rows set inactive, one tenantId-NULL lead-route.deactivated AuditEvent each) share one transaction. ProvinceLeadRoute is RLS system_scope only, so a tenant scope reads 0 of its rows; without this the route stayed active and the transfer box kept naming a tenant whose forward is refused."
     },
     {
       "check": "D",
@@ -286,12 +331,30 @@
     },
     {
       "check": "D",
+      "file": "src/lib/email/first-contact-retention.ts",
+      "subject": "system-scope:cross-tenant-job",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "cross-tenant-job",
+      "reason": "purgeOldFirstContacts(), run nightly by the first-contact-cleanup cron (NG-502 Ö-4): deletes every tenant's FirstContact rows older than 365 days. fabrika_app holds no DELETE on FirstContact, so the delete is the owner-run function first_contact_purge, which refuses any scope but cross-tenant-job and any cutoff nearer than 365 days. The tenant set is the rows' own dates, so no single tenant exists to hand withTenant."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/notifications/email-outbox.ts",
+      "subject": "system-scope:cross-tenant-job",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "cross-tenant-job",
+      "reason": "sendNotificationEmails() (NG-43, spec §13): finds which (tenantId, userId) pairs have NotificationEmailItem rows of the run's frequency (INSTANT or WEEKLY) queued up to now, distinct, then keepLiveTenantRows drops soft-deleted tenants. The tenant set is the query's output, so no single tenant exists to hand withTenant; NotificationEmailItem is FORCE RLS, so an unscoped findMany under fabrika_app would see nothing and no mail would ever go. Reads only the two ids; each pair's items, the recipient's address, the sentAt mark and the unsent-drop deletes run afterwards in withTenant(tenantId)."
+    },
+    {
+      "check": "D",
       "file": "src/lib/notifications/retention.ts",
       "subject": "system-scope:cross-tenant-job",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
-      "reason": "pruneOldNotifications(), run nightly by the notifications-retention cron (ADR-0011 §3.4, TASK-MUVR24EHWI2RA): deletes every tenant's Notification rows whose createdAt is older than NOTIFICATION_RETENTION_DAYS (90). The WHERE clause is a date and the tenant set is whatever it matches, so no single tenant exists to hand withTenant; Notification is FORCE RLS, so an unscoped deleteMany under fabrika_app would delete 0 and report success. Only deletes, reads no row content."
+      "reason": "pruneNotificationStores(), run nightly by the notifications-retention cron (ADR-0011 §3.4, TASK-MUVR24EHWI2RA): deletes every tenant's Notification rows whose createdAt is older than NOTIFICATION_RETENTION_DAYS (90), and in the same transaction the NotificationEmailItem rows whose sentAt is older than that window (NG-43: sent outbox rows kept as the e-mail dedupe record; unsent rows never touched). The WHERE clause is a date and the tenant set is whatever it matches, so no single tenant exists to hand withTenant; Notification is FORCE RLS, so an unscoped deleteMany under fabrika_app would delete 0 and report success. Only deletes, reads no row content."
     },
     {
       "check": "D",
@@ -304,6 +367,24 @@
     },
     {
       "check": "D",
+      "file": "src/modules/m17/server/stale-runs.ts",
+      "subject": "system-scope:cross-tenant-job",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "cross-tenant-job",
+      "reason": "releaseStaleRuns(), run every 15 minutes by the m17-stale-runs cron (FO-317): finds every tenant's InterregAnalysis still ANALYZING with updatedAt older than STALE_CLAIM_MS (a run whose process died), releases its credit reservation with releaseAiReservation under that tenant's credit lock and marks it FAILED. The WHERE clause is a status and a date and the tenant set is whatever it matches, so no single tenant exists to hand withTenant; InterregAnalysis and CreditLedger are FORCE RLS, so an unscoped scan under fabrika_app would match 0 rows and report success while every reservation stayed. It writes only the refund row and the status; it never reads a document text."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/ai/reservation-orphans.ts",
+      "subject": "system-scope:cross-tenant-job",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "cross-tenant-job",
+      "reason": "releaseOrphanReservations(), run every 15 minutes by the ai-reservation-orphans cron (NG-387, NG-202 B3): finds every tenant's usage:M18 CreditLedger reservation older than RESERVATION_ORPHAN_MINUTES that has neither a refund:M18 row nor a delivery marker (AiUsageLog.refId) and is not older than the module's first marker (an M18 action whose process died before it delivered or refunded), and releases it with releaseAiReservation under that tenant's credit lock. The WHERE clause is a reason, a date and two NOT EXISTS probes and the tenant set is whatever it matches, so no single tenant exists to hand withTenant; CreditLedger and AiUsageLog are FORCE RLS, so an unscoped scan under fabrika_app would match 0 rows and report success while every orphan stayed. It writes only the refund row; it reads no prompt or answer text."
+    },
+    {
+      "check": "D",
       "file": "src/lib/invitations/retention.ts",
       "subject": "system-scope:cross-tenant-job",
       "count": 1,
@@ -313,12 +394,75 @@
     },
     {
       "check": "D",
+      "file": "src/lib/leads/public-lead-intake.ts",
+      "subject": "system-scope:cross-tenant-job",
+      "count": 5,
+      "kind": "system-scope",
+      "class": "cross-tenant-job",
+      "reason": "forwardPublicLead() (NG-138, NG-167): reads ONE PublicLead row by id (platform data, no tenantId, SYSTEM_WIDE) plus the ACTIVE ProvinceLeadRoute of its province (platform data, system_scope only) to pick the target tenant, then writes ONE routing mark (routeStatus/routedTenantId) on that same PublicLead row. No tenant row is read or written here: the lead itself lands afterwards through the M18 LeadIntakePort inside the target tenant's own withTenantOn transaction, and only when the row's transferConsent is true and the province is mapped. NG-174 (SEC NG-170 Y-1): the same function now also claims the target on that PublicLead row with one conditional UPDATE before the port is called, re-reads routedTenantId when it loses the claim, and releases/marks the claim afterwards (read, claim, re-read, mark-unmatched, release = 5 sites). All five touch only the PublicLead row of that id (platform data, no tenantId); no tenant row is read or written inside them."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/leads/stuck-leads.ts",
+      "subject": "system-scope:cross-tenant-job",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "cross-tenant-job",
+      "reason": "alertStuckRoutedLeads(), run every 15 minutes by the public-lead-stuck cron (NG-182), through inStuckScope(): read-only SELECTs (one bounded page, oldest first, plus a probe narrowed to the lead ids that already hold an open alert) of routed PublicLead rows (platform data, no tenantId, system_scope only) older than PUBLIC_LEAD_STUCK_AFTER_MINUTES for which NO LeadContact and NO Deal of the routedTenantId carries sourceRef = public-lead:<id>, plus the Tenant name/deletedAt of that id. The NOT EXISTS probe spans every tenant and the tenant set is the query's output, so no single tenant exists to hand withTenant; under fabrika_app an unscoped probe would see 0 copies and call every routed lead stuck. Nothing is written inside the scope: the alerts go to SystemAlert (no RLS) outside it, carrying the lead id only."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/leads/stuck-leads.ts",
+      "subject": "system-scope:platform-admin",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "listStuckRoutedLeads() for the read-only 'Stuck (no copy)' list on /admin/lead-routes (NG-182), caller listStuckRoutedLeadsAction runs requirePlatformAdmin() first. Same single read-only SELECT as the cross-tenant-job site (routed PublicLead with no LeadContact/Deal copy in its routedTenantId, plus that Tenant's name/deletedAt), capped at STUCK_PAGE_MAX rows. No row is written, re-routed, copied or deleted."
+    },
+    {
+      "check": "D",
       "file": "src/lib/leads/public-lead.ts",
       "subject": "system-scope:cross-tenant-job",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
       "reason": "purgeOldPublicLeads(), run nightly by the public-lead-cleanup cron (TASK-MULR765AR5G0C): deletes PublicLead rows (platform data, no tenantId, SYSTEM_WIDE) older than PUBLIC_LEAD_RETENTION_DAYS by one createdAt < cutoff filter, and writes one public_lead.purged AuditEvent with tenantId NULL and the count only. A NULL-tenant AuditEvent is writable only under system_scope (auditevent-null-system-only.sql), so delete and audit share this one transaction. No tenant row is read or written."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/cookie-consent-retention.ts",
+      "subject": "system-scope:cross-tenant-job",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "cross-tenant-job",
+      "reason": "purgeOldCookieConsents(), run nightly by the cookie-consent-cleanup cron (NG-366, NG-363 B-1): deletes CookieConsentRecord rows (anonymous visitor id, choice, policy version; platform data, no tenantId, RLS system_scope only) older than COOKIE_CONSENT_RETENTION_DAYS (1095) by one createdAt < cutoff filter. The table has no tenant to bind, and cross-tenant-job is the purpose system_scope_open already opens for CookieConsentRecord (prisma/rls.sql). Returns the count only; no row is read or written outside the delete."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/leads/public-lead.ts",
+      "subject": "system-scope:public-intake",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "public-intake",
+      "reason": "submitPublicLead() (NG-175, SEC NG-170 O-1): the anonymous readiness contact form. PublicLead (platform data, no tenantId) is RLS system_scope only, so the advisory lock, the two rate-limit counts (by e-mail, by IP hash) and the one INSERT run in this public-intake scope. system_scope_open() lets public-intake reach only PublicLead and the expert form's tables; no tenant row is read or written."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/cookie-consent-record.ts",
+      "subject": "system-scope:cookie-consent",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "cookie-consent",
+      "reason": "recordCookieConsent() (NG-9, SEC NG-363#sec; own purpose since NG-367 Ö-3): the anonymous cookie banner's consent record behind the public POST /api/cookie-consent. CookieConsentRecord (platform data, no tenantId; anonymous browser-minted visitor UUID, choice, two booleans, policy version, locale; no IP, user agent or user id) is RLS system_scope only, so the per-visitor advisory lock, the hourly count and the one INSERT run in this cookie-consent scope on a zod-strict body whose policy version is on a server allowlist. system_scope_open() lets cookie-consent reach only CookieConsentRecord (not PublicLead or the expert form's tables, which public-intake opens); no tenant row is read or written. Volume is bounded in the route (per-address and per-process windows, 1 KB body cap)."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/leads/public-lead.ts",
+      "subject": "system-scope:platform-admin",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "listPublicLeads() (NG-175, SEC NG-170 O-1): /admin/leads, behind requirePlatformAdmin() in src/app/[locale]/admin/leads/page.tsx. Reads the newest PublicLead rows and their count (platform data, no tenantId, RLS system_scope only). No tenant row is read or written."
     },
     {
       "check": "D",
@@ -333,10 +477,10 @@
       "check": "D",
       "file": "src/lib/expert-prereg/server/register.ts",
       "subject": "system-scope:public-intake",
-      "count": 2,
+      "count": 3,
       "kind": "system-scope",
       "class": "public-intake",
-      "reason": "The public expert pre-registration (FO-45): the e-mail lookup, the per-IP and per-address limits, the write and the rollback after a failed mail. The visitor has no account and no tenant; the row is the expert personal data, opened here for one transaction per call. Nothing outside this file reads the table for registration."
+      "reason": "The public expert pre-registration (FO-45): the e-mail lookup, the per-IP and per-address limits, the write and the rollback after a failed mail. The visitor has no account and no tenant; the row is the expert personal data, opened here for one transaction per call. Nothing outside this file reads the table for registration. NG-392: under 'public-intake' the table is append-only (no UPDATE or DELETE reaches a row, prisma/rls.sql); the scope covers the reads, the attempt rows and the INSERT of a new row. The link re-issue and the rollback write through SECURITY DEFINER functions (expert_prereg_reissue: the pending row with this id AND e-mail, link columns only; expert_prereg_rollback: the pending row with this id whose link is sha256 of the given raw token), prisma/migrations/expert-prereg-token-writes.sql, called from token-writes.ts; they enter no scope, return 0 without a sealed public-intake scope (sec-gnd K2-1) and touch at most one pending row. Remaining risk (sec-gnd K1-1 on PR #468, accepted 2026-11-28): the application, not the database, makes the token, so SQL run inside public-intake can re-issue a pending row it read with its own token and then verify or delete it; NG-392 closes single-statement column writes, profile/consent changes and verified/disabled rows, not that chain. NG-407 (sec-gnd NG-398 K3-b): after a successful mail of a re-issue, a third scope calls expert_prereg_settle (SECURITY DEFINER, token-writes.ts): with this request's raw token it clears the former link (…Prev columns) of that one pending row, so it cannot be restored later; 0 without a sealed public-intake scope."
     },
     {
       "check": "D",
@@ -345,7 +489,7 @@
       "count": 1,
       "kind": "system-scope",
       "class": "public-intake",
-      "reason": "The verification link of the pre-registration (FO-45): the token-hash lookup and the verify write. The link is the only credential, it has no tenant, and the lookup is what discovers the row, so no tenant context can wrap it."
+      "reason": "The verification link of the pre-registration (FO-45): the token-hash lookup and the verify write. The link is the only credential, it has no tenant, and the lookup is what discovers the row, so no tenant context can wrap it. NG-392: the scope covers the lookup and the founder counter; the row's own write is SECURITY DEFINER expert_prereg_verify (prisma/migrations/expert-prereg-token-writes.sql, via token-writes.ts), which hashes the raw token itself, returns 0 without a sealed public-intake scope (sec-gnd K2-1) and verifies only that pending, unexpired row, because under 'public-intake' the table takes no UPDATE. A token a caller set itself through expert_prereg_reissue also verifies (remaining risk K1-1, accepted 2026-11-28, see the register.ts entry)."
     },
     {
       "check": "D",
@@ -358,12 +502,48 @@
     },
     {
       "check": "D",
+      "file": "src/lib/expert-prereg/server/directory.ts",
+      "subject": "system-scope:expert-directory",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "expert-directory",
+      "reason": "NG-52: the verified expert pre-registrations M8 offers as seat candidates (K-579696 = A, free pre-registration). The pool belongs to no tenant. NG-188 (SEC NG-185 F-1b): purpose expert-directory opens no row of any table, ExpertPreRegistration included; its one read is the view ExpertDirectoryEntry (prisma/rls.sql), which carries only the card columns (id, founderNumber, province, isFreelancer, roles, programmes, expertiseAreas, languages, listOrder) of verified + visibility-consented rows, is not updatable and is SELECT-only for fabrika_app. So the column limit is the database's, not this select's: no name, e-mail, organisation, ORCID, LinkedIn, IP or token column can be read under this purpose (rls:verify probeExpertDirectory)."
+    },
+    {
+      "check": "D",
       "file": "src/lib/expert-prereg/server/retention.ts",
       "subject": "system-scope:cross-tenant-job",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
       "reason": "purgeOldExpertPreRegistrations(), run nightly by the expert-prereg-cleanup cron (FO-50, TASK-MVC91K7JYOWQC): deletes ExpertPreRegistration rows (platform data with personal data, no tenantId, SYSTEM_WIDE) older than EXPERT_PREREG_RETENTION_DAYS by one createdAt < cutoff filter with no exception (K-568932 = A), first raising the one-row ExpertFounderCounter (SYSTEM_WIDE, no personal data) to the highest founderNumber so no number is freed, and writes one expert_prereg.purged AuditEvent with tenantId NULL and the count only. A NULL-tenant AuditEvent is writable only under system_scope, so delete and audit share this one transaction. No tenant row is read or written."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/leads/province-route.ts",
+      "subject": "system-scope:platform-admin",
+      "count": 5,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Platform-admin lead routing console (NG-167): list/set/deactivate the province -> consultancy map (ProvinceLeadRoute, SYSTEM_WIDE, RLS system_scope only: a tenant reads 0 rows) and list the unmatched PublicLead worklist. The tenant table is read only to check the target is an eligible consultancy/agency. Set/deactivate write one tenantId-NULL AuditEvent in the same transaction. Every caller passes requirePlatformAdmin() first (src/app/[locale]/admin/lead-routes/actions.ts). NG-171 adds the 5th site: province-route.tenant-options, a read-only list of non-deleted Tenant id/name/orgType/kind for the route-target picker (filtered in code by isIntakeTenant, the single eligibility rule); caller listIntakeTenantOptionsAction runs requirePlatformAdmin() first. NG-205 (SEC NG-203 D-A2): the set and tenant-options sites also read each candidate tenant's M18 ModuleState row (status only) and filter by isIntakeTarget, so a tenant that cannot open M18 is never a route target."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/auth.ts",
+      "subject": "system-scope:subject-scoped",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "subject-scoped",
+      "reason": "NG-126: inIdentityScope, the one wrapper every Auth.js adapter write to \"User\"/\"Account\" goes through (createUser without a code, linkAccount with the OAuth tokens dropped, updateUser, deleteUser, unlinkAccount). Each touches only the signing-in person's own identity row; User and Account have no tenant, and identity_write_guard (prisma/rls.sql) refuses their writes outside a sealed system scope. Second site: the credentials registration's user insert goes through createIdentityUserIn (NG-529 C), which calls public.identity_create_user: a SECURITY DEFINER function owned by fabrika_system that seals subject-scoped for its own INSERT only and restores the caller's settings; inside the bare transaction bound to the new tenant later by bindTransactionToTenant."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/relationships/stale-reminder.ts",
+      "subject": "system-scope:cross-tenant-job",
+      "count": 2,
+      "kind": "system-scope",
+      "class": "cross-tenant-job",
+      "reason": "NG-126: the daily stale-relationship digest claims (claimDigest) and gives back (releaseDigest) one user's day in \"User\".\"staleDigestOn\", where id = the owner. The job runs over every tenant's owners, and User has no tenant; identity_write_guard (prisma/rls.sql) refuses a User write outside a sealed system scope."
     }
   ]
 }

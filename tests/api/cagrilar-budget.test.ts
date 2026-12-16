@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => ({
   translate: vi.fn(),
 }));
 
+// NG-250: the NexaGrant plan gate has its own tests (gate.test.ts, bindings.test.ts,
+// ng250-plan-gate.live); here it lets every caller on, as before the gate.
+vi.mock('@/lib/billing/nexagrant/route-gate', () => ({ ngGateResponse: async () => null }));
 vi.mock('@/lib/tenant', () => ({
   requireTenantApi: vi.fn(async () => ({
     ok: true,
@@ -27,6 +30,11 @@ vi.mock('@/lib/adapters/sedia', () => ({
   },
 }));
 vi.mock('@/lib/translation', () => ({ translateTopicsBatch: mocks.translate }));
+// NG-46: no database here; the Topic.trl read has its own suite (tests/calls-topic-trl.test.ts).
+vi.mock('@/lib/calls-topic-trl', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/calls-topic-trl')>()),
+  lookupTopicTrl: async () => new Map<string, number | null>(),
+}));
 
 import { GET, CAGRILAR_BUDGET_MS } from '@/app/api/cagrilar/route';
 import { cagrilarCache } from '@/lib/cagrilar-cache';
@@ -126,8 +134,39 @@ describe('/api/cagrilar time budget', () => {
     const body = await res.json();
     expect(res.status).toBe(200);
     expect(body).toMatchObject({ success: true, translated: false });
-    // A half-translated list is thrown away, not mixed into the answer.
+    // A cancelled batch is not applied: the answer stays the original English.
     expect(body.topics[0].title).toBe('Clean energy');
+  });
+
+  test('a partly translated list is kept: Turkish texts stay, the rest is English, translationPartial is true', async () => {
+    mocks.translate.mockImplementation(async (topics: Array<typeof TOPIC>) => ({
+      items: topics.map((t) => ({ ...t, title: `TR ${t.title}` })),
+      untranslated: 1,
+      overBudget: 0,
+    }));
+
+    const body = await (await get()).json();
+
+    expect(body).toMatchObject({ success: true, translated: false, translationPartial: true });
+    expect(body.topics[0].title).toBe('TR Clean energy');
+  });
+
+  test('a description cut by the cost cap shows the note, translationPartial is true, and the Turkish part is kept', async () => {
+    mocks.translate.mockImplementation(async (topics: Array<typeof TOPIC>) => ({
+      items: topics.map((t) => ({ ...t, title: `TR ${t.title}`, description: 'Türkçe kısım. English tail.' })),
+      untranslated: 0,
+      overBudget: 1,
+    }));
+
+    const body = await (await get()).json();
+
+    expect(body).toMatchObject({ success: true, translated: false, translationPartial: true });
+    expect(body.topics[0].description).toBe('Türkçe kısım. English tail.');
+  });
+
+  test('a complete translation has translationPartial false', async () => {
+    const body = await (await get()).json();
+    expect(body).toMatchObject({ success: true, translated: true, translationPartial: false });
   });
 
   test('the budget signal reaches SEDIA: it fires at CAGRILAR_BUDGET_MS and not before', async () => {

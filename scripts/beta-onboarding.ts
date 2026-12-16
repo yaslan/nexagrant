@@ -40,12 +40,15 @@
  */
 
 import 'dotenv/config';
+import { withSystemScope } from '../src/lib/system-scope';
 
 import path from 'path';
 import fs from 'fs';
 import { issueSecretToken } from '../src/lib/secret-token';
 
 import { prisma } from '../src/lib/db';
+import { PRODUCT_NAME } from '../src/lib/brand';
+import { withNewTenantGateRules } from '../src/lib/gates/g1-rules';
 import { parseBetaRoster, isPlaceholderEmail, type BetaPartner } from '../src/lib/beta/roster';
 import { renderBetaInviteEmail } from '../src/lib/beta/invite-email';
 import {
@@ -185,15 +188,20 @@ async function applyPartner(
       orgType: partner.orgType,
       locale: partner.locale,
       timezone: partner.timezone,
-      settings: { betaCohort: 'E11', segment: partner.segment },
+      // NG-390 (K-589949 = A): created here = a new tenant; the update branch leaves an existing one alone.
+      settings: withNewTenantGateRules({ betaCohort: 'E11', segment: partner.segment }),
     },
   });
 
-  const user = await prisma.user.upsert({
-    where: { email: partner.contactEmail },
-    update: { name: partner.contactName, locale: partner.locale },
-    create: { email: partner.contactEmail, name: partner.contactName, locale: partner.locale },
-  });
+  // NG-126: a "User" write is refused outside a sealed system scope (identity_write_guard).
+  // Operator action, so 'platform-admin'; the script must not depend on which role it connects as.
+  const user = await withSystemScope('platform-admin', 'beta-onboarding.upsertUser', (tx) =>
+    tx.user.upsert({
+      where: { email: partner.contactEmail },
+      update: { name: partner.contactName, locale: partner.locale },
+      create: { email: partner.contactEmail, name: partner.contactName, locale: partner.locale },
+    })
+  );
 
   await prisma.membership.upsert({
     where: { tenantId_userId: { tenantId: tenant.id, userId: user.id } },
@@ -290,7 +298,9 @@ async function rollback(partners: BetaPartner[], apply: boolean): Promise<void> 
       include: { memberships: true },
     });
     if (user && user.memberships.length === 0) {
-      await prisma.user.delete({ where: { id: user.id } });
+      await withSystemScope('platform-admin', 'beta-onboarding.rollbackUser', (tx) =>
+        tx.user.delete({ where: { id: user.id } })
+      );
       log('rollback', `${partner.slug}: tenant + orphaned user removed`);
     } else {
       log('rollback', `${partner.slug}: tenant removed, user kept (still a member elsewhere)`);
@@ -417,12 +427,30 @@ async function main(): Promise<void> {
       const { smtpConfigFromEnv, createSmtpTransport, sendMail } = await import('../src/lib/email/mailer');
       const smtp = smtpConfigFromEnv();
       if (!smtp) throw new Error('--send requires SMTP_HOST in the environment');
+      // NG-42: this is the partner's first message from us, so it carries the opt-out
+      // and is not sent to an address that has already used one.
+      const { isEmailOptedOut } = await import('../src/lib/email/opt-out-store');
+      const { withOptOut } = await import('../src/lib/email/opt-out');
+      const { emailOptOutSecret } = await import('../src/lib/env');
+      const secret = emailOptOutSecret();
+      if (!secret) throw new Error('--send requires EMAIL_OPTOUT_SECRET or AUTH_SECRET in the environment');
+      if (await isEmailOptedOut(partner.contactEmail, tenantId)) {
+        log('mail', `${partner.slug}: opted out — not sent`);
+        summary.push({ slug: partner.slug, org: partner.orgName, email: partner.contactEmail, locale: partner.locale, tenantId, modulesPilot, delivery: 'opted-out' });
+        continue;
+      }
+      const outgoing = withOptOut(
+        {
+          from: process.env.SMTP_FROM || `${PRODUCT_NAME} Beta <${BETA_SUPPORT_EMAIL}>`,
+          to: partner.contactEmail,
+          subject: email.subject,
+          html: email.html,
+          text: email.text,
+        },
+        { baseUrl: BETA_APP_URL, secret, source: 'beta-invite', tenantId }
+      );
       await sendMail(createSmtpTransport(smtp), smtp, {
-        from: process.env.SMTP_FROM || `Fabrika Beta <${BETA_SUPPORT_EMAIL}>`,
-        to: partner.contactEmail,
-        subject: email.subject,
-        html: email.html,
-        text: email.text,
+        ...outgoing,
         attachments: [
           {
             filename: 'nexagrant-beta-checkins.ics',

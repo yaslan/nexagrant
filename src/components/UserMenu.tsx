@@ -14,6 +14,7 @@ import {
   User, 
   Settings, 
   CreditCard, 
+  BadgeCheck,
   Globe, 
   Key, 
   Users,
@@ -32,7 +33,7 @@ import { useTranslations } from 'next-intl';
 import { useTheme } from './ThemeProvider';
 import { getWorkspaceRoute, getPublicRoute } from '@/lib/routes';
 import { displayUserName, displayRoleName } from '@/lib/user-display';
-import { isNextRedirectError } from '@/lib/errors';
+import { errorMessage, isNextRedirectError } from '@/lib/errors';
 import { switchLocalePath } from '@/lib/routes';
 
 /** One entry of the workspace switcher, as it exists in the database. */
@@ -58,7 +59,14 @@ interface UserMenuProps {
   workspaces?: UserMenuWorkspace[];
   canManageModules?: boolean;
   canManageUsers?: boolean;
+  /** NG_PLAN_VIEW_ACTION (NG-11): the plan and trial link is shown to this role only. Server answer. */
+  canViewNgPlan?: boolean;
+  /** The sidebar's `apiKeys` rule, same server answer: `hiddenNavKeysFor`. */
+  hideApiKeys?: boolean;
 }
+
+/** Grace before a failed bell load is reported (see `reportUnlessLeft`). */
+const LEAVE_GRACE_MS = 1500;
 
 export default function UserMenu({
   locale = 'tr',
@@ -70,6 +78,8 @@ export default function UserMenu({
   workspaces = [],
   canManageModules = false,
   canManageUsers = false,
+  canViewNgPlan = false,
+  hideApiKeys = false,
 }: UserMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
@@ -216,16 +226,47 @@ export default function UserMenu({
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
 
+  // False once the menu has unmounted. A late list answer must not set state on a
+  // gone component, and a rejected load is only reported while the menu is still
+  // there (NG-490; same pattern as the pipeline board, NG-481).
+  const mountedRef = useRef(false);
+
+  // A rejection can land while the menu is still mounted, before the next page commits
+  // (NG-481: the URL had not changed yet). So a failure is reported after a short grace:
+  // still mounted then means a real failure and it is logged; otherwise the user left.
+  const reportUnlessLeft = useCallback((report: () => void) => {
+    window.setTimeout(() => {
+      if (mountedRef.current) report();
+    }, LEAVE_GRACE_MS);
+  }, []);
+
+  // The bell is optional: a failed load keeps the last badge value and logs a warning.
   const refreshNotifications = useCallback(
     () =>
-      listNotifications().then((res) => {
-        if (res.ok) {
-          setNotifications(res.notifications);
-          setUnreadCount(res.unreadCount);
+      listNotifications().then(
+        (res) => {
+          if (!mountedRef.current) return;
+          if (res.ok) {
+            setNotifications(res.notifications);
+            setUnreadCount(res.unreadCount);
+          }
+        },
+        (err: unknown) => {
+          reportUnlessLeft(() => {
+            console.warn(`[user menu] notifications failed to load: ${errorMessage(err)}`);
+          });
         }
-      }),
-    []
+      ),
+    [reportUnlessLeft]
   );
+
+  // Marks the menu mounted before the load effect below runs (effects run in order).
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Load for the badge, and again whenever the tab regains focus: another tab
   // may have marked items read (this replaces the old `storage` event).
@@ -271,14 +312,23 @@ export default function UserMenu({
     [notifications, tNotif, locale]
   );
 
+  // Click handlers: a rejected mark-as-read is logged, never left as an unhandled rejection.
   const markAllAsRead = async () => {
-    const res = await markNotificationsRead('all');
-    if (res.ok) await refreshNotifications();
+    try {
+      const res = await markNotificationsRead('all');
+      if (res.ok) await refreshNotifications();
+    } catch (err: unknown) {
+      console.warn(`[user menu] mark all as read failed: ${errorMessage(err)}`);
+    }
   };
 
   const markSingleAsRead = async (id: string) => {
-    const res = await markNotificationsRead([id]);
-    if (res.ok) await refreshNotifications();
+    try {
+      const res = await markNotificationsRead([id]);
+      if (res.ok) await refreshNotifications();
+    } catch (err: unknown) {
+      console.warn(`[user menu] mark as read failed: ${errorMessage(err)}`);
+    }
   };
 
   if (!effectiveUserEmail) {
@@ -286,7 +336,6 @@ export default function UserMenu({
       <Link
         href={getPublicRoute('login', locale)}
         className="text-xs font-bold bg-accent hover:opacity-90 text-white px-4 py-2 rounded-xl shadow-xs transition-all transform hover:-translate-y-0.5 flex items-center gap-1.5 cursor-pointer"
-        style={{ backgroundColor: '#003D5C' }}
         aria-label={isTr ? 'Giriş / Kayıt Ol' : 'Sign In / Register'}
       >
         <span>{isTr ? 'Giriş / Kayıt Ol' : 'Sign In / Register'}</span>
@@ -463,6 +512,19 @@ export default function UserMenu({
                 </span>
               </Link>
 
+              {/* NG-11: the NexaGrant plan and trial. Shown only to the role the screen admits (server prop). */}
+              {canViewNgPlan && (
+                <Link
+                  href={getWorkspaceRoute('settingsPlan', locale, routeWorkspace ?? undefined)}
+                  onClick={() => setIsOpen(false)}
+                  data-testid="user-menu-plan-link"
+                  className="flex items-center space-x-2.5 px-4 py-2 text-ink-2 hover:text-ink hover:bg-surface-hover transition-colors"
+                >
+                  <BadgeCheck className="w-4 h-4 text-muted" />
+                  <span>{tNav('planAndTrial')}</span>
+                </Link>
+              )}
+
               {canManageUsers && (
                 <Link
                   href={getWorkspaceRoute('settingsMembers', locale, routeWorkspace ?? undefined)}
@@ -485,14 +547,16 @@ export default function UserMenu({
                 </Link>
               )}
 
-              <Link
-                href={getWorkspaceRoute('settingsApiKeys', locale, routeWorkspace ?? undefined)}
-                onClick={() => setIsOpen(false)}
-                className="flex items-center space-x-2.5 px-4 py-2 text-ink-2 hover:text-ink hover:bg-surface-hover transition-colors"
-              >
-                <Key className="w-4 h-4 text-muted" />
-                <span>{isTr ? 'API Anahtarları & Entegrasyonlar' : 'API Keys & Integrations'}</span>
-              </Link>
+              {!hideApiKeys && (
+                <Link
+                  href={getWorkspaceRoute('settingsApiKeys', locale, routeWorkspace ?? undefined)}
+                  onClick={() => setIsOpen(false)}
+                  className="flex items-center space-x-2.5 px-4 py-2 text-ink-2 hover:text-ink hover:bg-surface-hover transition-colors"
+                >
+                  <Key className="w-4 h-4 text-muted" />
+                  <span>{isTr ? 'API Anahtarları & Entegrasyonlar' : 'API Keys & Integrations'}</span>
+                </Link>
+              )}
 
               {/*
                 KVKK md.11 / GDPR art.12 — the data subject console has to be

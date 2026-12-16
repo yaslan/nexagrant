@@ -1,10 +1,26 @@
 import React from 'react';
+import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
+import type { Role } from '@prisma/client';
 
-import { checkModuleAccess } from '@/lib/modules/access';
+import { checkModuleAccess, requestSession } from '@/lib/modules/access';
 import { getManifest } from '@/lib/modules/registry';
 import type { ModuleId } from '@/lib/modules/types';
 import { PRODUCT_NAME } from '@/lib/brand';
+import { can } from '@/lib/rbac';
+import { getWorkspaceRoute } from '@/lib/routes';
+import { tenantScopeOf } from '@/lib/tenant';
+import { WORKSPACE_ALIAS } from '@/lib/workspaces';
+
+/**
+ * Whether the signed-in viewer may open Settings → Modules, decided on the server
+ * by the same `can(role, 'manage_modules')` the settings page itself checks. The
+ * client never receives a flag to trust; this only chooses which hint the lock shows.
+ */
+async function viewerCanManageModules(): Promise<boolean> {
+  const scope = tenantScopeOf(await requestSession());
+  return can(scope?.role as Role | undefined, 'manage_modules');
+}
 
 /**
  * Page-side module gate.
@@ -35,11 +51,11 @@ export async function moduleGate(
 
   const t = await getTranslations({ locale, namespace: 'ModuleGate' });
   const manifest = getManifest(moduleId);
+  const tModules = await getTranslations({ locale, namespace: 'modules' });
 
   // A "Yakında" module is not closed, it does not exist yet (FO-40): no lock, no
   // "ask your administrator" — nobody can open it. Its name is the translated one.
   if (access.reason === 'COMING_SOON' && manifest) {
-    const tModules = await getTranslations({ locale, namespace: 'modules' });
     return (
       <section
         role="status"
@@ -57,6 +73,12 @@ export async function moduleGate(
     );
   }
 
+  // A module that is simply switched off is one the owner can switch on from Settings →
+  // Modules, so that screen is offered instead of "ask your administrator". Other reasons
+  // (plan, pilot, development) are not fixed there, so they keep the old sentence.
+  const offerModulesLink =
+    access.reason === 'MODULE_OFF' && (await viewerCanManageModules());
+
   return (
     // A <section>, not a <main>: the workspace layout already renders one, and a
     // nested <main> is invalid HTML and gives screen readers two landmarks.
@@ -73,7 +95,8 @@ export async function moduleGate(
       </h1>
       <p className="mt-3 text-slate-600 dark:text-slate-400">
         {t(`reason.${access.reason ?? 'MODULE_OFF'}`, {
-          module: manifest?.name ?? moduleId,
+          // The translated name: `manifest.name` is English, also on a Turkish page.
+          module: manifest ? tModules(`${manifest.key}.name`) : moduleId,
           // Only `PLAN_UPGRADE_REQUIRED` renders it; the other reasons ignore the
           // extra parameter. An empty list would leave a dangling "included in ."
           // sentence, so a module no plan sells falls back to the em dash.
@@ -82,7 +105,20 @@ export async function moduleGate(
           brand: PRODUCT_NAME,
         })}
       </p>
-      <p className="mt-6 text-sm text-slate-500 dark:text-slate-500">{t('askAdmin', { brand: PRODUCT_NAME })}</p>
+      {offerModulesLink ? (
+        <p className="mt-6">
+          <Link
+            // WORKSPACE_ALIAS: the workspace layout accepts `default` for any tenant, so the
+            // link works without this page knowing the tenant's real workspace slug.
+            href={getWorkspaceRoute('settingsModules', locale, WORKSPACE_ALIAS)}
+            className="font-medium text-blue-700 underline underline-offset-4 hover:text-blue-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 dark:text-blue-300 dark:hover:text-blue-200"
+          >
+            {t('openModules')}
+          </Link>
+        </p>
+      ) : (
+        <p className="mt-6 text-sm text-slate-500 dark:text-slate-500">{t('askAdmin', { brand: PRODUCT_NAME })}</p>
+      )}
     </section>
   );
 }

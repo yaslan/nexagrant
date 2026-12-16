@@ -1,4 +1,4 @@
--- Fabrika: RLS-subject application role (fabrika_app).
+-- NexaGrant: RLS-subject application role (fabrika_app).
 --
 -- Why this exists: the local `fabrika` role is SUPERUSER + BYPASSRLS, so the 36
 -- tenant_isolation policies installed by prisma/rls.sql are never evaluated
@@ -78,6 +78,22 @@ BEGIN
   IF to_regclass('public."ExpertFounderCounter"') IS NOT NULL THEN
     EXECUTE format('REVOKE DELETE, TRUNCATE ON public."ExpertFounderCounter" FROM %I', app_role);
   END IF;
+  --     Same for the PIC question's daily budget: a deleted day would reset the count (FO-389).
+  IF to_regclass('public."PicLookupBudget"') IS NOT NULL THEN
+    EXECUTE format('REVOKE DELETE, TRUNCATE ON public."PicLookupBudget" FROM %I', app_role);
+  END IF;
+  --     Same for the shared request windows: a deleted row would reset a window (NG-543).
+  IF to_regclass('public."RateLimitWindow"') IS NOT NULL THEN
+    EXECUTE format('REVOKE DELETE, TRUNCATE ON public."RateLimitWindow" FROM %I', app_role);
+  END IF;
+  --     NG-54: the first-contact ledger is append-only (a deleted row reopens the
+  --     cross-tenant cooldown) and a contact block is deleted, never edited.
+  IF to_regclass('public."FirstContact"') IS NOT NULL THEN
+    EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON public."FirstContact" FROM %I', app_role);
+  END IF;
+  IF to_regclass('public."ContactBlock"') IS NOT NULL THEN
+    EXECUTE format('REVOKE UPDATE, TRUNCATE ON public."ContactBlock" FROM %I', app_role);
+  END IF;
   -- 3b. PlatformSetting is written only by set_platform_setting() (platform-setting-
   --     write-guard.sql, FO-65 F2). Step 3 above would grant DML again on a re-run.
   IF to_regclass('public."PlatformSetting"') IS NOT NULL THEN
@@ -91,6 +107,23 @@ BEGIN
   END IF;
   IF to_regclass('public."InterregRubricCriterion"') IS NOT NULL THEN
     EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON "InterregRubricCriterion" FROM %I', app_role);
+  END IF;
+  -- 3c'. NG-57: the NexaGrant plan catalogue, same reasoning as 3c.
+  IF to_regclass('public."NgPlan"') IS NOT NULL THEN
+    EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON "NgPlan", "NgPlanFeature", "NgPlanPrice", "NgTrialPolicy" FROM %I', app_role);
+  END IF;
+
+  -- 3d. The audit trail is append-only for the app (NG-40, auditevent-immutable.sql):
+  --     SELECT and INSERT only. Erasure detaches an actor through audit_detach_actor().
+  IF to_regclass('public."AuditEvent"') IS NOT NULL THEN
+    EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON public."AuditEvent" FROM %I', app_role);
+  END IF;
+
+  -- 3e. The M8 expert directory view is read-only (NG-188, prisma/rls.sql): step 3's
+  --     ALL TABLES covers views too. The view is not updatable anyway; this keeps the
+  --     privilege at SELECT so that does not rest on the view's shape alone.
+  IF to_regclass('public."ExpertDirectoryEntry"') IS NOT NULL THEN
+    EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON public."ExpertDirectoryEntry" FROM %I', app_role);
   END IF;
 
   -- 4. And on everything created later, per owning role. Prisma migrations run
@@ -116,11 +149,17 @@ BEGIN
   -- 5. The functions the RLS policies and the pricing page call as this role.
   --    PUBLIC has no EXECUTE on them (revoke-api-role-function-execute.sql);
   --    granted there and in rls.sql too, here for a role created after both.
+  --    province_transfer_org_name (NG-179, add-province-transfer-org-name.sql): the
+  --    readiness form's transfer box reads the province's organisation NAME through it.
+  --    province_transfer_org (NG-204, add-public-lead-transfer-recipient.sql): the submit binds
+  --    the transfer consent to that organisation's id (server side only).
+  --    close_own_province_routes (NG-222, add-close-own-province-routes.sql): a tenant's own
+  --    M18 close (settings, billing) deactivates that tenant's province routes.
   FOR fn IN
     SELECT p.oid::regprocedure
       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
      WHERE n.nspname = 'public'
-       AND p.proname IN ('lifetime_licence_count', 'system_scope_sealed', 'system_scope_open')
+       AND p.proname IN ('lifetime_licence_count', 'system_scope_sealed', 'system_scope_open', 'province_transfer_org_name', 'province_transfer_org', 'close_own_province_routes')
   LOOP
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO %I', fn, app_role);
   END LOOP;

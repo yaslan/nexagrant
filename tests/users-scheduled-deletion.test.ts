@@ -20,7 +20,9 @@ const auditCreate = vi.fn().mockResolvedValue({});
 const calendarDeleteMany = vi.fn().mockResolvedValue({ count: 0 });
 const savedSearchDeleteMany = vi.fn().mockResolvedValue({ count: 0 });
 const notificationDeleteMany = vi.fn().mockResolvedValue({ count: 0 });
-const auditUpdateMany = vi.fn().mockResolvedValue({ count: 0 });
+const notificationPreferenceDeleteMany = vi.fn().mockResolvedValue({ count: 0 });
+const notificationEmailItemDeleteMany = vi.fn().mockResolvedValue({ count: 0 });
+const auditDetachActor = vi.fn().mockResolvedValue(0);
 const opportunityUpdateMany = vi.fn().mockResolvedValue({ count: 0 });
 const feedbackUpdateMany = vi.fn().mockResolvedValue({ count: 0 });
 const proposalUsageUpdateMany = vi.fn().mockResolvedValue({ count: 0 });
@@ -51,11 +53,14 @@ vi.mock('../src/lib/db', () => {
     aiUsageLog: { updateMany: (...args: unknown[]) => aiUsageUpdateMany(...args) },
     auditEvent: {
       create: (...args: unknown[]) => auditCreate(...args),
-      updateMany: (...args: unknown[]) => auditUpdateMany(...args),
     },
+    // NG-40: the audit table is append-only for the app role; the actor link is cut by audit_detach_actor().
+    $executeRaw: (strings: TemplateStringsArray, ...values: unknown[]) => auditDetachActor(strings.join('?'), ...values),
     calendarConnection: { deleteMany: (...args: unknown[]) => calendarDeleteMany(...args) },
     savedSearch: { deleteMany: (...args: unknown[]) => savedSearchDeleteMany(...args) },
     notification: { deleteMany: (...args: unknown[]) => notificationDeleteMany(...args) },
+    notificationPreference: { deleteMany: (...args: unknown[]) => notificationPreferenceDeleteMany(...args) },
+    notificationEmailItem: { deleteMany: (...args: unknown[]) => notificationEmailItemDeleteMany(...args) },
     opportunity: { updateMany: (...args: unknown[]) => opportunityUpdateMany(...args) },
     feedback: { updateMany: (...args: unknown[]) => feedbackUpdateMany(...args) },
     proposalUsage: { updateMany: (...args: unknown[]) => proposalUsageUpdateMany(...args) },
@@ -163,6 +168,8 @@ describe('purgeDueUsers — grace period', () => {
     expect(calendarDeleteMany).not.toHaveBeenCalled();
     expect(savedSearchDeleteMany).not.toHaveBeenCalled();
     expect(notificationDeleteMany).not.toHaveBeenCalled();
+    expect(notificationPreferenceDeleteMany).not.toHaveBeenCalled();
+    expect(notificationEmailItemDeleteMany).not.toHaveBeenCalled();
     expect(relationshipUpdateMany).not.toHaveBeenCalled();
   });
 
@@ -178,7 +185,9 @@ describe('purgeDueUsers — grace period', () => {
     expect(calendarDeleteMany).toHaveBeenCalledWith({ where: { userId: 'due' } });
     expect(savedSearchDeleteMany).toHaveBeenCalledWith({ where: { userId: 'due' } });
     expect(notificationDeleteMany).toHaveBeenCalledWith({ where: { userId: 'due' } });
-    expect(auditUpdateMany).toHaveBeenCalledWith({ where: { actorId: 'due' }, data: { actorId: null } });
+    expect(notificationPreferenceDeleteMany).toHaveBeenCalledWith({ where: { userId: 'due' } });
+    expect(notificationEmailItemDeleteMany).toHaveBeenCalledWith({ where: { userId: 'due' } });
+    expect(auditDetachActor).toHaveBeenCalledWith('SELECT public.audit_detach_actor(?)', 'due');
     expect(opportunityUpdateMany).toHaveBeenCalledWith({ where: { ownerId: 'due' }, data: { ownerId: null } });
     expect(feedbackUpdateMany).toHaveBeenCalledWith({ where: { userId: 'due' }, data: { userId: null } });
     expect(proposalUsageUpdateMany).toHaveBeenCalledWith({
@@ -199,6 +208,29 @@ describe('purgeDueUsers — grace period', () => {
     const cutoff: Date = firstCallArg<{ where: { deletionRequestedAt: { lte: Date } } }>(findMany)
       .where.deletionRequestedAt.lte;
     expect(Math.abs(cutoff.getTime() - daysAgo(7).getTime())).toBeLessThan(1000);
+  });
+
+  test('without a scope the production sweep reads every due account (no id filter)', async () => {
+    await purgeDueUsers(30);
+
+    const where = firstCallArg<{ where: Record<string, unknown> }>(findMany).where;
+    expect(where).not.toHaveProperty('id');
+  });
+
+  test('onlyUserIds narrows the due scan to exactly those ids', async () => {
+    // The live GDPR test relies on this: a due account another suite left
+    // behind must not be read, erased or counted by a scoped run.
+    await purgeDueUsers(30, { onlyUserIds: ['u-subject'] });
+
+    const where = firstCallArg<{ where: { id: { in: string[] } } }>(findMany).where;
+    expect(where.id).toEqual({ in: ['u-subject'] });
+  });
+
+  test('an empty onlyUserIds scope matches nothing, it never falls back to every account', async () => {
+    await purgeDueUsers(30, { onlyUserIds: [] });
+
+    const where = firstCallArg<{ where: { id: { in: string[] } } }>(findMany).where;
+    expect(where.id).toEqual({ in: [] });
   });
 });
 

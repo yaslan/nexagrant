@@ -200,6 +200,50 @@ async function seed() {
       { tenantId: ids.tenantA, userId: ids.neighbour, type: 'SAVED_SEARCH_MATCH', payload: { matchCount: 4 }, dedupeKey: `neighbour-${RUN}` },
     ],
   });
+  // NG-34: one G1 approval and one agreed budget share each. Both user links are SET NULL,
+  // so erasing the subject must keep the tenant's record and drop only the link.
+  await db.internalApproval.createMany({
+    data: [
+      { tenantId: ids.tenantA, opportunityId: ids.oppSubject, approvedById: ids.subject, approvedAt: new Date(), cofinancingCommitmentCents: 100n },
+      { tenantId: ids.tenantA, opportunityId: ids.oppNeighbour, approvedById: ids.neighbour, approvedAt: new Date() },
+    ],
+  });
+  const seat = await db.consortiumSeat.create({
+    data: { tenantId: ids.tenantA, opportunityId: ids.oppSubject, roleKey: 'research' },
+    select: { id: true },
+  });
+  const neighbourSeat = await db.consortiumSeat.create({
+    data: { tenantId: ids.tenantA, opportunityId: ids.oppNeighbour, roleKey: 'research' },
+    select: { id: true },
+  });
+  await db.partnerBudgetShare.createMany({
+    data: [
+      { tenantId: ids.tenantA, seatId: seat.id, minCents: 1n, maxCents: 2n, agreedById: ids.subject, agreedAt: new Date() },
+      { tenantId: ids.tenantA, seatId: neighbourSeat.id, minCents: 1n, maxCents: 2n, agreedById: ids.neighbour, agreedAt: new Date() },
+    ],
+  });
+  // NG-38: one project idea and one withdrawal decision each. Both user links are SET NULL: the
+  // idea's text and the decision's reason are the tenant's record and stay after erasure.
+  await db.projectIdea.createMany({
+    data: [
+      { tenantId: ids.tenantA, title: 'subject-idea', trl: 3, keywords: [], targetPrograms: [], createdById: ids.subject },
+      { tenantId: ids.tenantA, title: 'neighbour-idea', trl: 3, keywords: [], targetPrograms: [], createdById: ids.neighbour },
+    ],
+  });
+  await db.decisionLog.createMany({
+    data: [
+      { tenantId: ids.tenantA, opportunityId: ids.oppSubject, kind: 'WITHDRAW', reason: 'subject-reason', decidedById: ids.subject },
+      { tenantId: ids.tenantA, opportunityId: ids.oppNeighbour, kind: 'WITHDRAW', reason: 'neighbour-reason', decidedById: ids.neighbour },
+    ],
+  });
+  // NG-467 (NG-455 O-1): one pipeline note by each, both on the subject's own card. Only the
+  // subject's note may come back: the export follows the author, not the card.
+  await db.opportunityNote.createMany({
+    data: [
+      { tenantId: ids.tenantA, opportunityId: ids.oppSubject, authorUserId: ids.subject, text: `subject-note-${RUN}` },
+      { tenantId: ids.tenantA, opportunityId: ids.oppSubject, authorUserId: ids.neighbour, text: `neighbour-note-${RUN}` },
+    ],
+  });
   // M17 (FO-195): one Interreg analysis each, with extracted text and an F2 result. `userId`
   // is an FK with ON DELETE CASCADE, so erasing the user must take texts and result with it.
   const rubric = await db.interregRubric.findFirstOrThrow({ select: { id: true } });
@@ -314,6 +358,21 @@ describe.skipIf(!HAS_DB)('GDPR export — live', () => {
     expect(tables.InterregAnalysis?.[0]).toMatchObject({ callText: `subject-call-text-${RUN}`, projectText: `subject-project-text-${RUN}`, status: 'READY' });
     expect(tables.InterregAnalysisResult).toHaveLength(1);
     expect(tables.InterregCriterionMark).toHaveLength(1);
+    expect(tables.InternalApproval).toHaveLength(1);
+    expect(tables.InternalApproval?.[0]).toMatchObject({ opportunityId: ids.oppSubject });
+    expect(tables.InternalApproval?.[0]).not.toHaveProperty('cofinancingCommitmentCents');
+    expect(tables.PartnerBudgetShare).toHaveLength(1);
+    expect(tables.PartnerBudgetShare?.[0]).not.toHaveProperty('maxCents');
+    expect(tables.ProjectIdea).toHaveLength(1);
+    expect(tables.ProjectIdea?.[0]).not.toHaveProperty('title');
+    expect(tables.DecisionLog).toHaveLength(1);
+    expect(tables.DecisionLog?.[0]).toMatchObject({ opportunityId: ids.oppSubject, kind: 'WITHDRAW' });
+    expect(tables.DecisionLog?.[0]).not.toHaveProperty('reason');
+    // NG-467: the subject's own note, and not the note a colleague left on the same card.
+    expect(tables.OpportunityNote).toEqual([
+      expect.objectContaining({ tenantId: ids.tenantA, opportunityId: ids.oppSubject, text: `subject-note-${RUN}` }),
+    ]);
+    expect(flat).not.toContain(`neighbour-note-${RUN}`);
     expect(result.data!.notice.en).toContain('not a referee report');
     expect(tables.Notification).toHaveLength(1);
     expect(tables.Notification?.[0]).toMatchObject({ tenantId: ids.tenantA, type: 'SAVED_SEARCH_MATCH', payload: { matchCount: 3 } });
@@ -475,20 +534,15 @@ describe.skipIf(!HAS_DB)('GDPR purge — live', () => {
       data: { deletionRequestedAt: longAgo, deletedAt: longAgo, deletionReason: 'subject_request' },
     });
 
-    // Guard: this job scans the whole database. It must never run here while a
-    // row it did not seed is also due, or the test would destroy real data.
-    // "Due" is the purge's own filter (purgeDueUsers(30): requested 30+ days
-    // ago). A fresh request another live file seeds in parallel — e.g.
-    // stale-relationship-reminder's `U.gone`, requested today — is not touched
-    // by this run and must not fail it (İNCELEME-54 Y-2).
-    const dueCutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    const due = await db.user.findMany({
-      where: { deletionRequestedAt: { not: null, lte: dueCutoff } },
-      select: { id: true },
-    });
-    expect(due.map((u: { id: string }) => u.id)).toEqual([ids.subject]);
-
-    const out = await purgeDueUsers(30);
+    // The sweep is scoped to the one subject this test seeded. The job reads
+    // the whole `User` table, and a live file running in parallel can leave its
+    // own account due (requested 30+ days ago) at the same moment. Unscoped,
+    // that row is erased by this run too and the counts go wrong; with a guard
+    // that refuses to run, this test fails on a row it did not create. Either
+    // way it is not ours. Scoped, the job never sees it: it is neither erased
+    // here nor counted, and its own file asserts its fate.
+    const out = await purgeDueUsers(30, { onlyUserIds: [ids.subject] });
+    expect(out.dueCount).toBe(1);
     expect(out.purgedCount).toBe(1);
     expect(out.failedCount).toBe(0);
 
@@ -582,6 +636,16 @@ describe.skipIf(!HAS_DB)('GDPR purge — live', () => {
     // Erasure must not take the tenant's own records with it. The opportunity,
     // the feedback report and the audit trail stay; only the link to the erased
     // person is gone.
+    const approval = await db.internalApproval.findFirstOrThrow({ where: { opportunityId: ids.oppSubject } });
+    expect(approval.approvedById).toBeNull();
+    expect(approval.cofinancingCommitmentCents).toBe(100n);
+    expect(await db.partnerBudgetShare.count({ where: { agreedById: ids.subject } })).toBe(0);
+    expect(await db.partnerBudgetShare.count({ where: { tenantId: ids.tenantA } })).toBe(2);
+    const decision = await db.decisionLog.findFirstOrThrow({ where: { opportunityId: ids.oppSubject } });
+    expect(decision.decidedById).toBeNull();
+    expect(decision.reason).toBe('subject-reason');
+    expect(await db.projectIdea.count({ where: { createdById: ids.subject } })).toBe(0);
+    expect(await db.projectIdea.count({ where: { tenantId: ids.tenantA } })).toBe(2);
     const opp = await db.opportunity.findUnique({ where: { id: ids.oppSubject } });
     expect(opp).not.toBeNull();
     expect(opp!.ownerId).toBeNull();
@@ -606,6 +670,10 @@ describe.skipIf(!HAS_DB)('GDPR purge — live', () => {
     expect(await db.interregAnalysisResult.count({ where: { analysis: { userId: ids.neighbour } } })).toBe(1);
     expect(await db.interregCriterionMark.count({ where: { analysis: { userId: ids.neighbour } } })).toBe(1);
     expect(await db.feedback.count({ where: { userId: ids.neighbour } })).toBe(1);
+    expect(await db.internalApproval.count({ where: { approvedById: ids.neighbour } })).toBe(1);
+    expect(await db.partnerBudgetShare.count({ where: { agreedById: ids.neighbour } })).toBe(1);
+    expect(await db.projectIdea.count({ where: { createdById: ids.neighbour } })).toBe(1);
+    expect(await db.decisionLog.count({ where: { decidedById: ids.neighbour } })).toBe(1);
     expect(await db.auditEvent.count({ where: { actorId: ids.neighbour } })).toBe(1);
     expect(await db.opportunity.count({ where: { ownerId: ids.neighbour } })).toBe(1);
   });

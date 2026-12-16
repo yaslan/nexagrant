@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { assertTaxIdKeyIsNotFixture } from '@/lib/billing/tax-id-crypto';
 
 /**
  * Optional URL setting. A variable that is present but blank
@@ -15,9 +16,67 @@ function blankToUndefined<T extends z.ZodTypeAny>(schema: T) {
   return z.preprocess((value) => (typeof value === 'string' && value.trim() === '' ? undefined : value), schema);
 }
 
-const envSchema = z.object({
+/**
+ * True only when a UTC ISO timestamp names a real calendar instant. `Date.parse` rolls an
+ * impossible day over (`2026-02-31T00:00:00Z` becomes 3 March), so the parsed instant's fields are
+ * compared with the written ones: any rollover or out-of-range field makes them differ.
+ */
+export function isRealUtcTimestamp(value: string): boolean {
+  const written = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(value);
+  const ms = Date.parse(value);
+  if (!written || Number.isNaN(ms)) return false;
+  const at = new Date(ms);
+  const second = written[6] === undefined ? 0 : Number(written[6]); // seconds are optional (`09:00Z`)
+  return (
+    at.getUTCFullYear() === Number(written[1]) &&
+    at.getUTCMonth() + 1 === Number(written[2]) &&
+    at.getUTCDate() === Number(written[3]) &&
+    at.getUTCHours() === Number(written[4]) &&
+    at.getUTCMinutes() === Number(written[5]) &&
+    at.getUTCSeconds() === second
+  );
+}
+
+/**
+ * NG-502 Ö-3: in production the opt-out key must be set on its own. Falling back to AUTH_SECRET
+ * means a session-key rotation silently makes every opt-out already recorded or mailed unreachable,
+ * so the fallback exists for development and tests only. `next build` (NEXT_PHASE set to
+ * phase-production-build) collects page data with NODE_ENV=production before any runtime secret is
+ * present; the check runs when the server or worker starts, which is where a missing key must stop.
+ */
+export function emailOptOutSecretMissing(source: {
+  NODE_ENV?: string;
+  EMAIL_OPTOUT_SECRET?: string;
+  NEXT_PHASE?: string;
+}): boolean {
+  if (source.NODE_ENV !== 'production') return false;
+  if (source.NEXT_PHASE === 'phase-production-build') return false;
+  return !source.EMAIL_OPTOUT_SECRET?.trim();
+}
+
+// Exported for tests/env.opt-out-secret.test.ts (NG-502 F-2): the schema itself is what must refuse.
+export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL: optionalUrl,
+  /**
+   * ADR-0013 (K-591685 = A): the second pool for sealed system scopes (withSystemScope). It must
+   * log in as `fabrika_system` (prisma/rls-system-role.sql); the pool refuses any other user, so
+   * the app role can never be pointed here by mistake. Unset = withSystemScope fails closed.
+   */
+  DATABASE_URL_SYSTEM: optionalUrl,
+  /**
+   * NG-496 (avukat Q4, 08.12.2026): days a soft-hidden LeadContact (`deletedAt` set) is kept
+   * before the nightly purge deletes it for good, with its ContactLog rows. Counted from
+   * `deletedAt`. Unset or blank: 180 (six months). Whole days, 1..3650.
+   */
+  LEAD_CONTACT_PURGE_DAYS: blankToUndefined(
+    z
+      .string()
+      .regex(/^[1-9][0-9]{0,3}$/, 'LEAD_CONTACT_PURGE_DAYS must be a positive whole number of days')
+      // Same bound as leadContactRetentionDays(): a bad value fails at start-up, not every night.
+      .refine((value) => Number(value) <= 3650, 'LEAD_CONTACT_PURGE_DAYS must be at most 3650 (ten years)')
+      .default('180')
+  ),
   /**
    * Password-less e-mail and demo-seat sign-in (src/lib/demo-login.ts). Only the
    * literal `true` turns it on; unset or blank is off. Anything else is rejected
@@ -67,6 +126,21 @@ const envSchema = z.object({
     z.string().regex(/^[1-9][0-9]*$/, 'JOBS_CONCURRENCY must be a positive integer').default('2')
   ),
   /**
+   * Virus scan of uploaded evidence (NG-239, src/lib/clamav.ts). clamd's TCP
+   * INSTREAM endpoint; it runs next to the app (docker-compose service
+   * `clamav`, K-584192 = C). CLAMD_HOST unset or blank = no scanner: every scan
+   * ends ERROR and no evidence file downloads (fail closed), it is never taken
+   * as clean. INSTREAM has no authentication and no encryption, so the host
+   * must be loopback or a private network, never the open internet.
+   * CLAMD_PORT default 3310; CLAMD_TIMEOUT_MS one scan's whole budget
+   * (connect + send + verdict), default 60000.
+   */
+  CLAMD_HOST: blankToUndefined(z.string().optional()),
+  CLAMD_PORT: blankToUndefined(z.string().regex(/^\d{1,5}$/, 'CLAMD_PORT must be a port number').default('3310')),
+  CLAMD_TIMEOUT_MS: blankToUndefined(
+    z.string().regex(/^[1-9][0-9]*$/, 'CLAMD_TIMEOUT_MS must be a positive integer').default('60000')
+  ),
+  /**
    * Outgoing mail over our own SMTP server (src/lib/email/mailer.ts,
    * TASK-MUMLF57HOYFSB). SMTP_HOST unset or blank = no mail is sent; every
    * caller reports that (and in production writes a SystemAlert) instead of
@@ -89,6 +163,41 @@ const envSchema = z.object({
    * apply; the route logs that once. Set it to a random string of 32+ characters.
    */
   EXPERT_PREREG_IP_SALT: blankToUndefined(z.string().min(32).optional()),
+  /**
+   * FO-396. The EU participant register's organisation-profile address (src/lib/pic-registry.ts).
+   * Unset with NODE_ENV=production = the production address; unset anywhere else = no call at all
+   * (fail-closed, the answer is UNKNOWN). Only `ec.europa.eu` is called, unless the test flag below
+   * is on.
+   */
+  PIC_REGISTRY_URL: optionalUrl,
+  /** FO-396. Test-only: lets the register check reach 127.0.0.1 / localhost (a local stub). Unset = off. */
+  PIC_REGISTRY_ALLOW_LOCAL: blankToUndefined(z.enum(['true', 'false']).optional()),
+  /** FO-396. Switches the register check off entirely (the e2e web server). Unset = off. */
+  PIC_REGISTRY_OFF: blankToUndefined(z.enum(['true', 'false']).optional()),
+  /**
+   * NG-209. Test-only: on the e2e web server the M18 LLM calls are answered by the fake provider in
+   * src/lib/llm.ts (no key, no network, no model; every other module's calls are untouched) and the
+   * M18 website reader reads an in-process fake site. Only the literal `true` turns it on; unset = off. Default-deny: it works only in a
+   * non-production build with NODE_ENV explicitly `development` or `test`; any other server
+   * (NODE_ENV unset included) refuses to start with it (`assertFakeAiAllowed`, src/instrumentation.ts).
+   */
+  E2E_FAKE_AI: blankToUndefined(z.enum(['true', 'false']).optional()),
+  /**
+   * Signs the opt-out link of a first message (NG-42, src/lib/email/opt-out.ts).
+   * The links do not expire and sit in mail already delivered, so this key must
+   * NEVER rotate: changing it breaks every one of them. Unset or blank = AUTH_SECRET,
+   * and then rotating AUTH_SECRET breaks them. 32+ random characters; not AUTH_SECRET.
+   */
+  EMAIL_OPTOUT_SECRET: blankToUndefined(z.string().min(32).optional()),
+  /**
+   * NG-54 (lawyer Q5/Q6, 2026-12-08): the HMAC key of a first-message recipient's address, as
+   * stored in `ContactBlock` and `FirstContact` (src/lib/email/first-contact.ts). The block list
+   * has no expiry, so this key must NEVER rotate: a new key makes every recorded block and every
+   * cooldown unreachable. No fallback to AUTH_SECRET on purpose (rotating the session key would
+   * silently lift every block). Unset = no first message can be checked, so none may go out
+   * (claimFirstContact answers `not-configured`). 32+ random characters; not AUTH_SECRET.
+   */
+  CONTACT_SUBJECT_HASH_KEY: blankToUndefined(z.string().min(32).optional()),
   WORKER_URL: z.string().optional(),
   WORKER_TOKEN: z.string().optional(),
   /** Where the weekly beta feedback digest goes. Unset = digest computes but does not send. */
@@ -98,6 +207,31 @@ const envSchema = z.object({
    * (FO-246). Unset or blank = the job skips and says so once; nothing is mailed.
    */
   ALERTS_OPS_EMAIL: blankToUndefined(z.string().email().optional()),
+  /**
+   * NG-179. Publication gate for the separate "transfer to the province's consultancy" box on the
+   * readiness result form. Off (unset/blank/false) = the box never reaches the page and the server
+   * never writes a transfer consent. Turn on only after the lawyer's written approval of
+   * docs/legal/drafts/transfer-consent-v1.md (patron decision, 14.11.2026). Read via {@link leadTransferConsentEnabled}.
+   */
+  LEAD_TRANSFER_CONSENT_ENABLED: blankToUndefined(z.enum(['true', 'false']).optional()),
+  /**
+   * NG-250: refuse an invitation past the NexaGrant plan's seat limit. Unset/blank/false = off
+   * (seats are counted and shown, not enforced) until the seat counts per plan are approved.
+   * Read via `ngSeatEnforcementOn` (src/lib/billing/nexagrant/usage.ts).
+   */
+  NG_SEAT_LIMIT_ENFORCED: blankToUndefined(z.enum(['true', 'false']).optional()),
+  /**
+   * NG-53 (spec §6). Automatic sending of the seat invitation follow-ups (day 1/5/10/14). Off
+   * (unset/blank/false) = the `m8-outreach-steps` job only drafts; no e-mail leaves the server.
+   * Turn on only after the lawyer's approval (spec §6). Read via {@link outreachAutoSendEnabled}.
+   */
+  OUTREACH_AUTO_SEND_ENABLED: blankToUndefined(z.enum(['true', 'false']).optional()),
+  /**
+   * NG-531: only invited people can open a NEW account; existing users sign in as before.
+   * Agency invite codes are closed too (owner decision 10.12: "ajans kodu da kapalı").
+   * Unset/blank/false = off. Read via {@link signupInviteOnly}.
+   */
+  SIGNUP_INVITE_ONLY: blankToUndefined(z.enum(['true', 'false']).optional()),
   NEXT_PUBLIC_APP_URL: z.string().optional(),
   /** NextAuth.js standard for proxy environments (e.g., Passenger). Provides the public origin when req.url is rewritten to localhost. */
   AUTH_URL: z.string().optional(),
@@ -108,6 +242,13 @@ const envSchema = z.object({
    */
   AUTH_SECRET: blankToUndefined(z.string().optional()),
   NEXTAUTH_SECRET: blankToUndefined(z.string().optional()),
+  /**
+   * NG-518. The session-signing key AUTH_SECRET replaced, kept only while sessions signed with it
+   * are still live: during a rotation it is still accepted for DECODING (never for signing).
+   * Same length rule as AUTH_SECRET's startup check. Unset/blank = no rotation window. Read via
+   * {@link authSessionSecret}; remove it once the old sessions have expired.
+   */
+  AUTH_SECRET_PREVIOUS: blankToUndefined(z.string().min(32).optional()),
   STRIPE_SECRET_KEY: z.string().optional(),
   STRIPE_WEBHOOK_SECRET: z.string().optional(),
   STRIPE_PUBLISHABLE_KEY: z.string().optional(),
@@ -195,6 +336,14 @@ const envSchema = z.object({
     .regex(/^(0|[1-9][0-9]*)(\.[0-9]+)?$/, 'K1_EMBEDDING_MAX_USD_PER_RUN must be a non-negative number of USD')
     .default('0.05'),
   ANTHROPIC_API_KEY: z.string().optional(),
+  /**
+   * DeepL API key for call-text translation (src/lib/translation.ts). Optional:
+   * unset or blank = the MyMemory path only. A key ending in `:fx` is a Free key
+   * (api-free.deepl.com); any other key goes to the Pro endpoint (api.deepl.com).
+   * The value is a credential: it is sent only in the Authorization header and
+   * never appears in a log line or an error message.
+   */
+  DEEPL_API_KEY: blankToUndefined(z.string().trim().optional()),
   /** keep.eu Open Data API authentication key for Interreg project data. */
   KEEP_EU_API_KEY: z.string().optional(),
   /**
@@ -202,6 +351,13 @@ const envSchema = z.object({
    * If unset, token encryption/decryption will fail with 503 (CalendarEncryptionNotConfiguredError).
    */
   CALENDAR_ENCRYPTION_KEY: z.string().optional(),
+  /**
+   * 256-bit AES-GCM key for the buyer tax number (`buyerVknTckn`) on
+   * TenantBillingIdentity and Invoice (NG-40, src/lib/billing/tax-id-crypto.ts).
+   * 64 hex characters or `openssl rand -base64 32`. Unset = billing identity
+   * and invoice writes fail closed; the number is never stored in clear.
+   */
+  TAX_ID_ENCRYPTION_KEY: z.string().optional(),
   /**
    * Where the TCMB daily exchange-rate bulletin is read from
    * (`src/lib/fx/tcmb.ts`). Unset = the real archive,
@@ -236,6 +392,19 @@ const envSchema = z.object({
   R2_PUBLIC_HOST: optionalUrl,
   R2_PUBLIC_BUCKET: blankToUndefined(z.string().optional()),
   R2_BUCKET: z.string().optional(),
+  /**
+   * Object-store credentials for src/lib/storage.ts (NG-487). Moved here from
+   * `process.env`, so every config read goes through this schema. They are
+   * secrets: never log a value, never copy one into a file in the repo.
+   * Blank or unset = no object store (`hasObjectStore` false). They are not
+   * `optionalUrl`-validated on purpose: a malformed endpoint must not stop the
+   * whole app from booting; storage.ts reports the missing store instead.
+   */
+  R2_ACCOUNT_ID: blankToUndefined(z.string().optional()),
+  R2_ACCESS_KEY_ID: blankToUndefined(z.string().optional()),
+  R2_SECRET_ACCESS_KEY: blankToUndefined(z.string().optional()),
+  R2_ENDPOINT: blankToUndefined(z.string().optional()),
+  R2_REGION: blankToUndefined(z.string().optional()),
   /**
    * How many *consecutive* failed runs of the daily orphan-alert sweep
    * (`src/lib/jobs/tasks/alerts-sweep.ts`) it takes before an `error`-level
@@ -286,6 +455,52 @@ const envSchema = z.object({
       .optional()
   ),
   /**
+   * NG-182: how many minutes a `routed` PublicLead may stay without a copy in its tenant (no
+   * LeadContact / Deal with `sourceRef = public-lead:<id>`) before it counts as stuck — listed on
+   * /admin/lead-routes and raised as a SystemAlert by the `public-lead-stuck` job
+   * (src/lib/leads/stuck-leads.ts). A healthy forward writes the copy within the same request, so
+   * the default 60 only has to outlast a slow port call and the job's own 15-minute tick. Positive
+   * integer, at most 10080 (one week); blank = 60. Kept as a string like the settings above.
+   */
+  PUBLIC_LEAD_STUCK_AFTER_MINUTES: blankToUndefined(
+    z
+      .string()
+      .regex(/^[1-9][0-9]*$/, 'PUBLIC_LEAD_STUCK_AFTER_MINUTES must be a positive integer (minutes)')
+      .refine((value) => Number(value) <= 10_080, 'PUBLIC_LEAD_STUCK_AFTER_MINUTES must be at most 10080 (one week)')
+      .default('60')
+  ),
+  /**
+   * NG-387: how many minutes an M18 credit reservation (`usage:M18`, src/modules/m18/server/ai-credits.ts)
+   * may stay with neither a `refund:M18` row nor a delivery marker (`AiUsageLog.refId`) before the
+   * `ai-reservation-orphans` job counts it orphaned and refunds it (src/lib/ai/reservation-orphans.ts).
+   * Must outlast the longest M18 action (five site reads plus one model call); blank = 60.
+   * Positive integer, at most 10080 (one week). Kept as a string like the settings above.
+   */
+  RESERVATION_ORPHAN_MINUTES: blankToUndefined(
+    z
+      .string()
+      .regex(/^[1-9][0-9]*$/, 'RESERVATION_ORPHAN_MINUTES must be a positive integer (minutes)')
+      .refine((value) => Number(value) <= 10_080, 'RESERVATION_ORPHAN_MINUTES must be at most 10080 (one week)')
+      .default('60')
+  ),
+  /**
+   * NG-387 (B-1): the sweep cut-off of the `ai-reservation-orphans` job — ISO-8601 UTC, the deploy
+   * moment of NG-387. Only a `usage:M18` row created at or after it can be an orphan; rows before
+   * it predate the delivery marker and may have been delivered, so they are never refunded. Blank =
+   * no cut-off: the job refunds nothing and logs one warning (src/lib/ai/reservation-orphans.ts).
+   * Must end in `Z` (UTC).
+   */
+  ORPHAN_SWEEP_SINCE: blankToUndefined(
+    z
+      .string()
+      .regex(
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/,
+        'ORPHAN_SWEEP_SINCE must be an ISO-8601 UTC timestamp ending in Z, e.g. 2026-12-01T09:00:00Z',
+      )
+      .refine(isRealUtcTimestamp, 'ORPHAN_SWEEP_SINCE is not a real UTC date and time (e.g. 2026-02-31 does not exist)')
+      .optional()
+  ),
+  /**
    * Connect timeout of the pg pool, in milliseconds (src/lib/db.ts). Unset or
    * blank = 1000, the production value, which fails fast into the fallback path.
    * Only the test/gate environment raises it (scripts/gate-isolated.sh sets
@@ -299,9 +514,46 @@ const envSchema = z.object({
       .refine((value) => Number(value) <= 60_000, 'DB_CONNECT_TIMEOUT_MS must be at most 60000')
       .optional()
   ),
+  /**
+   * Prisma's `maxWait` for tenant-scoped transactions (src/lib/db.ts withTenantOn)
+   * and system-scope transactions (src/lib/system-scope.ts withSystemScopeOn, e.g.
+   * the Auth.jwt membership lookup): how long a transaction may wait for a free
+   * connection before it starts.
+   * Unset or blank = 2000 ms, the Prisma default and the live/dev value. CI and the
+   * isolated gate set 10000: on a loaded runner the wait can expire before the
+   * BEGIN answer is read (P2028). A caller's explicit maxWait always wins. Capped at 60 s.
+   */
+  DB_TX_MAX_WAIT_MS: blankToUndefined(
+    z
+      .string()
+      .regex(/^[1-9][0-9]*$/, 'DB_TX_MAX_WAIT_MS must be a positive integer (milliseconds)')
+      .refine((value) => Number(value) <= 60_000, 'DB_TX_MAX_WAIT_MS must be at most 60000')
+      .optional()
+  ),
+  /**
+   * Build identity (NG-488), frozen into the bundle by next.config.ts `env` at `next build`
+   * (cPanel: deploy/cpanel/container-build.sh; VPS: Dockerfile builder stage). Read by
+   * {@link buildIdentity} for GET /api/health. Blank or unset = `unknown` / `null`; never a boot failure.
+   */
+  FB_BUILD_COMMIT: blankToUndefined(z.string().optional()),
+  FB_BUILD_AT: blankToUndefined(z.string().optional()),
+}).superRefine((value, ctx) => {
+  if (emailOptOutSecretMissing({ NODE_ENV: value.NODE_ENV, EMAIL_OPTOUT_SECRET: value.EMAIL_OPTOUT_SECRET, NEXT_PHASE: process.env.NEXT_PHASE })) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['EMAIL_OPTOUT_SECRET'],
+      message: 'required when NODE_ENV=production (32+ random characters, not AUTH_SECRET; it must never rotate)',
+    });
+  }
 });
 
-const _env = envSchema.safeParse(process.env);
+// The two FB_BUILD_* lines name the variables explicitly: next.config.ts `env` inlines
+// `process.env.NAME` member expressions only, so a bare `process.env` object would miss them.
+const _env = envSchema.safeParse({
+  ...process.env,
+  FB_BUILD_COMMIT: process.env.FB_BUILD_COMMIT,
+  FB_BUILD_AT: process.env.FB_BUILD_AT,
+});
 
 if (!_env.success) {
   // `issues` names the offending variable; `format()` renders as `{}` on zod v4.
@@ -312,7 +564,28 @@ if (!_env.success) {
   throw new Error(`Invalid environment variables — ${details}`);
 }
 
+// NG-40 sec F2: the published test key must never protect real tax numbers.
+// The schema defaults NODE_ENV to 'development'; check the value the process really set.
+assertTaxIdKeyIsNotFixture(process.env.NODE_ENV === undefined ? undefined : _env.data.NODE_ENV, _env.data.TAX_ID_ENCRYPTION_KEY);
+
 export const env = _env.data;
+
+/**
+ * Build identity for GET /api/health (NG-488). `commit` is the first 8 hex digits of the
+ * git revision the bundle was built from, or `unknown` (not built with FB_BUILD_COMMIT, or
+ * a non-hex value). `builtAt` is the UTC build instant, or `null` when missing or not a
+ * real timestamp. Nothing secret: a commit id and a build time.
+ */
+export function buildIdentity(source: { FB_BUILD_COMMIT?: string; FB_BUILD_AT?: string } = env): {
+  commit: string;
+  builtAt: string | null;
+} {
+  const raw = (source.FB_BUILD_COMMIT ?? '').trim().toLowerCase();
+  const commit = /^[0-9a-f]{7,40}$/.test(raw) ? raw.slice(0, 8) : 'unknown';
+  const at = source.FB_BUILD_AT?.trim() ?? '';
+  const builtAt = at !== '' && isRealUtcTimestamp(at) ? at : null;
+  return { commit, builtAt };
+}
 
 /**
  * NODE_ENV as the process actually set it, before the schema's
@@ -332,6 +605,35 @@ export const declaredNodeEnv: 'development' | 'test' | 'production' | undefined 
  */
 export function authSecret(): string | null {
   return env.AUTH_SECRET ?? env.NEXTAUTH_SECRET ?? null;
+}
+
+/**
+ * NG-518. The keys a session JWT is decoded with: the current key first (it signs), then the
+ * previous one during a rotation (AUTH_SECRET_PREVIOUS). This is the ONE value both Auth.js
+ * (`authConfig.secret`) and readSignedInUser (the NG-515 check) take, so they accept the same
+ * cookies. If they ever read different keys, the check refuses a cookie Auth.js accepts, or the
+ * reverse, and the NG-515 guard fails open. Null when no key is configured.
+ */
+export function authSessionSecret(): string | string[] | null {
+  const current = authSecret();
+  if (!current) return null;
+  return env.AUTH_SECRET_PREVIOUS ? [current, env.AUTH_SECRET_PREVIOUS] : current;
+}
+
+/**
+ * The key of the opt-out links and of the opt-out target hash. Its own when set. The session key
+ * is a fallback for development and tests only (NG-502 Ö-3): in production the schema refuses to
+ * start without EMAIL_OPTOUT_SECRET, and this returns `null` (fail closed) rather than AUTH_SECRET.
+ */
+export function emailOptOutSecret(): string | null {
+  if (env.EMAIL_OPTOUT_SECRET) return env.EMAIL_OPTOUT_SECRET;
+  if (env.NODE_ENV === 'production') return null;
+  return authSecret();
+}
+
+/** NG-54: the key of the recipient HMAC, or `null` when unset (fail closed, no fallback). */
+export function contactSubjectHashKey(): string | null {
+  return env.CONTACT_SUBJECT_HASH_KEY ?? null;
 }
 
 /**
@@ -404,3 +706,53 @@ export const consortiumLiveDemandWeight: number | undefined =
  */
 export const dbConnectTimeoutMs: number =
   env.DB_CONNECT_TIMEOUT_MS === undefined ? 1000 : Number(env.DB_CONNECT_TIMEOUT_MS);
+
+/**
+ * The numeric view of `DB_TX_MAX_WAIT_MS`; 2000 ms when unset (Prisma's default, live and dev).
+ * Read by {@link withTenantOn} in src/lib/db.ts.
+ */
+export const dbTxMaxWaitMs: number = env.DB_TX_MAX_WAIT_MS === undefined ? 2000 : Number(env.DB_TX_MAX_WAIT_MS);
+
+/**
+ * The numeric view of `PUBLIC_LEAD_STUCK_AFTER_MINUTES` (NG-182). The schema has already rejected
+ * anything that is not a positive integer, so this cannot be `NaN`. A function, not a `const`: the
+ * server-action leak scan (tests/api/action-leak-scan.ts) treats an export built by a call as a
+ * caught value (fail-closed), and the admin action returns this number.
+ */
+export function publicLeadStuckAfterMinutes(): number {
+  return Number(env.PUBLIC_LEAD_STUCK_AFTER_MINUTES);
+}
+
+/**
+ * The numeric view of `RESERVATION_ORPHAN_MINUTES` (NG-387). The schema has already rejected
+ * anything that is not a positive integer, so this cannot be `NaN`.
+ */
+export function reservationOrphanMinutes(): number {
+  return Number(env.RESERVATION_ORPHAN_MINUTES);
+}
+
+/**
+ * The orphan sweep cut-off (NG-387 B-1), or `null` when `ORPHAN_SWEEP_SINCE` is blank: no cut-off,
+ * no refund. The schema has already rejected anything that is not a UTC ISO timestamp.
+ */
+export function orphanSweepSince(): Date | null {
+  return env.ORPHAN_SWEEP_SINCE ? new Date(env.ORPHAN_SWEEP_SINCE) : null;
+}
+
+/**
+ * NG-179 publication gate: true only when LEAD_TRANSFER_CONSENT_ENABLED is the literal `true`.
+ * Read by the transfer box's organisation lookup and by the lead write, so both sides close together.
+ */
+export function leadTransferConsentEnabled(source: { LEAD_TRANSFER_CONSENT_ENABLED?: string } = env): boolean {
+  return source.LEAD_TRANSFER_CONSENT_ENABLED === 'true';
+}
+
+/** NG-531: true only when SIGNUP_INVITE_ONLY is the literal `true`. Default off. */
+export function signupInviteOnly(source: { SIGNUP_INVITE_ONLY?: string } = env): boolean {
+  return source.SIGNUP_INVITE_ONLY === 'true';
+}
+
+/** NG-53: true only when OUTREACH_AUTO_SEND_ENABLED is the literal `true`. Default off. */
+export function outreachAutoSendEnabled(source: { OUTREACH_AUTO_SEND_ENABLED?: string } = env): boolean {
+  return source.OUTREACH_AUTO_SEND_ENABLED === 'true';
+}

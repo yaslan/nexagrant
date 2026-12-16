@@ -17,53 +17,33 @@ vi.mock('@/app/[locale]/(app)/[workspace]/pipeline/actions', () => ({
 import { clearNoteText, type NoteInput } from '@/app/[locale]/(app)/[workspace]/pipeline/board';
 
 /**
- * TASK-MTVPOR2CMV1RT — after a note was posted, the board cleared that card's
- * draft with `{ ...prev[oppId], text: '' }`.
- *
- * `prev[oppId]` is `NoteInput | undefined`. Spreading the undefined case yields
- * `{ text: '' }` — a record with NO `authorId` — written straight back into
- * state typed `Record<string, { text: string; authorId: string }>`.
- *
- * The damage is downstream and silent. The card body reads
- * `noteInputs[opp.id] || { text: '', authorId: members[0]?.id ?? '' }`; a
- * `{ text: '' }` object is truthy, so that repair fallback does NOT fire, and
- * `cardNoteInput.authorId` arrives at the author `<select value={...}>` as
- * `undefined` — React then downgrades a controlled select to an uncontrolled
- * one. `handleAddNote` reads the same missing field through
- * `members.find((m) => m.id === cardInput.authorId) || members[0]`, so the next
- * note on that card is attributed to the FIRST member instead of the chosen one.
- *
- * The shape stays total on purpose: `authorId` is required, not optional.
- * Making it optional would legalise exactly the `value={undefined}` that breaks
- * the controlled select, and the `|| { text: '', authorId }` fallback already
- * proves the rest of the component assumes every entry is complete.
+ * TASK-NG-450 — the note draft carries only its text. The author is the signed-in
+ * user, set by the server, so there is no author field left to lose or to
+ * re-attribute the next note with (TASK-MTVPOR2CMV1RT used to guard exactly that).
  */
 describe('clearNoteText', () => {
-  it('keeps the card author when an entry already exists', () => {
+  it('empties the draft of the card that was posted', () => {
     const prev: Record<string, NoteInput> = {
-      'opp-1': { text: 'draft note', authorId: 'user-elif' },
+      'opp-1': { text: 'draft note' },
     };
-    const next = clearNoteText(prev, 'opp-1', 'user-fallback');
+    const next = clearNoteText(prev, 'opp-1');
 
-    expect(next['opp-1']).toEqual({ text: '', authorId: 'user-elif' });
+    expect(next['opp-1']).toEqual({ text: '' });
   });
 
-  it('fills authorId from the fallback when no entry exists yet', () => {
-    const next = clearNoteText({}, 'opp-1', 'user-fallback');
+  it('creates an empty draft when the card had none yet', () => {
+    const next = clearNoteText({}, 'opp-1');
 
-    // The regression produced `{ text: '' }` with authorId absent, which is what
-    // reached the controlled <select> as `value={undefined}`.
-    expect(next['opp-1']).toEqual({ text: '', authorId: 'user-fallback' });
-    expect(typeof next['opp-1']?.authorId).toBe('string');
+    expect(next['opp-1']).toEqual({ text: '' });
   });
 
   it('leaves other cards untouched', () => {
     const prev: Record<string, NoteInput> = {
-      'opp-1': { text: 'a', authorId: 'user-a' },
-      'opp-2': { text: 'b', authorId: 'user-b' },
+      'opp-1': { text: 'a' },
+      'opp-2': { text: 'b' },
     };
-    const next = clearNoteText(prev, 'opp-1', 'user-fallback');
+    const next = clearNoteText(prev, 'opp-1');
 
-    expect(next['opp-2']).toEqual({ text: 'b', authorId: 'user-b' });
+    expect(next['opp-2']).toEqual({ text: 'b' });
   });
 });

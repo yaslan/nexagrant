@@ -25,13 +25,17 @@ export const SYSTEM_WIDE: ReadonlySet<string> = new Set([
   'Tenant', 'User', 'Account', 'Session', 'VerificationToken',
   'ModuleCatalog', 'Plan', 'AddOnCatalog',
   'Call', 'Topic', 'TopicStat', 'RawFetch',
+  // NG-47: the public documents of a topic (call text, work programme, FAQ). Shared like Topic;
+  // written only by the platform. See prisma/migrations/add-call-document-and-ai-summary.sql.
+  'CallDocument',
   'CordisProject', 'CordisOrganization', 'CordisParticipation',
   'CordisProjectTopic', 'CordisProjectSciVoc', 'CordisImportRun',
   'CordisPartnerProfile', 'CordisCoParticipation',
   'SystemAlert',
   // TASK-MULR765AR5G0C: a contact request from an anonymous visitor of the
-  // readiness scorecard. No account, hence no tenant; read by platform admins
-  // only (/admin/leads), same standing as User. See prisma/migrations/add-public-lead.sql.
+  // readiness scorecard. No account, hence no tenant. NG-175 (SEC NG-170 O-1): RLS on
+  // with system_scope only (SYSTEM_SCOPE_POLICY), like ExpertPreRegistration.
+  // See prisma/migrations/add-public-lead.sql and public-lead-rls.sql.
   'PublicLead',
   // TASK-MVBIXPP33UK1B: a public expert pre-registration. No account, hence no
   // tenant; read and written by the expert-prereg server code and the
@@ -61,6 +65,23 @@ export const SYSTEM_WIDE: ReadonlySet<string> = new Set([
   'UnmatchedOrganization', 'PartnerSearchTopicStat',
   // FO-60 (TASK-MVCH2J271U5VY): the partner-search ingestion flag. See add-platform-setting.sql.
   'PlatformSetting',
+  // FO-389: the daily shared budget of unsolicited PIC lookups. A count per UTC day, no tenant data.
+  // See prisma/migrations/add-pic-lookup-budget.sql.
+  'PicLookupBudget',
+  // NG-543: shared request windows (the opt-out lift POST). A SHA-256 of a bucket name, a time and a
+  // count; no tenant, no person. See prisma/migrations/add-rate-limit-window.sql.
+  'RateLimitWindow',
+  // NG-167: province -> consultancy tenant map for readiness leads. Platform data managed by the platform
+  // admin; its tenantId is a TARGET, not an owner. RLS on with system_scope only (SYSTEM_SCOPE_POLICY).
+  'ProvinceLeadRoute',
+  // NG-9: one row per saved cookie choice of an anonymous visitor (random visitor id, no
+  // account, no tenant). RLS on with system_scope only (SYSTEM_SCOPE_POLICY).
+  // See prisma/migrations/add-cookie-consent-record.sql.
+  'CookieConsentRecord',
+  // NG-54 (lawyer Q6): the platform-wide "do not write to me" list, an HMAC of the address and
+  // nothing else. No tenant: a block binds every tenant. RLS on with system_scope only
+  // (SYSTEM_SCOPE_POLICY). See prisma/migrations/add-first-contact-rules.sql.
+  'ContactBlock',
 ]);
 
 /**
@@ -73,6 +94,8 @@ export const PLATFORM_POLICY: ReadonlySet<string> = new Set([
   // FO-186: M17's assessment grids (Annex 7 as data). Reference rows written by
   // prisma/seed-interreg-rubrics.ts as owner; the app role only reads them.
   'InterregRubric', 'InterregRubricCriterion',
+  // NG-57: the NexaGrant plan catalogue (prisma/migrations/add-nexagrant-plan-catalog.sql).
+  'NgPlan', 'NgPlanFeature', 'NgPlanPrice', 'NgTrialPolicy',
 ]);
 
 /**
@@ -81,7 +104,45 @@ export const PLATFORM_POLICY: ReadonlySet<string> = new Set([
  * K-562266 = A). Reachable only through withSystemScope(). tests/rls-coverage.test.ts
  * pins this set to the block in prisma/rls.sql.
  */
-export const SYSTEM_SCOPE_POLICY: ReadonlySet<string> = new Set(['ExpertFounderCounter', 'ExpertPreRegistration', 'ExpertPreRegAttempt']);
+export const SYSTEM_SCOPE_POLICY: ReadonlySet<string> = new Set(['ContactBlock', 'CookieConsentRecord', 'ExpertFounderCounter', 'ExpertPreRegistration', 'ExpertPreRegAttempt', 'ProvinceLeadRoute', 'PublicLead']);
+
+/**
+ * NG-243 (NG-9 review Ö-1): the SYSTEM_SCOPE_POLICY tables an anonymous visitor writes. For the
+ * intake purposes ('public-intake', 'cookie-consent') they are append-only: prisma/rls.sql adds
+ * the RESTRICTIVE policies in INTAKE_APPEND_ONLY_POLICIES to each, next to system_scope, so an
+ * UPDATE or DELETE under those purposes touches 0 rows (one narrow exception: ExpertPreRegAttempt
+ * rows older than 24 hours, see rls.sql). NG-392: ExpertPreRegistration has none; its pending row is
+ * written through token-bound SECURITY DEFINER functions (expert-prereg-token-writes.sql).
+ * scripts/check-rls-live.ts allows exactly these names on exactly these tables and compares them
+ * with rls.sql; tests/rls-coverage.test.ts pins this set to rls.sql's block and its migration.
+ */
+export const INTAKE_APPEND_ONLY: ReadonlySet<string> = new Set(['CookieConsentRecord', 'ExpertPreRegAttempt', 'ExpertPreRegistration', 'PublicLead']);
+
+/** The RESTRICTIVE policies each INTAKE_APPEND_ONLY table carries, with the one command each covers. */
+export const INTAKE_APPEND_ONLY_POLICIES: ReadonlyArray<{ policy: string; cmd: 'UPDATE' | 'DELETE' }> = [
+  { policy: 'intake_no_update', cmd: 'UPDATE' },
+  { policy: 'intake_no_delete', cmd: 'DELETE' },
+];
+
+/**
+ * NG-407 (sec-gnd NG-398 K3-d): the SYSTEM_SCOPE_POLICY tables whose read-only purposes may not write.
+ * ExpertPreRegistration is opened to 'platform-admin' and 'platform-aggregate' only to be read (the
+ * /admin list, the founder seat count); prisma/rls.sql adds the RESTRICTIVE policies in
+ * READ_ONLY_PURPOSE_POLICIES so an INSERT under those purposes is refused and an UPDATE or DELETE
+ * touches 0 rows. scripts/check-rls-live.ts allows exactly these names on exactly these tables and
+ * measures the writes; tests/rls-coverage.test.ts pins the set to rls.sql's block and its migration.
+ */
+export const READ_ONLY_PURPOSE_TABLES: ReadonlySet<string> = new Set(['ExpertPreRegistration']);
+
+/** The purposes READ_ONLY_PURPOSE_POLICIES shut for writing. */
+export const READ_ONLY_PURPOSES: ReadonlyArray<string> = ['platform-admin', 'platform-aggregate'];
+
+/** The RESTRICTIVE policies each READ_ONLY_PURPOSE_TABLES table carries, with the one command each covers. */
+export const READ_ONLY_PURPOSE_POLICIES: ReadonlyArray<{ policy: string; cmd: 'INSERT' | 'UPDATE' | 'DELETE' }> = [
+  { policy: 'read_only_no_insert', cmd: 'INSERT' },
+  { policy: 'read_only_no_update', cmd: 'UPDATE' },
+  { policy: 'read_only_no_delete', cmd: 'DELETE' },
+];
 
 /**
  * Tables designed with no RLS at all: SYSTEM_WIDE minus PLATFORM_POLICY and SYSTEM_SCOPE_POLICY.

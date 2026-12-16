@@ -1,0 +1,35 @@
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - `__dirname` (vitest.config.mts:6:37). Use `import.meta.dirname` instead
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.11 [39m[90m/home/aslan/alan/wt/ng-45[39m
+
+ [32m✓[39m tests/cordis-stale-run.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+[90mstderr[2m | tests/cordis-import.test.ts[2m > [22m[2mK2 CORDIS Ingestion & M1 Partner Intelligence Engine[2m > [22m[2m5,000 row import execution, idempotency, coordinator counts, and EC contributions
+[22m[39mSample zip not available locally; skipping zip integration test.
+
+[90mstderr[2m | tests/cordis-csv.test.ts[2m > [22m[2mrunCordisImport — skipped records[2m > [22m[2ma record it cannot read, over the limit, fails the run before any write
+[22m[39m[ERROR] [k2-cordis] import failed CordisSkipLimitError: CORDIS dump rejected: skipped records over the 0.1% limit — project.csv: 1/2 skipped (line 4: expected 22 fields, got 3)
+    at assertSkipBudget [90m(/home/aslan/alan/wt/ng-45/[39msrc/lib/k2-cordis/importer.ts:261:9[90m)[39m
+    at runCordisImport [90m(/home/aslan/alan/wt/ng-45/[39msrc/lib/k2-cordis/importer.ts:613:5[90m)[39m
+[90m    at processTicksAndRejections (node:internal/process/task_queues:104:5)[39m
+    at [90m/home/aslan/alan/wt/ng-45/[39mtests/cordis-csv.test.ts:226:17
+    at [90mfile:///home/aslan/alan/wt/ng-45/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@4.1.11/node_modules/[4m@vitest/runner[24m/dist/chunk-artifact.js:1903:20 {"runId":"run-1","dataset":"HORIZON","errorCode":"SKIP_LIMIT_EXCEEDED"}
+
+ [32m✓[39m tests/cordis-import.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+[90mstderr[2m | tests/cordis-csv.test.ts[2m > [22m[2mrunCordisImport — skipped records[2m > [22m[2ma participation of an unknown project is skipped, counted, and fails at the default limit
+[22m[39m[ERROR] [k2-cordis] import failed CordisSkipLimitError: CORDIS dump rejected: skipped records over the 0.1% limit — organization.csv: 1/3 skipped (unknown project 555555555)
+    at assertSkipBudget [90m(/home/aslan/alan/wt/ng-45/[39msrc/lib/k2-cordis/importer.ts:261:9[90m)[39m
+    at runCordisImport [90m(/home/aslan/alan/wt/ng-45/[39msrc/lib/k2-cordis/importer.ts:613:5[90m)[39m
+[90m    at processTicksAndRejections (node:internal/process/task_queues:104:5)[39m
+    at [90m/home/aslan/alan/wt/ng-45/[39mtests/cordis-csv.test.ts:260:20
+    at [90mfile:///home/aslan/alan/wt/ng-45/[39mnode_modules/[4m.pnpm[24m/@vitest+runner@4.1.11/node_modules/[4m@vitest/runner[24m/dist/chunk-artifact.js:1903:20 {"runId":"run-1","dataset":"HORIZON","errorCode":"SKIP_LIMIT_EXCEEDED"}
+
+ [32m✓[39m tests/cordis-csv.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 86[2mms[22m[39m
+ [32m✓[39m src/lib/jobs/__tests__/k2-monthly-cordis-import.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m4 passed[39m[22m[90m (4)[39m
+[2m      Tests [22m [1m[32m29 passed[39m[22m[90m (29)[39m
+[2m   Start at [22m 21:06:40
+[2m   Duration [22m 306ms[2m (transform 301ms, setup 0ms, import 516ms, tests 99ms, environment 0ms)[22m
+

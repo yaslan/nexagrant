@@ -1,7 +1,9 @@
 /**
- * Centralized SEO-Friendly Localized Route Resolver for FonBridge
+ * Centralized SEO-Friendly Localized Route Resolver for NexaGrant
  * Generates canonical, language-aware URLs for both public marketing and in-app workspace pages.
  */
+
+import { blogContentShownIn } from './blog-shared';
 
 export type PublicRouteKey =
   | 'home'
@@ -12,6 +14,7 @@ export type PublicRouteKey =
   | 'terms'
   | 'privacy'
   | 'dpa'
+  | 'cookies'
   | 'modules'
   | 'blog'
   | 'blogDetail';
@@ -40,14 +43,19 @@ export type WorkspaceRouteKey =
   | 'approvals'
   | 'tto'
   | 'interregReview'
+  | 'clientPipeline'
   | 'notifications'
   | 'settingsProfile'
   | 'settingsModules'
   | 'settingsBilling'
+  | 'settingsPlan'
   | 'settingsApiKeys'
   | 'settingsCalendar'
   | 'settingsGates'
   | 'settingsMembers'
+  | 'settingsExperts'
+  | 'settingsFirstMessage'
+  | 'expertAssignments'
   | 'settingsPrivacy';
 
 /**
@@ -72,6 +80,8 @@ export function getPublicRoute(key: PublicRouteKey, locale: string = 'tr', param
       return isTr ? `/${locale}/gizlilik-politikasi` : `/${locale}/privacy`;
     case 'dpa':
       return isTr ? `/${locale}/veri-isleme-sozlesmesi` : `/${locale}/dpa`;
+    case 'cookies':
+      return isTr ? `/${locale}/cerez-politikasi` : `/${locale}/cookies`;
     case 'modules':
       return isTr ? `/${locale}/default/ayarlar/moduller` : `/${locale}/default/settings/modules`;
     case 'blog':
@@ -143,6 +153,8 @@ export function getWorkspaceRoute(
       return isTr ? `/${locale}/${workspace}/tto-hizlandirici` : `/${locale}/${workspace}/tto`;
     case 'interregReview':
       return `/${locale}/${workspace}/modules/interreg-review`;
+    case 'clientPipeline':
+      return `/${locale}/${workspace}/musteri-hatti`;
     case 'notifications':
       return isTr ? `/${locale}/${workspace}/bildirimler` : `/${locale}/${workspace}/notifications`;
     case 'settingsProfile':
@@ -151,6 +163,8 @@ export function getWorkspaceRoute(
       return isTr ? `/${locale}/${workspace}/ayarlar/moduller` : `/${locale}/${workspace}/settings/modules`;
     case 'settingsBilling':
       return isTr ? `/${locale}/${workspace}/ayarlar/faturalama` : `/${locale}/${workspace}/settings/billing`;
+    case 'settingsPlan':
+      return isTr ? `/${locale}/${workspace}/ayarlar/plan` : `/${locale}/${workspace}/settings/plan`;
     case 'settingsApiKeys':
       return isTr ? `/${locale}/${workspace}/ayarlar/api-anahtarlari` : `/${locale}/${workspace}/settings/api-keys`;
     case 'settingsCalendar':
@@ -161,6 +175,14 @@ export function getWorkspaceRoute(
       return isTr ? `/${locale}/${workspace}/ayarlar/uyeler` : `/${locale}/${workspace}/settings/members`;
     case 'settingsPrivacy':
       return isTr ? `/${locale}/${workspace}/ayarlar/gizlilik` : `/${locale}/${workspace}/settings/privacy`;
+    case 'settingsExperts':
+      return isTr ? `/${locale}/${workspace}/ayarlar/uzmanlar` : `/${locale}/${workspace}/settings/experts`;
+    // NG-511: the owner/admin types the five lawyer Q7 parts of a first message here.
+    case 'settingsFirstMessage':
+      return isTr ? `/${locale}/${workspace}/ayarlar/ilk-mesaj` : `/${locale}/${workspace}/settings/first-message`;
+    // NG-61/NG-439: the expert's pages have one path in both locales (no alias page).
+    case 'expertAssignments':
+      return `/${locale}/${workspace}/uzman/atamalar`;
     default:
       return `/${locale}/${workspace}/panel`;
   }
@@ -193,11 +215,18 @@ export function switchLocalePath(pathname: string, targetLocale: string): string
     'kullanim-kosullari': 'terms', 'terms': 'terms',
     'gizlilik-politikasi': 'privacy', 'privacy': 'privacy',
     'veri-isleme-sozlesmesi': 'dpa', 'dpa': 'dpa',
+    'cerez-politikasi': 'cookies', 'cookies': 'cookies',
   };
 
   if (workspace in publicRoutes) {
     const routeKey = publicRoutes[workspace];
     if (routeKey === 'blog' && segments.length > 2) {
+      // NG-127: posts exist only in the content locale (TR). A target locale
+      // that does not show them lands on its blog notice page, not on the
+      // same Turkish post.
+      if (!blogContentShownIn(targetLocale)) {
+        return getPublicRoute('blog', targetLocale);
+      }
       return getPublicRoute('blogDetail', targetLocale, segments[2]);
     }
     if (routeKey) return getPublicRoute(routeKey, targetLocale);
@@ -214,7 +243,10 @@ export function switchLocalePath(pathname: string, targetLocale: string): string
     'onay-merkezi': 'approvals', 'approvals': 'approvals',
     'tto-hizlandirici': 'tto', 'tto': 'tto',
     'bildirimler': 'notifications', 'notifications': 'notifications',
-    'ayarlar': 'settingsProfile', 'settings': 'settingsProfile',
+    'ayarlar': 'settingsModules', 'settings': 'settingsModules',
+    'musteri-hatti': 'clientPipeline',
+    // NG-439: the expert's pages have one path in both locales; a call page falls back to the list.
+    'uzman': 'expertAssignments',
   };
 
   const thirdSegment = segments[2];
@@ -228,10 +260,13 @@ export function switchLocalePath(pathname: string, targetLocale: string): string
         'profil': 'settingsProfile', 'profile': 'settingsProfile',
         'moduller': 'settingsModules', 'modules': 'settingsModules',
         'faturalama': 'settingsBilling', 'billing': 'settingsBilling',
+        'plan': 'settingsPlan',
         'api-anahtarlari': 'settingsApiKeys', 'api-keys': 'settingsApiKeys',
         'takvim': 'settingsCalendar', 'calendar': 'settingsCalendar',
         'kapilar': 'settingsGates', 'gates': 'settingsGates',
         'uyeler': 'settingsMembers', 'members': 'settingsMembers',
+        'uzmanlar': 'settingsExperts', 'experts': 'settingsExperts',
+        'ilk-mesaj': 'settingsFirstMessage', 'first-message': 'settingsFirstMessage',
         'gizlilik': 'settingsPrivacy', 'privacy': 'settingsPrivacy',
       };
       const detailRouteKey = detailedRoutes[subRoute];

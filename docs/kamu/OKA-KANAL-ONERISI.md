@@ -33,8 +33,8 @@ OKA (ajans panosu, bölge raporu)
 
 | Seçenek             | Kurumun gördüğü                                    | Artı                                            | Eksi                                                                      |
 | ------------------- | -------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------- |
-| A. Ortak marka      | "OKA iş birliğiyle Fabrika" — logo iki kurumlu     | Ürün değişikliği az (B4 küçük)                  | Ajansın "kendi hizmeti" algısı zayıf                                      |
-| B. Tam beyaz etiket | OKA adı, logosu, alan adı; Fabrika adı arka planda | Ajans kendi hizmeti gibi sunar; bağlılık yüksek | Alan adı, tema, e-posta gönderici adı gerekir (B4, B5); destek yükü artar |
+| A. Ortak marka      | "OKA iş birliğiyle NexaGrant" — logo iki kurumlu     | Ürün değişikliği az (B4 küçük)                  | Ajansın "kendi hizmeti" algısı zayıf                                      |
+| B. Tam beyaz etiket | OKA adı, logosu, alan adı; NexaGrant adı arka planda | Ajans kendi hizmeti gibi sunar; bağlılık yüksek | Alan adı, tema, e-posta gönderici adı gerekir (B4, B5); destek yükü artar |
 
 **Öneri:** İlk yıl **A (ortak marka)**. B, ilk yılın bölge raporu olumluysa ikinci yılda konuşulur. Bugün kodda beyaz etikete özgü bir yapı bulunmadı (`src/` ve `prisma/schema.prisma` içinde "white label" araması boş döndü); B seçeneği sıfırdan iştir.
 

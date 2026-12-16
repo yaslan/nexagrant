@@ -2,7 +2,16 @@ import EvidenceClient, { type EvidenceItemData } from './evidence-client';
 import { errorMessage } from '@/lib/errors';
 import { moduleGate } from '@/lib/modules/guard';
 import { requireTenantPage } from '@/lib/tenant';
+import { getTranslations } from 'next-intl/server';
 import { loadEvidenceItems } from './data';
+import TopicStatPanel from './topic-stat-panel';
+import { topicStatOrgTypeFor, isOrgTypeFilter, type OrgTypeFilter } from '@/modules/m3/server/topic-stat-org';
+import {
+  TOPIC_STAT_READ_LIMIT,
+  loadTenantOrgType,
+  loadTopicStatRows,
+} from '@/modules/m3/server/topic-stat-data';
+import type { TopicStatInput } from '@/modules/m3/server/topic-stat-breakdown';
 
 /**
  * The Evidence Pack (M3).
@@ -15,11 +24,14 @@ import { loadEvidenceItems } from './data';
  * re-checked before Prisma is touched.
  */
 export default async function EvidencePage({
-  params
+  params,
+  searchParams,
 }: {
   params: Promise<{ locale: string; workspace: string }>
+  searchParams: Promise<{ orgType?: string | string[] }>
 }) {
   const { locale } = await params;
+  const { orgType: requestedOrgType } = await searchParams;
   const locked = await moduleGate('M3', locale);
   if (locked) return locked;
 
@@ -36,22 +48,50 @@ export default async function EvidencePage({
     console.warn(`[Evidence] DB query bypassed: ${errorMessage(e)}`);
   }
 
-  const isTr = locale === 'tr';
+  // NG-465: konu-bazlı oranlar. Okunamazsa panel boş kalır; kanıt listesi etkilenmez.
+  // Filtre URL'den (?orgType=) gelir; yoksa kiracının kurum tipi (öne çıkan grup) varsayılandır.
+  // Filtre veritabanı sorgusuna girer: sınır (500) yalnız seçili tipin kayıtlarına uygulanır.
+  let topicStatRows: TopicStatInput[] = [];
+  let topicStatTruncated = false;
+  const tenantOrgType = await loadTenantOrgType(tenantId).catch((e: unknown) => {
+    console.warn(`[Evidence] tenant org type bypassed: ${errorMessage(e)}`);
+    return null;
+  });
+  const preferred = topicStatOrgTypeFor(tenantOrgType);
+  const topicStatFilter: OrgTypeFilter =
+    typeof requestedOrgType === 'string' && isOrgTypeFilter(requestedOrgType)
+      ? requestedOrgType
+      : (preferred ?? 'ALL');
+  try {
+    const read = await loadTopicStatRows(tenantId, topicStatFilter);
+    topicStatRows = read.rows;
+    topicStatTruncated = read.truncated;
+  } catch (e) {
+    console.warn(`[Evidence] topic stats bypassed: ${errorMessage(e)}`);
+  }
+
+  const t = await getTranslations('evidence');
 
   return (
     <div className="max-w-5xl mx-auto py-8 sm:px-4">
       <div className="mb-8">
         <h1 className="text-3xl font-bold font-heading text-ink">
-          {isTr ? 'Kanıt & Yetkinlik Deposu (Evidence Pack)' : 'Evidence Pack'}
+          {t('pageTitle')}
         </h1>
         <p className="text-muted text-xs sm:text-sm mt-2 max-w-3xl leading-relaxed">
-          {isTr
-            ? "Kuruluşunuzun temel yetkinliklerini, sertifikalarını, mali raporlarını ve geçmiş proje başarılarını tek bir merkezde toplayın. Doğrulanmış belgeleri yükleyerek AB teklif yazımında doğrudan kanıt belgesi olarak kullanın."
-            : "Centralize your organization's core capabilities, certificates, and past results. Upload valid documents (Cloudflare R2) and use them directly when generating proposals."}
+          {t('pageDescription')}
         </p>
       </div>
 
       <EvidenceClient initialData={evidence} locale={locale} />
+
+      <TopicStatPanel
+        rows={topicStatRows}
+        preferred={preferred}
+        filter={topicStatFilter}
+        truncated={topicStatTruncated}
+        limit={TOPIC_STAT_READ_LIMIT}
+      />
     </div>
   );
 }

@@ -32,7 +32,7 @@ export default function PublicFooter({ locale }: PublicFooterProps) {
                 : 'End-to-end intelligent proposal and consortium management platform for Horizon Europe, Digital Europe, and Eurostars. Strengthen your proposal with CORDIS graph analytics and AI evaluator simulation.'}
             </p>
             <div className="flex flex-wrap items-center gap-2 pt-2 text-muted">
-              <span className="flex items-center gap-1 text-[11px] bg-surface border border-border px-2.5 py-1 rounded-md text-ok font-mono">
+              <span className="flex items-center gap-1 text-[11px] bg-surface border border-border px-2.5 py-1 rounded-md text-ok-ink font-mono">
                 {tFooter('residencyBadge')}
               </span>
               <span className="text-[11px] bg-surface border border-border px-2.5 py-1 rounded-md text-muted font-mono">
@@ -141,6 +141,11 @@ export default function PublicFooter({ locale }: PublicFooterProps) {
                 </Link>
               </li>
               <li>
+                <Link href={getPublicRoute('cookies', locale)} className="hover:text-ink transition">
+                  {tFooter('cookiePolicy')}
+                </Link>
+              </li>
+              <li>
                 <CookiePreferencesButton className="hover:text-ink transition text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded" />
               </li>
               <li>
@@ -158,7 +163,6 @@ export default function PublicFooter({ locale }: PublicFooterProps) {
             {tCommon('copyright', { year: String(new Date().getFullYear()), brand: PRODUCT_NAME })}
           </div>
           <div className="flex items-center gap-6">
-            <span>{tFooter('dataResidency')}</span>
             <span>256-bit AES Encryption</span>
           </div>
         </div>

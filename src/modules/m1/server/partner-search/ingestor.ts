@@ -264,6 +264,9 @@ export async function runPartnerSearchIngestion(options: RunOptions): Promise<Pa
       }
       if (result.status === 'drift') {
         drift = true;
+        // Field paths and validation messages only: no person data, no raw payload.
+        // Unshift, not push: the same 20-line cap as the 403/429 line above; drift is the stop cause.
+        errors.unshift(`${topic.identifier}: schema drift: ${result.schemaDrift.slice(0, 3).join('; ')}`);
         await reportSchemaDrift(PARTNER_SEARCH_SOURCE, result.schemaDrift);
         break;
       }
@@ -297,6 +300,10 @@ export async function runPartnerSearchIngestion(options: RunOptions): Promise<Pa
   }
 
   if (blocked) {
+    // Written once here, so both the in-loop and the outer catch paths leave the same line.
+    // Unshift, not push: run.error keeps only the first 20 lines, and the block reason is the
+    // cause an operator needs most, so it must survive a run with many earlier topic errors.
+    errors.unshift('portal refused the request (HTTP 403/429)');
     await createAdapterAlert(
       PARTNER_SEARCH_SOURCE,
       'error',

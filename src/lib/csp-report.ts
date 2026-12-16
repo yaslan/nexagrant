@@ -111,33 +111,81 @@ export function parseCspReports(payload: unknown): CspViolation[] {
   return [];
 }
 
+/**
+ * A limit of 0 or a fraction would silently disable the map bound or refuse everything
+ * (NG-376 Ö-B): reject it at construction instead.
+ */
+function assertPositiveInteger(name: string, value: number): void {
+  if (!Number.isInteger(value) || value < 1) {
+    throw new RangeError(`ReportLimiter ${name} must be an integer >= 1, got ${String(value)}`);
+  }
+}
+
 /** Fixed-window counters. `now` is injectable for tests. */
 export class ReportLimiter {
   private windowStart = 0;
   private total = 0;
+  /** Set once per window when the global window refuses a request (NG-376 Ö-A). */
+  private globalFullWarned = false;
   private perClient = new Map<string, number>();
 
   constructor(
     private readonly perClientLimit = PER_CLIENT_LIMIT,
     private readonly globalLimit = GLOBAL_LIMIT,
     private readonly windowMs = WINDOW_MS,
-  ) {}
+  ) {
+    assertPositiveInteger('perClientLimit', perClientLimit);
+    assertPositiveInteger('globalLimit', globalLimit);
+  }
 
-  /** True when this request may be logged; counts it either way. */
+  /** How many clients the current window tracks (bounded by the global limit). */
+  get trackedClients(): number {
+    return this.perClient.size;
+  }
+
+  /**
+   * True when this request may be logged. It always counts against its client; it counts
+   * against the global window only once the client is within its own limit (NG-367 Ö-1,
+   * SEC NG-363): before, the global counter went up first, so one address sending 300
+   * requests a minute filled the window and every other client got 429.
+   *
+   * A client not yet seen in this window is only tracked while the global window has
+   * room (NG-367 B-1): otherwise every new address (rotating IPv6 /64s) added a map entry
+   * that was refused anyway, so the map grew without bound. Each new entry is admitted
+   * against the global window, so the map never holds more than `globalLimit` clients.
+   */
   take(client: string | null, now = Date.now()): boolean {
     if (now - this.windowStart >= this.windowMs) {
       this.windowStart = now;
       this.total = 0;
+      this.globalFullWarned = false;
       this.perClient.clear();
     }
-    this.total += 1;
-    if (this.total > this.globalLimit) return false;
     if (client) {
-      const n = (this.perClient.get(client) ?? 0) + 1;
+      const seen = this.perClient.get(client);
+      if (seen === undefined && this.total >= this.globalLimit) return this.globalFull();
+      const n = (seen ?? 0) + 1;
       this.perClient.set(client, n);
       if (n > this.perClientLimit) return false;
     }
-    return true;
+    this.total += 1;
+    return this.total <= this.globalLimit || this.globalFull();
+  }
+
+  /**
+   * The global window refused a request. One line per window says so (NG-376 Ö-A), so a
+   * flood that starves the consent endpoints shows in the log. Only the configured numbers
+   * are logged: no client address, no request data.
+   */
+  private globalFull(): false {
+    if (!this.globalFullWarned) {
+      this.globalFullWarned = true;
+      logger.warn('[report-limiter] global window full', {
+        globalLimit: this.globalLimit,
+        windowMs: this.windowMs,
+      });
+    }
+    return false;
   }
 }
 

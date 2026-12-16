@@ -59,7 +59,7 @@ if [ -n "${FB_BUILD_DIR:-}" ]; then
 else
   git -C "$REPO" archive --format=tar "$FULL" > "$WORK/src.tar"
   cp "$HERE/container-build.sh" "$WORK/build.sh"
-  docker run --rm --platform linux/amd64 -e R2_PUBLIC_HOST="${R2_PUBLIC_HOST:-}" -e SRC_COMMIT="$FULL" -v "$WORK:/out" node:22-bookworm-slim /out/build.sh 2>&1 | tee "$WORK/build.log"
+  docker run --rm --platform linux/amd64 -e R2_PUBLIC_HOST="${R2_PUBLIC_HOST:-}" -e SRC_COMMIT="$FULL" -v "$WORK:/out" node:22-bookworm-slim bash /out/build.sh 2>&1 | tee "$WORK/build.log"
 fi
 privacy_gate
 # Provenance, so a tar built from another commit cannot be labelled with COMMIT:

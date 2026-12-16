@@ -221,20 +221,19 @@ describe('readDocxText — real .docx files', () => {
 
   // se-fb B3 `deeptbl`: ~118 KB on disk, ~2.6 M nested <w:tbl><w:tr><w:tc>. Before the
   // fix it held ~564 MB and the event loop for ~1 s, then answered no_text.
-  it('refuses the deeply nested table bomb fast, at either size (se-fb deeptbl)', async () => {
+  // NG-412a: the refusal is pinned by its CAUSE, not by a wall clock. The byte cap refuses the
+  // 49 MB original as too_large; the depth cap refuses the under-cap one as malformed. Removing
+  // either cap changes the code below, so the test goes red.
+  it('refuses the deeply nested table bomb by its cause, at either size (se-fb deeptbl)', async () => {
     const open = '<w:tbl><w:tr><w:tc>';
     const bomb = (xmlBytes: number) => storedZip({ 'word/document.xml': body(open.repeat(Math.floor(xmlBytes / open.length))) }, true);
 
     const original = bomb(49 * 1024 * 1024); // se-fb's sample: past the 20 MB XML cap
     expect(original.length).toBeLessThan(200 * 1024);
-    let t0 = Date.now();
     await expect(readDocxText(original, limits)).rejects.toMatchObject({ code: 'too_large' });
-    expect(Date.now() - t0).toBeLessThan(slack(1_500));
 
     const underCap = bomb(INTERREG_UPLOAD_LIMITS.maxDocxXmlBytes - 1024 * 1024); // fits the cap: the depth cap decides
-    t0 = Date.now();
     await expect(readDocxText(underCap, limits)).rejects.toMatchObject({ code: 'malformed' });
-    expect(Date.now() - t0).toBeLessThan(slack(1_500));
   });
 
   it('reads one document at a time and answers every caller', async () => {
@@ -272,12 +271,14 @@ describe('readDocxText — real .docx files', () => {
     });
   });
 
+  // NG-412a: the para19 bomb is 1.5 M empty paragraphs (≈17 MB of XML), far more than any
+  // deadline the test sets, so the thread is ended and refused as parse_too_heavy. The test does
+  // not bound HOW LONG that takes: a wall-clock upper bound failed under CPU load. Without the
+  // deadline the read resolves (to '') instead, and this test goes red.
   it('ends the reading thread at its deadline and refuses with parse_too_heavy; the next read is unaffected', async () => {
-    const t0 = Date.now();
     await expect(readDocxText(HOSTILE_FLAT.para19(), { ...limits, maxParseMs: 25 })).rejects.toMatchObject({
       code: 'parse_too_heavy',
     });
-    expect(Date.now() - t0).toBeLessThan(slack(1_500));
     await expect(readDocxText(await realDocx(), limits)).resolves.toContain('Partnership');
   });
 

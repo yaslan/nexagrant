@@ -14,6 +14,10 @@
  *      gate reports green having measured nothing. `skipOrFailInCi` warns
  *      locally and throws when `CI` is set.
  *
+ * A third way is specific to the suites that refuse the shared `fabrika`
+ * database: the name they checked was not the database they then ran on.
+ * `usedDatabaseName` reads it from the connection the suite's code uses.
+ *
  * Some live suites deliberately run as the app's own BYPASSRLS role, because
  * the property they measure is the application code's own guard and RLS would
  * hide the defect (tests/concept-template-tenant-scope.live.test.ts explains
@@ -38,11 +42,23 @@ export interface RoleFacts {
 }
 
 /** True when `CI` is set to anything but an explicit off value. */
-export function isCi(env: NodeJS.ProcessEnv = process.env): boolean {
+export function isCi(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
   const v = env.CI;
   return (
     v !== undefined && !["", "0", "false"].includes(v.trim().toLowerCase())
   );
+}
+
+/**
+ * True only on a GitHub Actions runner (`GITHUB_ACTIONS=true`, which the runner sets itself).
+ *
+ * This, not `isCi()`, is what lets a live suite run on a database named `fabrika`: that name
+ * is the shared dev database everywhere except ci.yml's service container. `isCi()` takes any
+ * `CI=1` typed in a shell, and with it 12 suites deleted rows from the shared database
+ * (measured, FO-371). `skipOrFailInCi` keeps `isCi()`: refusing to skip is the safe direction.
+ */
+export function isGithubActions(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.GITHUB_ACTIONS === 'true';
 }
 
 const DB_FIX =
@@ -57,7 +73,10 @@ export function skipOrFailInCi(suite: string, reason: string, fix = DB_FIX): voi
   if (isCi()) {
     throw new Error(`${suite}: refusing to skip in CI — ${reason}. ${fix}`);
   }
-  console.warn(`${suite} skipped: ${reason}`);
+  // process.stderr, not console.warn: vitest's `agent` reporter (chosen by itself when CLAUDECODE or
+  // AI_AGENT is set), `--silent` and the json-only and tap reporters all drop the console output of
+  // a file whose every test skipped, so the one line saying nothing ran went missing (measured, FO-357).
+  process.stderr.write(`WARNING ${suite} skipped: ${reason}\n`);
 }
 
 /**
@@ -92,6 +111,41 @@ export function requireTestEnv(name: string, suite: string): string | undefined 
   return undefined;
 }
 
+/** An environment to read, as `process.env` or a plain object in a test. */
+type EnvLike = Readonly<Record<string, string | undefined>>;
+
+/**
+ * True only on a real GitHub Actions runner as far as this repo can tell (NG-283): the runner sets
+ * both `GITHUB_ACTIONS=true` and `CI=true` (seen in the env of the job's containers in the CI log
+ * of run 44874105200). `GITHUB_ACTIONS=true` alone is one hand-typed variable away from opening the
+ * shared `fabrika` database (measured), so a local imitation has to type both. Neither variable
+ * is declared in ci.yml, the runner supplies them.
+ */
+export function isGithubRunner(env: EnvLike = process.env): boolean {
+  return env.GITHUB_ACTIONS === 'true' && env.CI === 'true';
+}
+
+/**
+ * The database names a developer or an agent may create for a live suite: `fabrika_test`, or
+ * `fabrika_test_ng<number>[letter]` for a task (`fabrika_test_ng266`, `fabrika_test_ng266c`).
+ * Anything else that merely contains "test" (`fabrika_test_prod`, `staging_test`, `prod_test_mirror`)
+ * is refused (NG-283).
+ */
+const TEST_DB_NAME = /^fabrika_test(_ng[0-9]+[a-z]?)?$/;
+
+/**
+ * Whether a live suite that deletes rows or runs migrations may write to the database called
+ * `name` (NG-266, NG-283): `fabrika_test[_ng<n>]`, the isolated gate's `fabrika_gate`
+ * (scripts/gate-isolated.sh), or CI's `fabrika` service container, on a GitHub runner only
+ * (`isGithubRunner`). The shared dev database is `fabrika` everywhere else, so it is refused.
+ * The caller reads `name` with `usedDatabaseName` and stops when this returns false.
+ */
+export function isThrowawayDbName(name: string, env: EnvLike = process.env): boolean {
+  if (name === 'fabrika_gate') return true;
+  if (name === 'fabrika') return isGithubRunner(env);
+  return TEST_DB_NAME.test(name);
+}
+
 /**
  * True only for a URL `scripts/db-target.sh` `db_is_local` accepts — the guard
  * db:setup and the pre-push hook use. Run, not ported, so the two cannot drift;
@@ -105,6 +159,81 @@ export function isLocalDbUrl(url: string): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+type DbIdentity = { db: string; cluster: string };
+
+/**
+ * The line of an error that says why. Prisma's message opens with a blank line and then
+ * "Invalid `prisma.$queryRawUnsafe()` invocation:", neither of which does; the cause comes
+ * after them (measured, FO-366 F1).
+ */
+function errorCause(e: unknown): string {
+  if (!(e instanceof Error)) return String(e);
+  const lines = e.message.split('\n').map((line) => line.trim()).filter(Boolean);
+  return lines.find((line) => !/^Invalid `.*` invocation/.test(line)) ?? lines[0] ?? e.name;
+}
+
+async function readDbIdentity(client: RawQueryable): Promise<DbIdentity> {
+  const rows = await client.$queryRawUnsafe<DbIdentity[]>(
+    'SELECT current_database()::text AS db, system_identifier::text AS cluster FROM pg_control_system()',
+  );
+  const identity = rows[0];
+  if (!identity) throw new Error("could not read the connected database's identity");
+  return identity;
+}
+
+/**
+ * The name to judge "is this the shared database?" by: the database of `used`,
+ * the connection the suite's code runs on, not of `fixtures`, the owner connection
+ * that builds its rows. A live suite swaps the singleton to DATABASE_URL_RLS_TEST
+ * and keeps the owner on DATABASE_URL, so with the two pointing apart a guard
+ * reading the owner approves one database and the sweep runs on the other (FO-356
+ * scenario I).
+ *
+ * Two connections on different databases, or the same name on different clusters,
+ * throw in CI and locally alike: the fixtures would not be where the code looks, so
+ * nothing the suite could report would mean anything. `used` being unreadable (a
+ * stale fabrika_app password, 28P01) is a skip: nothing ran.
+ *
+ * @returns the database name, or `undefined` when the suite must skip.
+ */
+export async function usedDatabaseName(
+  used: RawQueryable,
+  fixtures: RawQueryable,
+  suite: string,
+): Promise<string | undefined> {
+  let target: DbIdentity;
+  try {
+    target = await readDbIdentity(used);
+  } catch (e) {
+    const reason = `could not read which database it would run on (${errorCause(e)})`;
+    // 42501: the login worked but this role may not call pg_control_system() (a server that revoked
+    // it from PUBLIC). Re-creating the role, which is what DB_FIX says, would not change that.
+    if (e instanceof Error && e.message.includes('Code: `42501`')) {
+      skipOrFailInCi(
+        suite,
+        `${reason}; as a superuser run GRANT EXECUTE ON FUNCTION pg_control_system() TO the role of this connection`,
+        '`pnpm db:rls-role` does not grant this.',
+      );
+    } else {
+      skipOrFailInCi(suite, reason);
+    }
+    return undefined;
+  }
+  const other = await readDbIdentity(fixtures);
+  throwIfDifferentDatabase(suite, target, other);
+  return target.db;
+}
+
+function throwIfDifferentDatabase(suite: string, target: DbIdentity, other: DbIdentity): void {
+  if (target.db !== other.db || target.cluster !== other.cluster) {
+    throw new Error(
+      `${suite}: DATABASE_URL and DATABASE_URL_RLS_TEST point at different databases ` +
+        `(DATABASE_URL: "${other.db}" on cluster ${other.cluster}; DATABASE_URL_RLS_TEST: "${target.db}" on cluster ${target.cluster}). ` +
+        "Fixtures would go to one and the code under test would run on the other; point both at the same throwaway database.",
+    );
   }
 }
 
@@ -134,6 +263,26 @@ export async function assertRlsSubjectRole(
 }
 
 /**
+ * Throws unless the connection is fabrika_system, the one role that may open the sealed system
+ * scope (ADR-0013). A suite that stands in for `systemDbClient()` with its own client must hold
+ * it to the same rule `systemDbClient()` does (src/lib/db.ts): pointed at the owner or a
+ * superuser, the suite would still pass and the role boundary would go untested (REVIEW-NG529 B-4).
+ */
+export async function assertSystemScopeRole(
+  client: RawQueryable,
+  suite: string,
+): Promise<RoleFacts> {
+  const role = await readRole(client);
+  if (role.user !== 'fabrika_system' || role.rolsuper || role.rolbypassrls) {
+    throw new Error(
+      `${suite}: DATABASE_URL_SYSTEM connected as "${role.user}" (rolsuper=${role.rolsuper}, ` +
+        `rolbypassrls=${role.rolbypassrls}), not fabrika_system. Run \`pnpm db:rls-role\`.`,
+    );
+  }
+  return role;
+}
+
+/**
  * Throws unless the connection bypasses RLS, for suites that measure the app's
  * own guards and would be vacuous if the policies did the refusing instead.
  */
@@ -151,4 +300,26 @@ export async function assertAppOwnerRole(
     );
   }
   return role;
+}
+
+/**
+ * For a suite that opens a second connection of its own (a raw `pg` client on
+ * DATABASE_URL_RLS_TEST) and writes through it. Throws, never skips, unless `used` is on the same
+ * database and cluster as `fixtures` AND is a role RLS applies to: pointed at a privileged role on
+ * the shared database, the writes the suite expects to be refused would be applied (FO-371 §2).
+ * Call it before the first write.
+ */
+export async function assertAppConnection(
+  used: RawQueryable,
+  fixtures: RawQueryable,
+  suite: string,
+): Promise<RoleFacts> {
+  let target: DbIdentity;
+  try {
+    target = await readDbIdentity(used);
+  } catch (e) {
+    throw new Error(`${suite}: could not verify the second connection before writing through it (${errorCause(e)})`);
+  }
+  throwIfDifferentDatabase(suite, target, await readDbIdentity(fixtures));
+  return assertRlsSubjectRole(used, suite);
 }

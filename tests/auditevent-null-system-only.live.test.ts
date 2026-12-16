@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { systemRls } from './helpers/system-role';
 import type { PrismaClient } from '@prisma/client';
 import { createDbClient, withTenantOn } from '@/lib/db';
 import { withSystemScopeOn } from '@/lib/system-scope';
@@ -111,7 +112,7 @@ describe('AuditEvent: a tenant-less row is readable and writable in system scope
 
   test('system scope (the /admin/audit view) reads the tenant-less row and both tenants', async (ctx) => {
     if (!ready || !rls) return ctx.skip(skipReason);
-    const seen = await withSystemScopeOn(rls, 'platform-admin', 'test.auditNull', (tx) =>
+    const seen = await withSystemScopeOn(systemRls(), 'platform-admin', 'test.auditNull', (tx) =>
       tx.auditEvent.findMany({ where: { type: { startsWith: MARKER } }, select: { type: true } })
     );
     expect(seen.map((r) => r.type).sort()).toEqual([`${MARKER}.null`, `${MARKER}.own`]);
@@ -119,7 +120,7 @@ describe('AuditEvent: a tenant-less row is readable and writable in system scope
 
   test('system scope can write a tenant-less row (the erasure writers path)', async (ctx) => {
     if (!ready || !rls || !admin) return ctx.skip(skipReason);
-    await withSystemScopeOn(rls, 'subject-scoped', 'test.erasureAudit', (tx) =>
+    await withSystemScopeOn(systemRls(), 'subject-scoped', 'test.erasureAudit', (tx) =>
       tx.auditEvent.create({ data: { type: `${MARKER}.erasure`, target: 'subject-ref' } })
     );
     // Read back over the owning handle: the truth, not the thing under test.

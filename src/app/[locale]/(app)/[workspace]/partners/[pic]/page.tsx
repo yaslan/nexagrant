@@ -5,10 +5,13 @@ import { getWorkspaceRoute } from '@/lib/routes';
 import { errorMessage } from '@/lib/errors';
 import { formatWholeMoney } from '@/lib/money';
 import { moduleGate } from '@/lib/modules/guard';
+import { requireTenantPageRole } from '@/lib/page-role';
+import { ngPageGate } from '@/lib/billing/nexagrant/page-gate';
 import { getTranslations } from 'next-intl/server';
 import { PartnerOutreach, type PartnerOutreachProps } from '@/modules/m1/ui/PartnerOutreach';
 import { OrganizationAnnouncements } from '@/modules/m1/ui/partner-search/OrganizationAnnouncements';
 import { createRelationship } from '../../relationships/actions';
+import { loadFirstMessageControl } from '../../pipeline/[id]/consortium/first-message-control';
 
 interface OrgDetail {
   id: string;
@@ -38,8 +41,15 @@ export default async function PartnerDetailPage({
   params: Promise<{ pic: string; locale: string; workspace: string }>
 }) {
   const { pic, workspace, locale } = await params;
+  // NG-257: CORDIS partner detail sits behind the same door as its sibling `partners` page.
+  // The role door runs first so a role without it never learns the M1 module state.
+  const { tenantId, role } = await requireTenantPageRole(locale, 'view_partner_search');
   const locked = await moduleGate('M1', locale);
   if (locked) return locked;
+  // NG-250 (review B1): the NexaGrant plan gate, before the organisation is read — the same
+  // partner_search /api/cordis/organizations/[id] is gated by, with the scope read above.
+  const ngLocked = await ngPageGate({ tenantId, role }, locale, 'view_partner_search', 'partner_search');
+  if (ngLocked) return ngLocked;
   const t = await getTranslations('PartnerDetail');
 
   let org: OrgDetail | null = null;
@@ -101,6 +111,13 @@ export default async function PartnerDetailPage({
     tr: tTr.raw('templates') as PartnerOutreachProps['templates']['tr'],
     en: tEn.raw('templates') as PartnerOutreachProps['templates']['en'],
   };
+
+  // NG-512: switch on → the app sends the draft; off → mailto. A failed read keeps the app's
+  // send closed (fail closed), which leaves the mailto link.
+  const firstMessage = await loadFirstMessageControl(tenantId, role).catch((e) => {
+    console.error(`[PartnerDetailPage] first-message control failed: ${errorMessage(e)}`);
+    return { enabled: false, canSend: false, fields: null, missing: [] };
+  });
 
   return (
     <div className="max-w-5xl mx-auto py-8 sm:px-4">
@@ -169,6 +186,7 @@ export default async function PartnerDetailPage({
             topics={topics}
             templates={templates}
             locale={locale}
+            firstMessage={firstMessage}
           />
         </div>
 

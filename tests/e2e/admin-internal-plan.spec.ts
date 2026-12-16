@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { prisma } from '../../src/lib/db';
 import { withSystemScope } from '../../src/lib/system-scope';
+import { ownerTx } from './helpers/owner-db';
 import { shotsDir } from './fixtures/shots';
 import { expectHydrated } from './fixtures/hydration';
 import { cleanupIdentity, seedIdentity, signInAs } from './fixtures/session';
@@ -38,7 +39,7 @@ const DETAIL_URL = `/tr/admin/tenants/${TENANT}`;
 // Tenant tables sit behind RLS, so the fixture reads and writes them in the system scope.
 async function teardown() {
   await cleanupIdentity([OWNER.userId, ADMIN.userId]);
-  await withSystemScope('platform-admin', 'e2e.internal-plan.cleanup', async (tx) => {
+  await ownerTx(async (tx) => {
     await tx.auditEvent.deleteMany({ where: { tenantId: TENANT } });
     await tx.planAssignment.deleteMany({ where: { tenantId: TENANT } });
     await tx.subscription.deleteMany({ where: { tenantId: TENANT } });
@@ -83,7 +84,7 @@ test.describe.configure({ mode: 'serial' });
 test.describe('internal plan assignment from Admin > Tenants', () => {
   test.beforeAll(async () => {
     await teardown();
-    await withSystemScope('platform-admin', 'e2e.internal-plan.setup', async (tx) => {
+    await ownerTx(async (tx) => {
       await tx.tenant.create({
         data: { id: TENANT, name: 'Internal Plan E2E', slug: TENANT, country: 'TR', orgType: 'SME' },
       });
@@ -131,7 +132,7 @@ test.describe('internal plan assignment from Admin > Tenants', () => {
     await signInOwner(page);
     await page.goto(CONCEPT_NOTES_URL);
     // The page itself rendered, not just an absent lock (an error page has no lock either).
-    await expect(page.getByRole('heading', { level: 1 })).toContainText('Concept Notes');
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('Konsept Notlar');
     await expect(planLock(page)).toHaveCount(0);
     await page.screenshot({ path: `${SHOTS}/04-m2-open-pro.png`, fullPage: true });
   });
@@ -165,7 +166,7 @@ test.describe('internal plan assignment from Admin > Tenants', () => {
       await page.addInitScript(() => {
         window.localStorage.setItem(
           'fabrika_cookie_consent',
-          JSON.stringify({ necessary: true, analytics: true, marketing: true })
+          JSON.stringify({ necessary: true, analytics: true, marketing: true, time: new Date().toISOString(), version: 'draft-2026-11-18' })
         );
       });
       await page.goto(`/${c.locale}/pricing`);

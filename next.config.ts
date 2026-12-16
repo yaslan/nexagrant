@@ -59,6 +59,15 @@ function servedStaticFiles(root: string = process.cwd()): string[] {
 
 const nextConfig: NextConfig = {
   output: 'standalone',
+  /**
+   * Build identity (NG-488): the git revision and the UTC build instant are frozen into the
+   * bundle here, so GET /api/health reports the commit that is really live. Set by
+   * deploy/cpanel/container-build.sh and the Dockerfile builder stage; blank when unset (`unknown`).
+   */
+  env: {
+    FB_BUILD_COMMIT: process.env.FB_BUILD_COMMIT ?? '',
+    FB_BUILD_AT: process.env.FB_BUILD_AT ?? '',
+  },
   /** D-2 (TASK-MUN66T2HM4A4E): no `X-Powered-By: Next.js` fingerprint. */
   poweredByHeader: false,
   /**
@@ -190,6 +199,7 @@ const nextConfig: NextConfig = {
       { source: '/tr/kayit', destination: '/tr/register' },
       { source: '/tr/kullanim-kosullari', destination: '/tr/terms' },
       { source: '/tr/gizlilik-politikasi', destination: '/tr/privacy' },
+      { source: '/tr/cerez-politikasi', destination: '/tr/cookies' },
       // The published DPA lives at /compliance/dpa, which renders
       // docs/legal/dpa-{locale}.md. A second, superseded copy used to sit at
       // /dpa and was what the public footer actually linked to — it named the

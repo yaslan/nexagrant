@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
-import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
+import { assertRlsSubjectRole, isGithubActions, requireRlsTestUrl, skipOrFailInCi, usedDatabaseName } from './helpers/live-db-role';
+import { skipOrFailOnMissingDbObject } from './helpers/require-db-object';
 import { presentIds } from './helpers/teardown-guard';
+import { M17_INTERREG_TEXT_PURGE_LOCK, holdTestDbLock } from './helpers/test-db-lock';
 import type { TenantTx } from '@/lib/db';
 import type { LlmCompletion, LlmGenerateOptions } from '@/lib/llm';
 
@@ -94,6 +96,8 @@ const users: string[] = [];
 let alice: Owner; // tenant A
 let bob: Owner; // tenant A, a colleague
 let carol: Owner; // tenant B
+/** Held for the whole file: the B4 mid-run test runs the cross-tenant purge, which would empty the text file's rows. */
+let releaseLock: (() => Promise<void>) | undefined;
 
 const doc = (text: string) => ({ format: 'TXT' as const, text, pages: null, chars: text.length });
 
@@ -173,9 +177,14 @@ beforeAll(async () => {
     return;
   }
   await assertRlsSubjectRole(state.rls, SUITE);
-  // The mid-run test runs the real purge, which works across every tenant by date: never on the shared database.
-  const dbRows = await admin.$queryRaw<Array<{ db: string }>>`SELECT current_database()::text AS db`;
-  if (dbRows[0]?.db === 'fabrika') {
+  // The mid-run test runs the real purge, which works across every tenant by date: never on the shared
+  // database. ci.yml's service container is also named `fabrika`, and it is a throwaway one.
+  const dbName = await usedDatabaseName(state.rls, admin, SUITE);
+  if (dbName === undefined) {
+    skipReason = 'could not read which database the RLS connection is on';
+    return;
+  }
+  if (dbName === 'fabrika' && !isGithubActions()) {
     skipReason = 'refusing to run the cross-tenant purge on the shared "fabrika" database';
     skipOrFailInCi(SUITE, skipReason);
     return;
@@ -183,15 +192,16 @@ beforeAll(async () => {
   const rubric = await admin.interregRubric.findUnique({ where: { id: SEEDED_RUBRIC }, select: { programChecks: true, criteria: { select: { criterionKey: true } } } });
   if (!rubric) {
     skipReason = `rubric ${SEEDED_RUBRIC} is not seeded. Run \`pnpm db:seed\`.`;
-    skipOrFailInCi(SUITE, skipReason);
+    skipOrFailOnMissingDbObject(SUITE, skipReason);
     return;
   }
   criterionKeys = rubric.criteria.map((c) => c.criterionKey);
   programCheckKeys = (rubric.programChecks as { key: string }[]).map((c) => c.key);
+  releaseLock = await holdTestDbLock(RLS_URL!, M17_INTERREG_TEXT_PURGE_LOCK);
   [alice, bob] = (await makeTenant('a', ['alice', 'bob'])) as [Owner, Owner];
   [carol] = (await makeTenant('b', ['carol'])) as [Owner];
   ready = true;
-});
+}, 300_000);
 
 beforeEach(async (ctx) => {
   if (!ready) ctx.skip(skipReason);
@@ -207,6 +217,7 @@ afterAll(async () => {
     await admin.user.deleteMany({ where: { id: { in: presentIds(users) } } }).catch(() => {});
   }
   await Promise.all([state.rls, admin].map((c) => c?.$disconnect().catch(() => {})));
+  await releaseLock?.();
 });
 
 
@@ -252,7 +263,10 @@ describe('FO-191 — M17 security on a real database', () => {
     state.answers.push(goodAnswer());
     state.beforeAnswer = async () => {
       // the nightly job, for real: the slot is due, the purge empties it (and bumps updatedAt like any Prisma write)
-      await admin!.$executeRaw`UPDATE "InterregAnalysis" SET "projectTextExpiresAt" = now() - interval '1 second' WHERE "id" = ${id}`;
+      // raw SQL on purpose: Prisma's update would also write @updatedAt, which the claim lock (evaluate.ts) relies on
+      // and this test must leave to the purge. (now() AT TIME ZONE 'UTC') pins the column (timestamp w/o tz) to UTC,
+      // so the fixture does not depend on the DB session TimeZone.
+      await admin!.$executeRaw`UPDATE "InterregAnalysis" SET "projectTextExpiresAt" = (now() AT TIME ZONE 'UTC') - interval '1 second' WHERE "id" = ${id}`;
       const purged = await purgeExpiredInterregText(new Date());
       expect(purged.projectSlots).toBeGreaterThanOrEqual(1);
     };

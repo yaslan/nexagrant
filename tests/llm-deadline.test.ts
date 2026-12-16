@@ -9,6 +9,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({ fetches: [] as { url: string; signal: AbortSignal | undefined }[] }));
 
+// NG-250: the NexaGrant AI allowance has its own tests (usage.test.ts, ng250-plan-gate.live,
+// llm.ng-quota.test.ts); here it is a pass, so this file's fake tx needs no NexaGrant tables.
+vi.mock('@/lib/billing/nexagrant/usage', () => ({ assertNgAiQuota: async () => undefined }));
 vi.mock('@/lib/env', () => ({ env: { ANTHROPIC_API_KEY: 'test-key', OPENAI_API_KEY: undefined } }));
 
 vi.mock('@/lib/db', () => {
@@ -73,7 +76,7 @@ describe('generateCompletion — provider deadline', () => {
     expect(state.fetches[0]!.signal!.aborted).toBe(true);
   });
 
-  test('a request without a deadline is sent with no signal, as before', async () => {
+  test('a request without a caller deadline is still bounded by the total limit (NG-510: every call has a signal)', async () => {
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
       state.fetches.push({ url, signal: init.signal ?? undefined });
       return new Response(
@@ -86,6 +89,8 @@ describe('generateCompletion — provider deadline', () => {
 
     expect(result.text).toBe('ok');
     expect(state.fetches).toHaveLength(1);
-    expect(state.fetches[0]!.signal).toBeUndefined();
+    // The old contract (no signal without a deadline) is what NG-510 removes: the total limit always applies.
+    expect(state.fetches[0]!.signal).toBeDefined();
+    expect(state.fetches[0]!.signal!.aborted).toBe(false);
   });
 });

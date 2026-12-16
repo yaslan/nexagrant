@@ -1,6 +1,7 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
-import { prisma } from '@/lib/db';
+import type { Prisma, PrismaClient, User } from '@prisma/client';
+import { systemDbClient } from '@/lib/db';
 import { logger } from '@/lib/logger';
+import { dbTxMaxWaitMs } from '@/lib/env';
 
 /**
  * The one sanctioned way out of a tenant scope (TASK-MTVTPVTEBCF5Z, slice 6).
@@ -36,7 +37,7 @@ import { logger } from '@/lib/logger';
  *   await withSystemScope('platform-aggregate', 'plan-repository.countLive',
  *     (tx) => tx.subscription.count({ where: { status: 'ACTIVE' } }))
  *
- * `purpose` is one of five values, matching the classes the baseline already
+ * `purpose` is one of SYSTEM_SCOPE_PURPOSES, matching the classes the baseline already
  * uses. `context` names the call site and travels into the log line, so a
  * cross-tenant read is attributable after the fact rather than anonymous.
  *
@@ -97,7 +98,10 @@ import { logger } from '@/lib/logger';
 export const SYSTEM_SCOPE_PURPOSES = [
   /** The tenant is what the query LOOKS UP; nothing exists to scope to yet. */
   'tenant-discovery',
-  /** Scoped by userId across every tenant a data subject belongs to (GDPR). */
+  /**
+   * Scoped to one data subject across every tenant (GDPR): by userId, or for a
+   * subject with no account, by the hash of their address (email opt-out, NG-42).
+   */
   'subject-scoped',
   /** A platform-admin console, behind requirePlatformAdmin(). */
   'platform-admin',
@@ -106,13 +110,33 @@ export const SYSTEM_SCOPE_PURPOSES = [
   /** A cron fan-out whose tenant set is the query's output. */
   'cross-tenant-job',
   /**
-   * An anonymous visitor's form: no account and no tenant (expert pre-registration, FO-45).
-   * The database opens only ExpertPreRegistration, ExpertFounderCounter and ExpertPreRegAttempt for it (FO-52,
-   * prisma/rls.sql system_scope_open); any other table reads 0 rows and refuses writes.
+   * An anonymous visitor's form: no account and no tenant (expert pre-registration, FO-45;
+   * readiness contact request, NG-175).
+   * The database opens only ExpertPreRegistration, ExpertFounderCounter, ExpertPreRegAttempt and
+   * PublicLead for it (FO-52, NG-175, prisma/rls.sql system_scope_open); any other table
+   * reads 0 rows and refuses writes.
    * In reverse, ExpertPreRegistration and ExpertPreRegAttempt open only for this purpose,
-   * 'platform-admin', 'platform-aggregate' and 'cross-tenant-job' (FO-92).
+   * 'platform-admin', 'platform-aggregate' and 'cross-tenant-job' (FO-92); PublicLead only for this
+   * purpose, 'platform-admin' and 'cross-tenant-job'; ProvinceLeadRoute only for 'platform-admin' and
+   * 'cross-tenant-job' (NG-175).
    */
   'public-intake',
+  /**
+   * A tenant's M8 candidate query reading the expert pool as a directory (NG-52). The
+   * database opens one thing for it: the view "ExpertDirectoryEntry" (NG-188, prisma/rls.sql),
+   * the card columns of verified, visibility-consented ExpertPreRegistration rows. The base
+   * table and every other table read 0 rows and refuse writes, so no personal-data column
+   * (name, e-mail, ORCID, LinkedIn, IP or token hash) is reachable under this purpose.
+   */
+  'expert-directory',
+  /**
+   * The cookie banner's consent record (NG-9; its own purpose since NG-367 Ö-3, SEC NG-363).
+   * The database opens CookieConsentRecord for it and nothing else: every other table reads 0
+   * rows and refuses writes. In reverse, CookieConsentRecord opens only for this purpose,
+   * 'platform-admin' and 'cross-tenant-job'; 'public-intake' no longer reaches it, and this
+   * purpose does not reach the expert or readiness forms' tables.
+   */
+  'cookie-consent',
 ] as const;
 
 export type SystemScopePurpose = (typeof SYSTEM_SCOPE_PURPOSES)[number];
@@ -169,7 +193,45 @@ export async function withSystemScopeOn<T>(
     // The brand is minted here and nowhere else — beside the statement that
     // makes the claim true.
     return callback(tx as SystemTx);
+  }, {
+    // Same wait as withTenantOn (DB_TX_MAX_WAIT_MS, default 2000). Without this
+    // the Auth.jwt membership lookup kept Prisma's 2 s default (NG-274).
+    // timeout is left at Prisma's default; the scope itself is unchanged.
+    maxWait: dbTxMaxWaitMs,
   });
+}
+
+/** The values a registration may give the new "User" row. Nothing else reaches the database. */
+export type IdentityUserInput = {
+  email: string;
+  name?: string | null;
+  image?: string | null;
+  emailVerified?: Date | null;
+  locale?: 'tr' | 'en' | null;
+};
+
+/**
+ * NG-529 (ADR-0013 option C) — creates one "User" row INSIDE the caller's transaction.
+ *
+ * The identity tables ("User", "Account") refuse every write outside a sealed system scope
+ * (prisma/rls.sql, identity_write_guard). Three registrations create the user in a transaction
+ * that must stay one transaction with the tenant, membership and consent rows that follow it
+ * (invitation accept, invite-code OAuth registration, credentials registration), and
+ * `withSystemScope` opens its OWN transaction, so it cannot be used there.
+ *
+ * The app role cannot seal a scope (enter_system_scope is refused for fabrika_app), so the write
+ * goes through `public.identity_create_user`: a SECURITY DEFINER function owned by fabrika_system
+ * that seals for its own INSERT and writes the caller's scope settings back before it returns.
+ * The caller's tenant scope and its atomicity are unchanged. The function cannot set
+ * isPlatformAdmin, update an existing row or return a seal; the superadmin is promoted in a
+ * separate platform-admin scope (scripts/create-superadmin.ts). Checks: prisma/rls.sql.
+ */
+export async function createIdentityUserIn(tx: Prisma.TransactionClient, input: IdentityUserInput): Promise<User> {
+  const [row] = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT public.identity_create_user(${input.email}::text, ${input.name ?? null}::text, ${input.image ?? null}::text,
+                                       ${input.emailVerified ?? null}::timestamptz, ${input.locale ?? null}::text) AS id`;
+  if (!row) throw new Error('identity_create_user returned no id');
+  return tx.user.findUniqueOrThrow({ where: { id: row.id } });
 }
 
 /**
@@ -187,5 +249,7 @@ export async function withSystemScope<T>(
   context: string,
   callback: (tx: SystemTx) => Promise<T>
 ): Promise<T> {
-  return withSystemScopeOn(prisma, purpose, context, callback);
+  // ADR-0013 (K-591685 = A): the second pool, logged in as fabrika_system. The app pool
+  // (fabrika_app) is refused by enter_system_scope, so a sealed scope cannot be opened there.
+  return withSystemScopeOn(systemDbClient(), purpose, context, callback);
 }

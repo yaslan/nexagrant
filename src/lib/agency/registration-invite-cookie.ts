@@ -24,6 +24,7 @@
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { cookies } from 'next/headers';
+import { authSecret, authSessionSecret } from '@/lib/env';
 
 export const REGISTRATION_INVITE_COOKIE = 'fabrika_registration_invite';
 
@@ -61,7 +62,10 @@ function mac(body: string, secret: string): Buffer {
   return createHmac('sha256', signingKey(secret)).update(body).digest();
 }
 
-/** Pure: `<base64url(json)>.<base64url(hmac)>`. */
+/**
+ * Pure: `<base64url(json)>.<base64url(hmac)>`. Signs with ONE key only: the current
+ * AUTH_SECRET. The previous key (AUTH_SECRET_PREVIOUS) is for reading during a rotation.
+ */
 export function encodeRegistrationInvite(
   invite: RegistrationInvite,
   secret: string,
@@ -72,10 +76,15 @@ export function encodeRegistrationInvite(
   return `${body}.${mac(body, secret).toString('base64url')}`;
 }
 
-/** Pure. Anything but an intact, unexpired value of the right shape is `invalid`. */
+/**
+ * Pure. Anything but an intact, unexpired value of the right shape is `invalid`.
+ * `secret` is one key or the rotation list (current first, then the previous key):
+ * the value is accepted when ANY of them signed it, so a cookie issued just before a
+ * rotation still redeems. Signing (encodeRegistrationInvite) never uses the list.
+ */
 export function decodeRegistrationInvite(
   value: string | undefined,
-  secret: string,
+  secret: string | readonly string[],
   now: number = Date.now()
 ): RegistrationInviteRead {
   if (!value) return { status: 'none' };
@@ -88,10 +97,12 @@ export function decodeRegistrationInvite(
   } catch {
     return { status: 'invalid' };
   }
-  const expected = mac(body, secret);
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
-    return { status: 'invalid' };
-  }
+  const keys = typeof secret === 'string' ? [secret] : secret;
+  const signed = keys.some((key) => {
+    const expected = mac(body, key);
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  });
+  if (!signed) return { status: 'invalid' };
   let payload: unknown;
   try {
     payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
@@ -116,18 +127,22 @@ export function decodeRegistrationInvite(
 }
 
 /**
- * The same secret NextAuth signs sessions with. Startup refuses to run without
- * it (src/instrumentation.ts), so a missing one here is a broken process; a
- * cookie that cannot be signed is not set and cannot be read.
+ * The keys a cookie may be READ with: the current AUTH_SECRET and, during a rotation,
+ * AUTH_SECRET_PREVIOUS. Same list Auth.js decodes session JWTs with (NG-518). Empty when
+ * no key is configured; startup refuses to run without one (src/instrumentation.ts), so
+ * empty here means a broken process, and a cookie that cannot be signed is not set.
  */
-function secret(): string | null {
-  return process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || null;
+function readKeys(): string[] {
+  const keys = authSessionSecret();
+  if (!keys) return [];
+  return typeof keys === 'string' ? [keys] : keys;
 }
 
 /** Called from the server action that starts the OAuth redirect. */
 export async function setRegistrationInviteCookie(invite: RegistrationInvite | null): Promise<void> {
   const jar = await cookies();
-  const key = secret();
+  // Signs with the current key only; the previous one is never used to write.
+  const key = authSecret();
   if (!invite || !key) {
     jar.delete(REGISTRATION_INVITE_COOKIE);
     return;
@@ -143,12 +158,12 @@ export async function setRegistrationInviteCookie(invite: RegistrationInvite | n
 
 /** `none` when there is no request context either: a bootstrap must not throw on a missing jar. */
 export async function readRegistrationInvite(): Promise<RegistrationInviteRead> {
-  const key = secret();
+  const keys = readKeys();
   try {
     const jar = await cookies();
     const value = jar.get(REGISTRATION_INVITE_COOKIE)?.value;
-    if (!key) return value ? { status: 'invalid' } : { status: 'none' };
-    return decodeRegistrationInvite(value, key);
+    if (keys.length === 0) return value ? { status: 'invalid' } : { status: 'none' };
+    return decodeRegistrationInvite(value, keys);
   } catch {
     return { status: 'none' };
   }

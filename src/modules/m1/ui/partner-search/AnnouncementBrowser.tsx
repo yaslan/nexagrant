@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
+import type { NgRefusalCode } from '@/lib/billing/nexagrant/codes';
 
 import type { PartnerSearchAnnouncementDto, PartnerSearchQuotaState } from '@/core/contracts/partner-search';
 
@@ -27,7 +28,7 @@ const fieldClass =
   'w-full min-h-9 rounded-lg border border-border bg-ground px-3 py-1.5 text-xs text-ink focus-visible:outline-2 focus-visible:outline-accent';
 const labelClass = 'mb-1 block text-[11px] font-semibold uppercase tracking-wider text-ink-2';
 
-type Status = 'loading' | 'ready' | 'error' | 'quota' | 'denied';
+type Status = 'loading' | 'ready' | 'error' | 'quota' | 'denied' | 'ngGate';
 
 /**
  * The announcement list with its filters (FO-62): inside a call's Partner
@@ -63,8 +64,12 @@ function Browser({
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState<Status>('loading');
+  const [ngCode, setNgCode] = useState<NgRefusalCode | null>(null);
+  const tNg = useTranslations('ngGate');
   const [loadingMore, setLoadingMore] = useState(false);
   const [quota, setQuota] = useState<PartnerSearchQuotaState | undefined>(undefined);
+  // NG-458: false only when the server said the ingestor is switched off; undefined = not told.
+  const [ingestionEnabled, setIngestionEnabled] = useState<boolean | undefined>(undefined);
   const abort = useRef<AbortController | null>(null);
 
   const fetchPage = useCallback(
@@ -95,12 +100,16 @@ function Browser({
       setTotal(meta.total);
       setPage(meta.page);
       setQuota(meta.quota);
+      setIngestionEnabled(meta.ingestionEnabled);
       setStatus('ready');
     } else if (result.kind === 'quota') {
       setQuota(result.quota);
       if (!append) setStatus('quota');
     } else if (result.kind === 'denied') {
       setStatus('denied');
+    } else if (result.kind === 'ngGate') {
+      setNgCode(result.code);
+      setStatus('ngGate');
     } else if (!append) {
       setStatus('error');
     }
@@ -288,6 +297,11 @@ function Browser({
             {t('list.error')}
           </p>
         )}
+        {status === 'ngGate' && ngCode && (
+          <p className="rounded-xl border border-border bg-ground p-3 text-xs text-ink-2" data-testid="ps-ng-gate">
+            {tNg(ngCode)} {upsell}
+          </p>
+        )}
         {status === 'denied' && (
           <p className="rounded-xl border border-border bg-ground p-3 text-xs text-ink-2" data-testid="ps-denied">
             {t('list.denied')} {upsell}
@@ -300,7 +314,17 @@ function Browser({
                 ? t('list.resultsThisWeek', { count: visible.length })
                 : t('list.results', { count: total })}
             </p>
-            {visible.length === 0 ? (
+            {visible.length === 0 && ingestionEnabled === false ? (
+              // NG-458: an empty list while the ingestor is off is not "no match"; say why.
+              <div
+                role="status"
+                className="rounded-xl border border-dashed border-amber-300 bg-amber-50/60 p-6 text-center text-xs text-amber-900"
+                data-testid="ps-ingestion-off"
+              >
+                <p className="font-semibold">{t('list.ingestionOffTitle')}</p>
+                <p className="mt-1">{t('list.ingestionOffBody')}</p>
+              </div>
+            ) : visible.length === 0 ? (
               <p className="rounded-xl border border-dashed border-border p-6 text-center text-xs text-muted" data-testid="ps-empty">
                 {t('list.empty')}
               </p>

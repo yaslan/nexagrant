@@ -8,6 +8,7 @@
     "evidence": "Kanıtlar",
     "conceptNotes": "Konsept Notlar",
     "interregReview": "Interreg Ön Değerlendirme",
+    "clientPipeline": "Müşteri Satış Hattı",
     "tto": "TTO Hızlandırıcısı (M7)",
     "approvals": "Onay Merkezi (4-Eyes)",
     "apiKeys": "Partner REST API",
@@ -22,7 +23,12 @@
     "preview": {
       "PILOT": "Pilot",
       "DEV": "Geliştirme"
-    }
+    },
+    "homeLink": "Ana Sayfa",
+    "planAndTrial": "Plan ve deneme",
+    "expertAssignments": "Atamalarım",
+    "experts": "Uzmanlar",
+    "firstMessage": "İlk mesaj"
   },
   "Common": {
     "loading": "Yükleniyor...",
@@ -72,9 +78,37 @@
     "creditExhaustedDesc": "{module} için AI kredisi kalmadı",
     "evidenceExpiringTitle": "Belge yakında sona erecek",
     "evidenceExpiringDesc": "Geçerli tarih: {validUntil}",
+    "callChangedTitle": "Bağlı çağrı değişti",
+    "callChangedDesc": "{topicIdentifier} çağrısı güncellendi; G0 kararı yeniden onay bekliyor.",
     "sourceOther": "başka bir kaynak",
     "genericTitle": "Bildirim",
-    "genericDesc": "Yeni bir bildiriminiz var."
+    "genericDesc": "Yeni bir bildiriminiz var.",
+    "emailDigestSubject": "Haftalık bildirim özeti: {count, plural, one {1 bildirim} other {# bildirim}}",
+    "emailDigestIntro": "Bu hafta {count, plural, one {1 bildiriminiz} other {# bildiriminiz}} var. Haftalık özet ayarınız gereği tek e-postada toplandı.",
+    "preferences": {
+      "title": "Bildirim tercihleri",
+      "description": "Her bildirim türü için panelde mi, e-postada mı ve ne sıklıkta alacağınızı seçin.",
+      "eventColumn": "Bildirim",
+      "channelPanel": "Panel",
+      "channelEmail": "E-posta",
+      "freqInstant": "Anlık",
+      "freqWeekly": "Haftalık",
+      "freqOff": "Kapalı",
+      "saved": "Tercih kaydedildi",
+      "saveFailed": "Tercih kaydedilemedi. Lütfen tekrar deneyin.",
+      "loadFailed": "Tercihler yüklenemedi.",
+      "events": {
+        "NEW_MATCHING_CALL": "Yeni eşleşen çağrı",
+        "CALL_CHANGED": "Takip edilen çağrı değişti",
+        "OUTREACH_REPLY": "Ulaşım yanıtı",
+        "CONTRIBUTION_OVERDUE": "Katkı payı gecikti",
+        "APPROVAL_OVERDUE": "Onay gecikti",
+        "BUDGET_DEVIATION": "Bütçe sapması",
+        "TASK_COLOR_CHANGED": "Görev durumu değişti",
+        "REPORT_DUE": "Rapor vakti yaklaştı",
+        "OBLIGATION_REMINDER": "Yükümlülük hatırlatması"
+      }
+    }
   },
   "Dashboard": {
     "title": "Panel",
@@ -143,7 +177,8 @@
     "readinessMoreGaps": "{count} eksik adım daha var; tamamı ayrıntılı sonuçta.",
     "readinessViewResult": "Ayrıntılı sonucu gör",
     "readinessRetake": "Karneyi yeniden yap",
-    "cardLinkAria": "{title} — ayrıntıya git"
+    "cardLinkAria": "{title} — ayrıntıya git",
+    "cardLinkAction": "— ayrıntıya git"
   },
   "Pipeline": {
     "title": "Fırsat Pipeline",
@@ -156,7 +191,13 @@
       "evaluateGate": "{gate} Kapısını Değerlendir",
       "evaluating": "Değerlendiriliyor…",
       "gatePassed": "{gate} kapısı geçildi.",
-      "gateFailed": "{gate} kapısı geçilmedi.",
+      "gateAdvanced": "{gate} kapısı geçildi; fırsat {gate} aşamasına ilerledi.",
+      "gateFailed": "{gate} kapısı geçilmedi; fırsat {stage} aşamasında kaldı.",
+      "evaluateNextGate": "{gate} kapısını değerlendir ve ilerlet",
+      "finalStage": "Son aşama: {gate}",
+      "g0Reapproval": {
+        "banner": "Bağlı çağrı değişti. G0 kararı yeniden onay bekliyor; G0 yeniden değerlendirilmeden sonraki kapılar geçilemez."
+      },
       "g0Score": "G0 Puanı",
       "g0NotComputed": "Hesaplanamadı",
       "g0NotComputedHint": "Bu fırsat için henüz puanlanacak kanıt yok. Konu eşleşmesi, başarı oranı ve kurum geçmişi girildiğinde puan hesaplanır.",
@@ -164,11 +205,16 @@
       "evidenceCoverage": "Kanıt: {measured}/{total} ölçüt ölçüldü",
       "decisionGo": "Ön değerlendirme: GEÇ (GO)",
       "decisionNoGo": "Ön değerlendirme: GEÇME (NO_GO)",
+      "savedG0Passed": "Son G0 kararı: GEÇTİ",
+      "savedG0Refused": "Son G0 kararı: GEÇMEDİ",
+      "savedG0Date": "Karar tarihi: {date} · kayıtlı karar, canlı hesap değildir",
+      "savedG0None": "Bu fırsat için kayıtlı G0 kararı yok",
+      "noHistoryBasis": "Kurum geçmişi olmayan ortak: geçmişe dayalı ölçütler hariç tutuldu. Puan ölçülen ölçütlerin ağırlıklı ortalaması (ağırlık toplamı {denominator}, 100 değil).",
+      "refusedBecause": "Geçilmedi: {reason}",
       "internalPreAssessment": "İç ön değerlendirme — resmî puan değildir.",
       "scoreReasons": "Puan Gerekçeleri",
       "intendedRole": "Hedeflenen Rol",
       "roleUnset": "Belirlenmedi",
-      "tasksTemplateNote": "T-6 plan şablonu. Bu adımlar bir şablondur; henüz gerçek görevlere bağlı değildir.",
       "archive": {
         "action": "Arşivle",
         "confirmTitle": "“{title}” arşivlensin mi?",
@@ -211,19 +257,46 @@
           "EFFORT_SAVE_FAILED": "Efor kaydedilemedi. Lütfen tekrar deneyin."
         }
       },
+      "tasksTab": {
+        "field": {
+          "title": "Görev",
+          "titlePlaceholder": "örn. Ortak mektuplarını topla",
+          "assignee": "Atanan kişi",
+          "due": "Son tarih",
+          "status": "Durum"
+        },
+        "unassigned": "Atanmadı",
+        "unknownUser": "Bilinmiyor",
+        "noDue": "Son tarih yok",
+        "saving": "Kaydediliyor…",
+        "submit": "Görev Ekle",
+        "status": {
+          "TODO": "Yapılacak",
+          "IN_PROGRESS": "Sürüyor",
+          "DONE": "Tamamlandı"
+        },
+        "empty": {
+          "title": "Bu fırsat için henüz görev yok.",
+          "hint": "Yukarıdaki formla ilk görevi ekleyip bir ekip üyesine atayın."
+        },
+        "error": {
+          "TENANT_SCOPE_REQUIRED": "Oturumunuz bir çalışma alanına bağlı değil. Lütfen yeniden giriş yapın.",
+          "TASK_INVALID_INPUT": "Görev başlığı boş olamaz; son tarih geçerli bir tarih olmalı.",
+          "OPPORTUNITY_NOT_FOUND": "Bu fırsat veritabanında bulunamadı; görev eklenemez.",
+          "TASK_NOT_FOUND": "Görev bulunamadı. Sayfayı yenileyip tekrar deneyin.",
+          "ASSIGNEE_NOT_MEMBER": "Seçilen kişi bu çalışma alanının üyesi değil; görev ona atanamaz.",
+          "TASK_SAVE_FAILED": "Görev kaydedilemedi. Lütfen tekrar deneyin."
+        }
+      },
       "tab": {
         "overview": "Genel Bakış",
-        "tasks": "T-6 Görevleri",
+        "tasks": "Görevler",
         "effort": "Efor Kaydı"
-      },
-      "taskStep": {
-        "T-6": "Çalışma programını oku",
-        "T-5": "Ortakları belirle",
-        "T-4": "Konsept notu taslağı"
       },
       "error": {
         "TENANT_SCOPE_REQUIRED": "Oturumunuz bir çalışma alanına bağlı değil. Lütfen yeniden giriş yapın.",
         "OPPORTUNITY_NOT_FOUND": "Bu fırsat veritabanında bulunamadı; kapı değerlendirilemez.",
+        "GATE_OUT_OF_ORDER": "Bu kapı şu an değerlendirilemez: fırsatın aşaması değişmiş olabilir. Sayfayı yenileyin.",
         "GATE_EVALUATION_FAILED": "Kapı değerlendirilemedi. Lütfen tekrar deneyin."
       },
       "application": {
@@ -249,7 +322,54 @@
           "NOT_SUBMITTED": "Sonuç girmeden önce başvuruyu gönderildi olarak işaretleyin.",
           "ALREADY_DECIDED": "Sonuç girilmiş bir başvuru yeniden gönderildi yapılamaz.",
           "WITHDRAWN": "Geri çekilmiş bir fırsat için beyan yapılamaz.",
+          "DECLARE_CONFLICT": "Beyan kaydedilirken fırsat değişti. Sayfayı yenileyip tekrar deneyin.",
           "DECLARE_FAILED": "Beyan kaydedilemedi. Tekrar deneyin."
+        }
+      },
+      "withdraw": {
+        "open": "Vazgeç",
+        "reasonLabel": "Vazgeçme gerekçesi",
+        "reasonHint": "Gerekçe zorunludur. Kayıt karar geçmişine yazılır; gerekçe ekranda kalır.",
+        "submit": "Vazgeç ve gerekçeyi kaydet",
+        "saving": "Kaydediliyor…",
+        "cancel": "Vazgeçme",
+        "withdrawnNotice": "Bu fırsat pasife alındı (vazgeçildi). Karar geçmişinde gerekçesi görünür.",
+        "logTitle": "Karar geçmişi",
+        "kind": {
+          "WITHDRAW": "Vazgeçildi",
+          "REACTIVATE": "Yeniden etkinleştirildi",
+          "APPLY": "Başvuruldu"
+        },
+        "error": {
+          "TENANT_SCOPE_REQUIRED": "Oturumunuz bir çalışma alanına bağlı değil. Yeniden giriş yapın.",
+          "INVALID_INPUT": "Geçersiz istek.",
+          "REASON_TOO_LONG": "Gerekçe en fazla 2000 karakter olabilir.",
+          "REASON_REQUIRED": "Vazgeçmek için bir gerekçe yazmanız gerekir.",
+          "OPPORTUNITY_NOT_FOUND": "Bu fırsat bulunamadı ya da arşivlenmiş.",
+          "WITHDRAW_FORBIDDEN": "Bu işlemi yalnız pipeline yöneticileri ya da fırsatın sahibi yapabilir.",
+          "ALREADY_WITHDRAWN": "Bu fırsat zaten pasife alınmış.",
+          "ALREADY_DECIDED": "Sonuç girilmiş bir fırsat vazgeçilemez.",
+          "WITHDRAW_CONFLICT": "Vazgeçme kaydedilirken fırsat değişti. Sayfayı yenileyip tekrar deneyin.",
+          "WITHDRAW_FAILED": "Vazgeçme kaydedilemedi. Tekrar deneyin."
+        }
+      },
+      "reactivate": {
+        "open": "Yeniden etkinleştir",
+        "reasonLabel": "Yeniden etkinleştirme gerekçesi",
+        "reasonHint": "Gerekçe zorunludur. Fırsat vazgeçilmeden önceki durumuna döner; kayıt karar geçmişine yazılır ve gerekçe ekranda kalır.",
+        "submit": "Yeniden etkinleştir ve gerekçeyi kaydet",
+        "saving": "Kaydediliyor…",
+        "cancel": "Vazgeç",
+        "error": {
+          "TENANT_SCOPE_REQUIRED": "Oturumunuz bir çalışma alanına bağlı değil. Yeniden giriş yapın.",
+          "INVALID_INPUT": "Geçersiz istek.",
+          "REASON_TOO_LONG": "Gerekçe en fazla 2000 karakter olabilir.",
+          "REASON_REQUIRED": "Yeniden etkinleştirmek için bir gerekçe yazmanız gerekir.",
+          "OPPORTUNITY_NOT_FOUND": "Bu fırsat bulunamadı ya da arşivlenmiş.",
+          "REACTIVATE_FORBIDDEN": "Bu işlemi yalnız pipeline yöneticileri ya da fırsatın sahibi yapabilir.",
+          "NOT_WITHDRAWN": "Fırsat artık vazgeçilmiş durumda değil. Durum değişmiş olabilir; sayfayı yenileyin.",
+          "REACTIVATE_CONFLICT": "Yeniden etkinleştirme kaydedilirken fırsat değişti. Sayfayı yenileyip tekrar deneyin.",
+          "REACTIVATE_FAILED": "Yeniden etkinleştirme kaydedilemedi. Tekrar deneyin."
         }
       },
       "modules": {
@@ -262,7 +382,8 @@
         "documents": "Takip Belgeleri",
         "application": "Başvuru (Part A & B)"
       },
-      "personDaysReport": "Adam-gün raporu"
+      "personDaysReport": "Adam-gün raporu",
+      "gateScreens": "Kapı ekranları (G0 · G1)"
     }
   },
   "pipeline": {
@@ -272,9 +393,197 @@
     },
     "heading": "Fırsat & Teklif Boru Hattı",
     "subtitle": "G0 Triage fizibilitesinden G4 nihai başvuru teslimine kadar çalışma grubunuzdaki kullanıcılarla tekliflerinizi yönetin.",
-    "createRefused": "Fırsat oluşturulamadı: bu çalışma alanına yazma yetkiniz yok ya da alan artık yok."
+    "addToG0": "G0 aşamasına yeni fırsat ekle",
+    "emptyG0": "Buraya sürükleyin veya ekleyin",
+    "emptyLater": "Önceki aşamadan buraya sürükleyin; kapı koşulları denetlenir.",
+    "createRefused": "Fırsat oluşturulamadı: bu çalışma alanına yazma yetkiniz yok ya da alan artık yok.",
+    "moved": "Fırsat {stage} aşamasına taşındı.",
+    "moveRefused": "“{title}” {stage} aşamasına taşınamadı; yerinde kaldı.",
+    "moveRefusedDismiss": "Kapat",
+    "moveSkipped": "{from} aşamasından {to} aşamasına atlanamaz: önce {next} kapısı geçilmeli.",
+    "moveError": {
+      "TENANT_SCOPE_REQUIRED": "Oturumunuz bir çalışma alanına bağlı değil. Lütfen yeniden giriş yapın.",
+      "INVALID_INPUT": "Aşama değiştirilemedi: geçersiz fırsat ya da aşama.",
+      "OPPORTUNITY_NOT_FOUND": "Bu fırsat veritabanında bulunamadı ya da arşivlenmiş; aşaması değiştirilemez.",
+      "STAGE_MOVE_FAILED": "Aşama değiştirilemedi. Fırsat yerinde kaldı; lütfen tekrar deneyin."
+    },
+    "board": {
+      "fromCall": {
+        "heading": "Çağrıdan dolduruldu",
+        "code": "Çağrı kodu",
+        "deadline": "Son başvuru",
+        "budget": "Proje başına bütçe",
+        "unknown": "Belirtilmemiş",
+        "notFound": "{code} kodlu çağrı bulunamadı. Fırsatı yine de bu kodla oluşturabilirsiniz.",
+        "unavailable": "{code} çağrısının bilgileri şu an alınamadı (Funding & Tenders portalı yanıt vermedi). Fırsatı bu kodla oluşturabilir, ayrıntıları sonra görebilirsiniz."
+      },
+      "gateSubtitle": {
+        "G0": "Stratejik Uygunluk & Filtre",
+        "G1": "Konsept Notu & Mimari",
+        "G2": "Partner Eşleştirme & Bütçe",
+        "G3": "Part A & B / Hakem Simülasyonu",
+        "G4": "AB Portalına Teslim & Onay"
+      },
+      "assignedToast": "Fırsat {owner} kişisine atandı!",
+      "assignFailed": "Atama sırasında hata oluştu.",
+      "membersNotLoaded": "Kullanıcı listesi henüz yüklenmedi, lütfen tekrar deneyin.",
+      "membersLoadFailed": "Üye listesi yüklenemedi.",
+      "membersRetry": "Yeniden dene",
+      "membersNoOwnRow": "Bu çalışma alanında üye kaydınız yok, bu yüzden not ekleyemezsiniz. Çalışma alanı yöneticinizden sizi eklemesini isteyin.",
+      "noteAdded": "{author} kullanıcısının notu eklendi!",
+      "noteFailed": "Not kaydedilemedi. Sayfayı yenileyip tekrar deneyin.",
+      "noteUnknownAuthor": "Yazarı bilinmiyor",
+      "createdToast": "\"{title}\" fırsatı {owner} üzerine atanarak oluşturuldu!",
+      "createFailed": "Fırsat oluşturulurken hata meydana geldi.",
+      "unassigned": "Atanmadı",
+      "toggleAllTitle": "Tüm kartları genişlet veya küçült",
+      "collapseAll": "▲ Tümünü Küçült",
+      "expandAll": "▼ Tümünü Genişlet",
+      "searchPlaceholder": "Fırsat, not veya kişi ara...",
+      "allUsers": "👥 Tüm Kullanıcılar",
+      "allRoles": "Tüm Roller",
+      "ownerFilterLabel": "Sorumluya göre filtrele",
+      "roleFilterLabel": "Role göre filtrele",
+      "roleCoordinator": "👑 Koordinatör",
+      "rolePartner": "🤝 Ortak",
+      "addOpportunity": "Yeni Fırsat Ekle",
+      "g0ScoreTitle": "AI Gate Uyum Skoru",
+      "g0RefusedTitle": "Son G0 kararı: GEÇMEDİ. Puan yalnız ön değerlendirmedir.",
+      "g0NoDecisionTitle": "G0 kararı henüz verilmedi. Puan yalnız ön değerlendirmedir.",
+      "assignee": "Atanan:",
+      "changeOwnerTitle": "Sorumlu kullanıcıyı değiştir",
+      "notesHeading": "💬 Notlar & Güncellemeler",
+      "noteCount": "({count} Not)",
+      "noNotes": "Henüz not eklenmedi.",
+      "noteAuthor": "Not Yazan:",
+      "notePlaceholder": "Not veya güncelleme yazın...",
+      "addNote": "Ekle",
+      "review": "İncele",
+      "consortiumTitle": "Konsorsiyum Masası",
+      "consortium": "Konsorsiyum",
+      "modalEyebrow": "Stage-Gate Yönetimi",
+      "modalTitle": "Yeni Fonlama Fırsatı / Teklif Ekle",
+      "modalDescription": "Fırsatı boru hattına ekleyin, çalışma grubunuzdan bir kullanıcıya atayın ve G0 Triage sürecini başlatın.",
+      "titleLabel": "Proje / Teklif Başlığı",
+      "titlePlaceholder": "Örn: AI-Optimized Battery Systems for Heavy Transport",
+      "ownerLabel": "Sorumlu Kullanıcı / Atanan Kişi",
+      "membersLoading": "Yükleniyor…",
+      "topicLabel": "Hedef Çağrı / Topic Kodu",
+      "optional": "Opsiyonel",
+      "topicPlaceholder": "Örn: HORIZON-CL5-2026-D3-01-01",
+      "suggested": "Önerilenler:",
+      "suggestedLoadFailed": "Önerilen çağrılar yüklenemedi. Topic kodunu elle yazabilirsiniz.",
+      "roleLabel": "Hedeflenen Rol",
+      "roleLead": "👑 Koordinatör (Lead)",
+      "roleConsortiumPartner": "🤝 Konsorsiyum Ortağı",
+      "roleTechProvider": "🔬 Teknoloji Sağlayıcı",
+      "initialNoteLabel": "İlk Not / Stratejiniz",
+      "initialNotePlaceholder": "Projenin temel amacı, hedef TRL aralığı veya ortak profili...",
+      "cancel": "İptal",
+      "creating": "Oluşturuluyor...",
+      "create": "Fırsatı Oluştur & Ata",
+      "coordinatorBadge": "Koordinatör",
+      "partnerBadge": "Ortak",
+      "collapseCard": "Kartı Küçült",
+      "expandCard": "Detaylar İçin Genişlet"
+    },
+    "modal": {
+      "tag": "Stage-Gate Görev Detayı",
+      "close": "Kapat",
+      "openFullPage": "Ayrıntılı İncele",
+      "stage": "Aşama",
+      "role": "Hedeflenen Rol",
+      "coordinator": "Koordinatör",
+      "partner": "Ortak",
+      "assignedTo": "Atanan Sorumlu",
+      "g0Score": "AI Gate Uyum Skoru",
+      "g0Unscored": "Puan Henüz Hesaplanmadı",
+      "topic": "Konu Kodu / Topic",
+      "noTopic": "Bağlı çağrı konusu yok",
+      "notesTitle": "Notlar & Güncellemeler",
+      "notesCount": "{count} Not",
+      "notesLimited": "Son {limit} not gösteriliyor. Arama yalnız gösterilen notlarda yapılır.",
+      "noNotes": "Henüz bu göreve not eklenmedi.",
+      "noteAuthor": "Not Yazan",
+      "notePlaceholder": "Not veya güncelleme yazın...",
+      "addNote": "Ekle",
+      "tasksTitle": "Aşama Kontrol Listesi & Görevler",
+      "modulesTitle": "İlişkili Modüller",
+      "consortium": "Konsorsiyum Masası",
+      "conceptNote": "Konsept Notu",
+      "evaluations": "Hakem Simülasyonu",
+      "documents": "Takip Belgeleri",
+      "application": "Başvuru Part A & B",
+      "moveStage": "Aşama Değiştir",
+      "escHint": "[Esc] Kapat",
+      "enterHint": "[Enter] Not Ekle",
+      "step": "Aşama {step}",
+      "openModal": "Tam Pencerede Aç",
+      "stageSelector": "Aşamayı Doğrudan Güncelle",
+      "milestoneG0_1": "T-6: Stratejik Uygunluk & Filtre Analizi",
+      "milestoneG0_2": "T-6: AI Gate Uygunluk Değerlendirmesi",
+      "milestoneG0_3": "T-6: Çalışma Grubu Triage Kararı",
+      "milestoneG1_1": "T-5: Konsept Notu Taslağı (M2 Modülü)",
+      "milestoneG1_2": "T-5: Mimari İş Paketleri ve Metodoloji",
+      "milestoneG1_3": "T-5: Çekirdek Ekip & Yetkinlikler",
+      "milestoneG2_1": "T-4: Partner Arama ve Eşleştirme (M8 Modülü)",
+      "milestoneG2_2": "T-4: Bütçe Dağılımı ve İş Yükü (PM)",
+      "milestoneG2_3": "T-4: Konsorsiyum Mutabakat Zaptı (MoU)",
+      "milestoneG3_1": "T-2: Part A İdari Formların Tamamlanması",
+      "milestoneG3_2": "T-2: Part B Teknik Metin Yazımı (M11 Modülü)",
+      "milestoneG3_3": "T-2: AI Hakem Simülasyonu & Kırmızı Bayraklar (M6)",
+      "milestoneG4_1": "T-0: Funding & Tenders Portalına Giriş ve Yükleme",
+      "milestoneG4_2": "T-0: Konsorsiyum Ortakları Son Onayları",
+      "milestoneG4_3": "T-0: Nihai Başvuru Teslimi ve Alındı Belgesi"
+    }
+  },
+  "GateReason": {
+    "G0_NO_EVIDENCE": "G0 puanı hesaplanamadı: bu fırsat için henüz puanlama kanıtı yok.",
+    "G0_SCORE_BELOW": "G0 bileşik puanı {score}; asgari eşik {min}.",
+    "G0_ALIGNMENT_BELOW": "Stratejik uyum {value}; asgari eşik {min}.",
+    "G0_BASE_RATE_BELOW": "Başarı taban oranı %{value}; asgari eşik %{min}.",
+    "G0_COUNTRY_NOT_ELIGIBLE": "Ülke bu çağrı için uygun değil.",
+    "G0_NO_HISTORY_NO_FILLED_SEAT": "Geçmişi olmayan ortakta en az bir koltuk dolu olmalı (aday, davetli ya da onaylı).",
+    "G0_REAPPROVAL_REQUIRED": "Bağlı çağrı G0 kararından sonra değişti: önce G0 yeniden onaylanmalı.",
+    "G1_G0_NOT_DECIDED": "G0 kapısı henüz geçilmedi: bu fırsat için kayıtlı G0 kararı yok.",
+    "G1_G0_LAST_FAILED": "G0 kapısı geçilmiş sayılmıyor: son kararı olumsuz. G0 kapısını yeniden çalıştırın.",
+    "G1_NO_CRITICAL_SEAT": "Konsorsiyum denetimi geçilemedi: bu fırsat için tanımlı kritik rol yok.",
+    "G1_SEAT_NO_ORGANISATION": "Kritik rol doldurulmadı ({role}): onaylanan koltukta kuruluş yok.",
+    "G1_SEAT_NOT_FILLED": "Kritik rol doldurulmadı ({role}): koltuk durumu {status}.",
+    "G1_NO_BACKUP": "Kritik rolün yedek adayı yok ({role}).",
+    "G1_NO_LOI": "Kritik rol için niyet mektubu kayıtlı değil ({role}).",
+    "G1_NO_AGREED_BUDGET_SHARE": "Kritik rol ({role}) için onaylı bir bütçe payı kayıtlı değil.",
+    "G1_NO_NDA": "Kritik rol ({role}) için kayıtlı bir gizlilik sözleşmesi (NDA) yok.",
+    "G2_OPEN_SEATS": "Konsorsiyum kilitlenemedi: {count, plural, other {# koltuk}} hâlâ açık.",
+    "G3_CRITERION_BELOW": "Kriter puanı {score}; asgari {min} gerekiyor.",
+    "G3_TOTAL_BELOW": "Toplam değerlendirme puanı {score}; asgari {min} gerekiyor.",
+    "G4_STATUS_BLOCKED": {
+      "WITHDRAWN": "Fırsat geri çekildi; başvuru yapılamaz.",
+      "REJECTED": "Fırsat reddedildi; başvuru yapılamaz."
+    }
   },
   "Evidence": {
+    "orgType": {
+      "label": "Kurum tipi:",
+      "notStated": "Belirtilmemiş",
+      "saveFailed": "Kurum tipi kaydedilemedi. Değişiklik yapılmadı; yeniden deneyin.",
+      "source": {
+        "CORDIS": "CORDIS'ten",
+        "USER": "Kullanıcı seçti",
+        "NONE": "Kaynak yok"
+      },
+      "options": {
+        "SME": "KOBİ",
+        "LARGE": "Büyük işletme",
+        "UNIVERSITY": "Üniversite",
+        "RESEARCH": "Araştırma kurumu",
+        "PUBLIC": "Kamu kurumu",
+        "NGO": "Sivil toplum kuruluşu",
+        "CONSULTANCY": "Danışmanlık",
+        "CLUSTER": "Küme",
+        "MUNICIPALITY": "Belediye"
+      }
+    },
     "title": "Kanıt Çekmecesi",
     "addEvidence": "Kanıt Ekle",
     "expired": "Süresi Dolmuş",
@@ -318,6 +627,61 @@
         "put_failed": "Dosya depoya yüklenemedi (HTTP {status}).",
         "object_store_unconfigured": "Belge yükleme bu kurulumda henüz açık değil: dosya deposu yapılandırılmamış. Dosyanız gönderilmedi; lütfen yöneticinize bildirin."
       }
+    },
+    "healthEngineBadge": "M3 KANIT PAKETİ SAĞLIK MOTORU",
+    "freeStorage": "1 GB Ücretsiz Depolama",
+    "uploadCompliance": "Sözleşme & AB Hakem Standartlarına Uyumlu",
+    "authorityPlaceholder": "TÜRKAK / İTO / BSI",
+    "noExpiry": "Süresiz",
+    "ui": {
+      "allStatuses": "Tüm Durumlar",
+      "cancel": "İptal",
+      "categoryTaxonomy": "Kanıt Kategorisi (Taksonomi)",
+      "confidentialityLabel": "Gizlilik Seviyesi:",
+      "confirmDelete": "Bu belgeyi silmek istediğinize emin misiniz?",
+      "delete": "Sil",
+      "deleteDocument": "Belgeyi Sil",
+      "documentNoLabel": "Belge No:",
+      "documentTitle": "Belge Başlığı / Açıklama",
+      "emptyBody": "Seçili filtrelere uygun belge bulunmuyor. Cloudflare R2 üzerine direkt belge yüklemek için yukarıdaki yükle butonunu kullanın.",
+      "emptyTitle": "Kayıtlı Kanıt Belgesi Bulunamadı",
+      "expiredDoc": "Süresi Dolmuş",
+      "expiringSoonDoc": "Süresi Yaklaşan",
+      "expiryDate": "Son Geçerlilik Tarihi",
+      "exportCsv": "CSV Dışa Aktar",
+      "healthRating": "Sağlık Skoru",
+      "healthScoreTitle": "Evidence Pack Kurumsal Hazırlık Skoru",
+      "inspectClaims": "İncele & İddialar",
+      "issuingAuthority": "Veren Kurum / Şirket",
+      "issuingAuthorityLabel": "Veren Kurum:",
+      "linkedClaims": "Bağlı Kurumsal İddialar (Claim Links)",
+      "missingCoreDocs": "⚠️ Eksik Zorunlu Belgeler:",
+      "openOrDownload": "Belgeyi Aç / İndir",
+      "openR2Original": "R2 Üzerinden Orijinal Belgeyi Aç",
+      "r2UploadTitle": "Cloudflare R2 Kanıt Yükleme",
+      "searchPlaceholder": "Belge adı, kurum veya etiket ara...",
+      "statusExpired": "Süresi Dolmuşlar",
+      "statusExpiringSoon": "Süresi Yaklaşanlar",
+      "statusValid": "Geçerli Belgeler",
+      "taxonomyTitle": "Kanıt Taksonomisi (8 Kategori Kütüphanesi)",
+      "titlePlaceholder": "Örn: ISO 27001 Bilgi Güvenliği Belgesi",
+      "totalItems": "Kayıtlı Belge",
+      "uploadDocument": "Belge Yükle",
+      "uploadError": "Yükleme hatası: {message}",
+      "uploadNewR2": "Yeni Belge Yükle (R2)",
+      "uploadToR2": "Cloudflare R2’ye Yükle →",
+      "uploading": "Yükleniyor...",
+      "uploadingOcr": "Yükleniyor & YZ OCR İşleniyor...",
+      "validDoc": "Geçerli Belge",
+      "validUntilLabel": "Son Geçerlilik:"
+    },
+    "scan": {
+      "scan_pending": "Taranıyor",
+      "scan_infected": "Zararlı bulundu, indirme engellendi",
+      "scan_infected_removed": "Zararlı bulundu, kaldırıldı",
+      "scan_error": "Taranamadı, yeniden denenecek",
+      "scan_clean": "Taranıp temiz bulundu",
+      "announce": "{title}: {status}"
     }
   },
   "ConceptNote": {
@@ -336,13 +700,72 @@
       "saving": "Kaydediliyor...",
       "export": "DOCX Olarak Dışa Aktar",
       "exporting": "Dışa aktarılıyor...",
-      "generated": "Taslak oluşturuldu. Üretilen metni görmek için sayfayı yenileyin.",
+      "generated": "Taslak oluşturuldu ve kaydedildi. Bölümleri düzenleyip yeniden kaydedebilirsiniz.",
+      "generatedUngrounded": "Taslak oluşturuldu, ancak arka plan belgesi yoktu: rakamları, ortak adlarını ve tutarları kaynaklarla doğrulayın. Kaydetmeden önce kontrol edin.",
+      "generatedPartlyUngrounded": "Taslak oluşturuldu, ancak bazı bölümlerde arka plan belgesi yoktu: aşağıda işaretli bölümleri kaynaklarla doğrulayın. Kaydetmeden önce kontrol edin.",
+      "sectionNeedsReview": "Arka plan belgesi olmadan yazıldı ve rakam, tutar ya da yüzde içeriyor: kaynaklarla doğrulayın.",
       "saved": "Taslak kaydedildi.",
       "failed": "İşlem başarısız: {message}",
       "sectionLabel": "{label} (en fazla {max} kelime)",
       "placeholder": "{label} bölümünü yazın...",
       "words": "Kelime: {count} / {max}",
-      "noTemplate": "Sistemde konsept notu şablonu bulunamadı. Seed verisini yükleyin."
+      "noTemplate": "Sistemde konsept notu şablonu bulunamadı. Seed verisini yükleyin.",
+      "invalidSection": "Taslak üretilemedi: şablondaki \"{section}\" bölümünün kelime sınırı geçersiz. Şablonu düzeltip yeniden deneyin. Kredi harcanmadı.",
+      "partialDraft": "Taslak kısmen kaydedildi. Yazılamayan bölümler: {sections}. Bu bölümleri elle yazın. Yazılabilen bölümlerin kredisi zaten harcandı.",
+      "backToOpportunity": "← Fırsata dön",
+      "draftErrors": {
+        "AI_NOT_CONFIGURED": "Taslak üretilemedi: bu ortamda yapay zekâ hizmeti yapılandırılmamış. Yöneticinize bildirin. Kredi harcanmadı.",
+        "INSUFFICIENT_CREDITS": "Taslak üretilemedi: yapay zekâ krediniz yetersiz. Kredi ekleyin ya da planınızı yükseltin.",
+        "PLAN_LIMIT": "Taslak üretilemedi: planınızın bu ayki yapay zekâ kullanım hakkı doldu.",
+        "RETRIEVAL_FAILED": "Taslak üretilemedi: arka plan bilgileri şu anda alınamıyor. Birkaç dakika sonra yeniden deneyin.",
+        "NOT_FOUND": "Taslak üretilemedi: fırsat ya da şablon bulunamadı. Sayfayı yenileyip yeniden deneyin.",
+        "EMPTY_DRAFT": "Taslak üretilemedi: model hiçbir bölüm için metin döndürmedi. Hiçbir şey kaydedilmedi. Yeniden deneyin.",
+        "INVALID": "Taslak üretilemedi: istek geçersiz. Sayfayı yenileyip yeniden deneyin. Kredi harcanmadı.",
+        "UNKNOWN": "Taslak üretilemedi. Lütfen yeniden deneyin; sorun sürerse yöneticinize bildirin."
+      },
+      "saveErrors": {
+        "NOT_FOUND": "Kaydedilemedi: not, fırsat ya da şablon bulunamadı. Sayfayı yenileyip yeniden deneyin.",
+        "templateUnavailable": "Kaydedilemedi: bu notun şablonu artık size açık değil. Değişiklikleriniz kaydedilmedi; metni kopyalayıp yöneticinize bildirin.",
+        "INVALID": "Kaydedilemedi: gönderilen içerik geçersiz.",
+        "EMPTY": "Kaydedilemedi: yeni bir konsept notu kaydetmeden önce en az bir bölüme metin yazın.",
+        "UNKNOWN": "Kaydedilemedi. Lütfen yeniden deneyin."
+      }
+    },
+    "status": {
+      "draft": "Taslak",
+      "review": "İncelemede",
+      "approved": "Onaylandı"
+    },
+    "detail": {
+      "fallbackTitle": "Konsept Notu",
+      "downloadDocx": "DOCX İndir"
+    },
+    "list": {
+      "subtitle": "Fırsatlarınız için yapay zekâ destekli konsept notları hazırlayın ve yönetin.",
+      "templates": "Mevcut Şablonlar",
+      "yourNotes": "Notlarınız",
+      "noteVersion": "Konsept Notu v{version}",
+      "opportunity": "Fırsat: {id}",
+      "empty": "Henüz konsept notu yok. Boru hattınızdaki bir fırsattan oluşturun."
+    },
+    "workspaceEditor": {
+      "sections": "Bölümler",
+      "status": "Durum",
+      "sectionWords": "{words}/{max} kelime",
+      "aiUsage": "YZ Kullanım Beyanı",
+      "creditsUsed": "Kullanılan kredi: {count}",
+      "inputTokens": "Girdi jetonu: {count}",
+      "outputTokens": "Çıktı jetonu: {count}",
+      "maxWords": "En fazla {max} kelime",
+      "evidenceHub": "Kanıt Merkezi",
+      "generating": "⏳ Üretiliyor...",
+      "aiDraft": "✨ YZ Taslağı",
+      "aiFailed": "YZ taslağı üretilemedi",
+      "saving": "Kaydediliyor...",
+      "save": "Kaydet",
+      "words": "Kelime:",
+      "overLimit": "⚠ Limit aşıldı!",
+      "version": "Sürüm: {version}"
     }
   },
   "Relationships": {
@@ -390,13 +813,89 @@
     }
   },
   "Consortium": {
+    "outreach": {
+      "title": "Takip e-postası taslakları",
+      "note": "Kendiliğinden hiçbir şey gönderilmez. Metni okuyup alıcı adresini girersiniz, her mesajı siz onaylarsınız; uygulama gönderir.",
+      "noteMailto": "Kendiliğinden hiçbir şey gönderilmez. Uygulamadan gönderim kapalı: her taslağı e-posta programınızda açın, alıcıyı orada yazıp kendiniz gönderin.",
+      "calendar": {
+        "title": "Takip takvimi",
+        "rule": "Davetten sonra en fazla {max} hatırlatma gönderilir; {closeDay}. günde yanıt yoksa seri kapanır. Kabul veya ret gelirse kalan adımlar durur.",
+        "day": "Gün {day}",
+        "line": {
+          "PLANNED": "Planlandı",
+          "DRAFT_READY": "Taslak hazır",
+          "MARKED_SENT": "Gönderildi (siz işaretlediniz)",
+          "ACCEPTED": "Kuruluş kabul etti",
+          "DECLINED": "Kuruluş reddetti",
+          "SUPERSEDED": "Koltuk değişti, seri durdu",
+          "MISSED": "Atlandı, gönderilmedi",
+          "NO_RESPONSE": "Yanıt gelmedi, seri kapandı"
+        },
+        "markSent": "Gönderdim",
+        "markFailed": "İşaretlenemedi. Sayfayı yenileyip tekrar deneyin."
+      },
+      "send": {
+        "button": "Onayla ve gönder",
+        "sending": "Gönderiliyor…",
+        "previewLabel": "Gönderilecek metin",
+        "recipientLabel": "Alıcı e-posta adresi",
+        "recipientHint": "Adres yalnızca bu tek gönderim için kullanılır, kaydedilmez.",
+        "missing": "Henüz gönderilemez. Eksik bilgiler: {fields}",
+        "sent": "E-posta sunucu tarafından kabul edildi. Teslim ve açılma buradan ölçülemez.",
+        "error": {
+          "disabled": "İlk mesaj gönderimi kapalı.",
+          "blocked": "Bu kişi platformdaki kuruluşlardan e-posta almamayı seçti.",
+          "wait": "Bu kişiye şu an ilk mesaj gönderilemez. Daha sonra yeniden deneyin.",
+          "incomplete": "Mesajın zorunlu bir parçası eksik. Gönderen bilgilerini ayarlardan kontrol edin.",
+          "notConfigured": "İlk mesaj kuralları yapılandırılmamış; gönderim kapalı.",
+          "smtpRefused": "E-posta sunucusu mesajı reddetti. Gönderildi olarak kaydedilmedi.",
+          "moduleOff": "Bu modül bu çalışma alanında kapalı ya da planınız kapsamında değil; mesaj gönderilmedi. Yöneticinizle konuşun ya da planınızı kontrol edin.",
+          "readOnlyPlan": "Planınız bu modülde yalnızca okuma izni veriyor; mesaj gönderilmedi. Gönderebilmek için planınızı yükseltin.",
+          "generic": "Mesaj gönderilemedi. Daha sonra yeniden deneyin."
+        }
+      },
+      "kind": {
+        "INVITE": "Davet (1. gün)",
+        "REMINDER": "Hatırlatma"
+      },
+      "statusDrafted": "Taslak",
+      "dueLabel": "Vade",
+      "yourTime": "sizin saatiniz",
+      "brusselsTime": "Brüksel saati",
+      "subjectLabel": "Konu"
+    },
     "title": "Konsorsiyum Oluşturucu",
     "findCandidates": "Aday Bul",
     "invite": "Davet Et",
+    "declineInvitation": "Reddetti olarak işaretle",
+    "confirmParticipation": "Kurum katılımını teyit etti",
+    "seatConfirmConflict": "Bu kurum aynı çağrıda başka bir etkin fırsatta zaten onaylı olduğu için bu koltukta onaylanamadı. Koltuk davet durumunda kaldı.",
+    "seatNotDeclinable": "Bu koltuğun durumu değişti, ret kaydedilmedi. Güncel durumu görmek için sayfayı yenileyin.",
+    "seatNotConfirmable": "Bu koltuğun durumu değişti, onay kaydedilmedi. Güncel durumu görmek için sayfayı yenileyin.",
+    "nda": {
+      "label": "NDA",
+      "signedOn": "NDA imzalandı: {date}",
+      "missing": "NDA kayıtlı değil",
+      "record": "NDA imzalandı olarak kaydet",
+      "recorded": "Bu üye için NDA kaydedildi.",
+      "ruleOn": "Kapı, koltuğa oturan her kritik üye için NDA şartı arar.",
+      "ruleOff": "Kapı henüz NDA şartı aramıyor."
+    },
+    "withdraw": {
+      "action": "Çekildi olarak işaretle",
+      "reasonLabel": "Çekilme gerekçesi",
+      "reasonRequired": "Çekilme için bir gerekçe girin.",
+      "done": "Üye konsorsiyumdan çekildi. Koltuk yeniden açıldı ve G1 yeniden kontrol edildi.",
+      "cancel": "Vazgeç",
+      "seatNotWithdrawable": "Bu koltukta çekilecek bir üye yok, bir şey değişmedi. Durumu görmek için sayfayı yenileyin."
+    },
+    "actionFailed": "Değişiklik kaydedilemedi. Sayfayı yenileyip tekrar deneyin.",
+    "queryFailed": "Konsorsiyum verisi okunamadı. Sorun kaydedildi; lütfen birazdan tekrar deneyin.",
     "conflict": "Çakışma Uyarısı",
     "addRoleToConsortium": "KONSORSİYUMA ROL EKLE",
     "topCandidates": "EN İYİ ADAYLAR",
     "liveDemandReason": "Bu kurum bu topic için {days, plural, =0 {bugün} other {# gün önce}} partner arıyor ilanı yayınladı.",
+    "liveDemandBadge": "Canlı talep ilanı var",
     "required": "Zorunlu",
     "status": {
       "OPEN": "AÇIK",
@@ -404,6 +903,7 @@
       "INVITED": "DAVET EDİLDİ",
       "CONFIRMED": "ONAYLANDI",
       "DECLINED": "REDDEDİLDİ",
+      "WITHDRAWN": "ÇEKİLDİ",
       "unknown": "BİLİNMİYOR",
       "label": "Durum"
     },
@@ -429,8 +929,17 @@
     "candidatesReady": "{count} aday hesaplandı.",
     "computeFailed": "Adaylar hesaplanamadı.",
     "seatNotFound": "Bu koltuk ya da fırsat bu çalışma alanında bulunamadı. Sayfayı yenileyip tekrar deneyin.",
+    "moduleOff": "Bu modül bu çalışma alanında kapalı ya da planınız kapsamında değil; adaylar hesaplanmadı.",
+    "readOnlyPlan": "Planınız bu modülde yalnızca okuma izni veriyor; adaylar hesaplanmadı. Hesaplamak için planınızı yükseltin.",
     "noCandidatesYet": "Bu koltuk için henüz aday hesaplanmadı. \"Aday Bul\"a basın.",
     "partnerDataMissing": "Ortak veritabanı (CORDIS) henüz içe aktarılmadı, bu yüzden aday üretilemiyor. Yöneticinizden K2 içe aktarımını çalıştırmasını isteyin.",
+    "emptyState": {
+      "noCordisDataAdmin": "Ortak veritabanı (CORDIS) henüz içe aktarılmadı, bu yüzden aday üretilemiyor. İçe aktarımı Yönetici Konsolu'ndaki CORDIS sayfasından kuyruğa alabilirsiniz.",
+      "openCordisAdmin": "CORDIS içe aktarma sayfasını aç",
+      "noMatch": "CORDIS verisinde bu koltuğa uyan aday bulunamadı. Fırsatın konu kodunu ve koltuğun rolünü kontrol edin.",
+      "noTopic": "Bu fırsatın çağrı/konu kodu tanınmadı, bu yüzden CORDIS'te aday aranamıyor. Fırsatın konu kodunu kontrol edin.",
+      "openOpportunity": "Fırsat sayfasını aç"
+    },
     "dimension": {
       "topicExperience": "Konu deneyimi",
       "geographicBalance": "Coğrafi denge",
@@ -446,7 +955,79 @@
     },
     "dimensionOutOf": "{score} / {max}",
     "dimensionRange": "{score} (aralık {min}…{max})",
-    "breakdownNote": "Boyutlar ham puandır, her biri kendi aralığında; toplam 100 üzerinden."
+    "breakdownNote": "Boyutlar ham puandır, her biri kendi aralığında; toplam 100 üzerinden.",
+    "legacyScoringNote": "Bu aday önceki ölçütlerle puanlandı. Yeni ölçütler için \"Aday Bul\"a yeniden basın.",
+    "stageLine": "{title} — Aşama {stage}",
+    "expertPool": {
+      "title": "Uzman havuzu (ücretsiz ön kayıt)",
+      "note": "Doğrulanmış ve görünürlük rızası vermiş ön kayıtlı uzmanlar; çağrının programı ve koltuğun rolüyle eşleşenler. Davet ve iletişim ikinci aşamada açılır.",
+      "expert": "Uzman #{number}",
+      "expertUnnumbered": "Uzman",
+      "province": "İl",
+      "programme": "Program",
+      "roles": "Roller",
+      "none": "Bu koltuk için eşleşen uzman yok.",
+      "unavailable": "Uzman havuzu şu an okunamadı."
+    },
+    "noCountry": "Ülke yok",
+    "tag": {
+      "critical": "KRİTİK",
+      "optional": "İSTEĞE BAĞLI"
+    },
+    "stage": {
+      "label": "Aşama",
+      "open": "Açık",
+      "candidate": "Aday",
+      "invited": "Davet edildi",
+      "confirmed": "Kesinleşti",
+      "declined": "Reddetti",
+      "unknown": "Bilinmeyen aşama",
+      "openHint": "henüz aday yok",
+      "candidateHint": "{count} aday listede",
+      "invitedHint": "kurumun teyidi bekleniyor",
+      "aria": "Aşama: {label}, {total} adımın {step, select, 0 {0’ı} 1 {1’i} 2 {2’si} 3 {3’ü} other {{step}’i}}"
+    },
+    "backup": {
+      "label": "Yedek aday",
+      "none": "Yedek yok",
+      "notListed": "Listede yedek aday yok",
+      "noHolder": "Koltukta henüz asıl ortak yok"
+    },
+    "budget": {
+      "label": "Bütçe payı",
+      "agreed": "Mutabık",
+      "proposed": "Önerildi",
+      "missing": "Girilmedi",
+      "readFailed": "Bütçe payları okunamadı",
+      "unagreedBlocker": "Pay onaysız: G1 engeli",
+      "unagreedInfo": "Pay onaysız (bilgi)",
+      "memberChanged": "Bu koltuğun üyesi değişti; bütçe payı kaydedilmedi. Güncel üyeyi görmek için sayfayı yenileyin."
+    },
+    "g1": {
+      "heading": "G1 ön kontrolü: konsorsiyum",
+      "unfilledTitle": "{count} kritik rol henüz kesinleşmedi",
+      "noBackupTitle": "{count} kritik rolün yedek adayı yok",
+      "loiBlockerTitle": "{count} kritik üyenin niyet mektubu yok",
+      "loiBlockerNote": "G1 her kritik üyeden niyet mektubu istiyor; mektuplar kaydedilene kadar G1 geçmez.",
+      "loiInfoTitle": "Bilgi: {count} kritik üyenin niyet mektubu henüz kayıtlı değil",
+      "loiInfoNote": "G1 şu an niyet mektubunu şart koşmuyor; bu bir engel değil.",
+      "source": "Koltukların şu anki durumuna göre, G1 kurallarıyla hesaplandı. Bu ekran G1 kararı kaydetmez.",
+      "unavailable": "Bu fırsatın G1 konsorsiyum koşulları okunamadı.",
+      "noCriticalSeats": "Bu fırsatta kritik rol tanımlı değil; G1'in konsorsiyum koşullarında denetlenecek koltuk yok.",
+      "clear": "Tüm kritik roller kesinleşti ve her birinin yedek adayı var.",
+      "shareBlockerTitle": "{count} kritik üyenin bütçe payı onaylı değil",
+      "shareBlockerNote": "G1 her kritik üyeden onaylı bir bütçe payı aralığı istiyor; önerilen ama onaylanmamış pay sayılmaz.",
+      "shareInfoTitle": "Bilgi: {count} kritik üyenin bütçe payı henüz onaylı değil",
+      "shareInfoNote": "G1 şu an onaylı bütçe payını şart koşmuyor; bu bir engel değil.",
+      "shareUnreadTitle": "Bütçe payları okunamadı",
+      "shareUnreadNote": "Bu sayfada G1 bütçe payı koşulu doğrulanamadı. Tekrar denemek için sayfayı yenileyin.",
+      "shareSeatOrg": "Koltuk: {org}",
+      "shareSeatNumber": "Koltuk {number}"
+    },
+    "loi": {
+      "missingBlocker": "Mektup yok: G1 engeli",
+      "missingInfo": "Mektup yok (bilgi)"
+    }
   },
   "Auth": {
     "signIn": "Giriş Yap",
@@ -472,11 +1053,14 @@
     },
     "disclosureAckAgency": "<privacy>Gizlilik Politikası ve KVKK Aydınlatma Metni</privacy>'ni ve yukarıdaki <addendum>Ajans Kanalı Aydınlatma Eki</addendum>'ni okudum; <terms>Kullanım Koşulları</terms>'nı kabul ediyorum.",
     "disclosureRequiredAgency": "Devam edebilmek için aydınlatma metnini ve ajans kanalı ekini okuduğunuzu, kullanım koşullarını kabul ettiğinizi onaylamanız gerekir.",
+    "signupClosedNotice": "Şu anda yeni hesaplar yalnız e-posta davetiyle açılıyor. Mevcut hesabınızla her zamanki gibi giriş yapabilirsiniz.",
     "signInError": {
       "invite_invalid": "Davet kodu geçersiz ya da artık kullanılamıyor.",
       "disclosure_required": "Yeni hesap açmak için önce Kayıt Ol sekmesinde aydınlatma metnini okuduğunuzu onaylamanız gerekir.",
       "email_unverified": "Bu e-posta adresiyle açılmış bir hesap var, ancak giriş yaptığınız sağlayıcı adresi doğrulanmış olarak bildirmedi. Hesabı ilk açtığınız yöntemle giriş yapın.",
       "OAuthAccountNotLinked": "Bu e-posta adresiyle başka bir giriş yöntemiyle açılmış bir hesap var. Hesabı ilk açtığınız yöntemle (e-posta ve şifre ya da diğer sağlayıcı) giriş yapın.",
+      "signed_in_as_other": "Bu tarayıcıda başka bir hesapla oturum açık. Önce çıkış yapın, sonra diğer hesapla giriş yapın.",
+      "signup_closed": "Şu anda yeni hesaplar yalnız davetle açılıyor. Davetiniz varsa e-postanızdaki bağlantıyı kullanın.",
       "generic": "Giriş tamamlanamadı. Lütfen tekrar deneyin; sorun sürerse başka bir giriş yöntemi kullanın."
     }
   },
@@ -533,7 +1117,8 @@
       "PIPELINE_MANAGER": "süreç yöneticisi",
       "WRITER": "yazar",
       "MEMBER": "üye",
-      "GUEST_PARTNER": "misafir ortak"
+      "GUEST_PARTNER": "misafir ortak",
+      "EXPERT": "uzman"
     }
   },
   "GDPR": {
@@ -705,8 +1290,8 @@
       "compliance": "Uyum",
       "contact": "İletişim",
       "residencyBadge": "● GDPR Uyumlu",
-      "dataResidency": "🇹🇷 Veritabanı Türkiye'de barındırılır",
-      "moduleCatalog": "Modül Kataloğu"
+      "moduleCatalog": "Modül Kataloğu",
+      "cookiePolicy": "Çerez Politikası"
     },
     "metaTitle": "{brand} — AB Finansman Platformu (Horizon Europe, Eurostars)",
     "metaDescription": "{brand}: AB proje yönetimi için uçtan uca platform. Konsorsiyum eşleştirme, YZ hakem simülasyonu, CORDIS ağ analitikleri. Fikirden fonlamaya.",
@@ -948,6 +1533,9 @@
       "g1Heading": "G1 · Rol kontrolü",
       "g1Coordinator": "Hedeflenen rol koordinatörse koordinatörlük geçmişi",
       "g1Recorded": "Kararla birlikte kaydedilir; kapıyı engellemez",
+      "g1CriticalSeats": "Her kritik rol dolu",
+      "g1BackupCandidates": "Her kritik rol için yedek aday",
+      "g1LettersOfIntent": "Her kritik rol üyesinden niyet mektubu",
       "off": "Kapalı",
       "g2Heading": "G2 · Konsorsiyum kilidi",
       "g2Seats": "Tüm konsorsiyum koltuklarının dolu olması",
@@ -976,7 +1564,149 @@
           "sessionOrMembership": "Bu kurumda artık üyeliğiniz yok ya da oturumunuz sona erdi. Lütfen yeniden giriş yapın.",
           "forbiddenRole": "Ekip listesini yalnızca kurum sahibi veya yöneticisi görebilir.",
           "loadFailed": "Ekip listesi yüklenemedi."
+        },
+        "errorGeneric": "İşlem tamamlanamadı. Lütfen tekrar deneyin.",
+        "memberRemoved": "Üye ekipten çıkarıldı; koltuğu boşaldı.",
+        "invitationCancelled": "Davet iptal edildi; koltuğu boşaldı.",
+        "activeHeading": "Aktif Ekip Üyeleri",
+        "activeListLabel": "Aktif ekip üyeleri",
+        "loading": "Yükleniyor…",
+        "you": "siz",
+        "joined": "Katılım",
+        "remove": "Çıkar",
+        "removeAria": "{label} üyesini çıkar",
+        "pendingHeading": "Bekleyen Davetler",
+        "pendingHint": "Bekleyen her davet bir koltuk tutar.",
+        "pendingEmpty": "Bekleyen davet yok.",
+        "pendingListLabel": "Bekleyen davetler",
+        "sent": "Gönderim",
+        "expires": "Son tarih",
+        "cancel": "İptal",
+        "cancelInvitationAria": "{email} davetini iptal et",
+        "confirmRemoveTitle": "Üyeyi ekipten çıkar?",
+        "confirmCancelTitle": "Daveti iptal et?",
+        "confirmRemoveBody": "{label} bu kuruma erişimini hemen kaybeder. Koltuğu boşalır.",
+        "confirmCancelBody": "{label} adresine giden davet bağlantısı çalışmaz olur. Koltuğu boşalır.",
+        "keep": "Vazgeç",
+        "working": "İşleniyor…",
+        "yesRemove": "Evet, çıkar",
+        "yesCancel": "Evet, iptal et",
+        "roles": {
+          "TENANT_OWNER": "Kurum Sahibi",
+          "TENANT_ADMIN": "Kurum Yöneticisi",
+          "PIPELINE_MANAGER": "Pipeline Yöneticisi",
+          "WRITER": "Teklif Yazarı",
+          "MEMBER": "Üye",
+          "GUEST_PARTNER": "Konuk Ortak",
+          "EXPERT": "Uzman"
+        },
+        "actionErrors": {
+          "FORBIDDEN_ROLE": "Bu işlem için yetkiniz yok.",
+          "CANNOT_REMOVE_SELF": "Kendinizi ekipten çıkaramazsınız.",
+          "CANNOT_REMOVE_OWNER": "Kurum sahibini yalnızca başka bir kurum sahibi çıkarabilir.",
+          "LAST_OWNER": "Kurumun son sahibi çıkarılamaz.",
+          "NOT_FOUND": "Kayıt bulunamadı; liste yenilendi."
         }
+      },
+      "page": {
+        "title": "Ekip Üyeleri & Yetkilendirme",
+        "inviteHeading": "Yeni Üye Davet Et",
+        "emailLabel": "E-posta Adresi",
+        "emailPlaceholder": "meslektas@kurum.com",
+        "roleLabel": "Kullanıcı Rolü & Yetkisi",
+        "roleMember": "Üye (Okuma & Katkı)",
+        "roleWriter": "Teklif Yazarı (Writer)",
+        "rolePipelineManager": "Pipeline Yöneticisi",
+        "roleTenantAdmin": "Kurum Yöneticisi (Admin)",
+        "roleTenantOwner": "Kurum Sahibi (Owner)",
+        "sending": "Gönderiliyor...",
+        "submit": "Davet Gönder",
+        "sendFailed": "Davet gönderilemedi",
+        "errorPrefixed": "Hata: {message}",
+        "dailyLimitNotSent": "Kurumunuzun günlük davet e-postası sınırına ulaşıldı; e-posta gönderilmedi. Bağlantıyı elle iletin",
+        "optedOutNotSent": "Bu adres davet e-postalarını reddetti; e-posta gönderilmedi. Bağlantıyı elle iletebilirsiniz",
+        "notSent": "Davet oluşturuldu ancak e-posta gönderilemedi; bağlantıyı elle iletin",
+        "notSentWithLink": "{notSent}: {link}",
+        "roleChangeBlocked": "Davet az önce gönderildi; rolü değiştirmek için 10 dakika sonra yeniden davet edin",
+        "recentlySent": "Davet e-postası az önce gönderildi; davetli e-postadaki bağlantıyı kullanabilir",
+        "emailSentWithLink": "Davet e-postası gönderildi. Bağlantı: {link}",
+        "errors": {
+          "ALREADY_MEMBER": "Bu e-posta adresi zaten bu kurumun üyesidir.",
+          "INVALID_EMAIL": "Geçerli bir e-posta adresi zorunludur.",
+          "SEAT_LIMIT_REACHED": "Planınızın koltuk sınırına ulaşıldı ({limit} koltuk: {members} üye, {pendingInvitations} bekleyen davet). Yeni davet için koltuk ekleyin ya da planınızı yükseltin.",
+          "SEAT_LIMIT_REACHED_NO_COUNT": "Planınızın koltuk sınırına ulaşıldı. Yeni davet için koltuk ekleyin ya da planınızı yükseltin.",
+          "INTERNAL_ERROR": "Sunucu hatası nedeniyle davet gönderilemedi. Lütfen biraz sonra tekrar deneyin."
+        }
+      }
+    },
+    "firstMessage": {
+      "title": "İlk mesaj bilgileri",
+      "intro": "Platform üzerinden gönderdiğiniz her ilk iletişim e-postası alıcıya bu beş bilgiyi açıkça gösterir. Bilgileri bir kez girin. Bir ortak adayında eksik bilgi varsa gönderim düğmesi kapalı kalır.",
+      "breadcrumbLabel": "Gezinti",
+      "breadcrumbMembers": "Üyeler",
+      "form": {
+        "title": "Gönderen ve amaç bilgileri"
+      },
+      "missing": "Eksik bilgiler: {fields}. Bunlar girilmeden ilk mesaj gönderilemez.",
+      "complete": "Beş bilgi de girilmiş. İlk mesaj gönderimi bu bilgileri kullanır.",
+      "save": "Kaydet",
+      "saving": "Kaydediliyor…",
+      "saved": "Bilgiler kaydedildi.",
+      "invalid": "Bilgilerde hata var. Alanları kontrol edin; bağlantılar https:// ile başlamalıdır.",
+      "optOutNote": "Tek tıkla ret bağlantısı sunucu tarafından her mesaja eklenir; burada girmeniz gerekmez."
+    },
+    "experts": {
+      "title": "Uzman atamaları",
+      "intro": "Uzman rolündeki bir üyeyi bir çağrıya ya da bir fırsata atayın. Uzman yalnız kendisine atananları görür; atamayı kaldırdığınızda erişimi hemen kapanır.",
+      "breadcrumbLabel": "Konum",
+      "breadcrumbMembers": "Üyeler",
+      "assign": {
+        "title": "Yeni atama",
+        "expert": "Uzman",
+        "expertPlaceholder": "Uzman seçin",
+        "noExperts": "Bu kiracıda uzman rolünde üye yok. Önce Üyeler sayfasından Uzman rolüyle davet gönderin.",
+        "targetKind": "Atama türü",
+        "kindCall": "Çağrı",
+        "kindOpportunity": "Fırsat",
+        "call": "Çağrı kodu",
+        "callPlaceholder": "örn. HORIZON-CL5-2026-09",
+        "callHint": "Yazmaya başlayın; katalogdaki çağrılar önerilir. Katalogdaki her çağrı kodu kabul edilir.",
+        "opportunity": "Fırsat",
+        "opportunityPlaceholder": "Fırsat seçin",
+        "noOpportunities": "Bu kiracıda atanabilecek fırsat yok.",
+        "submit": "Ata",
+        "submitting": "Atanıyor…",
+        "done": "Atama yapıldı.",
+        "errors": {
+          "invalid": "Uzmanı ve hedefi seçin.",
+          "notExpert": "Seçilen kişi bu kiracıda uzman rolünde değil.",
+          "targetNotFound": "Bu çağrı ya da fırsat bulunamadı.",
+          "alreadyAssigned": "Bu uzman buna zaten atanmış."
+        }
+      },
+      "list": {
+        "title": "Geçerli atamalar",
+        "empty": "Henüz atama yok.",
+        "kindCall": "Çağrı",
+        "kindOpportunity": "Fırsat",
+        "assignedAt": "Atanma: {date}",
+        "decision": {
+          "APPROVED": "Uygunluk: uygun (iç ön değerlendirme)",
+          "REJECTED": "Uygunluk: uygun değil (iç ön değerlendirme)"
+        },
+        "revoke": "Atamayı kaldır",
+        "revokeLabel": "Atamayı kaldır: {expert}, {target}",
+        "inactive": "Pasif: bu kişi artık uzman üyesi değil; bu atamayı geri alın"
+      },
+      "eligibility": {
+        "title": "Çağrı uygunluk onayı",
+        "intro": "Açıkken uzman, atandığı çağrı için \"uygun / uygun değil\" kararı verebilir. Bu karar bir iç ön değerlendirmedir; resmî puan ya da hakem kararı değildir.",
+        "current": "Durum:",
+        "on": "Açık",
+        "off": "Kapalı",
+        "turnOn": "Aç",
+        "turnOff": "Kapat",
+        "noProfile": "Bu ayar kurum profiliyle saklanır. Önce <link>kurum profilini</link> doldurun."
       }
     }
   },
@@ -1159,8 +1889,7 @@
         "domestic": {
           "experts": "Uzman profiliniz: yalnız rehberde yayımlanmasına açık rıza vermeniz hâlinde ve rehber yayına girdikten sonra, Platform'a üye kurumlara (proje ortaklığı ve danışmanlık eşleştirmesi amacıyla)",
           "advisors": "Muhasebe, mali müşavirlik ve hukuk danışmanlığı hizmeti alınan kişiler",
-          "authorities": "Yetkili kamu kurum ve kuruluşları ile yargı mercileri (talep hâlinde, yasal yükümlülük kapsamında)",
-          "hosting": "Vulut (Türkiye): veritabanı, uygulama sunucusu ve e-posta barındırması"
+          "authorities": "Yetkili kamu kurum ve kuruluşları ile yargı mercileri (talep hâlinde, yasal yükümlülük kapsamında)"
         },
         "abroadHeading": "Yurt dışı aktarım (KVKK m.9, 7499 sayılı Kanun ile değişik):",
         "abroadBody": "Platform, aşağıdaki hizmetler için yurt dışında sunucu bulunduran hizmet sağlayıcılardan yararlanır:",
@@ -1168,6 +1897,11 @@
         "colLocation": "Konum",
         "colData": "Aktarılan veri ve amaç",
         "rows": {
+          "hostinger": {
+            "recipient": "Hostinger",
+            "location": "Hollanda",
+            "data": "Veritabanı, uygulama sunucusu ve e-posta gönderimi: Platform'da işlenen verilerin barındırılması"
+          },
           "anthropic": {
             "recipient": "Anthropic PBC",
             "location": "ABD",
@@ -1191,7 +1925,7 @@
           "cloudflare": {
             "recipient": "Cloudflare, Inc.",
             "location": "Bölge hesap ayarına bağlı",
-            "data": "Yüklenen dosya ve ekran görüntüleri"
+            "data": "Yüklenen dosya ve ekran görüntüleri ile şifrelenmiş veritabanı yedekleri"
           },
           "posthog": {
             "recipient": "PostHog Inc.",
@@ -1267,6 +2001,7 @@
             "consent": "Açık rıza"
           }
         },
+        "retention": "Çerez rıza kaydınız, seçiminizi yaptığınız tarihten itibaren 3 yıl saklanır; süre dolunca otomatik olarak silinir. Çerez tercihinizi 12 ayda bir ve çerez politikamız değiştiğinde yeniden soracağız.",
         "withdraw": "Onayınızı, tarayıcınızda bu siteye ait verileri silerek dilediğiniz an geri alabilirsiniz; çerez paneli bir sonraki ziyaretinizde yeniden gösterilir."
       },
       "s8": {
@@ -1343,13 +2078,49 @@
     },
     "cookieConsent": {
       "title": "Çerez Tercihleri",
-      "description": "Sitenin çalışması için gereken çerezleri ve tarayıcı depolamasını kullanıyoruz: oturumunuz, dil ve tema tercihiniz, sepetiniz. \"Tümünü Kabul Et\" seçerseniz, ürün iyileştirmesi için analitik çerezleri (PostHog) de kullanırız. Üçüncü taraf takip çerezi kullanmıyoruz. Ayrıntılar için bkz. ",
+      "description": "Sitenin çalışması için gereken çerezleri ve tarayıcı depolamasını kullanıyoruz: oturumunuz, dil ve tema tercihiniz, sepetiniz. Analitik ve pazarlama çerezleri siz açmadıkça kapalıdır; \"Tercihleri yönet\" ile tek tek seçebilirsiniz. Üçüncü taraf takip çerezi kullanmıyoruz. Ayrıntılar için bkz. ",
       "privacyLink": "Gizlilik Bildirimi",
       "acceptAll": "Tümünü Kabul Et",
       "essentialOnly": "Gerekli Çerezler",
       "preferencesLink": "Çerez tercihleri",
-      "currentAll": "Şu anki seçiminiz: tüm çerezler kabul edildi. \"Gerekli Çerezler\" seçerseniz analitik onayınız geri alınır ve analitik verileri bu tarayıcıdan silinir.",
-      "currentEssential": "Şu anki seçiminiz: yalnızca gerekli çerezler."
+      "currentAll": "Şu anki seçiminiz: tüm çerezler kabul edildi. \"Gerekli Çerezler\" seçerseniz onayınız geri alınır ve analitik verileri bu tarayıcıdan silinir.",
+      "currentEssential": "Şu anki seçiminiz: yalnızca gerekli çerezler.",
+      "manage": "Tercihleri yönet",
+      "save": "Seçimimi kaydet",
+      "panelTitle": "Çerez tercihlerini yönet",
+      "panelIntro": "Zorunlu çerezler her zaman açıktır. Diğerleri siz açmadıkça kapalı kalır ve seçiminizi istediğiniz zaman değiştirebilirsiniz.",
+      "cookiePolicyLink": "Çerez Politikası",
+      "alwaysOn": "Her zaman açık",
+      "statusOn": "Açık",
+      "statusOff": "Kapalı",
+      "currentCustom": "Şu anki seçiminiz: kategori bazında özel seçim. Değiştirmek için \"Tercihleri yönet\".",
+      "categories": {
+        "necessary": {
+          "name": "Zorunlu",
+          "description": "Oturum, dil ve tema tercihi, sepet ve bu çerez seçiminin kaydı. Bunlar olmadan site çalışmaz."
+        },
+        "analytics": {
+          "name": "Analitik",
+          "description": "Ürünü iyileştirmek için anonim kullanım ölçümü (PostHog, AB sunucusu). Yalnızca açarsanız yüklenir."
+        },
+        "marketing": {
+          "name": "Pazarlama",
+          "description": "Reklam ve yeniden hedefleme pikselleri. Şu anda hiçbiri kullanılmıyor; eklenirse yalnızca açarsanız yüklenir."
+        }
+      }
+    },
+    "draft": {
+      "badge": "Taslak — hukuk onayı bekliyor",
+      "body": "Bu metin henüz hukuk incelemesinden geçmedi ve değişebilir."
+    },
+    "cookies": {
+      "metaTitle": "Çerez Politikası — {brand}",
+      "metaDescription": "{brand} sitesinde kullanılan çerez kategorileri ve tercihlerinizi nasıl değiştireceğiniz.",
+      "heading": "Çerez Politikası",
+      "placeholder": "Çerez politikasının metni hukuk ekibince hazırlanıyor. Bu sayfa o zamana kadar yalnızca sitenin kullandığı çerez kategorilerini listeler.",
+      "categoriesHeading": "Çerez kategorileri",
+      "changeHeading": "Tercihinizi değiştirme",
+      "changeBody": "Seçiminizi istediğiniz zaman değiştirebilir ya da geri alabilirsiniz. Her değişiklik yeni bir rıza kaydı olarak saklanır."
     }
   },
   "feedback": {
@@ -1585,6 +2356,8 @@
     },
     "errors": {
       "aiFailed": "YZ ön değerlendirmesi tamamlanamadı; hiçbir puan kaydedilmedi.",
+      "noProposalText": "Değerlendirilecek teklif metni yok. Önce kavram notunu veya Part B bölümlerini yazın; kredi düşülmedi, puan kaydedilmedi.",
+      "proposalTooLong": "Teklif metni çok uzun: YZ ön değerlendirmesi en fazla {limit, number} karakter okuyabilir. Part B bölümlerini veya kavram notunu kısaltıp yeniden deneyin; kredi düşülmedi, puan kaydedilmedi.",
       "saveFailed": "Değerlendirme kaydedilemedi. Lütfen tekrar deneyin.",
       "calibrationFailed": "ESR kalibrasyonu kaydedilemedi."
     },
@@ -1678,7 +2451,9 @@
     "no_calls": "Şu anda {region} için açık çağrı yok.",
     "no_calls_hint": "Diğer ülkeleri gözlemleyin ya da panelden kayıtlı arama oluşturun.",
     "meta_title": "{region} Çağrıları",
-    "meta_description": "{region} bölgesine uygun AB hibe çağrıları"
+    "meta_description": "{region} bölgesine uygun AB hibe çağrıları",
+    "meta_not_found_title": "Sayfa Bulunamadı — {product}",
+    "meta_open_description": "{region}'deki açık Horizon çağrıları. Deadline, bütçe ve uygunluk bilgisi."
   },
   "applicationPartA": {
     "portalLinkFailed": "Bağlantı oluşturulamadı. Sayfayı yenileyip tekrar deneyin.",
@@ -1830,6 +2605,7 @@
   "ModuleGate": {
     "title": "Bu modül şu anda kullanılamıyor",
     "askAdmin": "Erişim gerekiyorsa çalışma alanı yöneticinizle ya da {brand} ekibiyle görüşün.",
+    "openModules": "Modülü Ayarlar → Modüller ekranından açın",
     "comingSoon": "{brand} bu modülü hazırlıyor. Kullanıma açıldığında Modül Yönetimi sayfasından etkinleştirebilirsiniz.",
     "reason": {
       "MODULE_OFF": "{module} modülü kiracınızda kapalı.",
@@ -1950,18 +2726,61 @@
     "addButton": "Fırsatlara / Pipet'e Ekle",
     "addingButton": "Ekleniyor...",
     "addError": "Fırsat eklenemedi. Lütfen tekrar deneyin.",
-    "keyMetrics": "Temel Metrikler",
     "budgetPerProject": "Proje Başına Bütçe:",
     "expectedProjects": "Beklenen Proje Sayısı:",
     "deadlinesTitle": "Son Başvuru Tarihleri",
     "stageLabel": "{stage}. Aşama:",
     "topicDescriptionTitle": "Çağrı Detayı & Açıklaması",
     "keywordsTitle": "Anahtar Kelimeler",
-    "mockTitle": "İklim Modellemesi ve Risk Tahmini İçin İleri Düzey YZ Çözümleri",
-    "mockProgramme": "Ufuk Avrupa (Horizon Europe)",
-    "mockStatus": "AÇIK (OPEN)",
-    "mockDescription": "Bu çağrı başlığı, uzun vadeli iklim değişikliği kalıplarını yüksek doğrulukla tahmin edebilecek ileri düzey yapay zeka modellerini fonlamayı amaçlamaktadır. Başvurular mevcut meteorolojik modeller ile yenilikçi sinir ağı mimarilerinin birleştirilmesine odaklanmalıdır.\n\nBeklenen Çıktılar:\n- 10 yıllık yüksek doğrulukta iklim tahminleri\n- Açık kaynaklı yapay zeka model mimarisi\n- Çıkarım (inference) için düşürülmüş hesaplama ayak izi.",
-    "mockKeywords": "Yapay Zeka, İklim, Modelleme, Dünya Bilimleri"
+    "tabsLabel": "Çağrı detay bölümleri",
+    "tabSummary": "Özet",
+    "tabRules": "Mali kurallar",
+    "tabDocuments": "Belgeler",
+    "tabHistory": "Değişiklik geçmişi",
+    "aiSummaryTitle": "YZ özeti",
+    "aiDraftBadge": "Taslak",
+    "aiDraftNote": "Bu özet yapay zekâ tarafından üretilmiş bir taslaktır. Karar metni değildir ve resmî bir değerlendirme yerine geçmez.",
+    "aiSource": "Kaynak",
+    "aiModelVersion": "Model sürümü",
+    "aiGeneratedAt": "Üretilme zamanı",
+    "aiEmpty": "Bu çağrı için henüz YZ özeti üretilmedi.",
+    "prepWarningTitle": "Hazırlık süresi uyarısı",
+    "documentsEmpty": "Bu çağrı için arşivlenmiş belge yok.",
+    "documentKind": {
+      "CALL_TEXT": "Çağrı metni",
+      "WORK_PROGRAMME": "Çalışma programı",
+      "FAQ": "Sık sorulan sorular",
+      "TEMPLATE": "Şablon",
+      "ANNEX": "Ek",
+      "GUIDE": "Rehber",
+      "OTHER": "Diğer"
+    },
+    "documentRetrieved": "Alınma zamanı",
+    "documentSource": "Kaynağa git",
+    "documentArchived": "Arşiv kopyası",
+    "historyEmpty": "Bu çağrı için henüz kayıtlı bir değişiklik yok.",
+    "historyWhen": "Tarih",
+    "historyWho": "Kim",
+    "historyWhat": "Ne değişti",
+    "historyActorSync": "Otomatik eşitleme ({source})",
+    "historyField": {
+      "title": "Başlık",
+      "status": "Durum",
+      "deadlines": "Son başvuru tarihleri",
+      "budgetPerProjectCents": "Proje başına bütçe",
+      "numProjects": "Beklenen proje sayısı",
+      "typeOfAction": "Eylem türü",
+      "isLumpSum": "Götürü bütçe",
+      "isTwoStage": "İki aşamalı",
+      "eligibility": "Uygunluk"
+    },
+    "timeLocalLabel": "Sizin saatiniz",
+    "timeBrusselsLabel": "Brüksel saati",
+    "timeIstanbulLabel": "İstanbul saati",
+    "timeZoneLabel": "{zone} saati",
+    "descriptionEmpty": "Bu konu için açıklama henüz kaydedilmemiş.",
+    "keywordsEmpty": "Bu konu için anahtar kelime kaydı yok.",
+    "unknownValue": "Bilinmiyor"
   },
   "callsPage": {
     "liveApiActive": "SEDIA Canlı API Bağlantısı Etkin",
@@ -1995,7 +2814,11 @@
     "closed": "Kapanmış",
     "loadingData": "Canlı veriler yükleniyor...",
     "resultsCount": "Toplam {count} çağrı bulundu ({page}. sayfa)",
+    "resultsCountUpTo": "En fazla {count} çağrı ({page}. sayfa; son tarihi geçenler listeden çıkarıldı)",
     "windowNote": "İlk {count, number} sonuç gösteriliyor, aramayı daraltın.",
+    "translationPartial": "Devamı İngilizce: çeviri kotası, uzunluk sınırı ya da zaman aşımı nedeniyle bazı metinler özgün dilde gösteriliyor.",
+    "sortRelevanceReset": "Alaka sırasına dön",
+    "sortRelevanceScope": "Alaka sırası yalnızca bu sayfadaki sonuçlar için geçerlidir.",
     "colStatus": "Durum",
     "colTopic": "Çağrı Başlığı & Kodu",
     "colActionType": "Eylem Tipi",
@@ -2009,6 +2832,7 @@
     "detailsButton": "Detaylar",
     "openInSedia": "SEDIA Portalında Aç",
     "noResults": "Seçilen filtrelere uygun çağrı bulunamadı. Lütfen arama terimini veya durum filtrelerini kontrol edin.",
+    "noResultsOnPageMoreAhead": "Bu sayfada açık çağrı yok; son tarihi geçenler listeden çıkarıldı. Sonraki sayfalara bakın.",
     "loadErrors": {
       "sediaUnavailable": "AB fon portalı (SEDIA) zamanında yanıt vermedi. Çağrı listesi şu anda alınamadı; lütfen birkaç dakika sonra tekrar deneyin.",
       "rateLimited": "Kısa sürede çok fazla arama yaptınız. Lütfen {seconds} saniye bekleyip tekrar deneyin.",
@@ -2025,12 +2849,20 @@
     "typeOfActionLabel": "Eylem Türü (Type of Action):",
     "deadlineLabel": "Son Başvuru Tarihi:",
     "budgetLabel": "Tahmini Bütçe:",
+    "topicTrlLabel": "Beklenen TRL:",
+    "topicTrlValue": "TRL {n}",
+    "topicTrlUnknown": "Bilinmiyor",
     "summaryScope": "Çağrı Özeti & Amaç",
     "deadlineStages": "Başvuru Aşamaları",
     "convertToOpportunity": "Proje Fırsatına Dönüştür →",
     "viewOnEuPortal": "AB Portalında İncele",
     "notSpecified": "Belirtilmedi",
-    "seeDetails": "Bütçe Detayda"
+    "seeDetails": "Bütçe Detayda",
+    "budgetUnknown": "Bütçe bilinmiyor",
+    "brusselsTime": "Brüksel saati",
+    "lumpSum": "Götürü Bedel",
+    "stageNumber": "{stage}. aşama",
+    "finalDeadline": "Son başvuru"
   },
   "billingPanels": {
     "cart": {
@@ -2513,7 +3345,12 @@
   "callsIndex": {
     "title": "Fon Çağrıları",
     "subtitle": "Ülkeye göre açık fon çağrılarına göz atın",
-    "deadline": "Son başvuru"
+    "deadline": "Son başvuru",
+    "budget": "Bütçe",
+    "budgetUnknown": "Bütçe bilinmiyor",
+    "view_details": "Detayları Gör",
+    "tba": "Belirlenmedi",
+    "country_tr": "🇹🇷 Türkiye"
   },
   "DemoSignIn": {
     "roleSme": "KOBİ Ar-Ge Koordinatörü",
@@ -2876,6 +3713,22 @@
       "consent_notice": "Aydınlatma metni",
       "consent_notice_aria": "Aydınlatma metni (yeni sekmede açılır)",
       "consent_withdraw": "Rızanızı dilediğiniz zaman geri alabilirsiniz. Bu kutuyu işaretlemezseniz form gönderilmez; karne sonucunuz yine de sizde kalır.",
+      "transfer_label": "Adım soyadım, e-posta adresim, kurumumun adı, ilim ve ilçem ile karne sonucumun (puanım, düzeyim ve karne kodum) seçtiğim ile bakan danışmanlık kuruluşuna aktarılmasına, AB fonlarına hazırlık desteği almak amacıyla açık rıza veriyorum.",
+      "transfer_org_line": "Bu il için bilgileriniz şu kuruluşa aktarılacak: {name}",
+      "transfer_details_toggle": "Bu aktarım hakkında ayrıntılar",
+      "transfer_what_q": "Ne aktarılır?",
+      "transfer_what_a": "Adınız soyadınız, e-posta adresiniz, kurumunuzun adı, varsa il ve ilçeniz, Fon Hazırlık Karnesi sonucunuz (puanınız, düzeyiniz ve karne kodunuz) ve bu rızayı verdiğiniz tarih ve sürüm.",
+      "transfer_to_q": "Kime?",
+      "transfer_to_a": "Seçtiğiniz ile bakan danışmanlık kuruluşu. Kuruluşun adı, seçtiğiniz il için bu kutunun altında gösterilir. İlinize bakan bir kuruluş yoksa aktarım yapılmaz.",
+      "transfer_purpose_q": "Ne amaçla?",
+      "transfer_purpose_a": "Kurumunuzun AB fonlarına hazırlık durumunu değerlendirip size uygun destek konusunda sizinle iletişime geçmek.",
+      "transfer_retention_q": "Ne kadar saklanır?",
+      "transfer_retention_a": "Bu rızayı verdiğiniz tarihten itibaren {months} ay.",
+      "transfer_withdraw_q": "Rızamı nasıl geri alırım?",
+      "transfer_withdraw_a": "İstediğiniz zaman {email} adresine yazarak rızanızı geri alabilirsiniz. Geri alma, rıza öncesinde yapılmış işlemleri geriye dönük olarak etkilemez.",
+      "transfer_skip_q": "Bu kutuyu işaretlemezsem ne olur?",
+      "transfer_skip_a": "Karne sonucunuz sizde kalır ve form gönderiminiz engellenmez. Danışmanlık kuruluşuna hiçbir bilginiz aktarılmaz.",
+      "transfer_more_info": "Ayrıntılı bilgi:",
       "honeypot_label": "Bu alanı boş bırakın",
       "submit": "Gönder",
       "sending": "Gönderiliyor…",
@@ -2973,7 +3826,7 @@
   },
   "Forbidden": {
     "title": "Bu sayfaya erişiminiz yok",
-    "description": "Bu sayfa yalnız kalkınma ajansı hesaplarının üyelerine açıktır. Erişim gerektiğini düşünüyorsanız kurum yöneticinize başvurun.",
+    "description": "Hesabınızın rolü ya da hesap türü bu sayfayı açmaya izin vermiyor. Erişim gerektiğini düşünüyorsanız kurum yöneticinize başvurun.",
     "backHome": "Ana Sayfaya Dön"
   },
   "agency": {
@@ -3277,6 +4130,68 @@
     "result_value": "{total}/100 · {level}",
     "none": "—"
   },
+  "adminLeadRoutes": {
+    "title": "Lead yönlendirme: il → danışmanlık kuruluşu",
+    "map_title": "İl eşlemeleri",
+    "subtitle": "Karne lead’lerinin hangi danışmanlık kuruluşuna gideceğini ile göre belirleyin. Eşlenmemiş iller için gelen lead’ler aktarılmaz ve aşağıdaki listede görünür.",
+    "nav_label": "Lead Yönlendirme",
+    "nav_desc": "İl → danışmanlık kuruluşu eşlemesi ve eşleşmeyen lead’ler",
+    "nav_badge": "M18",
+    "load_error": "Eşleme tablosu yüklenemedi. Sayfayı yenileyip tekrar deneyin.",
+    "tenants_load_error": "Kuruluş listesi yüklenemedi; eşleme yapılamıyor. Sayfayı yenileyip tekrar deneyin.",
+    "unmapped_count": "{count} il eşlenmemiş",
+    "col_province": "İl",
+    "col_tenant": "Danışmanlık kuruluşu",
+    "col_status": "Durum",
+    "col_updated": "Son değiştiren ve tarih",
+    "col_actions": "İşlem",
+    "table_caption": "İl ve danışmanlık kuruluşu eşlemeleri",
+    "status_active": "Aktif",
+    "status_inactive": "Pasif",
+    "status_unmapped": "Eşlenmemiş",
+    "target_ineligible": "Uyarı: {tenant} artık aday alamıyor (M18 açık değil ya da kuruluş uygun değil). Form bu adı göstermeye devam eder; rotayı başka kuruluşa taşıyın ya da pasifleştirin.",
+    "select_label": "{province} için danışmanlık kuruluşu",
+    "select_placeholder": "Kuruluş seçin",
+    "save": "Kaydet",
+    "saving": "Kaydediliyor…",
+    "deactivate": "Pasifleştir",
+    "deactivating": "Pasifleştiriliyor…",
+    "saved": "{province} → {tenant} kaydedildi.",
+    "deactivated": "{province} pasifleştirildi.",
+    "unknown_actor": "Bilinmeyen kullanıcı",
+    "not_changed": "Henüz değiştirilmedi",
+    "empty_tenants": "Eşleme için uygun danışmanlık kuruluşu yok.",
+    "unmatched_title": "Eşleşmeyen lead’ler",
+    "unmatched_subtitle": "Aktarım rızası olan ama il eşlemesi yüzünden kuruluşa gönderilemeyen lead’ler. İli eşleyince yeniden gönderilebilirler.",
+    "unmatched_empty": "Eşleşmeyen lead yok.",
+    "unmatched_load_error": "Eşleşmeyen lead listesi yüklenemedi.",
+    "unmatched_count": "{shown} / {total} kayıt gösteriliyor",
+    "stuck_title": "Takılı lead’ler (kopyasız)",
+    "stuck_subtitle": "Bir kuruluşa yönlendirilmiş ama {minutes} dakikadan uzun süredir o kuruluşta kopyası (kişi ya da fırsat kaydı) oluşmamış lead’ler. Liste salt okunurdur; lead başka kuruluşa gönderilmez, kopyalanmaz ve silinmez. Her biri için ayrıca bir sistem uyarısı açılır.",
+    "stuck_empty": "Takılı lead yok.",
+    "stuck_load_error": "Takılı lead listesi yüklenemedi.",
+    "stuck_count": "{shown} / {total} kayıt gösteriliyor",
+    "col_routed_at": "Yönlendirme",
+    "col_routed_tenant": "Yönlendirilen kuruluş",
+    "col_lead_id": "Lead kimliği",
+    "tenant_deleted": "Kuruluş silinmiş",
+    "col_created": "Tarih",
+    "col_contact": "İletişim",
+    "col_org": "Kurum",
+    "col_location": "İl / ilçe",
+    "col_readiness": "Karne düzeyi",
+    "col_reason": "Neden",
+    "none": "—",
+    "reason_province_missing": "İl boş ya da geçersiz",
+    "reason_province_unmapped": "İl bir kuruluşa eşlenmemiş",
+    "reason_tenant_refused": "Eşlenen kuruluş aktarımı reddetti",
+    "reason_consent_recipient_mismatch": "Eşlenen kuruluş, ziyaretçinin rıza verdiği kuruluş değil",
+    "error_invalid_province": "İl geçersiz. Sayfayı yenileyip tekrar deneyin.",
+    "error_tenant_not_found": "Seçilen kuruluş bulunamadı.",
+    "error_tenant_ineligible": "Seçilen kuruluş eşleme için uygun değil (silinmiş ya da danışmanlık/ajans değil).",
+    "error_route_not_found": "Bu ilde aktif bir eşleme yok.",
+    "error_generic": "İşlem tamamlanamadı. Tekrar deneyin."
+  },
   "adminBlog": {
     "authorRolePlaceholder": "Dr., Prof. Dr., Uzman",
     "saved": "Blog yazısı kaydedildi.",
@@ -3383,6 +4298,54 @@
         }
       },
       "linkFallback": "Bağlantı"
+    },
+    "confirmDelete": "Bu blog yazısını silmek istediğinize emin misiniz?",
+    "header": {
+      "kicker": "Platform Yönetici Çalışma Alanı",
+      "title": "Blog İçerik Yönetimi (CRUD)",
+      "description": "Site ön yüzündeki rehberler, haberler ve öne çıkan 3'lü blog kartlarını anlık yönetin.",
+      "newPost": "Yeni Blog Yazısı Ekle"
+    },
+    "kpi": {
+      "total": "Toplam Blog Yazısı",
+      "featuredOnHome": "Ana Sayfada Öne Çıkanlar",
+      "categories": "Kategoriler"
+    },
+    "filter": {
+      "searchPlaceholder": "Başlık, içerik veya yazar ara...",
+      "allCategories": "Tüm Kategoriler"
+    },
+    "table": {
+      "cover": "Kapak",
+      "titleSlug": "Başlık & Slug",
+      "category": "Kategori",
+      "author": "Yazar",
+      "published": "Yayın Tarihi",
+      "featured": "Öne Çıkan (Ana Sayfa)",
+      "actions": "İşlemler",
+      "empty": "Herhangi bir blog yazısı bulunamadı.",
+      "featuredOn": "Ana sayfada gösteriliyor (Öne çıkan)",
+      "featuredOff": "Ana sayfaya ekle",
+      "preview": "Ön izle",
+      "edit": "Düzenle",
+      "delete": "Sil"
+    },
+    "modal": {
+      "editTitle": "Blog Yazısını Düzenle",
+      "createTitle": "Yeni Blog Yazısı Oluştur",
+      "titleLabel": "Makale Başlığı *",
+      "titlePlaceholder": "örn: Horizon Europe Konsorsiyum Kurma Rehberi",
+      "categoryLabel": "Kategori *",
+      "categoryPlaceholder": "örn: Horizon Europe",
+      "excerptLabel": "Özet (Excerpt) *",
+      "excerptPlaceholder": "Kartta görünecek kısa açıklama metni...",
+      "authorName": "Yazar Adı",
+      "authorRole": "Yazar Unvanı",
+      "featuredCheckbox": "Ana sayfadaki 3'lü Öne Çıkan Blog Alanında Göster (Featured)",
+      "cancel": "İptal",
+      "saving": "Kaydediliyor...",
+      "saveChanges": "Değişiklikleri Kaydet",
+      "publish": "Yayınla"
     }
   },
   "adminDocuments": {
@@ -3442,6 +4405,14 @@
     "expiredTitle": "Pilot süresi doldu.",
     "expiredBody": "Pilotun son günü {date} idi. Verileriniz korunuyor ve görüntülenebilir; yeni kayıt ve düzenleme kapalı. Devam etmek için hesap yöneticinizle görüşün."
   },
+  "OutreachDelivery": {
+    "openMail": "E-posta programında aç",
+    "mailtoHint": "Uygulamadan gönderim kapalı. Taslak e-posta programınızda açılır; alıcıyı orada yazarsınız.",
+    "noPermission": "Yetkiniz yok: ilk mesajı uygulamadan yalnız kiracı sahibi ve yöneticisi gönderebilir.",
+    "mailtoTooLong": "Taslak e-posta bağlantısına sığmayacak kadar uzun. Metni kopyala düğmesiyle kopyalayıp e-posta programınıza yapıştırın.",
+    "refuseLine": "Bu iletiyi almak istemiyorsanız bu e-postayı yanıtlayarak bildirin.",
+    "q7SettingsLink": "Gönderen bilgilerini ayarlarda tamamlayın"
+  },
   "PartnerOutreach": {
     "title": "Dış kaynaklarda ortak ara",
     "intro": "Bu kurumu ve konusunu dış ortak arama sitelerinde arayın. Bağlantılar yeni sekmede açılır; bağlantıya yalnız kurum adı, ülke ve konu eklenir, kişisel veri eklenmez.",
@@ -3471,14 +4442,11 @@
       "greenet": {
         "name": "GREENET",
         "hint": "Küme 5 (iklim, enerji, ulaşım) NCP ağının ortak arama topluluğu. Üyelik gerekir."
-      },
-      "linkedin": {
-        "name": "LinkedIn",
-        "hint": "Şirket sayfası araması. LinkedIn girişi gerekir."
       }
     },
     "emailTitle": "İlk temas e-posta şablonları",
     "emailIntro": "Şablonu seçin, alanları doldurun, sonra kopyalayın ya da kendi e-posta programınızda açın. Uygulama e-posta göndermez; alıcıyı siz yazarsınız.",
+    "emailIntroSend": "Şablonu seçin, alanları doldurun. Sonra alıcı adresini yazıp onaylayın: bu tek mesajı uygulama gönderir. Adres kaydedilmez.",
     "templateLabel": "Şablon",
     "templateLangLabel": "Şablon dili",
     "langTr": "Türkçe",
@@ -3490,7 +4458,6 @@
     "subjectLabel": "Konu satırı",
     "bodyLabel": "E-posta metni",
     "copyEmail": "Metni kopyala",
-    "openMail": "E-posta programında aç",
     "templateNames": {
       "invite": "Konsorsiyum daveti",
       "info": "Bilgi isteği",
@@ -3524,6 +4491,92 @@
     "importErrors": {
       "SKIP_LIMIT_EXCEEDED": "İçe aktarım hatası: CORDIS dökümünde okunamayan kayıt sayısı sınırı aştı. Ayrıntı son çalıştırma kaydında ve sistem uyarılarında.",
       "IMPORT_FAILED": "İçe aktarım hatası: içe aktarım tamamlanamadı. Ayrıntı son çalıştırma kaydında ve sistem uyarılarında."
+    },
+    "ragPreview": {
+      "noMatches": "Bu aramayla eşleşen parça bulunamadı.",
+      "idle": "Sol taraftan arama yaptığınızda LLM modeline gönderilen RAG bağlam metni burada görüntülenecektir."
+    },
+    "header": {
+      "kicker": "K2 CORDIS Veri Alımı ve M1 Partner İstihbarat Konsolu",
+      "title": "K2 CORDIS Katmanı Yönetim Paneli",
+      "description": "Horizon Europe ve H2020 fonlanmış proje/ortaklık sonuç verilerini çeker, M1 Partner Intelligence modülünü besler.",
+      "license": "CORDIS CC BY 4.0",
+      "k2Projects": "K2 Proje Satırı",
+      "k2Organizations": "K2 Kuruluş Satırı",
+      "k2Participations": "K2 Katılım Satırı",
+      "m1Profiles": "M1 Partner Profili"
+    },
+    "tabs": {
+      "k2Ingestion": "K2 Ingestion & Durum Kartı",
+      "sync": "OLAP & Hibe Dağılımı",
+      "delta": "Canlı CORDIS Delta API",
+      "workbench": "Vector RAG Lab"
+    },
+    "k2": {
+      "statusTitle": "K2 CORDIS Katman Durumu & Son İçe Aktarım",
+      "statusBody": "Aylık güncellenen resmi Avrupa Komisyonu dökümlerinden (Horizon Europe & H2020) veri aktarımı.",
+      "lastRunBadge": "Son Çalıştırma: {status} ({dataset})",
+      "noRunYet": "Henüz içe aktarım yapılmadı",
+      "lastStarted": "Son Başlatma:",
+      "fileHash": "Dosya Hash (SHA-256):",
+      "lastRows": "Son Aktarılan Satırlar:",
+      "lastRowsValue": "{projects} proje / {organizations} org",
+      "dataset": "Veri Kümesi (Dataset)",
+      "datasetHorizon": "Horizon Europe (2021-2027)",
+      "datasetH2020": "H2020 (2014-2020)",
+      "rowLimit": "Satır Sınırı (Limit)",
+      "rowLimitPlaceholder": "Örn: 5000",
+      "runImport": "Şimdi Çalıştır (Ingest & M1 Profiles)",
+      "runImportBusy": "İçe Aktarılıyor ve Profil Üretiliyor...",
+      "importSuccess": "İçe Aktarım ve M1 Profilleri Başarıyla Güncellendi!",
+      "importSkipped": "ℹ️ Veri kümesi zaten güncel (File hash eşleşti, aktarım atlandı).",
+      "importCounts": "İşlenen: {projects} Proje, {organizations} Kuruluş, {participations} Katılım. Süre: {durationMs}ms.",
+      "queueTitle": "Tam içe aktarımı kuyruğa al",
+      "queueBody": "Aylık K2 işini (Horizon Europe tam döküm + M1 ortak profilleri) iş kuyruğuna ekler; içe aktarımı iş işleyicisi (worker) arka planda çalıştırır. Bitince yukarıdaki durum ve sayılar güncellenir; sayfayı yenileyin.",
+      "queueImport": "İçe aktarımı kuyruğa al",
+      "queueImportBusy": "Kuyruğa ekleniyor...",
+      "queued": "İş kuyruğa alındı ({month}). İş işleyicisi çalıştırdığında sayılar güncellenecek.",
+      "alreadyQueued": "Bekleyen ya da çalışan bir K2 içe aktarımı zaten var; yeni iş eklenmedi.",
+      "queueFailed": "İş kuyruğa eklenemedi. Ayrıntı sunucu günlüğünde.",
+      "testImportTitle": "Sınırlı deneme içe aktarımı (istek içinde çalışır)",
+      "m1DependencyTitle": "M1 Partner Intelligence Modülü Bağımlılığı",
+      "m1DependencyBody": "M1 \"Ortak Arama\" ekranları doğrudan K2 CORDIS katmanının türettiği <code>cordis_partner_profile</code> tablosunu kullanır. K2 verisi aktarılmadığında M1 modülü \"K2 bağımlılığı kapalı\" uyarısı verir."
+    },
+    "sync": {
+      "title": "Resmî CORDIS Veri Kümesi Senkronizasyonu",
+      "body": "Ufuk Avrupa 2021-2027 çağrı sonuçları, ortaklık haritaları ve hibe rakamlarını güncellemek için senkronizasyonu başlatın.",
+      "run": "CORDIS Senkronizasyonunu Başlat",
+      "busy": "Veriler İşleniyor...",
+      "done": "✓ CORDIS Veri Senkronizasyonu Başarıyla Tamamlandı!",
+      "totals": "İşlenen Proje Sayısı: {count} — Toplam Hibe: {total}",
+      "olapTitle": "Ülke Bazlı Hibe & Proje Dağılımı (OLAP Aggregation)",
+      "colCountry": "Ülke",
+      "colProjects": "Proje Sayısı",
+      "colTotalFunding": "Toplam Desteği (€)",
+      "colAverage": "Proje Başı Ort. (€)"
+    },
+    "delta": {
+      "title": "Canlı CORDIS Delta API Çekimi (EU Funding Portal)",
+      "body": "AB Komisyonu portalından son 7 günde eklenen veya güncellenen yeni Ufuk Avrupa projelerini canlı olarak çekin.",
+      "run": "Canlı Delta API Çekimini Başlat (7 Gün)",
+      "busy": "Delta Çekiliyor...",
+      "done": "Canlı Delta API Çekimi Başarıyla Tamamlandı!",
+      "indexed": "{count} Yeni Delta Projesi İndekslendi",
+      "coordinator": "Koordinatör: {name} ({country})"
+    },
+    "rag": {
+      "title": "Vector RAG Arama Testi (Cosine Similarity)",
+      "queryLabel": "Arama Sorgusu / Proje İhtiyacı",
+      "queryPlaceholder": "Örn: Zero-emission battery thermal management",
+      "topKLabel": "Top-K Çıktı Sayısı:",
+      "topK": "Top-{count} Parça",
+      "searching": "Aranıyor...",
+      "search": "Vektör Araması Yap",
+      "resultsHeading": "Vektör Benzerlik Sonuçları ({count})",
+      "sourceLabel": "[Kaynak #{index}] {documentId}",
+      "scoreLabel": "Uyum: %{score}",
+      "promptTitle": "LLM Fine-Tuning RAG Prompt Önizleme",
+      "payloadComment": "// Biçimlendirilmiş LLM Bağlam Yükü"
     }
   },
   "adminInterreg": {
@@ -3580,14 +4633,30 @@
   "blog": {
     "meta_title": "AB Proje Yönetimi & Hibe Blogu",
     "meta_description": "Horizon Europe, CORDIS analitiği, AB hakem değerlendirme kriterleri ve yapay zeka destekli teklif hazırlama rehberleri.",
-    "readMinutes": "{min} dk okuma"
+    "readMinutes": "{min} dk okuma",
+    "indexEyebrow": "Bilgi & Rehber Portalı",
+    "indexTitle": "AB Proje Yönetimi & Hibe Blogu",
+    "indexSubtitle": "Horizon Europe, CORDIS analitiği, AB hakem değerlendirme kriterleri ve yapay zeka destekli teklif hazırlama rehberleri.",
+    "readArticle": "Devamını Oku",
+    "backToBlog": "Tüm Blog Yazılarına Dön",
+    "relatedArticles": "İlginizi Çekebilecek Diğer Yazılar",
+    "onlyTurkishTitle": "Blog yazılarımız şu an yalnız Türkçe",
+    "onlyTurkishBody": "Yazılarımızı henüz İngilizceye çevirmedik. Türkçe blogdan okuyabilirsiniz.",
+    "onlyTurkishLink": "Türkçe bloğa git"
   },
   "blog_detail": {
     "meta_description": "Blog yazısı"
   },
   "turkiyeye_acik_cagrilar": {
     "meta_title": "Türkiye'ye Açık Horizon Çağrıları",
-    "meta_description": "Türk kuruluşlarının katılabildiği açık Horizon Europe çağrıları. Son başvuru tarihleri, bütçeler ve başvuru bağlantıları."
+    "meta_description": "Türk kuruluşlarının katılabildiği açık Horizon Europe çağrıları. Son başvuru tarihleri, bütçeler ve başvuru bağlantıları.",
+    "badge": "Horizon Europe & Asosiye Ülkeler",
+    "heading": "Türkiye’deki Kuruluşlara Açık AB Hibe Çağrıları",
+    "intro": "Türkiye, Horizon Europe anlaşması kapsamında tam asosiye statüsündedir. Türk üniversiteleri, KOBİ’leri ve sanayi kuruluşları bu çağrılara koordinatör veya ortak olarak başvurabilir ve %100 doğrudan hibe alabilir.",
+    "lump_sum": "Lump Sum",
+    "default_program": "Horizon Europe",
+    "default_type": "RIA / IA",
+    "start_proposal": "Fırsatı Başlat →"
   },
   "Profile": {
     "title": "Kurumsal Profil & Ar-Ge Yetkinlikleri",
@@ -3597,30 +4666,45 @@
     "breadcrumbCurrent": "Kurumsal Profil",
     "buttonBilling": "Faturalama",
     "buttonApiKeys": "API Anahtarları",
-    "capabilitiesDefaultText": "Yapay zeka algoritmaları, derin öğrenme, AB Horizon Europe Cluster 4 ve Cluster 5 projeleri deneyimi, TRL 4-7 prototipleme.",
-    "keywordsDefaultText": "Yapay Zeka, Horizon Europe, Yeşil Enerji, Robotik, TRL 6",
     "capabilitiesLabel": "Teknik Yetenekler ve Ar-Ge Uzmanlığı",
-    "capabilitiesPlaceholder": "Teknik altyapınızı, laboratuvar imkanlarınızı ve geçmiş AB proje deneyimlerinizi detaylandırın...",
+    "capabilitiesPlaceholder": "ör. Yapay zeka algoritmaları, derin öğrenme, AB Horizon Europe Cluster 4 ve Cluster 5 projeleri deneyimi, TRL 4-7 prototipleme.",
     "capabilitiesHelper": "M1 CORDIS ve M8 Konsorsiyum Eşleştirici için anlamsal arama vektörüne dönüştürülür.",
     "keywordsLabel": "Anahtar Kelimeler (Virgülle Ayrılmış)",
-    "keywordsPlaceholder": "ör. Yapay Zeka, Makine Öğrenmesi, Robotik, Yeşil Enerji",
+    "keywordsPlaceholder": "ör. Yapay Zeka, Horizon Europe, Yeşil Enerji, Robotik, TRL 6",
     "trlMinLabel": "Minimum TRL (Teknoloji Hazırlık Seviyesi)",
     "trlMinDescription": "1: Temel İlkeler — 9: Kanıtlanmış Sistem",
     "trlMaxLabel": "Maksimum TRL (Teknoloji Hazırlık Seviyesi)",
     "trlMaxDescription": "Çağrı filtrelerinde hedeflenen tavan seviye",
-    "successMessage": "Kurumsal profil başarıyla güncellendi ve YZ eşleştirme vektörleri yeniden hesaplandı!",
+    "successMessage": "Kurumsal profil başarıyla güncellendi.",
+    "noChangesMessage": "Değişiklik yok, kaydedilecek bir şey bulunmadı. Alanlar kayıtlı son profili gösteriyor.",
+    "picLabel": "PIC (Katılımcı Kimlik Kodu)",
+    "picPlaceholder": "ör. 999999999",
+    "picHelper": "İsteğe bağlı. Kurumunuzun 9 haneli AB kodu; <register>Katılımcı Kaydı</register>'nda kurum adınızla aratarak bulabilirsiniz. CORDIS'teki proje geçmişiniz G0 puanının koordinatörlük ve ağ ölçütlerinde bu kodla okunur.",
+    "picErrorInvalid": "PIC 9 rakamdan oluşmalı. Hiçbir şey kaydedilmedi.",
+    "picErrorRateLimited": "Kısa sürede çok fazla PIC denemesi yapıldı. Hiçbir şey kaydedilmedi. {minutes} dakika sonra tekrar deneyin.",
+    "picErrorTaken": "Bu PIC başka bir hesapta kayıtlı. Hiçbir şey kaydedilmedi. PIC kurumunuza aitse <support>{email}</support> adresine yazın; inceleyip gerekirse kaydı kaldırırız.",
+    "picConfirmTitle": "Bu PIC, CORDIS'te şu kuruluşa ait. Kurumunuz bu mu?",
+    "picConfirmWarning": "Yalnızca kurumunuzun kendi PIC'ini onaylayın: bu kuruluşun proje geçmişi puanınıza yansır ve onayınız denetim kaydına yazılır. Portaldaki sahipliği otomatik doğrulayamıyoruz.",
+    "picConfirmYes": "Evet, bizim kurumumuz; kaydet",
+    "picConfirmNo": "Hayır, geri dön",
+    "picMatchedNotice": "CORDIS kaydı: {name}. Bu kuruluşun geçmişi G0 puanında kullanılır.",
+    "picUnmatchedNotice": "PIC kayıtlı, ancak CORDIS'te bu koda ait kayıt bulamadık. Bu kod için geçmiş puanı eklenmez; sahipliği de kontrol edilemedi.",
+    "picClearedNotice": "PIC kaldırıldı. G0 puanında koordinatörlük ve ağ geçmişi artık kullanılmaz.",
+    "picMissingNotice": "PIC eksik. G0 puanında koordinatörlük ve ağ geçmişi okunamaz; kurumunuzun 9 haneli PIC kodunu girip kaydedin.",
     "errorForbidden": "Bu işlem için yetkiniz yok",
     "errorInvalid": "Lütfen tüm alanları doğru şekilde doldurun",
+    "errorTrlConflict": "Kaydedilmedi. Başka biri TRL aralığını {min}–{max} olarak değiştirdi; girdiğiniz {end, select, min {en düşük TRL değeri {typed}} other {en yüksek TRL değeri {typed}}} bununla çelişiyor. TRL alanları güncel değere döndü, yazdığınız diğer bilgiler duruyor. Kontrol edip yeniden kaydedin.",
+    "errorTrlOrder": "Kaydedilmedi. En düşük TRL ({min}) en yüksek TRL değerinden ({max}) büyük olamaz.",
     "errorFailed": "Profil kaydedilemedi",
     "errorPilotExpired": "Pilot süresi doldu",
     "errorGeneric": "Bir hata oluştu",
-    "savingButton": "YZ Vektörleri Hesaplanıyor...",
+    "savingButton": "Kaydediliyor...",
     "saveButton": "Profili Kaydet"
   },
   "m7": {
     "tto": {
       "matchingStatLabel": "Çağrı Eşleştirme",
-      "matchingStatValue": "Kütüphane Yükleniyor",
+      "matchingStatValue": "Henüz eşleşme yok",
       "emptyPortfolio": "Portföyde henüz teknoloji kaydı bulunmamaktadır.",
       "emptyPortfolioHint": "Yukarıdaki form aracılığıyla yeni bir teknoloji ekleyerek başlayın.",
       "matchCalls": "AB Çağrıları Eşleştir",
@@ -4057,6 +5141,10 @@
       "name": "Interreg Ön Değerlendirme",
       "tagline": "Proje dosyanızı çağrı rehberine göre iç ön değerlendirmeden geçirin — tahmini puan, resmî puan değildir."
     },
+    "client-pipeline": {
+      "name": "Müşteri Satış Hattı",
+      "tagline": "Danışmanlık firmanızın müşteri kurumlarını, satış fırsatlarını, hizmet paketlerini ve tekliflerini tek hatta izleyin."
+    },
     "tr-layer": {
       "name": "Türkiye Ulusal Katmanı",
       "tagline": "AB hattının yanında TÜBİTAK, KOSGEB gibi ulusal programlar."
@@ -4166,6 +5254,49 @@
         "forbidden": "API anahtarlarını yalnızca kurum sahibi veya yöneticisi iptal edebilir.",
         "failed": "Anahtar iptal edilemedi. Lütfen tekrar deneyin."
       }
+    },
+    "page": {
+      "eyebrow": "Partner Intelligence REST API",
+      "heading": "API Anahtarları & B2B Geliştirici Portalı",
+      "description": "CORDIS ortak zekası, açık çağrılar ve fırsat pipeline verilerinizi kurum içi ERP/CRM sistemlerinize entegre edin.",
+      "apiActive": "v1 REST API Aktif",
+      "activeKeys": "Aktif API Anahtarı",
+      "keyUnit": "Anahtar",
+      "rateLimit": "Hız Limiti (Rate Limit)",
+      "perMinute": "istek / dk",
+      "protocol": "Protokol & Format",
+      "protocolValue": "HTTPS REST / JSON",
+      "authorization": "Yetkilendirme",
+      "authorizationValue": "x-api-key / Bearer",
+      "nameLabel": "Anahtar Adı / Servis Tanımı",
+      "namePlaceholder": "Örn: SAP ERP Pipeline Senkronu",
+      "securityTitle": "Güvenlik Uyarısı:",
+      "securityBody": "Üretilen anahtar yalnızca bir kez tam olarak gösterilir. Lütfen güvenli bir ortamda saklayın.",
+      "generating": "Üretiliyor...",
+      "generate": "API Key Oluştur (fp_live_...)",
+      "newKeyTitle": "⚠️ Yeni Üretilen Gizli API Key (Lütfen Kopyalayın):",
+      "savedKeys": "Kayıtlı API Anahtarları",
+      "keyCount": "{count} Anahtar",
+      "colName": "Anahtar Tanımı",
+      "colPrefix": "Önek (Prefix)",
+      "colLastUsed": "Son Kullanım",
+      "colAction": "İşlem",
+      "revokeTitle": "Anahtarı İptal Et",
+      "revokeConfirm": "\"{name}\" adlı API anahtarını iptal etmek istediğinize emin misiniz? Bu işlem geri alınamaz.",
+      "quickStart": "Hızlı Başlangıç & API Entegrasyon Örnekleri",
+      "quickStartBody": "Geliştiriciler için cURL, Node.js ve Python ile Partner Intelligence API çağrı şablonları.",
+      "tabNode": "Node.js / JS",
+      "tabPython": "Python",
+      "error": {
+        "forbidden": "API anahtarlarını yalnızca kurum sahibi veya yöneticisi yönetebilir.",
+        "invalidName": "Anahtar adı 1 ile 100 karakter arasında olmalı."
+      },
+      "sample": {
+        "partners": "CORDIS Ortak Arama (Almanya & Türkiye Araştırma Kuruluşları)",
+        "calls": "Açık Ufuk Avrupa ve TÜBİTAK Çağrılarını Listeleme",
+        "opportunities": "Kiracı Fırsat Pipeline Sorgulama",
+        "found": "Bulunan Kurumlar:"
+      }
     }
   },
   "adminTenants": {
@@ -4189,6 +5320,31 @@
       "currentPlan": "Geçerli plan: {plan}",
       "provider": "Abonelik kaynağı: {provider}"
     },
+    "pic": {
+      "title": "PIC",
+      "hint": "Kurumun kendi girdiği PIC. Gerçek sahip itiraz ederse buradan kaldırılır; PIC başka hesapta alınabilir hale gelir. Kiracıya otomatik bildirim gitmez ve kayıtlı G0 puanları kendiliğinden değişmez.",
+      "current": "Kayıtlı PIC",
+      "cordisName": "CORDIS kaydı: {name}",
+      "noCordis": "CORDIS'te bu koda ait kayıt yok.",
+      "none": "Bu kiracıda kayıtlı PIC yok.",
+      "remove": "PIC'i kaldır",
+      "confirmTitle": "{pic} kaldırılsın mı?",
+      "confirmBody": "Kiracının PIC'i silinir, koordinatörlük ve ağ geçmişi bir sonraki G0 hesabında kullanılmaz. İşlem denetim kaydına yazılır. Geri almak için kiracının PIC'i yeniden girmesi gerekir.",
+      "note": "Neden (zorunlu)",
+      "notePlaceholder": "ör. Gerçek sahip destek talebiyle itiraz etti",
+      "confirm": "Evet, kaldır",
+      "removing": "Kaldırılıyor…",
+      "cancel": "Vazgeç",
+      "removed": "PIC kaldırıldı ve denetim kaydına yazıldı.",
+      "history": "PIC geçmişi",
+      "historyEmpty": "Bu kiracının PIC geçmişi yok.",
+      "eventUpdated": "{from} → {to}",
+      "eventRemoved": "Yönetici kaldırdı: {pic}",
+      "refusals": "Reddedilen PIC denemeleri",
+      "eventRefused": "Başka hesapta kayıtlı: {pic}",
+      "eventRateLimited": "Sınır aşıldı: {pic}",
+      "refusalsCapped": "Günlük {cap} satır tavanına ulaşıldı: o gün sonraki reddedilen denemeler satır bırakmadı"
+    },
     "internalPlan": {
       "title": "İç plan ataması",
       "hint": "Ödeme olmadan plan verir (yalnız iç test için). Stripe senkronu bu atamayı ezmez. Discover seçmek iç planı geri alır. Not zorunludur ve denetim kaydına yazılır.",
@@ -4210,6 +5366,7 @@
       "LIVE_PROVIDER_SUBSCRIPTION": "Kiracının canlı bir ücretli aboneliği, pilotu ya da sözleşmesi var; önce onu sonlandırın.",
       "NOTE_REQUIRED": "Not zorunlu.",
       "TRIAL_PROTECTED": "Kiracı Stripe aboneliği olmayan bir deneme süresinde (ör. beta); iç plan atanamaz. Önce denemeyi sonlandırın.",
+      "PIC_CHANGED": "Kiracının PIC'i bu arada değişti ya da kaldırıldı. Güncel değere bakıp yeniden karar verin.",
       "PLATFORM_ADMIN_REQUIRED": "Bu işlem için platform yöneticisi olmanız gerekiyor.",
       "INVALID_INPUT": "Geçersiz seçim.",
       "UNKNOWN": "İşlem tamamlanamadı. Tekrar deneyin."
@@ -4380,6 +5537,8 @@
       "results": "{count, plural, =0 {İlan yok} other {# ilan}}",
       "resultsThisWeek": "Bu hafta yayınlanan: {count, plural, =0 {ilan yok} other {# ilan}}",
       "empty": "Bu filtrelere uyan ilan yok. Filtreleri genişletmeyi deneyin.",
+      "ingestionOffTitle": "Canlı ilan alımı şu anda kapalı",
+      "ingestionOffBody": "Funding & Tenders Portalı’ndan yeni partner ilanları şu an alınmıyor; bu yüzden liste boş olabilir. Alım açıldığında ilanlar burada görünür. İlanlara şimdilik portaldan bakabilirsiniz.",
       "loading": "Yükleniyor…",
       "loadMore": "Daha fazla göster",
       "error": "İlanlar yüklenemedi. Biraz sonra tekrar deneyin.",
@@ -4604,5 +5763,1064 @@
       "done": "Ön değerlendirme hazır",
       "failed": "Kontrol tamamlanamadı. Belgeleriniz duruyor; lütfen yeniden deneyin."
     }
+  },
+  "adminDesignSystem": {
+    "title": "Tasarım sistemi",
+    "intro": "src/components/ui altındaki ortak bileşenler. Tema anahtarıyla gündüz ve gece görünümünü karşılaştırın. Metinler örnektir.",
+    "buttons": "Buton",
+    "primary": "Birincil",
+    "secondary": "İkincil",
+    "danger": "Tehlikeli işlem",
+    "ghost": "Sade",
+    "small": "Küçük",
+    "disabled": "Pasif",
+    "inputs": "Giriş alanı",
+    "inputLabel": "Proje adı",
+    "inputHint": "Kısa ve açıklayıcı bir ad yazın.",
+    "inputPlaceholder": "Örnek proje",
+    "inputErrorLabel": "E-posta",
+    "inputError": "Geçerli bir e-posta adresi yazın.",
+    "cards": "Kart",
+    "cardTitle": "Kart başlığı",
+    "cardBody": "Kart gövdesinde ikincil metin böyle görünür.",
+    "table": "Tablo",
+    "tableCaption": "Örnek çağrı listesi",
+    "tableName": "Çağrı",
+    "tableOwner": "Sorumlu",
+    "tableStatus": "Durum",
+    "rowA": "Örnek çağrı A",
+    "rowB": "Örnek çağrı B",
+    "rowC": "Örnek çağrı C",
+    "rowOwner": "Örnek kurum",
+    "chips": "Chip",
+    "chipToggle": "Seçilebilir",
+    "chipStatic": "Yalnız etiket",
+    "chipRemovable": "Kaldırılabilir",
+    "chipRemove": "Kaldırılabilir filtresini kaldır",
+    "badges": "Rozet",
+    "badgeNeutral": "Taslak",
+    "badgeAccent": "Yeni",
+    "status": "Durum dili",
+    "statusOk": "Uygun",
+    "statusWarn": "Dikkat",
+    "statusBad": "Uygun değil",
+    "modal": "Modal",
+    "modalOpen": "Modalı aç",
+    "modalTitle": "Örnek modal",
+    "modalBody": "Odak bu pencerenin içinde kalır. Esc tuşu ya da Kapat düğmesi pencereyi kapatır ve odak açan düğmeye döner.",
+    "modalClose": "Kapat",
+    "modalConfirm": "Onayla",
+    "tabs": "Sekme",
+    "tabOne": "Genel",
+    "tabTwo": "Belgeler",
+    "tabThree": "Geçmiş",
+    "tabOneBody": "Genel sekmesinin içeriği.",
+    "tabTwoBody": "Belgeler sekmesinin içeriği.",
+    "tabThreeBody": "Geçmiş sekmesinin içeriği.",
+    "pagination": "Sayfalama",
+    "previous": "Önceki",
+    "next": "Sonraki"
+  },
+  "HomePage": {
+    "eyebrow": "Horizon Europe • Digital Europe • Eurostars İçin Uçtan Uca Platform",
+    "heroTitle": "AB Projelerinizi Fikirden Fonlamaya, <accent>Baştan Sona Yönetin</accent>",
+    "heroSubtitle": "Çağrı keşfinden CORDIS ortak istihbaratına, yapay zeka destekli konsept notu üretiminden AB hakem simülasyonu ve konsorsiyum masasına kadar tüm aşama-kapı (Stage-Gate) süreçlerini tek platformda birleştirin.",
+    "launchFree": "Ücretsiz Çalışma Alanı Başlatın",
+    "exploreOpenCalls": "Açık Çağrıları İncele",
+    "trustCordis": "CORDIS Ortak İstihbaratı",
+    "trustEvaluator": "AB Hakem Puanlama Simülatörü",
+    "mockProject1": "FLEX-GRID: Decarbonised Smart Grid Flexibility",
+    "mockProject2": "TWIN-HYDRO: AI Digital Twins for Hydrogen",
+    "mockProject3": "CIRC-PACK: Circular Bio Polymers for Packaging",
+    "mockProject4": "CLEAN-PORT: Zero-Emission Coastal Freight",
+    "methodologyLabel": "Metodoloji",
+    "methodologyTitle": "Fikirden Hibe İmzasına: 5 Aşamalı Kapı Modeli",
+    "methodologySubtitle": "Başarısız başvurulara boşa harcanan adam-gün eforunu sonlandırın. Her aşamada matematiksel eşikler ve yapay zeka puanlamasıyla ilerleyin.",
+    "gates": {
+      "g0Title": "Triage & Filtre",
+      "g0Desc": "Hedef çağrıya uyum skoru, TRL aralığı ve geçmiş başarı oranına (Base Rate) göre stratejik eleme.",
+      "g1Title": "Konsept Notu",
+      "g1Desc": "Mükemmeliyet (Excellence), Etki (Impact) ve Uygulama mimarisi AB standartlarında yapılandırılır.",
+      "g2Title": "Konsorsiyum",
+      "g2Desc": "CORDIS profillerinden eksik yetkinlik koltukları, koordinatör ve partnerler eşleştirilir.",
+      "g3Title": "Hakem Simülasyonu",
+      "g3Desc": "Teklif metni, bağımsız AB hakemi perspektifiyle 15 puan üzerinden taranır ve zayıf noktalar raporlanır.",
+      "g4Title": "Nihai Teslim",
+      "g4Desc": "Bütçe tabloları, PIC doğrulamaları ve Part A/B dosyaları AB Funding Portal formatında teslimata hazır hale gelir."
+    },
+    "modulesLabel": "Entegre Modül Mimarisi",
+    "modulesSubtitle": "Teklif yazımından ortak istihbaratına kadar her ihtiyaca özel tasarlanmış modüler araç seti.",
+    "modules": {
+      "m1Name": "CORDIS Ortak İstihbaratı",
+      "m1Desc": "Avrupalı kurumların geçmiş projeleri, aldığı AB hibesi (€) ve ağ merkezilik puanı.",
+      "m2Name": "Konsept Notu Mimarisi",
+      "m2Desc": "Horizon Europe, Eurostars ve ikili çağrılar için kör değerlendirme ve şablonlu konsept üretici.",
+      "m3Name": "Kanıt Paketi Deposu",
+      "m3Desc": "AB politika hedefleri (Green Deal, Digital Decade), etki verileri ve istatistik deposu.",
+      "m4Name": "Focal Point CRM",
+      "m4Desc": "Konsorsiyum ortakları, irtibat kişileri ve 60 günlük soğuma uyarıları ile kurumsal hafıza.",
+      "m5Name": "Aşama-Kapı Boru Hattı",
+      "m5Desc": "G0-G4 Kanban panosu, adam-gün takip aracı ve görev dağıtım takvimi.",
+      "m6Name": "Evaluator Lens (Hakem Simülatörü)",
+      "m6Desc": "Resmi AB hakem kriterleriyle Mükemmeliyet, Etki ve Uygulama bölümlerine yapay zeka denetimi.",
+      "m7Name": "TTO Hızlandırıcısı",
+      "m7Desc": "Üniversite ve araştırma merkezlerinin patent portföyünü AB çağrılarıyla otomatik eşleştirir.",
+      "m8Name": "Konsorsiyum Eşleştirme",
+      "m8Desc": "Coğrafi dağılım, bütçe kısıtları ve rol yetkinliklerine göre en uygun ortak önerileri.",
+      "m11Name": "Tam Başvuru Üreticisi",
+      "m11Desc": "Part A ve Part B başvuru dosyalarını resmi AB formatında tam metin olarak üreten motor."
+    },
+    "access": "Erişim:",
+    "moduleManifestCta": "Tüm Modül ve Eklenti Detaylarını İncele",
+    "cordisLabel": "Ağ & Ortak İstihbaratı",
+    "cordisHeading": "CORDIS Ağ Verisiyle <accent>En Güçlü Konsorsiyumu</accent> Kurun",
+    "cordisBody": "Avrupa Komisyonu geçmiş fonlama verileri üzerinde çalışan ağ analitiğimiz, hangi kurumların çağrılarda en yüksek koordinasyon ve kazanma oranına sahip olduğunu gösterir. PIC kodları, eigenvector merkeziliği ve ülke dağılımını tek tıkla analiz edin.",
+    "openPartnerSearch": "Ortak Arama Motorunu Dene",
+    "sampleCardTitle": "CORDIS Node Analytics",
+    "sampleBadge": "Örnek Görünüm",
+    "sampleOrgName": "Örnek Araştırma Merkezi",
+    "sampleOrgMeta": "PIC · Ülke · Kurum tipi",
+    "sampleStatCoordinator": "Koordinatörlük",
+    "sampleStatParticipations": "Toplam Katılım",
+    "sampleStatFunding": "Alınan Fon",
+    "sampleExplainer": "M1, her kurum için koordinatörlük geçmişini, AB katkısını ve ağ merkezilik puanını CORDIS kayıtlarından hesaplar. Değerler çalışma alanınızda gerçek veriyle dolar.",
+    "audienceHeading": "Tüm Ekosistem Paydaşları İçin Tek Çözüm",
+    "audiences": {
+      "smeTitle": "KOBİ’ler & Startuplar",
+      "smeDesc": "Eurostars, EIC Accelerator ve Horizon çağrılarına düşük adam-gün maliyeti ve yüksek puanla başvurun.",
+      "uniTitle": "Üniversiteler & TTO’lar",
+      "uniDesc": "Akademik buluş ve patent portföyünüzü Horizon Europe Cluster çağrılarıyla otomatik eşleştirin.",
+      "consultTitle": "AB Proje Danışmanları",
+      "consultDesc": "Çoklu müşteri çalışma alanlarını (Multi-tenant) tek panelden yönetin, teklif yazımını hızlandırın.",
+      "coordTitle": "Konsorsiyum Liderleri",
+      "coordDesc": "Çok ortaklı bütçe dağılımı, toplantı tutanakları (MoM) ve teslim takvimini eksiksiz yürütün."
+    },
+    "finalCtaHeading": "Bir Sonraki Horizon Europe Projenizi Bugün Başlatın",
+    "finalCtaRegister": "Hemen Ücretsiz Başlayın →",
+    "finalCtaPricing": "Fiyatlandırmayı İncele"
+  },
+  "LoginCard": {
+    "errLoginInitiate": "Giriş işlemi başlatılamadı.",
+    "errGeneric": "Bir hata oluştu.",
+    "errDemoLogin": "Demo girişi başarısız.",
+    "tabSignIn": "Giriş Yap",
+    "tabRegister": "Ücretsiz Kayıt Ol",
+    "registerTitle": "Ücretsiz Çalışma Alanı Açın",
+    "signInSubtitle": "Horizon Europe, Digital Europe ve Eurostars projelerinizi tek merkezden yönetin.",
+    "registerSubtitle": "1 dakika içinde kuruluşunuzu kaydedin ve AI proje araçlarını deneyimleyin.",
+    "close": "Kapat",
+    "inviteBlockedTitle": "Davet koduyla kayıt bu ortamda şu an kapalı.",
+    "notConfiguredTitle": "Giriş yapılandırılmamış.",
+    "notConfiguredBody": "Bu ortamda etkin bir giriş yöntemi yok. Lütfen yöneticinize başvurun.",
+    "continueGoogle": "Google ile Devam Et",
+    "orWithEmail": "veya e-posta ile",
+    "fullName": "Ad Soyad",
+    "fullNamePlaceholder": "Dr. Ahmet Yılmaz",
+    "orgName": "Kurum Adı",
+    "orgNamePlaceholder": "Ar-Ge Ltd. Şti.",
+    "workEmail": "Kurumsal E-posta Adresi",
+    "workEmailPlaceholder": "ad.soyad@kurum.com",
+    "password": "Şifre",
+    "passwordOptional": "Demo için serbest",
+    "processing": "İşlem Yapılıyor...",
+    "submitSignIn": "E-posta ile Giriş Yap →",
+    "submitRegister": "Çalışma Alanı Oluştur →",
+    "demoHeading": "⚡ Hızlı Demo Giriş Rolleri",
+    "passwordless": "Şifresiz Oturum",
+    "demoSignInArrow": "Giriş →"
+  },
+  "FirstContact": {
+    "fields": {
+      "senderOrganization": "Gönderen kurum",
+      "senderPerson": "Gönderen kişi",
+      "dataSource": "Kişi verisinin kaynağı",
+      "purpose": "İletişimin amacı",
+      "privacyPolicyUrl": "Gizlilik politikası bağlantısı",
+      "optOutUrl": "Tek tıkla ret bağlantısı"
+    },
+    "missingFields": "İlk mesaj eksik, kaydedilemez ve gönderilemez: {fields}",
+    "refusal": {
+      "blocked": "Bu kişi platformdaki kuruluşlardan e-posta almamayı seçti.",
+      "wait": "Bu kişiye şu an ilk mesaj gönderilemez. Daha sonra yeniden deneyin.",
+      "not-configured": "İlk mesaj kuralları yapılandırılmamış; gönderim kapalı."
+    }
+  },
+  "EmailOptOut": {
+    "title": "E-posta tercihi",
+    "invalidHeading": "Bu bağlantı geçersiz",
+    "invalidBody": "Bağlantı bozulmuş ya da eksik kopyalanmış olabilir. E-postadaki bağlantıyı yeniden açın.",
+    "footer": {
+      "decline": "Bu daveti reddediyorum",
+      "stopOrg": "Bu kurumdan e-posta almak istemiyorum",
+      "unsubscribe": "Bir daha e-posta almak istemiyorum"
+    },
+    "confirm": {
+      "decline": {
+        "heading": "Bu kurumun davetini reddedin",
+        "body": "Bu kurum size bir daha e-posta gönderemez. Başka kurumların davetleri bundan etkilenmez.",
+        "button": "Daveti reddet"
+      },
+      "stopOrg": {
+        "heading": "Bu kurumdan gelecek e-postaları durdurun",
+        "body": "Bu kurum size bir daha e-posta gönderemez. Diğer kurumlar bundan etkilenmez. Platformdaki hiçbir kurumdan e-posta almak istemiyorsanız, size gelen e-postadaki “Bir daha e-posta almak istemiyorum” bağlantısını kullanın.",
+        "button": "E-postaları durdur"
+      },
+      "unsubscribe": {
+        "heading": "E-posta listesinden çıkın",
+        "body": "Platformdaki hiçbir kurum bu adrese ilk iletişim e-postası gönderemez.",
+        "button": "Abonelikten çık"
+      }
+    },
+    "done": {
+      "decline": {
+        "heading": "Ret kaydedildi",
+        "body": "Bu kurum size bir daha e-posta gönderemez."
+      },
+      "stopOrg": {
+        "heading": "Kaydedildi",
+        "body": "Bu kurum size bir daha e-posta gönderemez."
+      },
+      "unsubscribe": {
+        "heading": "Abonelikten çıktınız",
+        "body": "Bu adrese artık ilk iletişim e-postası gönderilmeyecek."
+      },
+      "resubscribe": {
+        "heading": "Engel kaldırıldı",
+        "body": "Bu adrese artık e-posta gönderilebilir. Daha önce verdiğiniz ret ya da abonelikten çıkma tercihiniz geçersiz sayıldı."
+      }
+    },
+    "lift": {
+      "link": "Fikrimi değiştirdim, engeli kaldır",
+      "confirm": {
+        "heading": "Engeli kaldırın",
+        "body": "Bu adrese yeniden e-posta gönderilebilir hale gelecek. Bu adres için verdiğiniz ret ya da abonelikten çıkma tercihi geçersiz sayılacak.",
+        "button": "Engeli kaldır"
+      }
+    },
+    "request": {
+      "link": "Engeli kaldırmak için bağlantı isteyin",
+      "title": "Engeli kaldırma bağlantısı isteyin",
+      "intro": "E-posta adresinizi girin. Bu adres engelliyse adresinize bir bağlantı göndereceğiz.",
+      "emailLabel": "E-posta adresiniz",
+      "submit": "Bağlantı iste",
+      "sent": "Bu adres engelliyse adresinize bir bağlantı gönderdik. Gelen kutunuzu (ve spam klasörünü) kontrol edin.",
+      "invalidEmail": "Geçerli bir e-posta adresi girin.",
+      "mail": {
+        "subject": "Engel kaldırma bağlantısı / Link to lift the block",
+        "body": "Bu adresteki engelin kaldırılmasını istediniz. Aşağıdaki bağlantı engeli kaldırır. 30 gün geçerlidir. Bu isteği siz yapmadıysanız bu e-postayı yok sayın.",
+        "linkLabel": "Engeli kaldır"
+      }
+    },
+    "busy": {
+      "heading": "Çok fazla deneme",
+      "body": "Bir dakika sonra yeniden deneyin."
+    },
+    "error": {
+      "heading": "Bir sorun oluştu",
+      "body": "Engel kaldırılamadı. Birkaç dakika sonra yeniden deneyin."
+    }
+  },
+  "PersonDaysReport": {
+    "title": "Adam-Gün Raporu",
+    "subtitle": "Pipeline’ınızdaki tüm fırsatlara harcanan eforu takip edin.",
+    "queryFailed": "Efor kayıtları okunamadı. Sorun kaydedildi; lütfen birazdan tekrar deneyin.",
+    "byOpportunity": "Fırsata Göre",
+    "totalSummary": "Toplam: {hours} saat ({days} AG)",
+    "opportunity": "Fırsat",
+    "totalHours": "Toplam Saat",
+    "personDays": "Adam-Gün",
+    "emptyTitle": "Henüz efor kaydı yok.",
+    "emptyHint": "Bir fırsatın efor sekmesinden saat girdiğinizde burada görünür."
+  },
+  "projectIdea": {
+    "pageTitle": "Proje fikri girişi",
+    "pageIntro": "Bir proje fikrini özet, anahtar kelime, TRL ve hedef programlarıyla kaydedin.",
+    "trlCriterionHeading": "TRL kriteri",
+    "trlCriterionMissing": "Eksik.",
+    "trlCriterionMissingHint": "TRL değerlendirmesi için en az bir proje fikri gerekir.",
+    "trlCriterionGoToForm": "Proje fikri girişine git",
+    "trlCriterionPresent": "Proje fikri kaydı var; TRL değerlendirmesi bekleniyor.",
+    "formHeading": "Yeni proje fikri",
+    "errorSummaryTitle": "Formda düzeltilmesi gereken alanlar var.",
+    "field_title": "Başlık",
+    "field_summary": "Özet",
+    "field_keywords": "Anahtar kelimeler",
+    "field_trl": "TRL",
+    "field_targetPrograms": "Hedef programlar",
+    "fieldTitle": "Başlık",
+    "fieldSummary": "Özet",
+    "hintCount": "{count} / {max} karakter",
+    "fieldKeywords": "Anahtar kelimeler",
+    "keywordsPlaceholder": "ör. yapay zeka, sağlık, KOBİ",
+    "keywordsHint": "Virgülle ayırın, en fazla {max} anahtar kelime.",
+    "fieldTrl": "Teknoloji hazırlık seviyesi (TRL)",
+    "trlPlaceholder": "Seçiniz",
+    "trlHint": "1 (temel ilke) ile 9 (kanıtlanmış sistem) arasında.",
+    "trlOption": "TRL {n}",
+    "fieldTargetPrograms": "Hedef programlar",
+    "program_horizonEurope": "Horizon Europe",
+    "program_digitalEurope": "Digital Europe",
+    "program_eurostars": "Eurostars",
+    "program_interreg": "Interreg",
+    "program_life": "LIFE",
+    "submit": "Fikri kaydet",
+    "errorRequired": "Bu alan zorunlu.",
+    "errorTooLong": "Bu alan çok uzun.",
+    "errorTrlRequired": "TRL seçin.",
+    "errorTrlRange": "TRL 1 ile 9 arasında bir tam sayı olmalı.",
+    "errorKeywordsTooMany": "Anahtar kelime sayısı sınırı aşıyor.",
+    "errorKeywordTooLong": "Bir anahtar kelime çok uzun.",
+    "errorProgramRequired": "En az bir hedef program seçin.",
+    "errorProgramUnknown": "Geçersiz hedef program.",
+    "saving": "Kaydediliyor…",
+    "savedMessage": "\"{title}\" kaydedildi.",
+    "saveFailed": "Kayıt yapılamadı. Alanları kontrol edip tekrar deneyin.",
+    "listHeading": "Kayıtlı proje fikirleri",
+    "listEmpty": "Henüz proje fikri yok. TRL kriteri, ilk fikir kaydedilince karşılanır.",
+    "listColTitle": "Başlık",
+    "listColTrl": "TRL",
+    "listColPrograms": "Hedef programlar",
+    "listColCreated": "Kayıt tarihi",
+    "listColScore": "Çağrı puanı",
+    "listScoreUnavailable": "Puanlama bağlı değil"
+  },
+  "i18nCheck": {
+    "title": "i18n Denetimi ve Parite Kontrolü",
+    "subtitle": "TR ve EN arasında yerelleştirme anahtarı eşleşmesinin otomatik doğrulanması.",
+    "total_unique_keys": "Toplam Benzersiz Anahtar",
+    "tr_coverage": "TR Kapsamı",
+    "en_coverage": "EN Kapsamı",
+    "keys_count": "{n} anahtar",
+    "parity_ok_title": "%100 Yerelleştirme Eşleşmesi Sağlandı",
+    "parity_ok_desc": "Tüm anahtarlar hem messages/tr.json hem messages/en.json içinde mevcut.",
+    "parity_bad_title": "Eşleşme Farkları Bulundu",
+    "parity_bad_desc": "Bazı anahtarlar dillerden birinde eksik.",
+    "missing_en": "İngilizcede (EN) eksik:",
+    "missing_tr": "Türkçede (TR) eksik:"
+  },
+  "globalError": {
+    "title": "Bir Hata Oluştu",
+    "description": "Sistemde beklenmeyen bir hata meydana geldi:",
+    "unknownError": "Bilinmeyen Hata",
+    "retry": "Yeniden Dene"
+  },
+  "adminLayout": {
+    "homeLinkTitle": "Ana Sayfa",
+    "consoleTitle": "Yönetim Konsolu",
+    "consoleVersion": "Platform Konsolu v1.1",
+    "menuTitle": "Yönetim Menüsü",
+    "siteHomeTitle": "Site Ana Sayfasına Git",
+    "documentation": "Dokümantasyon",
+    "privacyDpa": "Gizlilik & DPA",
+    "auditTrails": "Denetim İzleri",
+    "footerProductName": "Platform Yönetim Konsolu",
+    "footerVersionLabel": "v1.1.0"
+  },
+  "adminNav": {
+    "cordisLabel": "CORDIS Ortak Verisi",
+    "cordisDesc": "K2 içe aktarma durumu ve kuyruğa alma",
+    "modulesLabel": "Modül Yönetimi",
+    "modulesDesc": "OFF, DEV, PILOT, ON geçişleri",
+    "tenantsLabel": "Kiracı Hesapları",
+    "tenantsDesc": "Kurum ve üye yönetimi",
+    "usersLabel": "Kullanıcılar",
+    "usersDesc": "Platform genelindeki hesaplar (salt okunur)",
+    "metricsLabel": "Başarı Ölçümü",
+    "metricsDesc": "Sistem başarı paneli (BE-18 bekliyor)",
+    "billingLabel": "Faturalama & Planlar",
+    "billingDesc": "Stripe paketleri & limitler",
+    "feedbackLabel": "Geri Bildirim Triyajı",
+    "feedbackDesc": "Beta kayıtları, P0–P3 önceliklendirme",
+    "alertsLabel": "Sistem Uyarıları",
+    "alertsDesc": "Hata ve geri bildirim uyarıları, çözüldü takibi",
+    "topicStatsLabel": "Taban Oranlar (K3)",
+    "topicStatsDesc": "Horizon Dashboard xlsx → TopicStat",
+    "documentsLabel": "Belgeler (K6 RAG)",
+    "documentsDesc": "Çalışma programı PDF → paylaşılan RAG",
+    "interregLabel": "Interreg & keep.eu",
+    "auditLabel": "Denetim Kayıtları",
+    "auditDesc": "Sistem olay geçmişi",
+    "blogLabel": "Blog Yönetimi",
+    "blogDesc": "İçerik, makale ve duyuru CRUD",
+    "settingsLabel": "Sistem Ayarları",
+    "settingsDesc": "Küresel konfigürasyon"
+  },
+  "adminAudit": {
+    "title": "Denetim Kayıtları",
+    "subtitle": "Sistem modül değişiklikleri, kapı kararları ve güvenlik olayları log geçmişi.",
+    "eventCount": "{count} Kayıtlı Olay",
+    "colEventType": "Event Type",
+    "colTarget": "Target",
+    "colTenantId": "Tenant ID",
+    "colActor": "Actor",
+    "colTimestamp": "Timestamp",
+    "actorSystem": "system",
+    "loadError": "Denetim kayıtları okunamadı (veritabanına ulaşılamıyor).",
+    "empty": "Henüz denetim kaydı yok."
+  },
+  "adminModules": {
+    "title": "Modül Yönetimi",
+    "loadError": "Kiracı listesi okunamadı (veritabanına ulaşılamıyor).",
+    "noTenants": "Kayıtlı kiracı yok — yönetilecek modül durumu bulunmuyor.",
+    "stateTitle": "Modül Durum Yöneticisi",
+    "stateDescription": "Kiracı hesapları için modül erişilebilirliğini (KAPALI, DEV, PILOT, AÇIK) yapılandırın.",
+    "selectTenant": "Kiracı Seç:",
+    "requires": "Gerektirir:",
+    "recommends": "Önerilir:",
+    "none": "Yok",
+    "plans": "Planlar:",
+    "updateFailed": "Modül durumu güncellenemedi.",
+    "cascadeTitle": "⚠️ Bağlantılı Kapatmayı Onaylayın",
+    "cascadeLead": "<strong>{module}</strong> kapatılırsa aşağıdaki bağlı modüller de otomatik olarak kapatılır:",
+    "cancel": "Vazgeç",
+    "disableDependents": "Bağlı Tüm Modülleri Kapat"
+  },
+  "adminUsers": {
+    "title": "Kullanıcılar",
+    "subtitle": "Platform genelindeki hesaplar. Bu ekran yalnızca okur; hiçbir kullanıcıyı değiştirmez.",
+    "loadError": "Kullanıcı listesi okunamadı (veritabanına ulaşılamıyor).",
+    "empty": "Kayıtlı kullanıcı yok.",
+    "userCount": "{count} kullanıcı",
+    "tableCaption": "Platform kullanıcı listesi",
+    "colName": "Ad",
+    "colEmail": "E-posta",
+    "colRole": "Rol",
+    "colMemberships": "Üyelik",
+    "colStatus": "Durum",
+    "colCreatedAt": "Oluşturulma",
+    "noName": "İsimsiz",
+    "roleAdmin": "Platform yöneticisi",
+    "roleUser": "Kullanıcı",
+    "statusActive": "Aktif",
+    "statusDeleted": "Silinmiş"
+  },
+  "adminMetrics": {
+    "title": "Başarı Ölçümü",
+    "subtitle": "Sistem başarı paneli (şartname §14). Değerler BE-18 hesaplamasından gelir.",
+    "badge": "BE-18 bekliyor",
+    "waitingTitle": "BE-18 bekliyor",
+    "waitingBody": "Bu panel BE-18 (NG-44) hesaplamaları bağlanana kadar gerçek veri göstermez. Bu ekrandaki değerler ölçülmüş bir kaynağa bağlanana kadar boş bırakılır.",
+    "waitingValueLabel": "Değer henüz yok: BE-18 bekliyor",
+    "tableCaption": "Başarı ölçüm metrikleri",
+    "colMetric": "Metrik",
+    "colValue": "Değer",
+    "metrics": {
+      "applications": "Başvuru sayısı",
+      "acceptanceRate": "Kabul oranı",
+      "jointResponseRate": "Ortak yanıt oranı"
+    }
+  },
+  "adminSettingsPage": {
+    "title": "Sistem & Küresel Konfigürasyon",
+    "subtitle": "Platform geneli SMTP e-posta sunucusu, AI model sağlayıcıları ve veritabanı RLS politikaları.",
+    "dbSectionTitle": "Veritabanı & RLS Güvenliği",
+    "driverAdapterLabel": "Driver Adapter:",
+    "vectorExtensionLabel": "Vector Extension:",
+    "vectorValue": "pgvector 1536d",
+    "aiSectionTitle": "YZ (AI) Model Yapılandırması"
+  },
+  "adminSmtp": {
+    "cardTitle": "SMTP E-posta Sunucusu",
+    "cardDescription": "Ekip davetleri ve sistem bildirimleri bu SMTP sunucusundan gider. Ayarlar sunucu ortam değişkenlerinden okunur (SMTP_*); buradan değiştirilemez.",
+    "statusConfigured": "Yapılandırılmış",
+    "statusNotConfigured": "Yapılandırılmamış",
+    "rowHost": "SMTP Sunucu (SMTP_HOST)",
+    "rowPort": "Port (SMTP_PORT)",
+    "rowSecure": "Bağlantı (SMTP_SECURE)",
+    "rowUser": "Kullanıcı (SMTP_USER)",
+    "rowFrom": "Gönderen (SMTP_FROM)",
+    "secureTls": "SSL / TLS",
+    "secureStarttls": "STARTTLS",
+    "noAuth": "kimlik doğrulamasız",
+    "notConfiguredWarning": "SMTP_HOST ayarlı değil: hiçbir e-posta gönderilmiyor. Üretimde her gönderim denemesi bir SystemAlert kaydı açar.",
+    "testAddressLabel": "Test e-postası adresi",
+    "testAddressPlaceholder": "Test e-postası adresi (Örn: test@domain.com)",
+    "sending": "Gönderiliyor...",
+    "testButton": "SMTP Test Et",
+    "testSent": "Test e-postası SMTP sunucusuna teslim edildi: {email}",
+    "invalidAddress": "Lütfen geçerli bir test e-postası adresi giriniz.",
+    "notConfiguredError": "SMTP yapılandırılmamış (SMTP_HOST boş); e-posta gönderilemez.",
+    "sendFailed": "SMTP gönderimi başarısız: {error}",
+    "sendUnexpected": "Test e-postası gönderilemedi."
+  },
+  "evidence": {
+    "addTitle": "Kanıt Ekle",
+    "titleLabel": "Başlık",
+    "titlePlaceholder": "örn. ISO 9001 Sertifikası",
+    "kindLabel": "Tür",
+    "kindStat": "İstatistik",
+    "kindPriorResult": "Önceki Sonuç",
+    "kindTrl": "TRL Doğrulaması",
+    "kindLetter": "Mektup",
+    "kindReference": "Referans",
+    "kindPublication": "Yayın",
+    "kindCertificate": "Sertifika",
+    "validUntilLabel": "Geçerlilik Bitişi (İsteğe bağlı)",
+    "bodyLabel": "Metin / Özet",
+    "bodyPlaceholder": "Kanıtın ana metni...",
+    "tagsLabel": "Etiketler (virgülle ayırın)",
+    "tagsPlaceholder": "örn. yapay zeka, sağlık, kobi",
+    "uploadLabel": "Dosya Yükle",
+    "uploadHint": "Dosya seçmek için tıklayın veya sürükleyip bırakın",
+    "cancel": "İptal",
+    "uploading": "Yükleniyor...",
+    "save": "Kanıtı Kaydet",
+    "pageTitle": "Kanıt & Yetkinlik Deposu (Evidence Pack)",
+    "pageDescription": "Kuruluşunuzun temel yetkinliklerini, sertifikalarını, mali raporlarını ve geçmiş proje başarılarını tek bir merkezde toplayın. Doğrulanmış belgeleri yükleyerek AB teklif yazımında doğrudan kanıt belgesi olarak kullanın.",
+    "topicStat": {
+      "title": "Konuya göre başarı oranları",
+      "description": "Horizon Dashboard'dan içe aktarılan konu bazlı istatistiktir. Bu oranlar sizin kanıtınız değildir; kurum tipine göre karşılaştırma içindir.",
+      "highlightNote": "Öne çıkan tip, profilinizdeki kurum tipinden gelir; filtreden değiştirebilirsiniz.",
+      "filterLabel": "Kurum tipi",
+      "filterAll": "Tümü",
+      "highlightBadge": "Kurumunuzun tipi",
+      "unspecified": "Kurum tipi belirtilmemiş",
+      "unknownGroup": "Diğer / tanınmayan kod: {code}",
+      "truncated": "Yalnız en yeni {limit} kayıt gösteriliyor; daha eski kayıtlar bu ekranda yer almıyor.",
+      "allCountries": "Tüm ülkeler",
+      "rateLabel": "Başarı oranı",
+      "proposalsFunded": "Başarılı {funded} / başvuru {proposals}",
+      "sourceLabel": "Kaynak: {source}",
+      "recordLabel": "Kayıt: {id}",
+      "empty": "Bu filtre için oranı olan konu kaydı yok.",
+      "org": {
+        "HES": "Yükseköğretim / eğitim kurumu",
+        "REC": "Araştırma kuruluşu",
+        "PRC": "Özel sektör (KOBİ dahil)",
+        "PUB": "Kamu kurumu",
+        "OTH": "Diğer (STK, küme vb.)"
+      }
+    }
+  },
+  "pipelineBoard": {
+    "unassigned": "Atanmadı"
+  },
+  "m18": {
+    "title": "Müşteri Satış Hattı",
+    "tabs": {
+      "panel": "Genel Bakış",
+      "leads": "Müşteri Kurumlar",
+      "pipeline": "Satış Hattı",
+      "tasks": "Görevler",
+      "import": "İçe aktar",
+      "duplicates": "Kopyalar"
+    },
+    "panel": {
+      "heading": "Müşteri Satış Hattı",
+      "leadsCount": "Kurum",
+      "openDeals": "Açık fırsat",
+      "openTasks": "Açık görev",
+      "goLeads": "Kurumlara git",
+      "goPipeline": "Satış hattına git",
+      "goTasks": "Görevlere git"
+    },
+    "leads": {
+      "heading": "Müşteri kurumlar",
+      "empty": "Henüz kurum yok.",
+      "searchLabel": "Ara",
+      "searchPlaceholder": "Kurum adı",
+      "lifecycleLabel": "Durum",
+      "lifecycleAll": "Tümü",
+      "colName": "Kurum",
+      "colType": "Tür",
+      "colProvince": "İl",
+      "colLifecycle": "Durum",
+      "colUpdated": "Güncellendi",
+      "newLead": "Yeni kurum",
+      "nameLabel": "Kurum adı",
+      "legalNameLabel": "Ticaret unvanı",
+      "provinceLabel": "İl plaka kodu (ör. 06)",
+      "websiteLabel": "Web sitesi",
+      "sizeLabel": "Ölçek",
+      "submit": "Kurumu ekle",
+      "created": "Kurum eklendi.",
+      "duplicateNotice": "Bu isimde bir kurum zaten var. Kopya birleştirme ekranından inceleyebilirsiniz.",
+      "openLead": "Aç",
+      "limitNote": "En fazla 50 kayıt gösterilir."
+    },
+    "lifecycle": {
+      "LEAD": "Aday",
+      "CLIENT": "Müşteri",
+      "DISQUALIFIED": "Elendi"
+    },
+    "size": {
+      "MICRO": "Mikro",
+      "SMALL": "Küçük",
+      "MEDIUM": "Orta",
+      "LARGE": "Büyük"
+    },
+    "lead": {
+      "backToList": "Kurumlara dön",
+      "notFound": "Kurum bulunamadı.",
+      "contactsHeading": "İletişim kişileri",
+      "noContacts": "Kayıtlı kişi yok.",
+      "dealsHeading": "Fırsatlar",
+      "noDeals": "Bu kurumda fırsat yok.",
+      "doNotContact": "Aramayın",
+      "fullName": "Ad soyad",
+      "title": "Unvan",
+      "email": "E-posta",
+      "phone": "Telefon",
+      "website": "Web sitesi",
+      "legalName": "Ticaret unvanı",
+      "hideContact": "Kişiyi kaldır",
+      "hideContactTitle": "Bu kişi kaldırılsın mı?",
+      "hideContactBody": "Kişi hemen listelerden kaldırılır. {days} gün sonra kişi ve temas kayıtları kalıcı olarak silinir. Bu işlem geri alınamaz.",
+      "hideContactConfirm": "Kişiyi kaldır",
+      "hideContactCancel": "Vazgeç",
+      "hideContactClose": "Kapat",
+      "hideContactFailed": "Kişi kaldırılamadı. Lütfen tekrar deneyin."
+    },
+    "deal": {
+      "heading": "Yeni fırsat",
+      "titleLabel": "Fırsat adı",
+      "feeLabel": "Tahmini ücret",
+      "feeHelp": "Tutar, para birimi ile birlikte (ör. 1500,00)",
+      "currencyLabel": "Para birimi",
+      "submit": "Fırsat aç",
+      "created": "Fırsat açıldı."
+    },
+    "pipeline": {
+      "heading": "Satış hattı",
+      "empty": "Bu aşamada fırsat yok.",
+      "moveLabel": "Aşama",
+      "lostReasonLabel": "Kayıp nedeni",
+      "moved": "Aşama güncellendi.",
+      "columnTitle": "{stage} ({count})",
+      "openDeal": "Kurum: {org}",
+      "fee": "Tahmini ücret"
+    },
+    "stage": {
+      "NEW": "Yeni",
+      "QUALIFIED": "Nitelikli",
+      "CONTACTED": "İletişime geçildi",
+      "DISCOVERY_MEETING": "Keşif toplantısı",
+      "ELIGIBILITY_ANALYSIS": "Uygunluk analizi",
+      "PROPOSAL": "Teklif",
+      "CONTRACT": "Sözleşme",
+      "APPLICATION_PREP": "Başvuru hazırlığı",
+      "SUBMITTED": "Gönderildi",
+      "WON": "Kazanıldı",
+      "REJECTED": "Reddedildi",
+      "LOST": "Kayıp"
+    },
+    "tasks": {
+      "heading": "Görevler",
+      "empty": "Açık görev yok.",
+      "colTask": "Görev",
+      "colDeal": "Fırsat",
+      "colDue": "Son tarih",
+      "colStatus": "Durum",
+      "open": "Açık",
+      "done": "Tamamlandı",
+      "markDone": "Tamamla",
+      "markOpen": "Geri al",
+      "auto": "Otomatik",
+      "newTask": "Yeni görev",
+      "titleLabel": "Görev",
+      "dueLabel": "Son tarih",
+      "submit": "Görev ekle",
+      "created": "Görev eklendi.",
+      "toggled": "Görev güncellendi.",
+      "dealLabel": "Fırsat"
+    },
+    "errors": {
+      "INVALID": "Girdiler geçersiz. Alanları kontrol edin.",
+      "NOT_FOUND": "Kayıt bulunamadı.",
+      "DUPLICATE": "Bu kurum zaten var.",
+      "TRANSITION": "Bu aşama geçişine izin verilmiyor.",
+      "FAILED": "İşlem tamamlanamadı. Tekrar deneyin."
+    },
+    "common": {
+      "noData": "Veri yok",
+      "required": "Zorunlu alan"
+    },
+    "import": {
+      "heading": "Kurum içe aktarma",
+      "intro": "CSV dosyası seçin. Sütunlar başlıklardan otomatik eşleşir; eşleşmeyi düzeltip önizlemeden sonra içe aktarın. Aynı isimli ve aynı ilde olan kurumlar atlanır.",
+      "fileLabel": "CSV dosyası",
+      "fileHelp": "Ayırıcı virgül, noktalı virgül veya sekme olabilir. Kurum adı zorunludur. En fazla 5.000 satır.",
+      "mappingHeading": "Sütun eşleşmesi",
+      "notMapped": "— eşleşmesin —",
+      "field": {
+        "name": "Kurum adı",
+        "legalName": "Yasal ad",
+        "provinceCode": "İl kodu (plaka)",
+        "website": "Web sitesi",
+        "sizeBand": "Ölçek"
+      },
+      "countTotal": "{count} satır",
+      "countValid": "{count} içe aktarılacak",
+      "countInvalid": "{count} hatalı",
+      "countDuplicate": "{count} kopya (atlanır)",
+      "invalidHeading": "Hatalı satırlar",
+      "duplicateHeading": "Atlanan kopyalar",
+      "colRow": "Satır",
+      "colName": "Kurum adı",
+      "colFields": "Hatalı alan",
+      "colReason": "Neden",
+      "reason": {
+        "FILE": "Dosyanın içinde aynı kayıt var",
+        "EXISTING": "Zaten kayıtlı"
+      },
+      "submit": "İçe aktar ({count})",
+      "imported": "İçe aktarıldı: {created} kayıt. Atlanan kopya: {skipped}. Hatalı satır: {invalid}."
+    },
+    "intake": {
+      "dealTitle": "{organisation} — Fon Hazırlık Karnesi",
+      "firstContactTask": "Fon Hazırlık Karnesi’ni dolduran kişiyle ilk görüşmeyi yap",
+      "activityNote": "Fon Hazırlık Karnesi (iç ön değerlendirme): {total}/100, düzey {level}"
+    },
+    "duplicates": {
+      "heading": "Olası kopya kurumlar",
+      "intro": "Benzer isimli kurumlar burada listelenir. Birini seçip diğerini ona birleştirin: ilişkili kişiler, fırsatlar, görevler ve eşleşmeler taşınır. Birleştirilen kayıt silinmez, arşivlenir.",
+      "empty": "Olası kopya bulunmadı.",
+      "reason": {
+        "TAX_NUMBER": "Aynı vergi numarası",
+        "DEDUPE_KEY": "Aynı normalleştirilmiş ad ve il",
+        "SIMILAR_NAME": "Benzer ad"
+      },
+      "strength": {
+        "EXACT": "Kesin eşleşme",
+        "LIKELY": "Muhtemelen aynı",
+        "POSSIBLE": "Olabilir"
+      },
+      "similarity": "Benzerlik %{percent}",
+      "keepLegend": "Tutulacak kayıt",
+      "mergeButton": "Birleştir",
+      "merged": "Birleştirildi: {contacts} kişi ve {deals} fırsat taşındı."
+    },
+    "ai": {
+      "label": "İç ön değerlendirme — resmî puan değildir",
+      "enrichHeading": "Web sitesinden zenginleştirme (YZ)",
+      "enrichHint": "Kurumun kendi web sitesinden en çok 5 sayfa okunur (robots.txt'ye uyulur). Öneriler siz onaylamadan kayda yazılmaz. Bir sayfa okunabildiyse {credits} YZ kredisi düşer.",
+      "enrichNoWebsite": "Bu kurumun kayıtlı bir web sitesi yok.",
+      "enrichRun": "Öneri al",
+      "enrichEmpty": "Sayfalarda kayda eklenecek yeni bir bilgi bulunamadı.",
+      "enrichApply": "Seçilenleri kayda yaz",
+      "enrichApplied": "Seçilen alanlar kayda yazıldı.",
+      "enrichSources": "Kaynak sayfalar",
+      "enrichDraftLabel": "YZ taslağı — onaylamadan kayda yazılmaz",
+      "enrichNothingSelected": "En az bir alan seçin.",
+      "field": {
+        "legalName": "Ticari unvan",
+        "district": "İlçe",
+        "sizeBand": "Ölçek",
+        "themes": "Konu alanları",
+        "sectorCodes": "NACE kodları"
+      },
+      "eligibilityHeading": "Uygunluk ön raporu (YZ)",
+      "eligibilityHint": "Kurum × çağrı için iç ön değerlendirme taslağı. Taslak, onaylanmadan M18 dışına çıkmaz. {credits} YZ kredisi düşer.",
+      "eligibilityNoCalls": "Bu kurum henüz bir çağrıyla eşleşmedi; önce bir eşleşme ya da çağrılı fırsat ekleyin.",
+      "callLabel": "Çağrı",
+      "eligibilityRun": "Ön rapor oluştur",
+      "eligibilityCreated": "Ön rapor taslağı oluşturuldu.",
+      "reportsHeading": "Ön raporlar",
+      "noReports": "Henüz ön rapor yok.",
+      "status": {
+        "DRAFT": "Taslak — onay bekliyor",
+        "APPROVED": "Onaylandı"
+      },
+      "approve": "Onayla",
+      "approved": "Ön rapor onaylandı.",
+      "pending": "Çalışıyor…",
+      "errors": {
+        "NO_WEBSITE": "Bu kurumun kayıtlı bir web sitesi yok.",
+        "SITE_UNAVAILABLE": "Web sitesi okunamadı (adres geçersiz, robots.txt izin vermiyor ya da site yanıt vermedi). Kredi düşmedi.",
+        "BAD_ANSWER": "YZ yanıtı okunamadı. Tekrar deneyin.",
+        "NO_CREDITS": "YZ krediniz yetersiz."
+      }
+    },
+    "autoTasks": {
+      "new": {
+        "first-contact": "İlk iletişimi kur"
+      },
+      "qualified": {
+        "contact-decision-maker": "Karar vericiyle iletişime geç"
+      },
+      "contacted": {
+        "book-discovery-meeting": "Keşif toplantısı ayarla"
+      },
+      "discovery": {
+        "send-meeting-notes": "Toplantı notlarını gönder"
+      },
+      "eligibility": {
+        "check-call-rules": "Çağrı kurallarına uygunluğu kontrol et"
+      },
+      "proposal": {
+        "send-quote": "Teklifi gönder",
+        "follow-up": "Teklif için takip et"
+      },
+      "contract": {
+        "collect-signature": "Sözleşme imzasını al"
+      },
+      "application": {
+        "document-checklist": "Başvuru belge listesini hazırla"
+      },
+      "submitted": {
+        "record-reference": "Başvuru referans numarasını kaydet"
+      },
+      "won": {
+        "kickoff": "Başlangıç toplantısını planla"
+      },
+      "lost": {
+        "reengage": "Müşteriyle yeniden iletişime geç"
+      }
+    }
+  },
+  "ngPlan": {
+    "metaTitle": "Plan ve deneme süresi",
+    "title": "Plan ve deneme süresi",
+    "subtitle": "Kurumunuzun planı, deneme süresi ve {brand} katmanlarının karşılaştırması.",
+    "currentPlanLabel": "Mevcut planınız",
+    "currentBadge": "Mevcut plan",
+    "tier": {
+      "free": "Ücretsiz Kontrol",
+      "basic": "Temel",
+      "professional": "Profesyonel",
+      "enterprise": "Kurumsal"
+    },
+    "trial": {
+      "title": "Deneme süresi",
+      "noneBody": "Şu an süren bir deneme yok.",
+      "runningBadge": "Deneme sürüyor",
+      "endedBadge": "Deneme bitti",
+      "daysLeft": "{days, plural, one {# gün kaldı} other {# gün kaldı}}",
+      "endsAt": "Bitiş",
+      "endedAt": "Sona erdi",
+      "runningEndPlan": "Deneme bitince hesabınız {plan} planına geçer.",
+      "endedPlan": "Hesabınız şimdi {plan} planında.",
+      "localTimeNote": "Saatler tarayıcınızın saat diliminde ({tz})."
+    },
+    "plans": {
+      "title": "Planları karşılaştırın",
+      "body": "Fiyatlar ve özellikler katalogdan okunur. Satın alma henüz açık değil.",
+      "currencyLegend": "Para birimi",
+      "intervalLegend": "Ödeme dönemi",
+      "currency": {
+        "TRY": "TL",
+        "EUR": "Avro"
+      },
+      "interval": {
+        "year": "Yıllık",
+        "month": "Aylık"
+      },
+      "perInterval": {
+        "year": "/ yıl",
+        "month": "/ ay"
+      },
+      "priceSoon": "Fiyat yakında",
+      "priceSoonNote": "Fiyat açıklanınca buradan satın alabileceksiniz.",
+      "free": "Ücretsiz",
+      "freeNote": "Deneme bitince ya da plan seçilmezse kullanılan plan.",
+      "contact": "İletişime geçin",
+      "contactNote": "Bu plan ön kayıtla sunulur; satış ekibimiz sizinle görüşür.",
+      "buySoon": "Satın alma yakında",
+      "matrixCaption": "Planlara göre özellikler ve sınırlar",
+      "featureColumn": "Özellik",
+      "matrixScrollLabel": "Özellik tablosu, yatay kaydırılabilir",
+      "included": "Dahil",
+      "notIncluded": "Dahil değil",
+      "unlimited": "Sınırsız",
+      "empty": "Katalogda gösterilecek plan yok."
+    },
+    "feature": {
+      "org_profile": "Kurum profili",
+      "eligibility_check": "Uygunluk kontrolü",
+      "call_search": "Çağrı arama ve uygunluk filtresi",
+      "trl_score": "TRL uyum puanı",
+      "apply_decision": "Başvur / vazgeç kaydı",
+      "newsletter": "Uygun çağrı bülteni",
+      "partner_search": "Ortak bulma",
+      "outreach": "Ortağa ulaşma (davet, hatırlatma)",
+      "similar_projects": "Benzer fonlanmış projeler",
+      "seats": "Kullanıcı sayısı",
+      "ai_writing_monthly": "YZ yazım işlemi"
+    },
+    "limit": {
+      "default": "{count}",
+      "eligibility_check": "Ayda {count}",
+      "seats": "{count} kullanıcı",
+      "ai_writing_monthly": "Ayda {count}"
+    },
+    "error": {
+      "sessionTitle": "Oturum gerekli",
+      "sessionBody": "Planınızı görmek için bir kuruma bağlı hesapla giriş yapın.",
+      "sessionCta": "Giriş yap",
+      "catalogueTitle": "Plan kataloğu şu an hazır değil",
+      "catalogueBody": "Planlar yüklenemedi. Bu bir kurulum eksiği; destek ekibi bilgilendirildi. Lütfen daha sonra tekrar deneyin.",
+      "unknownTitle": "Bu bölüm yüklenemedi",
+      "unknownBody": "Bir sorun oluştu. Sayfayı yenileyip tekrar deneyin."
+    }
+  },
+  "ngGate": {
+    "NG_FEATURE_NOT_IN_PLAN": "Bu özellik mevcut planınızda yok. Kullanmak için planınızı yükseltin.",
+    "NG_ROLE_FORBIDDEN": "Rolünüz bu özelliği kullanmaya yetmiyor. Kurum yöneticinize başvurun.",
+    "NG_MODULE_CLOSED": "Bu özelliğin bağlı olduğu modül kurumunuzda kapalı. Kurum yöneticiniz açabilir.",
+    "NG_PLAN_LIMIT_REACHED": "Planınızın bu dönemlik kullanım sınırına ulaşıldı. Sınırı artırmak için planınızı yükseltin.",
+    "pageTitle": "Bu özellik şu anda kullanılamıyor"
+  },
+  "callPrep": {
+    "shortPreparation": "Hazırlık süresi kısa: {days, plural, =0 {{stage}. aşamanın son tarihi bugün} other {{stage}. aşama son tarihine # gün kaldı}}. Platformun hazırlık eşiği {threshold} gün.",
+    "summaryLabel": "Taslak / iç ön değerlendirme",
+    "summaryStale": "Bu özet, çağrı metni ya da belge listesi değişmeden önce üretildi."
+  },
+  "GateScreen": {
+    "back": "Fırsat ayrıntısına dön",
+    "internalLabel": "İç ön değerlendirme — resmî karar değildir",
+    "title": "{gate} kapısı",
+    "tab": "{gate} kapısı",
+    "tabsLabel": "Kapı ekranları",
+    "stageNow": "Şu anki aşama: {stage}",
+    "latestPassed": "Son karar: geçti ({date})",
+    "latestFailed": "Son karar: geçmedi ({date})",
+    "latestNone": "Bu kapı için kayıtlı karar yok",
+    "missingHeading": "Eksikler",
+    "missingNone": "Kapı motoru bu kapı için eksik bulmadı.",
+    "infoHeading": "Kapıyı henüz durdurmayan kayıtlar",
+    "rulePending": "kural beklemede",
+    "ruleOff": "kural kapalı — patron kararı",
+    "checklistHeading": "Kapı koşulları",
+    "stateOk": "Tamam",
+    "stateMissing": "Eksik",
+    "none": "yok",
+    "complete": "Tamam",
+    "approve": "{gate} kapısını onayla",
+    "approving": "Onaylanıyor…",
+    "approveDisabledHint": "Eksikler giderilmeden onay verilemez.",
+    "resultPassed": "{gate} kapısı onaylandı ve karar kaydedildi.",
+    "resultFailed": "{gate} kapısı geçilmedi; karar kaydedildi.",
+    "answer": {
+      "yes": "Hazır",
+      "no": "Hazır değil",
+      "unknown": "Bilinmiyor"
+    },
+    "pic": {
+      "present": "Kayıtlı",
+      "missing": "Kayıtlı değil"
+    },
+    "risk": {
+      "reapproval": "Riskli başlangıç: bağlı çağrı G0 kararından sonra değişti ve fırsat G0'ın ilerisinde. G0 yeniden onaylanmadan sonraki aşamalarda yapılan iş geçerli bir karara dayanmıyor.",
+      "work_before_pass": "Riskli başlangıç: {gate} kapısı geçilmeden sonraki aşamanın işine başlandı (onaylı ortak koltuğu var)."
+    },
+    "g0": {
+      "score": "G0 puanı",
+      "scoreValue": "{score} / 100 (eşik {min})",
+      "scoreNone": "Hesaplanamadı (eşik {min})",
+      "pic": "PIC",
+      "euLogin": "EU Login",
+      "lear": "LEAR",
+      "participation": "Katılım kararı",
+      "participationYes": "Alındı ({date})",
+      "participationNo": "Alınmadı",
+      "scoreHint": "Puan; konu eşleşmesi ve kurum geçmişinden hesaplanır. Veri yoksa puan çıkmaz.",
+      "topicStatsLink": "Konu başarı oranlarını yönet (yönetici)",
+      "picLink": "PIC'i profil ayarlarında düzenle"
+    },
+    "input": {
+      "saveFailed": "Kayıt yapılamadı; yeniden deneyin.",
+      "saving": "Kaydediliyor…",
+      "save": "Kaydet",
+      "saved": "Kaydedildi",
+      "participationForm": "Katılım kararı",
+      "participationApproved": "Katılım onaylandı",
+      "decisionAt": "Karar tarihi",
+      "decisionRef": "Karar referansı"
+    },
+    "g1": {
+      "partners": "Ortak sayısı",
+      "partnersValue": "{filled} / {total} koltuk dolu",
+      "critical": "Kritik roller",
+      "criticalNone": "Tanımlı kritik rol yok",
+      "criticalValue": "{count} kritik rol; dolmayan: {unfilled}",
+      "backup": "Yedek adaylar",
+      "loi": "Niyet mektupları",
+      "budgetShare": "Bütçe payı (onaylı)",
+      "missingFor": "Eksik: {roles}"
+    },
+    "pendingRule": {
+      "nda": "NDA durumu",
+      "budgetThreshold": "Bütçe eşiği",
+      "partnerWithdrawal": "Ortak çekilmesi"
+    },
+    "error": {
+      "TENANT_SCOPE_REQUIRED": "Oturum bulunamadı; yeniden giriş yapın.",
+      "OPPORTUNITY_NOT_FOUND": "Fırsat bulunamadı.",
+      "GATE_OUT_OF_ORDER": "Bu kapı fırsatın şu anki aşamasında çalıştırılamaz.",
+      "GATE_EVALUATION_FAILED": "Kapı değerlendirilemedi; daha sonra yeniden deneyin."
+    }
+  },
+  "Expert": {
+    "assignments": {
+      "title": "Uzman çağrıları",
+      "intro": "Size atanmış çağrılar. Uygunluk kararı yalnızca bunlarda verilir. Bir çağrıya atanmak, o çağrının fırsatlarını açmaz.",
+      "empty": "Size atanmış bir çağrı yok.",
+      "assignedTitle": "Atandığım çağrılar"
+    },
+    "call": {
+      "internal": "İç ön değerlendirme. Bu karar resmî bir puan veya hakem kararı değildir.",
+      "eligibilityTitle": "Uygunluk onayı",
+      "current": "Mevcut karar",
+      "none": "Henüz karar yok",
+      "approve": "Uygun",
+      "reject": "Uygun değil",
+      "disabled": "Bu kiracıda uygunluk onayı kapalı.",
+      "APPROVED": "Uygun",
+      "REJECTED": "Uygun değil",
+      "notAssigned": "Bu çağrıya atanmadınız. Uygunluk kararı yalnızca size atanmış çağrılarda verilir."
+    },
+    "catalog": {
+      "title": "Çağrı kataloğu",
+      "intro": "Tüm çağrılar, atanmış olsun olmasın. Atanmadığınız bir çağrıda kiracının değerlendirme verisi gösterilmez.",
+      "empty": "Katalogda çağrı yok.",
+      "pages": "Katalog sayfaları",
+      "previous": "Önceki sayfa",
+      "next": "Sonraki sayfa"
+    }
+  },
+  "ContactLog": {
+    "summaryRule": "Temas notuna kişinin adını yazmayın; yalnız kurum ve rolünü yazın (ör. \"Kurum A — satın alma sorumlusu\"). Kişi bilgisi için kişi kaydını kullanın.",
+    "refusal": {
+      "notFound": "Fırsat bulunamadı.",
+      "notApplied": "Kişiye bağlı temas notu yalnız başvuru kararından sonra yazılabilir.",
+      "personNotFound": "Kişi kaydı bulunamadı.",
+      "contactDetailsInSummary": "Not e-posta adresi veya telefon numarası içeriyor. İletişim bilgisini nottan çıkarın; kişi kaydını kullanın.",
+      "invalidInput": "Geçersiz temas kaydı."
+    }
+  },
+  "SimilarProjects": {
+    "title": "Benzer fonlanmış projeler",
+    "subtitle": "Bu konuya yakın, CORDIS'te kayıtlı fonlanmış projeler; program, konsorsiyum ve bütçe CORDIS kaydından.",
+    "loading": "Benzer projeler aranıyor…",
+    "error": "Benzer projeler şu an yüklenemedi.",
+    "locked": "Benzer fonlanmış projeleri görmek için planınızı yükseltin.",
+    "upgradeCta": "Planı yükselt",
+    "noData": "Veri hazırlanıyor: CORDIS proje kayıtları henüz içe aktarılmadı; benzer projeler hazır olduğunda burada görünecek.",
+    "noMatch": "Bu konu için CORDIS'te benzer fonlanmış proje bulunamadı.",
+    "insufficient": "Yalnız {count, plural, other {# benzer proje}} bulundu (hedef en az {minimum, number}). Sonuçları dikkatle yorumlayın.",
+    "count": "{count, plural, other {# benzer fonlanmış proje}}",
+    "attribution": "Kaynak: CORDIS, Avrupa Komisyonu (CC BY 4.0)",
+    "attributionScoped": "Kaynak: CORDIS ({frameworks}), Avrupa Komisyonu (CC BY 4.0). Aranan programlar: {frameworks}.",
+    "unknown": "bilinmiyor",
+    "totalCost": "Toplam maliyet:",
+    "ecContribution": "AB katkısı:",
+    "consortium": "Konsorsiyum:",
+    "consortiumSummary": "{size, plural, other {# ortak}}, {countries, plural, other {# ülke}}",
+    "coordinator": "Koordinatör:",
+    "duration": "Süre:",
+    "durationMonths": "{count, plural, other {# ay}}",
+    "outputs": "Çıktılar:",
+    "outputsPreparing": "veri hazırlanıyor",
+    "matchedByLabel": "Neden listelendi",
+    "signal": {
+      "same_topic": "Aynı konu kodu",
+      "same_topic_other_year": "Aynı konu, başka yıl",
+      "same_cluster": "Aynı küme",
+      "keyword": "Anahtar kelime örtüşmesi"
+    },
+    "showMembers": "Konsorsiyumu göster ({count, plural, other {# ortak}})",
+    "roleCoordinator": "koordinatör",
+    "roleParticipant": "ortak",
+    "evidence": "Kayıt: CORDIS proje {id}"
   }
 }

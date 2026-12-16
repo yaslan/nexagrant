@@ -1,8 +1,19 @@
+// NG-555: the M8 write gate is tested in tests/modules/m8-write-gate.test.ts. The tests below check other rules
+// and their tenants have no ModuleState M8 row, so this file lets the write gate through (other exports kept).
+vi.mock('@/lib/modules/access', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/modules/access')>()),
+  assertModuleWrite: async () => undefined,
+}));
+
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { requireId } from './helpers/teardown-guard';
+
+// NG-100 / K-579560=A: a seat candidate counts only when the M8 matcher wrote its row
+// (visibleSeatCandidates reads the breakdown), so seeded rows carry a matcher breakdown.
+const MATCH_BREAKDOWN = { topicExperience: 20, geographicBalance: 15, collabHistory: 10, rivalRisk: 0 };
 
 /**
  * TASK-MUN2KUHP1BP18 (İNCELEME-27 B-1) — a server action handed no id must
@@ -192,7 +203,7 @@ beforeAll(async () => {
     const seat = await admin.consortiumSeat.create({ data: { tenantId, opportunityId: opp1, roleKey: `role-${i}` } });
     ids.seat.push(seat.id);
     await admin.seatCandidate.create({
-      data: { tenantId, seatId: seat.id, organizationId: `${RUN}-org-${i}`, score: i, breakdown: {}, rank: 1 },
+      data: { tenantId, seatId: seat.id, organizationId: `${RUN}-org-${i}`, score: i, breakdown: MATCH_BREAKDOWN, rank: 1 },
     });
     const rel = await admin.relationship.create({ data: { tenantId, kind: 'partner', notes: `rel-${i}` } });
     ids.rel.push(rel.id);
@@ -249,6 +260,9 @@ type Case = [string, (id: string) => Promise<unknown>, (answer: unknown) => bool
 const refused = (a: unknown) =>
   a === null ||
   (Array.isArray(a) && a.length === 0) ||
+  // NG-457: findCandidates answers { candidates, reason }; a refused id ran nothing, so reason is null.
+  (typeof a === 'object' && a !== null && Array.isArray((a as { candidates?: unknown }).candidates) &&
+    (a as { candidates: unknown[] }).candidates.length === 0 && (a as { reason?: unknown }).reason === null) ||
   (typeof a === 'object' &&
     a !== null &&
     ('threw' in a || (a as { success?: unknown }).success === false || (a as { ok?: unknown }).ok === false));
@@ -349,7 +363,13 @@ describe('the same paths still write one row when given a real id', () => {
     expect(await evidence.verifyEvidenceAction(ids.evidence[0]!, 'verified')).toEqual({ success: true });
     expect(await admin!.evidence.count({ where: { tenantId: t, status: 'verified' } })).toBe(1);
 
-    expect(await pipeline.moveOpportunityStage(ids.opp[0]!, 'G3' as never)).toEqual({ success: true });
+    // One step forward, as a real move has to be: G3 is the next stage after G2 (NG-25).
+    await admin!.opportunity.update({ where: { id: ids.opp[0]! }, data: { stage: 'G2' } });
+    expect(await pipeline.moveOpportunityStage(ids.opp[0]!, 'G3' as never)).toEqual({
+      success: true,
+      passed: true,
+      reasons: [],
+    });
     expect(await admin!.opportunity.count({ where: { tenantId: t, stage: 'G3' } })).toBe(1);
 
     expect(await updateNextStep(ids.rel[0]!, 'written', null)).toEqual({ success: true });

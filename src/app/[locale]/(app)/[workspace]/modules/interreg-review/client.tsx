@@ -64,6 +64,8 @@ export function InterregReviewClient() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [announce, setAnnounce] = useState('');
   const reportRef = useRef<HTMLHeadingElement>(null);
+  // Set by a check this page ran; the effect below moves focus once the report is in the DOM.
+  const focusReport = useRef(false);
 
   const message = useCallback(
     (code: string) => (t.has(`errors.${code}`) ? t(`errors.${code}`, INTERREG_ERROR_ARGS) : t('ui.genericError')),
@@ -137,6 +139,15 @@ export function InterregReviewClient() {
     return () => clearInterval(timer);
   }, [runningElsewhere, analysis, fetchResult, t]);
 
+  // Runs after the commit that put the report in the DOM, so the heading exists. A frame
+  // queued from `check()` could run before React rendered (the updates come after an
+  // `await`, in a later scheduler task) and focus nothing (NG-409).
+  useEffect(() => {
+    if (!result || !focusReport.current) return;
+    focusReport.current = false;
+    reportRef.current?.focus();
+  }, [result]);
+
   const setSlot = (kind: InterregDocKind, slot: Slot) => setSlots((s) => ({ ...s, [kind]: slot }));
 
   /** The analysis the files go into; created on the first upload. */
@@ -207,11 +218,12 @@ export function InterregReviewClient() {
         if (back.ok) setAnalysis(((await back.json()) as { analysis: InterregAnalysisView }).analysis);
         return;
       }
-      setResult(((await res.json()) as { result: InterregResultView }).result);
+      const { result: report } = (await res.json()) as { result: InterregResultView };
+      // Move focus to the report so a keyboard or screen-reader user lands on it (effect below).
+      focusReport.current = true;
+      setResult(report);
       setAnalysis({ ...analysis, status: 'DONE' });
       setAnnounce(t('ui.reportReady'));
-      // Move focus to the report so a keyboard or screen-reader user lands on it.
-      requestAnimationFrame(() => reportRef.current?.focus());
     } catch {
       setActionError(t('ui.genericError'));
     } finally {

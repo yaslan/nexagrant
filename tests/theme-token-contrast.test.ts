@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { describe, test, expect } from 'vitest';
 
 /**
@@ -45,5 +45,217 @@ describe.each(Object.entries(themes))('--muted contrast (%s)', (_, tokens) => {
     const ground = tokens[bg];
     if (!fg || !ground) throw new Error(`--muted or --${bg} missing from globals.css`);
     expect(contrast(fg, ground)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+/**
+ * NG-2 — the green/yellow/red status language has to be readable as text. `--ok`, `--amber` and
+ * `--bad` are fine as accents in the dark theme, but in the light one they measure 3.77, 3.19 and
+ * 4.83 on white and fall further on --ground and on their own tint, so text uses the `-ink` step
+ * (the same split as --accent / --accent-ink). `-strong` carries white text (--accent-strong).
+ */
+function hexToRgb(hex: string): [number, number, number] {
+  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
+}
+
+/** The solid colour a `bg-x/15` utility paints over `under`. */
+function tint(hex: string, under: string, alpha: number): string {
+  const [f, u] = [hexToRgb(hex), hexToRgb(under)];
+  return `#${f.map((c, i) => Math.round(c * alpha + (u[i] as number) * (1 - alpha)).toString(16).padStart(2, '0')).join('')}`;
+}
+
+describe.each(Object.entries(themes))('status language contrast (%s)', (_, tokens) => {
+  const need = (name: string): string => {
+    const value = tokens[name];
+    if (!value) throw new Error(`--${name} missing from globals.css`);
+    return value;
+  };
+
+  describe.each(['ok', 'amber', 'bad'])('--%s-ink', (status) => {
+    test.each(['ground', 'surface', 'surface-hover'])('on --%s is at least 4.5:1', (bg) => {
+      expect(contrast(need(`${status}-ink`), need(bg))).toBeGreaterThanOrEqual(4.5);
+    });
+
+    test.each(['ground', 'surface'])('on its own tint over --%s is at least 4.5:1', (bg) => {
+      expect(contrast(need(`${status}-ink`), tint(need(status), need(bg), 0.15))).toBeGreaterThanOrEqual(4.5);
+    });
+  });
+
+  test.each(['accent-strong', 'bad-strong'])('white on --%s is at least 4.5:1', (fill) => {
+    expect(contrast('#ffffff', need(fill))).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+/**
+ * NG-2 (K-576956) — the accent moved to the logo blues. `text-accent` and `text-accent-ink` both paint
+ * --accent-ink (--text-color-accent in globals.css), `bg-accent` and `bg-accent-strong` carry white
+ * text, and a border or ring only needs the 3:1 of WCAG 1.4.11.
+ */
+describe.each(Object.entries(themes))('accent contrast (%s)', (_, tokens) => {
+  const need = (name: string): string => {
+    const value = tokens[name];
+    if (!value) throw new Error(`--${name} missing from globals.css`);
+    return value;
+  };
+
+  test.each(['ground', 'surface', 'surface-hover'])('--accent-ink on --%s is at least 4.5:1', (bg) => {
+    expect(contrast(need('accent-ink'), need(bg))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  describe.each(['ground', 'surface'])('over --%s', (bg) => {
+    test.each([0.1, 0.12, 0.15, 0.2])('--accent-ink on the %s tint of --accent is at least 4.5:1', (alpha) => {
+      expect(contrast(need('accent-ink'), tint(need('accent'), need(bg), alpha))).toBeGreaterThanOrEqual(4.5);
+    });
+  });
+
+  test('white on --accent is at least 4.5:1, since 69 bg-accent call sites carry white text', () => {
+    expect(contrast('#ffffff', need('accent'))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test.each(['ground', 'surface', 'surface-hover'])('--accent as a border on --%s is at least 3:1', (bg) => {
+    expect(contrast(need('accent'), need(bg))).toBeGreaterThanOrEqual(3);
+  });
+});
+
+/**
+ * NG-13 (crw-gnd 3rd round, desgn-gnd) — the call-detail status chip paints `bg-ok/15` with text.
+ * `text-ok` measured 3.14:1 on that tint in the light theme; the chip must use `text-ok-ink`.
+ */
+describe('call detail status chip (NG-13)', () => {
+  const pageSrc = readFileSync(
+    resolve(__dirname, '../src/app/[locale]/(app)/[workspace]/calls/[id]/page.tsx'),
+    'utf8',
+  );
+  const chip = pageSrc.match(/className="([^"]*bg-ok\/15[^"]*)"/);
+
+  test('the status chip uses the -ink text step, not text-ok', () => {
+    const classes = chip?.[1] ?? '';
+    expect(classes).toMatch(/\btext-ok-ink\b/);
+    expect(classes).not.toMatch(/\btext-ok(?![\w-])/);
+  });
+
+  test.each([themes.light, themes.dark])('text-ok-ink on the bg-ok/15 tint is at least 4.5:1', (tokens) => {
+    const bg = tint(tokens.ok as string, tokens.ground as string, 0.15);
+    expect(contrast(tokens['ok-ink'] as string, bg)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+test('text-accent reads the text step, so the fill can stay under white text', () => {
+  expect(css).toMatch(/--text-color-accent:\s*var\(--accent-ink\)/);
+});
+
+/**
+ * NG-63 — the accent colours that were still hard-coded after NG-2 (`#003D5C` on the sign-in and
+ * home buttons, `#0369A1` in the survey e-mail, the cyan `#22d3ee` of the cart and pricing pages)
+ * are now the token classes. This guard keeps them from coming back in the source.
+ */
+describe('no hard-coded accent left in src (NG-63)', () => {
+  const retired = /003D5C|0369A1|22d3ee|67e8f9/i;
+  const walk = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const full = join(dir, e.name);
+      if (e.isDirectory()) return walk(full);
+      return /\.(ts|tsx)$/.test(e.name) ? [full] : [];
+    });
+
+  test('the retired hex values appear in no source file', () => {
+    const hits = walk(resolve(__dirname, '../src')).filter((f) => retired.test(readFileSync(f, 'utf8')));
+    expect(hits.map((f) => f.replace(/.*\/src\//, 'src/'))).toEqual([]);
+  });
+});
+
+/**
+ * NG-63 (review B1/B2) — a `bg-accent/N` tint that carries `text-accent-ink` must keep AA on the dark
+ * card ground. The tint list above stops at /20, so /40–/80 went unchecked and shipped at 2.98–3.94:1.
+ * Every alpha is collected from src, so a new tint on a text-accent-ink line is measured too.
+ */
+describe('accent tint carrying text-accent-ink stays AA on the dark card (NG-63)', () => {
+  const darkCard = '#0e182e';
+  const dark = themes.dark;
+  const walk = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const full = join(dir, e.name);
+      if (e.isDirectory()) return walk(full);
+      return /\.(ts|tsx)$/.test(e.name) ? [full] : [];
+    });
+  const alphas = new Set<number>();
+  for (const file of walk(resolve(__dirname, '../src'))) {
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      if (!line.includes('text-accent-ink')) continue;
+      for (const m of line.matchAll(/\bbg-accent\/(\d{1,3})\b/g)) alphas.add(Number(m[1]));
+    }
+  }
+
+  test('the scan finds at least the known call sites', () => {
+    expect(alphas.size).toBeGreaterThan(0);
+  });
+
+  test.each([...alphas])('bg-accent/%i with text-accent-ink is at least 4.5:1 on --card', (pct) => {
+    const bg = tint(dark.accent as string, darkCard, pct / 100);
+    expect(contrast(dark['accent-ink'] as string, bg)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+/**
+ * NG-93 — the Settings → Billing "lifetime" card keeps a hard-coded dark ground (#0b1426) in both
+ * themes, the same card PricingClient draws. It carries the `dark` class so `text-accent-ink`
+ * resolves to the dark step (#8FB0FF); these pairs are measured on that ground, not on the light
+ * token. The turquoise it replaces (cyan-400/300, #22d3ee) must not come back in BillingClient.
+ */
+describe('lifetime card on its dark ground (NG-93)', () => {
+  const lifetimeGround = '#0b1426';
+  const pill = '#0f172a'; // bg-slate-900 scarcity pill
+  const need = (name: string): string => {
+    const value = themes.dark[name];
+    if (!value) throw new Error(`--${name} missing from the dark theme`);
+    return value;
+  };
+
+  test.each([lifetimeGround, pill])('text-accent-ink on %s is at least 4.5:1', (bg) => {
+    expect(contrast(need('accent-ink'), bg)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test.each([0.2, 0.3])('text-accent-ink on bg-accent/%s of the card is at least 4.5:1', (alpha) => {
+    expect(contrast(need('accent-ink'), tint(need('accent'), lifetimeGround, alpha))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test('white on the CTA fill bg-accent-strong is at least 4.5:1', () => {
+    expect(contrast('#ffffff', need('accent-strong'))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test('BillingClient carries no cyan/turquoise class or hex', () => {
+    const src = readFileSync(
+      resolve(__dirname, '../src/app/[locale]/(app)/[workspace]/settings/billing/BillingClient.tsx'),
+      'utf8',
+    );
+    expect(src.match(/cyan-|34,211,238|22d3ee/gi) ?? []).toEqual([]);
+  });
+});
+
+/**
+ * NG-114 — the struck-through list price on the Settings → Billing TTO plan card was
+ * `text-slate-400` (#94A3B8): 2.63:1 on the white --surface, axe color-contrast serious. It now
+ * takes the existing `text-muted` token (the secondary-text step NG-93 family already measures at
+ * >= 4.5:1 on surface), so no new colour is introduced. The strike-through line stays as is.
+ */
+describe('TTO plan card struck-through price (NG-114)', () => {
+  const billing = readFileSync(
+    resolve(__dirname, '../src/app/[locale]/(app)/[workspace]/settings/billing/BillingClient.tsx'),
+    'utf8',
+  );
+  const planPrice = billing.match(/className="([^"]*line-through font-medium)"/);
+
+  test('the plan card list price is present in BillingClient', () => {
+    expect(planPrice).not.toBeNull();
+  });
+
+  test('it paints the muted text token, not text-slate-400', () => {
+    const classes = planPrice?.[1] ?? '';
+    expect(classes).toMatch(/\btext-muted\b/);
+    expect(classes).not.toMatch(/\btext-slate-400\b/);
+  });
+
+  test('muted on the plan card surface is at least 4.5:1 in the light theme', () => {
+    expect(contrast(themes.light.muted as string, themes.light.surface as string)).toBeGreaterThanOrEqual(4.5);
   });
 });

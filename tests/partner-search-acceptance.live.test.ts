@@ -21,7 +21,7 @@ import { presentIds, requireId } from './helpers/teardown-guard';
  * so no other file's announcement is moved or withdrawn; the ingestion lock keeps the
  * run count and the `partner_search_adapter` alerts of the two files apart.
  *
- * Runs only on an isolated database (the shared `fabrika` is refused outside CI).
+ * Runs only on an isolated database (the shared `fabrika` is refused outside GitHub Actions).
  * Set FO66_EVIDENCE=1 to print the SQL results quoted in docs/agent-results/FO-66-fe-fb.md.
  */
 vi.mock('@/modules/m1/server/partner-search/flag', async (importOriginal) => ({
@@ -30,16 +30,20 @@ vi.mock('@/modules/m1/server/partner-search/flag', async (importOriginal) => ({
 }));
 
 const { prisma, withTenant } = await import('@/lib/db');
-const { PartnerSearchClient, PARTNER_SEARCH_SOURCE } = await import('@/lib/adapters/partner-search');
+const { isGithubActions, skipOrFailInCi } = await import('./helpers/live-db-role');
+const { PartnerSearchClient, PARTNER_SEARCH_ALERT_SOURCE } = await import('@/lib/adapters/partner-search');
 const { runPartnerSearchIngestion } = await import('@/modules/m1/server/partner-search/ingestor');
+const { countOpenIngestionAlerts } = await import('@/modules/m1/server/partner-search/alerts');
 const { readPartnerSignal, readAnnouncementsForExport, toAnnouncementDto, toExportCsv, toExportJson } = await import(
   '@/modules/m1/server/partner-search/api'
 );
 
 const dbName = new URL(process.env.DATABASE_URL ?? 'postgresql://x/none').pathname.replace('/', '');
 const HAS_DB = Boolean(process.env.DATABASE_URL);
-const SHARED = dbName === 'fabrika' && process.env.CI !== 'true';
+const SHARED = dbName === 'fabrika' && !isGithubActions();
 const RUN = HAS_DB && !SHARED;
+if (!HAS_DB) skipOrFailInCi('partner-search-acceptance.live', 'DATABASE_URL is not set');
+if (SHARED) skipOrFailInCi('partner-search-acceptance.live', 'it runs the real ingestor and deletes SystemAlert rows by source; refusing the shared "fabrika" database');
 const EVIDENCE = process.env.FO66_EVIDENCE === '1';
 
 const CALL = 'FO66-ACC-CALL';
@@ -297,9 +301,11 @@ describe.skipIf(!RUN)('FO-66 Partner Search acceptance (live database)', () => {
 
       const run = await prisma.partnerSearchIngestionRun.findUniqueOrThrow({ where: { id: outcome.runId } });
       expect(run.status).toBe('FAILED');
+      // FO-327: the console's "Hata kaydı" column reads run.error; it must not be null on a FAILED run.
+      expect(run.error).toMatch(/schema drift/);
       // What /admin/alerts lists: every open SystemAlert, newest first.
       const alert = await prisma.systemAlert.findFirst({
-        where: { source: `${PARTNER_SEARCH_SOURCE}_adapter`, resolvedAt: null, message: { contains: 'API schema change' } },
+        where: { source: PARTNER_SEARCH_ALERT_SOURCE, resolvedAt: null, message: { contains: 'API schema change' } },
       });
       expect(alert).not.toBeNull();
       evidence('C3 drift', { runStatus: run.status, alert: { source: alert?.source, level: alert?.level, message: alert?.message } });
@@ -312,27 +318,31 @@ describe.skipIf(!RUN)('FO-66 Partner Search acceptance (live database)', () => {
         client: client(portal(() => ({}), 403)),
       });
       expect(outcome.kind === 'done' && outcome.status).toBe('FAILED');
+      // FO-327: a FAILED run keeps its reason for the console's "Hata kaydı" column.
+      if (outcome.kind === 'done') {
+        const run = await prisma.partnerSearchIngestionRun.findUniqueOrThrow({ where: { id: outcome.runId } });
+        expect(run.error).toMatch(/HTTP 403\/429/);
+      }
       const alert = await prisma.systemAlert.findFirst({
-        where: { source: `${PARTNER_SEARCH_SOURCE}_adapter`, resolvedAt: null, message: { contains: 'HTTP 403/429' } },
+        where: { source: PARTNER_SEARCH_ALERT_SOURCE, resolvedAt: null, message: { contains: 'HTTP 403/429' } },
       });
       expect(alert?.level).toBe('error');
       evidence('C3 blocked', { source: alert?.source, level: alert?.level, message: alert?.message });
     });
 
     /**
-     * FO-66 BUG-1 (product code, not fixed here): the admin console's "Open alerts"
-     * figure (src/app/[locale]/admin/partner-search/page.tsx) counts
-     * `source = PARTNER_SEARCH_SOURCE` ('partner_search'), but the ingestor's alerts go
-     * through createAdapterAlert, which stores `'partner_search_adapter'`. The alarm is
-     * on /admin/alerts; the console figure stays 0. `it.fails` pins that: when the
-     * page query is fixed, this goes red — turn it into a plain `it`.
+     * FO-66 BUG-1, fixed in FO-326: the admin console's "Open alerts" figure
+     * (src/app/[locale]/admin/partner-search/page.tsx) used to count
+     * `source = 'partner_search'`, while the ingestor's alerts are stored as
+     * `'partner_search_adapter'` by createAdapterAlert. The page now reads
+     * countOpenIngestionAlerts (alerts.ts), which this test calls too.
      */
-    it.fails('BUG-1: the console figure counts the open ingestion alerts', async () => {
-      const consoleFigure = await prisma.systemAlert.count({ where: { source: PARTNER_SEARCH_SOURCE, resolvedAt: null } });
-      const open = await prisma.systemAlert.count({ where: { source: `${PARTNER_SEARCH_SOURCE}_adapter`, resolvedAt: null } });
-      evidence('C3 BUG-1', { consoleFigure, openIngestionAlerts: open });
-      expect(open).toBeGreaterThan(0);
-      expect(consoleFigure).toBe(open);
+    it('BUG-1: the console figure counts the open ingestion alerts', async () => {
+      // The page's figure is this same function (page.tsx calls countOpenIngestionAlerts);
+      // the drift and 403 alerts above were written by createAdapterAlert under that source.
+      const consoleFigure = await countOpenIngestionAlerts(prisma);
+      evidence('C3 BUG-1', { consoleFigure, source: PARTNER_SEARCH_ALERT_SOURCE });
+      expect(consoleFigure).toBeGreaterThan(0);
     });
   });
 

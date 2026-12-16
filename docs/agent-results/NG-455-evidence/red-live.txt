@@ -1,0 +1,142 @@
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - `__dirname` (vitest.config.mts:6:37). Use `import.meta.dirname` instead
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+ RUN  v4.1.11 /home/aslan/alan/FONBRIDGE-ng455
+
+ ❯ tests/opportunity-note.live.test.ts (6 tests | 5 failed) 510ms
+     × a posted note is a row under the session user, and the board reads it back 49ms
+     × notes come back oldest first, so the count and the order survive a reload 26ms
+     × a note on an opportunity that is not there is refused, not reported as saved 32ms
+     × another tenant can neither read, post on, nor write a row into the first tenant 10ms
+     × the first note typed into the form is a note row, under the session user 20ms
+     ✓ no note typed, no note row 16ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 5 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/opportunity-note.live.test.ts > addOpportunityNote > a posted note is a row under the session user, and the board reads it back
+AssertionError: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ tests/opportunity-note.live.test.ts:133:18
+    131|
+    132|     const rows = await admin!.opportunityNote.findMany({ where: { oppo…
+    133|     expect(rows).toHaveLength(1);
+       |                  ^
+    134|     expect(rows[0]).toMatchObject({ tenantId: a.tenantId, authorUserId…
+    135|     if (res.success) expect(res.note.id).toBe(rows[0]?.id);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/5]⎯
+
+ FAIL  tests/opportunity-note.live.test.ts > addOpportunityNote > notes come back oldest first, so the count and the order survive a reload
+AssertionError: expected [] to deeply equal [ 'Kalıcı not', 'İkinci not' ]
+
+- Expected
++ Received
+
+- [
+-   "Kalıcı not",
+-   "İkinci not",
+- ]
++ []
+
+ ❯ tests/opportunity-note.live.test.ts:151:19
+    149|     const board = await withTenantOn(state.rls!, a.tenantId, (tx) => f…
+    150|     const texts = board.find((o) => o.id === a.opportunityId)?.notesLi…
+    151|     expect(texts).toEqual(['Kalıcı not', 'İkinci not']);
+       |                   ^
+    152|   });
+    153|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/5]⎯
+
+ FAIL  tests/opportunity-note.live.test.ts > addOpportunityNote > a note on an opportunity that is not there is refused, not reported as saved
+AssertionError: expected { success: true, note: { …(6) } } to deeply equal { success: false, …(1) }
+
+- Expected
++ Received
+
+  {
+-   "error": "OPPORTUNITY_NOT_FOUND",
+-   "success": false,
++   "note": {
++     "authorAvatar": "Y",
++     "authorId": "cmxc5cbff00010xfsdp9kzebf",
++     "authorName": "Yazar a",
++     "createdAt": "06.12.2026 20:59",
++     "id": "note-1796579994231",
++     "text": "boşluğa",
++   },
++   "success": true,
+  }
+
+ ❯ tests/opportunity-note.live.test.ts:158:17
+    156|     signIn(a);
+    157|     const res = await actions.addOpportunityNote({ opportunityId: `${R…
+    158|     expect(res).toEqual({ success: false, error: 'OPPORTUNITY_NOT_FOUN…
+       |                 ^
+    159|
+    160|     const gone = await admin!.opportunity.create({
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/5]⎯
+
+ FAIL  tests/opportunity-note.live.test.ts > addOpportunityNote > another tenant can neither read, post on, nor write a row into the first tenant
+AssertionError: expected { success: true, note: { …(6) } } to deeply equal { success: false, …(1) }
+
+- Expected
++ Received
+
+  {
+-   "error": "OPPORTUNITY_NOT_FOUND",
+-   "success": false,
++   "note": {
++     "authorAvatar": "Y",
++     "authorId": "cmxc5cbga00060xfsbm8b2z9o",
++     "authorName": "Yazar b",
++     "createdAt": "06.12.2026 20:59",
++     "id": "note-1796579994242",
++     "text": "başkasının",
++   },
++   "success": true,
+  }
+
+ ❯ tests/opportunity-note.live.test.ts:176:102
+    174|     const before = await admin!.opportunityNote.count({ where: { oppor…
+    175|
+    176|     expect(await actions.addOpportunityNote({ opportunityId: a.opportu…
+       |                                                                                                      ^
+    177|       success: false,
+    178|       error: 'OPPORTUNITY_NOT_FOUND',
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/5]⎯
+
+ FAIL  tests/opportunity-note.live.test.ts > createOpportunity > the first note typed into the form is a note row, under the session user
+AssertionError: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ tests/opportunity-note.live.test.ts:219:18
+    217|
+    218|     const rows = await admin!.opportunityNote.findMany({ where: { oppo…
+    219|     expect(rows).toHaveLength(1);
+       |                  ^
+    220|     expect(rows[0]).toMatchObject({ tenantId: a.tenantId, authorUserId…
+    221|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/5]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  5 failed | 1 passed (6)
+   Start at  20:59:52
+   Duration  1.45s (transform 498ms, setup 0ms, import 786ms, tests 510ms, environment 0ms)
+

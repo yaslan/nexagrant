@@ -1,0 +1,32 @@
+== A. bos hedef olustur
+NOTICE:  database "fabrika_restored_ng576" does not exist, skipping
+== B. gercek geri yukleme (scripts/backup/pg-restore.sh), bos hedefe
+2026-12-15T22:01:24Z [pg-restore] checksum ok
+2026-12-15T22:01:24Z [pg-restore] restoring fonbridge-20261215T220102Z.dump into fabrika_restored_ng576
+2026-12-15T22:01:30Z [pg-restore] ok: 127 tables restored into fabrika_restored_ng576 in 6s
+2026-12-15T22:01:30Z [pg-restore] next: pnpm db:rls && pnpm rls:verify --require-db against this database
+RESTORE_EXIT=0 ms=6341
+== C. dolu hedefe ikinci yukleme (reddedilmeli, exit 1 bekleniyor)
+2026-12-15T22:01:30Z [pg-restore] checksum ok
+2026-12-15T22:01:31Z [pg-restore] FAIL: target database fabrika_restored_ng576 is not empty (128 relations in public/graphile_worker); refusing
+REFUSE_NONEMPTY_EXIT=1
+== D. db:rls (geri yuklenmis DB'ye)
+$ tsx scripts/apply-rls.ts
+✅ prisma/rls.sql applied. Policies in public: 220 → 220
+DB_RLS_EXIT=0 ms=421
+== E. rls:verify --require-db (uygulama rolu, geri yuklenmis DB)
+$ tsx scripts/check-rls-live.ts --require-db
+Kiracıya özel model: 77 · RLS açık tablo: 96 · tenant_isolation politikası: 77
+RLS açık + 0 politika (deny-all): 0 · RLS kapalı + anon/authenticated erişimi: 0
+PUBLIC EXECUTE tutan uygulama fonksiyonu (uzantılar hariç): 0
+system_scope tablosu: 7 (ContactBlock, CookieConsentRecord, ExpertFounderCounter, ExpertPreRegAttempt, ExpertPreRegistration, ProvinceLeadRoute, PublicLead) · politika kümesi {system_scope} olmayan: 0
+
+⚠  DATABASE_URL rolü fabrika (rolsuper=true, rolbypassrls=true) — RLS bu bağlantıda hiç uygulanmıyor.
+   Bu rolle yapılan bir izolasyon ölçümü GEÇERSİZDİR; RLS'e tabi bir rol aranıyor:
+❌ cannot import a snapshot from a different database
+[ELIFECYCLE] Command failed with exit code 1.
+RLS_VERIFY_EXIT=1 ms=595
+== F. toplam kurtarma (B+D+E; A'daki createdb haric): ms
+TOTAL_RECOVERY_MS=7357
+== G. hedef tablo sayisi (geri yuklenmis)
+127

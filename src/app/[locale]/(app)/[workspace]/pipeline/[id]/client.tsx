@@ -11,10 +11,22 @@ import { getWorkspaceRoute } from '@/lib/routes';
 import { useActiveModules } from '@/lib/modules/hooks';
 import { getOpportunityTabs } from '@/lib/modules/registry';
 
-import { archiveOpportunity, declareApplication, evaluateOpportunityGate } from '../actions';
+import {
+  archiveOpportunity,
+  declareApplication,
+  evaluateOpportunityGate,
+  reactivateOpportunityAction,
+  withdrawOpportunityAction,
+} from '../actions';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
+import { useGateReasonText } from '@/lib/hooks/use-gate-reason-text';
+import type { GateReason } from '@/lib/gates/reasons';
+import { nextStageOf } from '@/lib/gates/transition';
+import { g0BoxMode, g0ReasonsVisible, type SavedG0Decision } from '@/lib/gates/latest-g0-decision';
 import { errorMessage } from '@/lib/errors';
 import { EffortTracker, type EffortEntry } from './effort';
+import { OpportunityTasks } from './tasks';
+import type { TaskAssignee, TaskEntry } from '@/lib/k5-pipeline/opportunity-tasks';
 
 /**
  * What the G0 scorer produced for this opportunity, already computed on the server.
@@ -30,10 +42,18 @@ export interface G0Display {
   /** How much of the weighted feature set had real evidence behind it. */
   measuredSources: number;
   totalSources: number;
-  /** Non-localised diagnostics from the scorer; rendered as data, never as UI copy. */
-  reasons: string[];
+  /** Why the scorer said no, as codes: the screen words them through `useGateReasonText`. */
+  reasons: GateReason[];
   /** `DEFAULT_GATE_RULES.G0.minScore`, so the screen names the threshold it is judged against. */
   minScore: number;
+  /**
+   * `no_history_evidence`: a partner with no CORDIS history was scored without the history
+   * criteria. The score is then the average over the criteria that were measured, and
+   * `denominator` is the weight those criteria add up to (not 100).
+   */
+  scoringBasis: 'standard' | 'no_history_evidence';
+  /** Sum of the weights the score was normalised by; `null` when nothing was scored. */
+  denominator: number | null;
 }
 
 export interface OpportunityView {
@@ -43,25 +63,45 @@ export interface OpportunityView {
   stage: Gate;
   status: string;
   intendedRole: string | null;
+  /** NG-48: UTC ISO of the first call change still waiting for G0 re-approval; null = none. */
+  g0ReapprovalRequiredAt: string | null;
 }
 
-type GateOutcome = { passed: boolean; reasons: string[] };
+type GateOutcome = { gate: Gate; stageBefore: Gate; passed: boolean; reasons: string[] };
 
-const TASK_TEMPLATE = ['T-6', 'T-5', 'T-4'] as const;
+/** One `decision_log` row as the detail page passes it (dates as ISO strings). */
+export interface DecisionEntry {
+  id: string;
+  kind: 'APPLY' | 'WITHDRAW' | 'REACTIVATE';
+  reason: string;
+  decidedAt: string;
+}
 
 export function OpportunityDetailClient({
   opportunity,
   g0,
   efforts,
+  tasks,
+  taskAssignees,
+  decisions,
   canArchive,
   backHref,
   locale,
   workspace,
+  savedG0,
 }: {
   opportunity: OpportunityView;
   g0: G0Display;
+  /** Latest saved G0 decision; the G0 box shows it once the opportunity has left G0 (NG-69). */
+  savedG0: SavedG0Decision | null;
   /** Rows from the `Effort` table for this opportunity — empty is a real answer, not an error. */
   efforts: EffortEntry[];
+  /** Rows from `OpportunityTask` for this opportunity, oldest first (NG-464). */
+  tasks: TaskEntry[];
+  /** Members who may be assigned a task on this card (live, covering its workspace). */
+  taskAssignees: TaskAssignee[];
+  /** The `decision_log` rows for this opportunity, oldest first (NG-15). */
+  decisions: DecisionEntry[];
   /** Whether this session may archive. The server action re-checks; this only hides the control. */
   canArchive: boolean;
   backHref: string;
@@ -69,6 +109,7 @@ export function OpportunityDetailClient({
   workspace: string;
 }) {
   const t = useTranslations('Pipeline');
+  const reasonText = useGateReasonText();
   const activeModules = useActiveModules();
   // The per-opportunity pages other modules own, from each manifest's
   // `opportunityTabs[]`. Until these links existed they were reachable only by typing
@@ -94,21 +135,27 @@ export function OpportunityDetailClient({
    * one-second timer — a pass announced without anything being evaluated and without the stage
    * moving. `evaluateGate` scores the opportunity, records a `GateDecision` and advances the
    * stage only when the rules actually pass, so the answer on screen is the stored decision.
+   *
+   * The main button runs the gate in front of the opportunity. A stage records a gate already
+   * passed, so running the stage's own gate could never have moved it, whatever the label said.
    */
-  const handleEvaluateGate = () => {
+  const nextStage = nextStageOf(opportunity.stage);
+
+  const handleEvaluateGate = (gate: Gate) => {
     setActionError(null);
     setOutcome(null);
     startTransition(async () => {
       try {
         const res = await evaluateOpportunityGate({
           opportunityId: opportunity.id,
-          gate: opportunity.stage,
+          gate,
         });
         if (!res.success) {
           setActionError(t(`detail.error.${res.error}`));
           return;
         }
-        setOutcome({ passed: res.passed, reasons: res.reasons });
+        // The stage on screen changes after the refresh; the banner names what was decided here.
+        setOutcome({ gate, stageBefore: opportunity.stage, passed: res.passed, reasons: res.reasonDetails?.map(reasonText) ?? res.reasons });
         // The gate writes the score and, on a pass, the new stage: re-read the server component
         // rather than guessing the new state on the client.
         router.refresh();
@@ -166,10 +213,69 @@ export function OpportunityDetailClient({
     });
   };
 
+  /** NG-15: the withdraw form. Refusals (empty reason, wrong status) come back from the server. */
+  const [withdrawOpen, setWithdrawOpen] = useState(false);
+  const [withdrawReason, setWithdrawReason] = useState('');
+  const [withdrawError, setWithdrawError] = useState<string | null>(null);
+  const [isWithdrawing, startWithdrawTransition] = useTransition();
+
+  const handleWithdraw = () => {
+    setWithdrawError(null);
+    startWithdrawTransition(async () => {
+      try {
+        const res = await withdrawOpportunityAction({ opportunityId: opportunity.id, reason: withdrawReason });
+        if (!res.success) {
+          setWithdrawError(t(`detail.withdraw.error.${res.error}`));
+          return;
+        }
+        setWithdrawOpen(false);
+        setWithdrawReason('');
+        router.refresh();
+      } catch (err) {
+        setWithdrawError(errorText(err, () => errorMessage(err, t('detail.withdraw.error.WITHDRAW_FAILED'))));
+      }
+    });
+  };
+
+  /**
+   * NG-241 Faz 2: reactivate a withdrawn opportunity. Same form pattern as the withdraw dialog above;
+   * the server checks the reason, the role and the status again (a refusal comes back as an error code).
+   */
+  const [reactivateOpen, setReactivateOpen] = useState(false);
+  const [reactivateReason, setReactivateReason] = useState('');
+  const [reactivateError, setReactivateError] = useState<string | null>(null);
+  const [isReactivating, startReactivateTransition] = useTransition();
+
+  const handleReactivate = () => {
+    setReactivateError(null);
+    startReactivateTransition(async () => {
+      try {
+        const res = await reactivateOpportunityAction({ opportunityId: opportunity.id, reason: reactivateReason });
+        if (!res.success) {
+          setReactivateError(t(`detail.reactivate.error.${res.error}`));
+          return;
+        }
+        setReactivateOpen(false);
+        setReactivateReason('');
+        router.refresh();
+      } catch (err) {
+        setReactivateError(errorText(err, () => errorMessage(err, t('detail.reactivate.error.REACTIVATE_FAILED'))));
+      }
+    });
+  };
+
+  const canWithdraw = canArchive && (opportunity.status === 'ACTIVE' || opportunity.status === 'SUBMITTED');
+  const isWithdrawn = opportunity.status === 'WITHDRAWN';
+  const canReactivate = canArchive && isWithdrawn;
+
   const isSubmitted = ['SUBMITTED', 'FUNDED', 'REJECTED'].includes(opportunity.status);
   const isDecided = opportunity.status === 'FUNDED' || opportunity.status === 'REJECTED';
 
   const scoreKnown = g0.score !== null;
+  // The first reason the scorer gave for refusing: shown on the score card, the full list is below.
+  const refusalReason = g0.decision === 'NO_GO' ? g0.reasons[0] : undefined;
+  // Past G0 the box shows the saved decision and its date, never the live computation (NG-69).
+  const boxMode = g0BoxMode(opportunity.stage, savedG0);
 
   return (
     <div className="max-w-5xl mx-auto py-4 sm:px-4 md:p-8">
@@ -196,17 +302,41 @@ export function OpportunityDetailClient({
             {opportunity.topicId && <p className="text-muted font-mono text-sm">{opportunity.topicId}</p>}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <button
-              onClick={handleEvaluateGate}
-              disabled={isPending}
+              onClick={() => nextStage && handleEvaluateGate(nextStage)}
+              disabled={isPending || !nextStage}
               data-testid="pipeline-evaluate-gate"
               className="bg-accent hover:opacity-90 disabled:opacity-50 text-white font-semibold py-2.5 px-6 rounded-lg transition shadow-2xs cursor-pointer"
             >
-              {isPending
-                ? t('detail.evaluating')
-                : t('detail.evaluateGate', { gate: opportunity.stage })}
+              {!nextStage
+                ? t('detail.finalStage', { gate: opportunity.stage })
+                : isPending
+                  ? t('detail.evaluating')
+                  : t('detail.evaluateNextGate', { gate: nextStage })}
             </button>
+
+            {/* G0 is the one gate no move leads to, and its score is read from this decision. */}
+            {/* NG-48: past G0 too, while a call change waits for re-approval. */}
+            {(opportunity.stage === 'G0' || opportunity.g0ReapprovalRequiredAt !== null) && (
+              <button
+                onClick={() => handleEvaluateGate('G0')}
+                disabled={isPending}
+                data-testid="pipeline-evaluate-current-gate"
+                className="border border-border text-ink-2 hover:text-ink hover:border-ink-2 disabled:opacity-50 font-semibold py-2.5 px-5 rounded-lg transition cursor-pointer"
+              >
+                {t('detail.evaluateGate', { gate: 'G0' })}
+              </button>
+            )}
+
+            {/* NG-21: the G0/G1 gate screens (missing items, approve, risky-start warning). */}
+            <Link
+              href={`/${locale}/${workspace}/pipeline/${opportunity.id}/gates/${opportunity.stage === 'G0' ? 'G0' : 'G1'}`}
+              data-testid="pipeline-gate-screens"
+              className="border border-border text-ink-2 hover:text-ink hover:border-ink-2 font-semibold py-2.5 px-5 rounded-lg transition"
+            >
+              {t('detail.gateScreens')}
+            </Link>
 
             {canArchive && !confirmingArchive && (
               <button
@@ -267,6 +397,17 @@ export function OpportunityDetailClient({
           </div>
         )}
 
+        {opportunity.g0ReapprovalRequiredAt !== null && (
+          <div
+            role="alert"
+            data-testid="pipeline-g0-reapproval"
+            className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 mb-4 text-sm text-amber-900 flex items-start gap-2"
+          >
+            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+            <span>{t('detail.g0Reapproval.banner')}</span>
+          </div>
+        )}
+
         {archiveError && (
           <div
             role="alert"
@@ -309,12 +450,14 @@ export function OpportunityDetailClient({
             )}
             <div className="space-y-1">
               <p className="font-semibold">
-                {outcome.passed
-                  ? t('detail.gatePassed', { gate: opportunity.stage })
-                  : t('detail.gateFailed', { gate: opportunity.stage })}
+                {!outcome.passed
+                  ? t('detail.gateFailed', { gate: outcome.gate, stage: outcome.stageBefore })
+                  : outcome.gate === outcome.stageBefore
+                    ? t('detail.gatePassed', { gate: outcome.gate })
+                    : t('detail.gateAdvanced', { gate: outcome.gate })}
               </p>
               {outcome.reasons.length > 0 && (
-                <ul className="list-disc list-inside font-mono text-xs opacity-90">
+                <ul className="list-disc list-inside text-xs opacity-90">
                   {outcome.reasons.map((reason) => (
                     <li key={reason}>{reason}</li>
                   ))}
@@ -375,9 +518,48 @@ export function OpportunityDetailClient({
                   <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-1">
                     {t('detail.g0Score')}
                   </h3>
-                  {scoreKnown ? (
+                  {boxMode.kind === 'saved' ? (
                     <>
-                      <p className="text-2xl font-bold text-ink">{g0.score}/100</p>
+                      <p
+                        className={`text-2xl font-bold ${boxMode.passed ? 'text-ok' : 'text-rose-800'}`}
+                        data-testid="pipeline-g0-saved"
+                      >
+                        {boxMode.passed ? t('detail.savedG0Passed') : t('detail.savedG0Refused')}
+                      </p>
+                      <p className="text-xs text-muted mt-1" data-testid="pipeline-g0-saved-date">
+                        {t('detail.savedG0Date', {
+                          date: boxMode.decidedAt.toLocaleDateString(locale, {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          }),
+                        })}
+                      </p>
+                    </>
+                  ) : boxMode.kind === 'none' ? (
+                    <>
+                      <p className="text-lg font-bold text-amber" data-testid="pipeline-g0-saved-none">
+                        {t('detail.savedG0None')}
+                      </p>
+                    </>
+                  ) : scoreKnown ? (
+                    <>
+                      {g0.scoringBasis === 'no_history_evidence' ? (
+                        // Not "/100": the score is an average over the criteria that were measured,
+                        // so the scale is not a fixed 100 here (NG-69).
+                        <>
+                          <p className="text-2xl font-bold text-ink" data-testid="pipeline-g0-value">
+                            {g0.score}
+                          </p>
+                          <p className="text-xs text-muted mt-1" data-testid="pipeline-g0-basis">
+                            {t('detail.noHistoryBasis', { denominator: g0.denominator ?? 0 })}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-2xl font-bold text-ink" data-testid="pipeline-g0-value">
+                          {g0.score}/100
+                        </p>
+                      )}
                       <p className="text-xs text-muted mt-1">
                         {t('detail.threshold', { min: g0.minScore })} ·{' '}
                         {t('detail.evidenceCoverage', {
@@ -390,6 +572,11 @@ export function OpportunityDetailClient({
                           {g0.decision === 'GO' ? t('detail.decisionGo') : t('detail.decisionNoGo')}
                         </p>
                       )}
+                      {refusalReason && (
+                        <p className="text-xs text-rose-800 mt-1" data-testid="pipeline-g0-refusal">
+                          {t('detail.refusedBecause', { reason: reasonText(refusalReason) })}
+                        </p>
+                      )}
                     </>
                   ) : (
                     <>
@@ -399,7 +586,9 @@ export function OpportunityDetailClient({
                       <p className="text-xs text-muted mt-1">{t('detail.g0NotComputedHint')}</p>
                     </>
                   )}
-                  <p className="text-[11px] text-muted mt-2 italic">{t('detail.internalPreAssessment')}</p>
+                  {boxMode.kind === 'live' && (
+                    <p className="text-[11px] text-muted mt-2 italic">{t('detail.internalPreAssessment')}</p>
+                  )}
                 </div>
                 <div className="bg-ground border border-border p-4 rounded-xl">
                   <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-1">
@@ -426,7 +615,8 @@ export function OpportunityDetailClient({
                   {t(`detail.application.current.${opportunity.status}`)}
                 </p>
                 <p className="text-xs text-muted mt-1">{t('detail.application.hint')}</p>
-                {canArchive && (
+                {/* A withdrawn opportunity takes no application declaration (the server refuses it too). */}
+                {canArchive && !isWithdrawn && (
                   <div className="mt-3 flex flex-wrap gap-2">
                     {!isDecided && (
                       <button
@@ -470,16 +660,168 @@ export function OpportunityDetailClient({
                     {declareError}
                   </p>
                 )}
+
+                {isWithdrawn && (
+                  <div
+                    role="status"
+                    data-testid="pipeline-withdrawn-warning"
+                    className="mt-3 flex items-start gap-2 bg-amber-50 border border-amber-200 text-amber-900 p-3 rounded-lg text-xs"
+                  >
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{t('detail.withdraw.withdrawnNotice')}</span>
+                  </div>
+                )}
+
+                {canReactivate && !reactivateOpen && (
+                  <button
+                    onClick={() => {
+                      setReactivateError(null);
+                      setReactivateOpen(true);
+                    }}
+                    data-testid="pipeline-reactivate-open"
+                    className="mt-3 border border-emerald-300 text-emerald-800 hover:bg-emerald-50 font-semibold py-2 px-4 rounded-lg text-xs transition cursor-pointer"
+                  >
+                    {t('detail.reactivate.open')}
+                  </button>
+                )}
+
+                {canReactivate && reactivateOpen && (
+                  <div className="mt-3 space-y-2" data-testid="pipeline-reactivate-form">
+                    <label htmlFor="reactivate-reason" className="block text-xs font-semibold text-ink">
+                      {t('detail.reactivate.reasonLabel')}
+                    </label>
+                    <p id="reactivate-reason-hint" className="text-xs text-muted">
+                      {t('detail.reactivate.reasonHint')}
+                    </p>
+                    <textarea
+                      id="reactivate-reason"
+                      value={reactivateReason}
+                      onChange={(e) => setReactivateReason(e.target.value)}
+                      aria-required="true"
+                      aria-describedby="reactivate-reason-hint"
+                      rows={3}
+                      maxLength={2000}
+                      disabled={isReactivating}
+                      data-testid="pipeline-reactivate-reason"
+                      className="w-full bg-surface border border-border rounded-lg p-2 text-sm text-ink"
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={handleReactivate}
+                        disabled={isReactivating}
+                        data-testid="pipeline-reactivate-submit"
+                        className="bg-emerald-700 hover:opacity-90 text-white font-semibold py-2 px-4 rounded-lg text-xs transition cursor-pointer disabled:opacity-50"
+                      >
+                        {isReactivating ? t('detail.reactivate.saving') : t('detail.reactivate.submit')}
+                      </button>
+                      <button
+                        onClick={() => {
+                          setReactivateOpen(false);
+                          setReactivateError(null);
+                        }}
+                        disabled={isReactivating}
+                        data-testid="pipeline-reactivate-cancel"
+                        className="border border-border text-ink-2 font-semibold py-2 px-4 rounded-lg text-xs transition cursor-pointer disabled:opacity-50"
+                      >
+                        {t('detail.reactivate.cancel')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {reactivateError && (
+                  <p role="alert" data-testid="pipeline-reactivate-error" className="mt-2 text-xs text-rose-800">
+                    {reactivateError}
+                  </p>
+                )}
+
+                {canWithdraw && !withdrawOpen && (
+                  <button
+                    onClick={() => {
+                      setWithdrawError(null);
+                      setWithdrawOpen(true);
+                    }}
+                    data-testid="pipeline-withdraw-open"
+                    className="mt-3 border border-rose-300 text-rose-800 hover:bg-rose-50 font-semibold py-2 px-4 rounded-lg text-xs transition cursor-pointer"
+                  >
+                    {t('detail.withdraw.open')}
+                  </button>
+                )}
+
+                {canWithdraw && withdrawOpen && (
+                  <div className="mt-3 space-y-2" data-testid="pipeline-withdraw-form">
+                    <label htmlFor="withdraw-reason" className="block text-xs font-semibold text-ink">
+                      {t('detail.withdraw.reasonLabel')}
+                    </label>
+                    <p id="withdraw-reason-hint" className="text-xs text-muted">
+                      {t('detail.withdraw.reasonHint')}
+                    </p>
+                    <textarea
+                      id="withdraw-reason"
+                      value={withdrawReason}
+                      onChange={(e) => setWithdrawReason(e.target.value)}
+                      aria-required="true"
+                      aria-describedby="withdraw-reason-hint"
+                      rows={3}
+                      maxLength={2000}
+                      disabled={isWithdrawing}
+                      data-testid="pipeline-withdraw-reason"
+                      className="w-full bg-surface border border-border rounded-lg p-2 text-sm text-ink"
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={handleWithdraw}
+                        disabled={isWithdrawing}
+                        data-testid="pipeline-withdraw-submit"
+                        className="bg-rose-700 hover:opacity-90 text-white font-semibold py-2 px-4 rounded-lg text-xs transition cursor-pointer disabled:opacity-50"
+                      >
+                        {isWithdrawing ? t('detail.withdraw.saving') : t('detail.withdraw.submit')}
+                      </button>
+                      <button
+                        onClick={() => {
+                          setWithdrawOpen(false);
+                          setWithdrawError(null);
+                        }}
+                        disabled={isWithdrawing}
+                        data-testid="pipeline-withdraw-cancel"
+                        className="border border-border text-ink-2 font-semibold py-2 px-4 rounded-lg text-xs transition cursor-pointer disabled:opacity-50"
+                      >
+                        {t('detail.withdraw.cancel')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {withdrawError && (
+                  <p role="alert" data-testid="pipeline-withdraw-error" className="mt-2 text-xs text-rose-800">
+                    {withdrawError}
+                  </p>
+                )}
+
+                {decisions.length > 0 && (
+                  <div className="mt-4" data-testid="pipeline-decision-log">
+                    <h4 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
+                      {t('detail.withdraw.logTitle')}
+                    </h4>
+                    <ol className="space-y-2">
+                      {decisions.map((d) => (
+                        <li key={d.id} className="text-xs text-ink-2 border-l-2 border-border pl-3">
+                          <span className="font-semibold text-ink">{t(`detail.withdraw.kind.${d.kind}`)}</span>
+                          <span className="text-muted"> · {new Date(d.decidedAt).toLocaleString(locale)}</span>
+                          <p className="whitespace-pre-line break-words">{d.reason}</p>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
               </section>
 
-              {g0.reasons.length > 0 && (
+              {g0ReasonsVisible(boxMode) && g0.reasons.length > 0 && (
                 <div className="bg-ground border border-border p-4 rounded-xl">
                   <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
                     {t('detail.scoreReasons')}
                   </h3>
-                  <ul className="list-disc list-inside text-xs text-ink-2 font-mono space-y-1">
+                  <ul className="list-disc list-inside text-xs text-ink-2 space-y-1">
                     {g0.reasons.map((reason) => (
-                      <li key={reason}>{reason}</li>
+                      <li key={reason.code}>{reasonText(reason)}</li>
                     ))}
                   </ul>
                 </div>
@@ -488,20 +830,12 @@ export function OpportunityDetailClient({
           )}
 
           {activeTab === 'tasks' && (
-            <div className="space-y-3">
-              <p className="text-muted text-sm mb-4">{t('detail.tasksTemplateNote')}</p>
-              <ul className="space-y-2 text-sm text-ink-2">
-                {TASK_TEMPLATE.map((step) => (
-                  <li
-                    key={step}
-                    className="flex items-center gap-2.5 bg-ground p-3 rounded-lg border border-border"
-                  >
-                    <span className="font-mono text-xs text-muted">{step}</span>
-                    <span>{t(`detail.taskStep.${step}`)}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <OpportunityTasks
+              opportunityId={opportunity.id}
+              tasks={tasks}
+              assignees={taskAssignees}
+              locale={locale}
+            />
           )}
 
           {activeTab === 'effort' && (

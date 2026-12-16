@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { seedIdentity, cleanupIdentity, signInAs } from './fixtures/session';
 import { shotsDir } from './fixtures/shots';
 import { withSystemScope } from '../../src/lib/system-scope';
+import { ownerTx } from './helpers/owner-db';
 import { prisma } from '../../src/lib/db';
 
 /*
@@ -34,7 +35,7 @@ function claims(u: { id: string; email: string; name: string; role: 'TENANT_OWNE
 }
 
 async function setSeatsExtra(seatsExtra: number) {
-  await withSystemScope('platform-admin', 'e2e.team-members.seats', async (tx) => {
+  await ownerTx(async (tx) => {
     await tx.subscription.update({ where: { tenantId: TENANT }, data: { seatsExtra } });
   });
 }
@@ -68,7 +69,7 @@ async function openMembers(page: Page, who: typeof OWNER | typeof MEMBER = OWNER
 
 test.describe('Settings → Members: team management UI', () => {
   test.beforeAll(async () => {
-    await withSystemScope('platform-admin', 'e2e.team-members.setup', async (tx) => {
+    await ownerTx(async (tx) => {
       await tx.tenant.upsert({
         where: { id: TENANT },
         create: { id: TENANT, name: 'team members e2e (internal)', slug: TENANT, country: 'TR', orgType: 'SME' },
@@ -85,7 +86,7 @@ test.describe('Settings → Members: team management UI', () => {
   });
 
   test.beforeEach(async () => {
-    await withSystemScope('platform-admin', 'e2e.team-members.reset', async (tx) => {
+    await ownerTx(async (tx) => {
       await tx.invitation.deleteMany({ where: { tenantId: TENANT } });
       await tx.auditEvent.deleteMany({ where: { tenantId: TENANT } });
     });
@@ -94,7 +95,7 @@ test.describe('Settings → Members: team management UI', () => {
 
   test.afterAll(async () => {
     await cleanupIdentity([OWNER.id, MEMBER.id, REMOVABLE.id]);
-    await withSystemScope('platform-admin', 'e2e.team-members.teardown', async (tx) => {
+    await ownerTx(async (tx) => {
       // Only rows of the tenant this spec created; demo-tenant is never touched.
       await tx.invitation.deleteMany({ where: { tenantId: TENANT } });
       await tx.auditEvent.deleteMany({ where: { tenantId: TENANT } });
@@ -260,19 +261,20 @@ test.describe('Settings → Members: team management UI', () => {
     expect(await membershipCount()).toBe(before - 1);
   });
 
-  test('MEMBER is refused: no team list, invite is a 403 and writes nothing', async ({ page }) => {
+  test('MEMBER is refused: the page is a 403, invite is a 403 and writes nothing', async ({ page }) => {
     const email = inviteEmail('member');
-    await openMembers(page, MEMBER);
-
-    await expect(page.getByRole('alert').filter({ hasText: 'Ekip listesini yalnızca kurum sahibi veya yöneticisi görebilir' })).toBeVisible();
+    // NG-64: the page itself is behind `manage_users` on the server now, so a
+    // MEMBER gets the 403 screen instead of the form with an in-page refusal.
+    await signInAs(page, claims(MEMBER));
+    const res = await page.goto(PATH);
+    expect(res?.status()).toBe(403);
+    await expect(page.getByRole('heading', { name: 'Bu sayfaya erişiminiz yok' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Yeni Üye Davet Et' })).toHaveCount(0);
     await expect(page.getByRole('list', { name: 'Aktif ekip üyeleri' })).toHaveCount(0);
 
     const apiPost = await page.request.post('/api/invitations', { data: { email, role: 'MEMBER' } });
     expect(apiPost.status()).toBe(403);
     expect((await page.request.get('/api/team')).status()).toBe(403);
-
-    await invite(page, email);
-    await expect(page.getByRole('alert').filter({ hasText: /yetkiniz yok|izniniz yok|permission/i })).toBeVisible();
     expect(await invitationsOf(email)).toHaveLength(0);
     await page.screenshot({ path: `${SHOTS}/06-member-refused.png`, fullPage: true });
   });

@@ -33,6 +33,17 @@ export const K1DailyCallsOutputSchema = z.object({
     identifier: z.string(),
     message: z.string(),
   })).optional(),
+  /** NG-48: topics whose tracked fields changed this run, and what the fan-out did with them. */
+  callChanges: z.object({
+    topics: z.number(),
+    opportunitiesFlagged: z.number(),
+    notificationsDispatched: z.number(),
+    tenantsFailed: z.number(),
+    /** The fan-out threw before finishing (alerted as k1_daily_calls:call-change-fanout-failed). */
+    fanoutFailed: z.boolean(),
+    /** NG-417 K3-3: earlier changes re-derived from Topic.changeLog and carried again. */
+    replayed: z.number().optional(),
+  }).optional(),
 });
 
 export type K1SourceResult = z.infer<typeof K1SourceResultSchema>;

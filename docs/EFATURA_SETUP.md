@@ -1,6 +1,6 @@
 # e-Fatura yapılandırması — doldurulacak ortam değişkenleri
 
-**Durum: e-Fatura entegrasyonu CANLI DEĞİL.** Fabrika'nın bir özel entegratör
+**Durum: e-Fatura entegrasyonu CANLI DEĞİL.** NexaGrant'ın bir özel entegratör
 sözleşmesi yok; bugüne kadar hiçbir belge GİB'e gönderilmedi. Aşağıdaki
 değişkenler doldurulana kadar uygulama çalışmaya devam eder — sadece fatura
 üretimi ve gönderimi kapalı kalır ve bunu açıkça söyler.
@@ -35,7 +35,7 @@ değeri taşıyan satırlar mükellef sorgusuyla yeniden profillenmeli.
 
 | Değişken | Nereden alınır | Örnek biçim | Zorunlu |
 |---|---|---|---|
-| `INVOICE_SUPPLIER_NAME` | Ticaret sicilindeki tam unvan — **`Fonbridge Eğitim, Proje ve Danışmanlık Ltd. Şti.`** (patron, 2026-10-17). Bu **tüzel kişi unvanıdır**, ürün adı değil: ürün **Fabrika**. `src/lib/brand.ts` "FonBridge artık taşınmıyor" derken ÜRÜN adını kasteder; buradaki unvan bir yeniden adlandırma taramasıyla DEĞİŞTİRİLMEZ. | `Fonbridge Eğitim, Proje ve Danışmanlık Ltd. Şti.` | evet |
+| `INVOICE_SUPPLIER_NAME` | Ticaret sicilindeki tam unvan — **`Fonbridge Eğitim, Proje ve Danışmanlık Ltd. Şti.`** (patron, 2026-10-17). Bu **tüzel kişi unvanıdır**, ürün adı değil: ürün **NexaGrant**. `src/lib/brand.ts` "FonBridge artık taşınmıyor" derken ÜRÜN adını kasteder; buradaki unvan bir yeniden adlandırma taramasıyla DEĞİŞTİRİLMEZ. | `Fonbridge Eğitim, Proje ve Danışmanlık Ltd. Şti.` | evet |
 | `INVOICE_SUPPLIER_VKN` | Vergi levhası — 10 haneli VKN | `1234567890` | evet |
 | `INVOICE_SUPPLIER_TAX_OFFICE` | Vergi levhası — bağlı olunan vergi dairesi | `Doğanbey V.D.` | evet |
 | `INVOICE_SUPPLIER_ADDRESS` | Sicildeki merkez adresi (sokak/no) | `Kızılırmak Mah. 1450. Cad. No:3` | evet |

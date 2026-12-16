@@ -18,6 +18,9 @@ const mockPrisma = vi.hoisted(() => ({
   creditLedger: { aggregate: vi.fn(), create: vi.fn(), findFirst: vi.fn() },
   withTenant: vi.fn(),
 }));
+// NG-250: the NexaGrant AI allowance has its own tests (usage.test.ts, ng250-plan-gate.live,
+// llm.ng-quota.test.ts); here it is a pass, so this file's fake tx needs no NexaGrant tables.
+vi.mock('@/lib/billing/nexagrant/usage', () => ({ assertNgAiQuota: async () => undefined }));
 vi.mock('@/lib/db', () => ({ withTenant: mockPrisma.withTenant }));
 
 const mockAlert = vi.hoisted(() => ({ recordAlert: vi.fn() }));
@@ -117,6 +120,43 @@ describe('FO-319 Y-3 — a refund that does not land is retried, alerted, and no
     expect(alert.source).toBe('llm-refund');
     // No tenant id: SystemAlert is outside RLS by design (see system-alert.ts).
     expect(JSON.stringify(alert)).not.toContain('tenant_1');
+  });
+});
+
+describe('FO-329 — one unrefunded reservation, one open alert, per reservation', () => {
+  it('two unrefunded reservations of the same module and purpose record two alerts, each keyed to its own reservation', async () => {
+    stubAnthropic('max_tokens');
+    failRefunds(99);
+
+    await generateCompletion(baseOptions).catch(() => undefined);
+    await generateCompletion(baseOptions).catch(() => undefined);
+
+    expect(mockAlert.recordAlert).toHaveBeenCalledTimes(2);
+    const alerts = mockAlert.recordAlert.mock.calls.map(
+      c => c[0] as { dedupeKey: string; meta: { reservation: string } }
+    );
+    const keys = alerts.map(a => a.dedupeKey);
+    // Distinct dedupe keys: the second reservation must not fold into the first open alert.
+    expect(new Set(keys).size).toBe(2);
+    // Each alert's key names the reservation it reports, so the operator can reconcile every one.
+    for (const a of alerts) {
+      expect(a.dedupeKey).toContain(a.meta.reservation);
+    }
+  });
+
+  it('R2 — the extra latency a failing refund adds to the call path is bounded and measured', async () => {
+    stubAnthropic('max_tokens');
+    failRefunds(99);
+
+    const started = Date.now();
+    await generateCompletion(baseOptions).catch(() => undefined);
+    const elapsedMs = Date.now() - started;
+
+    // Three refund writes with 200 ms and 400 ms backoff between them: ~600 ms of sleep, plus the
+    // write work. Measured here so the report carries a number, not an estimate.
+    console.info(`[FO-329 R2] refund-failure path added ${elapsedMs} ms to generateCompletion`);
+    expect(elapsedMs).toBeGreaterThanOrEqual(600);
+    expect(elapsedMs).toBeLessThan(5000);
   });
 });
 

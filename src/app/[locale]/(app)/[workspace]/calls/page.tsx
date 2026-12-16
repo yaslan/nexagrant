@@ -1,21 +1,32 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { ngRefusalCodeOf, type NgRefusalCode } from '@/lib/billing/nexagrant/codes';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
-import { SEDIA_RESULT_WINDOW, lastReachablePage } from '@/lib/calls-paging';
+import { SEDIA_RESULT_WINDOW, CALLS_SEARCH_MAX_LENGTH, clampSearchText, hasNextPage, lastReachablePage } from '@/lib/calls-paging';
+import { budgetDisplay, effectiveTopicStatus } from '@/lib/call-display';
+import { sortByRelevance } from '@/lib/calls-relevance';
+import { isEmptyPageWithMoreAhead } from '@/lib/calls-status-filter';
+import { deadlineDisplay } from '@/lib/deadline-display';
+import { dedupeDeadlineStages } from '@/lib/call-deadline-stages';
+import { getWorkspaceRoute } from '@/lib/routes';
 
 interface SediaTopic {
   identifier: string;
   title: string;
   status: 'FORTHCOMING' | 'OPEN' | 'CLOSED';
-  typeOfAction?: string;
-  frameworkProgramme?: string;
+  /** null when the source does not publish it: shown as "unknown", never a default (NG-13 K1-2). */
+  typeOfAction?: string | null;
+  frameworkProgramme?: string | null;
   callIdentifier?: string;
   callTitle?: string;
   isLumpSum?: boolean;
   isTwoStage?: boolean;
+  /** NG-46: stored `Topic.trl` (1..9); null/absent = not known. */
+  trl?: number | null;
   budgetPerProjectCents?: number;
   numProjects?: number;
   deadlines?: Array<{ stage: number; at: string; tz: string }>;
@@ -41,6 +52,43 @@ const FRAMEWORK_PROGRAMMES = [
   { id: '43353724', labelKey: 'cef' },
 ] as const;
 
+const DEFAULT_STATUSES = ['OPEN', 'FORTHCOMING'];
+const STATUS_VALUES = ['OPEN', 'FORTHCOMING', 'CLOSED'];
+
+/** Rows per request. The route's default `limit` is 20 too, so the pager and the window agree. */
+const CALLS_PAGE_SIZE = 20;
+/** The last page a request can ask for: one more would be past SEDIA's window (route `page_out_of_window`). */
+const MAX_CALLS_PAGE = Math.floor(SEDIA_RESULT_WINDOW / CALLS_PAGE_SIZE);
+/** The route's own page rule (`PageParamSchema`): plain digits, no leading zero. */
+const PAGE_PARAM = /^[1-9]\d{0,3}$/;
+
+/**
+ * Filter state lives in the URL (NG-12): `q`, `framework`, `status`, `type`, `page`. A param that
+ * is missing or not a known value falls back to the default, so a hand-edited URL cannot break
+ * the page. An empty status list (`status=`, or only unknown codes) means the default statuses,
+ * because the list cannot be sent with no status at all (the last box cannot be unticked).
+ */
+function parseFilters(params: URLSearchParams) {
+  const frameworkRaw = params.get('framework');
+  const statusRaw = params.get('status') ?? '';
+  const statusValues = [
+    ...new Set(
+      statusRaw
+        .split(',')
+        .map((s) => s.trim().toUpperCase())
+        .filter((s) => STATUS_VALUES.includes(s)),
+    ),
+  ];
+  const pageRaw = params.get('page') ?? '';
+  return {
+    search: clampSearchText(params.get('q') ?? ''),
+    framework: FRAMEWORK_PROGRAMMES.some((p) => p.id === frameworkRaw) ? (frameworkRaw as string) : 'ALL',
+    statuses: statusValues.length > 0 ? statusValues : DEFAULT_STATUSES,
+    callType: (params.get('type') === '2' ? '2' : '1') as '1' | '2',
+    page: PAGE_PARAM.test(pageRaw) && Number(pageRaw) <= MAX_CALLS_PAGE ? Number(pageRaw) : 1,
+  };
+}
+
 /**
  * Longest the list waits for `/api/cagrilar`. The route gives up on its own after
  * CAGRILAR_BUDGET_MS (20 s); this is the backstop for a server that never answers.
@@ -58,6 +106,7 @@ type LoadFailure =
   | { kind: 'badRequest' } // 400: the route rejected a parameter (invalid_limit)
   | { kind: 'pageOutOfWindow' } // 400 page_out_of_window: the page is past SEDIA's first 10 000 hits
   | { kind: 'network' } // fetch threw: offline, or no answer within CALLS_CLIENT_TIMEOUT_MS
+  | { kind: 'ngGate'; code: NgRefusalCode } // 403 from the NexaGrant plan gate (NG-250)
   | { kind: 'unexpected' }; // any other status, or a 200 that is not a list
 
 /** Seconds from a Retry-After header; the limiter's one-minute window when it is missing. */
@@ -66,7 +115,7 @@ function retryAfterSeconds(header: string | null): number {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : 60;
 }
 
-function failureFromResponse(res: Response, error: unknown): LoadFailure {
+function failureFromResponse(res: Response, error: unknown, body: unknown = null): LoadFailure {
   switch (res.status) {
     case 503:
       return { kind: 'sediaUnavailable' };
@@ -75,6 +124,10 @@ function failureFromResponse(res: Response, error: unknown): LoadFailure {
     case 400:
       // Not a bad filter: the filters are fine, only the page is too deep to read.
       return error === 'page_out_of_window' ? { kind: 'pageOutOfWindow' } : { kind: 'badRequest' };
+    case 403: {
+      const code = ngRefusalCodeOf(body);
+      return code ? { kind: 'ngGate', code } : { kind: 'unexpected' };
+    }
     default:
       return { kind: 'unexpected' };
   }
@@ -90,17 +143,31 @@ export default function CallsPage({
   const workspace = resolvedParams.workspace || 'default';
   const isTr = locale === 'tr';
   const t = useTranslations('callsPage');
+  const tNg = useTranslations('ngGate');
+  // The "unknown" label lives with the call detail strings (callDetails.unknownValue).
+  const tDetails = useTranslations('callDetails');
 
-  const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [framework, setFramework] = useState('ALL');
-  const [statuses, setStatuses] = useState<string[]>(['OPEN', 'FORTHCOMING']);
-  const [callType, setCallType] = useState<'1' | '2'>('1'); // 1 = Grant, 2 = Tender
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(20);
+  // Initial filters come from the URL once; after that the state is the source and the URL follows it.
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const [initial] = useState(() => parseFilters(new URLSearchParams(searchParams.toString())));
+
+  const [search, setSearch] = useState(initial.search);
+  const [debouncedSearch, setDebouncedSearch] = useState(initial.search);
+  const [framework, setFramework] = useState(initial.framework);
+  const [statuses, setStatuses] = useState<string[]>(initial.statuses);
+  const [callType, setCallType] = useState<'1' | '2'>(initial.callType); // 1 = Grant, 2 = Tender
+  const [page, setPage] = useState(initial.page);
+  const [limit, setLimit] = useState(CALLS_PAGE_SIZE);
 
   const [topics, setTopics] = useState<SediaTopic[]>([]);
   const [totalResults, setTotalResults] = useState(0);
+  // True when `totalResults` is SEDIA's count and some of its rows may be dropped by the deadline
+  // filter, so it is a ceiling, not the number of calls shown (NG-404 K2-2).
+  const [totalIsUpperBound, setTotalIsUpperBound] = useState(false);
+  // NG-486 B1: some texts of the list stayed English (quota, length limit, timeout), so the
+  // page shows the "devamı İngilizce" note. Set with the rows, like the list itself.
+  const [translationPartial, setTranslationPartial] = useState(false);
   // Set with the rows, after the await: why the list for `loadedQuery` could not be fetched,
   // or null when it was. It also drives the SEDIA badge, so the badge reports the last real
   // request instead of being green by default; no separate health probe is made.
@@ -121,13 +188,23 @@ export default function CallsPage({
   const [savedSearches, setSavedSearches] = useState<SavedSearchEntry[]>([]);
   const [savedSearchesLoaded, setSavedSearchesLoaded] = useState(false);
 
-  type SortField = 'status' | 'title' | 'action' | 'budget' | 'deadline';
+  type SortField = 'status' | 'title' | 'action' | 'budget' | 'deadline' | 'relevance';
   type SortOrder = 'asc' | 'desc';
 
   const [sortField, setSortField] = useState<SortField>('deadline');
   const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
+  // False until the user picks a column or relevance. While it is false and a search text is set,
+  // the rows are ranked by relevance (NG-462); a picked sort stays until "relevance" is chosen again.
+  const [sortTouched, setSortTouched] = useState(false);
+  const activeSort: SortField = !sortTouched && debouncedSearch.trim() !== '' ? 'relevance' : sortField;
 
   const handleSort = (field: SortField) => {
+    if (field === 'relevance') {
+      // Back to relevance: the same as a fresh search, so the default rule applies again.
+      setSortTouched(false);
+      return;
+    }
+    setSortTouched(true);
     if (sortField === field) {
       setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
@@ -136,7 +213,23 @@ export default function CallsPage({
     }
   };
 
+  // A passed deadline reads as closed even when the stored status still says OPEN (NG-404).
+  // Defined before `sortedTopics`, which calls it during render.
+  const statusOf = (call: SediaTopic) =>
+    effectiveTopicStatus(
+      { status: call.status, nextDeadlineAt: call.nextDeadlineAt ? new Date(call.nextDeadlineAt) : null },
+      new Date(),
+    );
+
   const sortedTopics = React.useMemo(() => {
+    if (activeSort === 'relevance') {
+      return sortByRelevance(topics, debouncedSearch, (call) => ({
+        identifier: call.identifier,
+        callIdentifier: call.callIdentifier,
+        title: call.title,
+        description: call.description,
+      }));
+    }
     return [...topics].sort((a, b) => {
       let comparison = 0;
 
@@ -151,7 +244,8 @@ export default function CallsPage({
         comparison = (a.title || '').localeCompare(b.title || '');
       } else if (sortField === 'status') {
         const statusMap: Record<string, number> = { OPEN: 1, FORTHCOMING: 2, CLOSED: 3 };
-        comparison = (statusMap[a.status] || 4) - (statusMap[b.status] || 4);
+        // The status the row shows (a passed deadline is CLOSED), not the stored one (NG-404 K2-2).
+        comparison = (statusMap[statusOf(a)] || 4) - (statusMap[statusOf(b)] || 4);
       } else if (sortField === 'action') {
         comparison = (a.typeOfAction || '').localeCompare(b.typeOfAction || '');
       } else if (sortField === 'budget') {
@@ -160,7 +254,7 @@ export default function CallsPage({
 
       return sortOrder === 'asc' ? comparison : -comparison;
     });
-  }, [topics, sortField, sortOrder]);
+  }, [topics, sortField, sortOrder, activeSort, debouncedSearch]);
 
   const renderSortIcon = (field: SortField) => {
     if (sortField !== field) {
@@ -173,14 +267,31 @@ export default function CallsPage({
     );
   };
 
-  // Debounce search input
+  // Debounce search input. A new search goes back to page 1; the value the page started with
+  // from the URL does not, so a `?page=` link keeps its page.
+  const lastSearchRef = useRef(initial.search);
   useEffect(() => {
     const handler = setTimeout(() => {
-      setDebouncedSearch(search);
-      setPage(1);
+      const text = clampSearchText(search);
+      setDebouncedSearch(text);
+      if (text.trim() !== lastSearchRef.current.trim()) setPage(1);
+      lastSearchRef.current = text;
     }, 400);
     return () => clearTimeout(handler);
   }, [search]);
+
+  // Mirror the filters into the URL, so a reload or a shared link shows the same list.
+  // replaceState, not router.push: a filter change must not add history entries or re-render the route.
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (debouncedSearch.trim()) params.set('q', debouncedSearch.trim());
+    if (framework !== 'ALL') params.set('framework', framework);
+    if (statuses.join(',') !== DEFAULT_STATUSES.join(',')) params.set('status', statuses.join(','));
+    if (callType !== '1') params.set('type', callType);
+    if (page > 1) params.set('page', String(page));
+    const qs = params.toString();
+    window.history.replaceState(window.history.state, '', qs ? `${pathname}?${qs}` : pathname);
+  }, [debouncedSearch, framework, statuses, callType, page, pathname]);
 
   // The query string doubles as the identity of the request the list is currently showing.
   const query = useMemo(() => {
@@ -221,17 +332,26 @@ export default function CallsPage({
         const res = await fetch(`/api/cagrilar?${query}`, { signal: controller.signal });
         // The status decides the failure, not the body: a proxy's HTML 502 has no JSON to read.
         // A 400 is ours, and its error code tells a bad filter from a page past the window.
-        const data = res.ok || res.status === 400 ? await res.json().catch(() => null) : null;
+        const data =
+          res.ok || res.status === 400 || res.status === 403 ? await res.json().catch(() => null) : null;
         if (cancelled) return;
 
         if (res.ok && data?.success) {
           setTopics(data.topics || []);
           setTotalResults(data.totalResults || 0);
+          setTotalIsUpperBound(data.totalIsUpperBound === true);
+          setTranslationPartial(data.translationPartial === true);
           setLoadFailure(null);
+          // A page past the last one that has rows (a filter that shrank the list, or a `?page=`
+          // that is inside the window but past the total) moves to the last page. The query for
+          // this answer is still current (a superseded one returned above), so `page` is its page.
+          const lastPage = lastReachablePage(data.totalResults || 0, CALLS_PAGE_SIZE);
+          setPage((p) => Math.min(p, lastPage));
         } else {
           setTopics([]);
           setTotalResults(0);
-          setLoadFailure(res.ok ? { kind: 'unexpected' } : failureFromResponse(res, data?.error));
+          setTranslationPartial(false);
+          setLoadFailure(res.ok ? { kind: 'unexpected' } : failureFromResponse(res, data?.error, data));
         }
       } catch (err) {
         if (cancelled) return;
@@ -252,7 +372,9 @@ export default function CallsPage({
     };
   }, [query]);
 
+  // The last ticked status box stays ticked: an empty list would drop `status` from the request.
   const toggleStatus = (st: string) => {
+    if (statuses.includes(st) && statuses.length === 1) return;
     setPage(1);
     setStatuses((prev) =>
       prev.includes(st) ? prev.filter((s) => s !== st) : [...prev, st]
@@ -356,31 +478,35 @@ export default function CallsPage({
   // where the route would start answering 400 page_out_of_window.
   const totalPages = lastReachablePage(totalResults, limit);
   const pastWindow = totalResults > SEDIA_RESULT_WINDOW;
+  const canGoNext = hasNextPage(page, totalResults, limit);
+  // The page had SEDIA rows but the deadline filter removed them all, and "Next" can still go on
+  // (NG-404 PR#486-K1). Same `totalPages` the pager uses, so the hint and the button agree.
+  const emptyPageWithMoreAhead = !loading && !loadFailed && isEmptyPageWithMoreAhead({
+    visibleRows: topics.length,
+    totalResults,
+    totalIsUpperBound,
+    hasNextPage: canGoNext,
+  });
 
-  const formatDate = (dateStr?: string | null) => {
-    if (!dateStr) return t('notSpecified');
-    try {
-      const d = new Date(dateStr);
-      return d.toLocaleDateString(isTr ? 'tr-TR' : 'en-US', {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-      });
-    } catch {
-      return dateStr;
-    }
+  const intlLocale = isTr ? 'tr-TR' : 'en-US';
+  // A missing or zero budget is "unknown", not "0 EUR" (NG-404; same rule as the public list).
+  const formatBudget = (cents?: number) => {
+    if (cents === undefined || cents === null || !Number.isFinite(cents)) return t('budgetUnknown');
+    const budget = budgetDisplay(BigInt(Math.trunc(cents)), 'EUR', intlLocale);
+    return budget.known ? budget.text : t('budgetUnknown');
   };
-
-  const formatCurrency = (cents?: number) => {
-    if (!cents || cents <= 0) return t('seeDetails');
-    const euros = cents / 100;
-    return new Intl.NumberFormat(isTr ? 'tr-TR' : 'en-US', {
-      style: 'currency',
-      currency: 'EUR',
-      maximumFractionDigits: 0,
-    }).format(euros);
+  // Deadline in the reader's own clock and in Brussels time (CLAUDE.md rule 10).
+  const formatDeadline = (dateStr?: string | null) => {
+    const d = deadlineDisplay(dateStr, intlLocale);
+    if (!d.known) return t('notSpecified');
+    return `${d.local} · ${t('brusselsTime')}: ${d.brussels}`;
   };
-
+  // SEDIA sends the programme as a numeric code (43108390); show its name when it is one we know.
+  const programmeName = (code?: string | null) => {
+    if (!code) return null;
+    const known = FRAMEWORK_PROGRAMMES.find((p) => p.id !== 'ALL' && p.id === code);
+    return known ? t(`framework.${known.labelKey}`) : code;
+  };
   return (
     <div className="max-w-7xl mx-auto py-3 sm:p-6 md:p-8 overflow-x-hidden">
       {/* Header section */}
@@ -455,6 +581,7 @@ export default function CallsPage({
           <button
             key={prog.id}
             onClick={() => { setFramework(prog.id); setPage(1); }}
+            aria-pressed={framework === prog.id}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition border shrink-0 ${
               framework === prog.id
                 ? 'bg-accent text-white border-accent shadow-xs'
@@ -475,6 +602,7 @@ export default function CallsPage({
               placeholder={t('searchPlaceholder')}
               className="w-full pl-3 pr-8 py-2.5 bg-ground border border-border rounded-lg text-ink text-xs sm:text-sm placeholder:text-muted focus:outline-hidden focus:ring-2 focus:ring-accent"
               value={search}
+              maxLength={CALLS_SEARCH_MAX_LENGTH}
               onChange={(e) => setSearch(e.target.value)}
             />
             {search && (
@@ -600,10 +728,17 @@ export default function CallsPage({
               <span>{t('loadFailedShort')}</span>
             ) : (
               <span>
-                {t('resultsCount', { count: totalResults, page })}
+                {totalIsUpperBound
+                  ? t('resultsCountUpTo', { count: totalResults, page })
+                  : t('resultsCount', { count: totalResults, page })}
                 {pastWindow && (
                   <span data-testid="calls-window-note" className="block">
                     {t('windowNote', { count: SEDIA_RESULT_WINDOW })}
+                  </span>
+                )}
+                {translationPartial && (
+                  <span data-testid="calls-translation-note" className="block">
+                    {t('translationPartial')}
                   </span>
                 )}
               </span>
@@ -611,6 +746,24 @@ export default function CallsPage({
           </div>
         </div>
       </div>
+
+      {debouncedSearch.trim() !== '' && activeSort === 'relevance' && (
+        <p data-testid="calls-sort-relevance-scope" className="mb-2 text-xs text-muted">
+          {t('sortRelevanceScope')}
+        </p>
+      )}
+      {debouncedSearch.trim() !== '' && activeSort !== 'relevance' && (
+        <div className="mb-2 flex justify-end">
+          <button
+            type="button"
+            data-testid="calls-sort-relevance"
+            onClick={() => handleSort('relevance')}
+            className="text-xs text-accent hover:underline"
+          >
+            {t('sortRelevanceReset')}
+          </button>
+        </div>
+      )}
 
       {/* Main Table Area */}
       <div className="bg-surface rounded-xl shadow-xs border border-border overflow-hidden">
@@ -702,16 +855,16 @@ export default function CallsPage({
                     <td className="px-6 py-4 align-top">
                       <span
                         className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold border ${
-                          call.status === 'OPEN'
+                          statusOf(call) === 'OPEN'
                             ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20'
-                            : call.status === 'FORTHCOMING'
+                            : statusOf(call) === 'FORTHCOMING'
                             ? 'bg-blue-500/10 text-blue-600 border-blue-500/20'
                             : 'bg-gray-500/10 text-gray-500 border-gray-500/20'
                         }`}
                       >
-                        {call.status === 'OPEN'
+                        {statusOf(call) === 'OPEN'
                           ? t('statusOpen')
-                          : call.status === 'FORTHCOMING'
+                          : statusOf(call) === 'FORTHCOMING'
                           ? t('statusForthcoming')
                           : t('statusClosed')}
                       </span>
@@ -731,7 +884,7 @@ export default function CallsPage({
                         </span>
                         {call.isLumpSum && (
                           <span className="text-[10px] font-bold bg-amber-500/10 text-amber-600 border border-amber-500/20 px-1.5 py-0.5 rounded">
-                            Lump Sum
+                            {t('lumpSum')}
                           </span>
                         )}
                         {call.isTwoStage && (
@@ -743,15 +896,15 @@ export default function CallsPage({
                     </td>
 
                     <td className="px-6 py-4 text-xs sm:text-sm text-ink-2 font-medium align-top">
-                      {call.typeOfAction || '-'}
+                      {call.typeOfAction || tDetails('unknownValue')}
                     </td>
 
                     <td className="px-6 py-4 text-xs sm:text-sm text-ink font-semibold align-top whitespace-nowrap">
-                      {formatCurrency(call.budgetPerProjectCents)}
+                      {formatBudget(call.budgetPerProjectCents)}
                     </td>
 
-                    <td className="px-6 py-4 text-xs sm:text-sm text-ink font-mono align-top whitespace-nowrap">
-                      {formatDate(call.nextDeadlineAt)}
+                    <td className="px-6 py-4 text-xs sm:text-sm text-ink font-mono align-top min-w-[12rem]">
+                      {formatDeadline(call.nextDeadlineAt)}
                     </td>
 
                     <td className="px-6 py-4 text-right align-top whitespace-nowrap">
@@ -785,7 +938,9 @@ export default function CallsPage({
                     data-testid="calls-load-error"
                     className="px-6 py-12 text-center text-red-600 text-xs sm:text-sm"
                   >
-                    {loadFailure?.kind === 'rateLimited'
+                    {loadFailure?.kind === 'ngGate'
+                      ? tNg(loadFailure.code)
+                      : loadFailure?.kind === 'rateLimited'
                       ? t('loadErrors.rateLimited', { seconds: loadFailure.seconds })
                       : loadFailure?.kind === 'pageOutOfWindow'
                         ? t('loadErrors.pageOutOfWindow', { count: SEDIA_RESULT_WINDOW })
@@ -794,8 +949,12 @@ export default function CallsPage({
                 </tr>
               ) : (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-muted text-xs sm:text-sm">
-                    {t('noResults')}
+                  <td
+                    colSpan={6}
+                    data-testid={emptyPageWithMoreAhead ? 'calls-empty-page-more-ahead' : undefined}
+                    className="px-6 py-12 text-center text-muted text-xs sm:text-sm"
+                  >
+                    {emptyPageWithMoreAhead ? t('noResultsOnPageMoreAhead') : t('noResults')}
                   </td>
                 </tr>
               )}
@@ -834,7 +993,7 @@ export default function CallsPage({
             </span>
             <button
               onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
-              disabled={page >= totalPages || loading}
+              disabled={!canGoNext || loading}
               className="px-3 py-1.5 border border-border rounded-lg bg-surface text-ink hover:bg-surface-hover disabled:opacity-40 transition font-semibold"
             >
               {t('next')} →
@@ -866,26 +1025,34 @@ export default function CallsPage({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-ground p-4 rounded-xl border border-border mb-6 text-xs">
               <div>
                 <span className="text-muted block">{t('programmeLabel')}</span>
-                <span className="font-semibold text-ink">
-                  {selectedTopic.frameworkProgramme || 'EU Funding'}
+                <span className="font-semibold text-ink" data-testid="topic-programme">
+                  {programmeName(selectedTopic.frameworkProgramme) || tDetails('unknownValue')}
                 </span>
               </div>
               <div>
                 <span className="text-muted block">{t('typeOfActionLabel')}</span>
                 <span className="font-semibold text-ink">
-                  {selectedTopic.typeOfAction || '-'}
+                  {selectedTopic.typeOfAction || tDetails('unknownValue')}
                 </span>
               </div>
               <div>
                 <span className="text-muted block">{t('deadlineLabel')}</span>
                 <span className="font-mono font-semibold text-accent">
-                  {formatDate(selectedTopic.nextDeadlineAt)}
+                  {formatDeadline(selectedTopic.nextDeadlineAt)}
                 </span>
               </div>
               <div>
                 <span className="text-muted block">{t('budgetLabel')}</span>
                 <span className="font-semibold text-ink">
-                  {formatCurrency(selectedTopic.budgetPerProjectCents)}
+                  {formatBudget(selectedTopic.budgetPerProjectCents)}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted block">{t('topicTrlLabel')}</span>
+                <span className="font-semibold text-ink" data-testid="topic-trl">
+                  {typeof selectedTopic.trl === 'number'
+                    ? t('topicTrlValue', { n: selectedTopic.trl })
+                    : t('topicTrlUnknown')}
                 </span>
               </div>
             </div>
@@ -901,25 +1068,38 @@ export default function CallsPage({
               </div>
             )}
 
-            {selectedTopic.deadlines && selectedTopic.deadlines.length > 0 && (
-              <div className="mb-6">
-                <h3 className="text-xs font-bold text-muted uppercase tracking-wider mb-2">
-                  {t('deadlineStages')}
-                </h3>
-                <div className="space-y-2">
-                  {selectedTopic.deadlines.map((dl, i) => (
-                    <div key={i} className="flex justify-between items-center bg-ground px-3 py-2 rounded-lg text-xs">
-                      <span className="font-medium text-ink">Stage {dl.stage}</span>
-                      <span className="font-mono text-accent font-semibold">{formatDate(dl.at)}</span>
-                    </div>
-                  ))}
+            {/* One row per distinct date. A single date is "Son başvuru"; only real
+                multi-stage topics list "1. aşama", "2. aşama". */}
+            {(() => {
+              const stages = dedupeDeadlineStages(selectedTopic.deadlines ?? []);
+              if (stages.length === 0) return null;
+              return (
+                <div className="mb-6">
+                  <h3 className="text-xs font-bold text-muted uppercase tracking-wider mb-2">
+                    {t('deadlineStages')}
+                  </h3>
+                  <div className="space-y-2" data-testid="topic-deadline-stages">
+                    {stages.map((dl) => (
+                      <div key={dl.at} className="flex justify-between items-center bg-ground px-3 py-2 rounded-lg text-xs">
+                        <span className="font-medium text-ink">
+                          {stages.length === 1 ? t('finalDeadline') : t('stageNumber', { stage: dl.stage })}
+                        </span>
+                        <span className="font-mono text-accent font-semibold">{formatDeadline(dl.at)}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             <div className="flex justify-between items-center pt-4 border-t border-border">
+              {/* NG-454: opens the new-opportunity form filled from this topic (was the call detail
+                  page, which answered 404 for a topic not stored yet). Only the code travels in the
+                  URL; the pipeline page reads title, deadline and budget from the topic record. */}
               <Link
-                href={`/${locale}/${workspace}/cagrilar/${selectedTopic.identifier}`}
+                href={`${getWorkspaceRoute('pipeline', locale, workspace)}?fromCall=${encodeURIComponent(selectedTopic.identifier)}`}
+                prefetch={false}
+                data-testid="call-convert-to-opportunity"
                 className="px-4 py-2 bg-accent text-white font-semibold text-xs rounded-lg hover:bg-accent/90 transition"
               >
                 {t('convertToOpportunity')}

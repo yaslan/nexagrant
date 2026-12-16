@@ -284,6 +284,48 @@ test.describe('FO-62 Partner Search UI', () => {
     await section.screenshot({ path: `${SHOTS}/04-pro-m1-profile-en.png` });
   });
 
+  // NG-458 (P0 #5): on nexagrant.com the "Canlı Partner İlanları" tab kept the CORDIS content, and an
+  // empty list said "no announcement matches these filters" while ingestion was simply switched off.
+  // The tab half only fails on a production build: `E2E_WEB_SERVER=start` without the tabs'
+  // prefetch={false} stops at `partners-live` (no request on click, see tests/partners-tab-prefetch.test.ts).
+  test('pro (tr): the live tab replaces the CORDIS table; with ingestion off an empty list says so', async ({ page }) => {
+    // The switch is read, never written: it is the operator's call (admin-partner-search.spec.ts
+    // turns it back off in its afterAll; workers: 1, so nothing flips it under this test).
+    const flag = await prisma.platformSetting.findUnique({ where: { key: 'partner_search_ingestion_enabled' } });
+    expect(flag?.value ?? null, 'precondition: partner_search_ingestion_enabled is off in the e2e database').not.toBe(true);
+
+    await signIn(page, PRO, `/tr/${PRO.workspace}/ortaklar`);
+    await expect(page.getByTestId('partners-cordis-results')).toBeVisible();
+    await expect(page.getByTestId('partners-live')).toHaveCount(0);
+    await expectHydrated(page.getByTestId('partners-tab-live'));
+
+    await page.getByTestId('partners-tab-live').click();
+    await expect(page).toHaveURL(/\/tr\/fo62-pro\/ortaklar\?tab=live$/); // PRO.workspace
+    await expect(page.getByTestId('partners-live')).toBeVisible();
+    await expect(page.getByTestId('partners-tab-live')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('partners-cordis-results')).toHaveCount(0);
+    await expect(page.locator('table')).toHaveCount(0);
+    await expect(page.getByTestId('ps-browser')).toBeVisible();
+    // Rows ingested earlier still list while the switch is off: the closed notice is the empty state only.
+    await expect(page.getByTestId('ps-announcement').first()).toBeVisible();
+    await expect(page.getByTestId('ps-ingestion-off')).toHaveCount(0);
+
+    await page.getByTestId('ps-filter-q').fill('ng458 no such organisation');
+    await page.getByTestId('ps-filter-apply').click();
+    const off = page.getByTestId('ps-ingestion-off');
+    await expect(off).toBeVisible();
+    await expect(off).toContainText('Canlı ilan alımı şu anda kapalı');
+    await expect(page.getByTestId('ps-empty')).toHaveCount(0);
+    await page.getByTestId('partners-live').screenshot({ path: `${SHOTS}/NG-458-live-tab-ingestion-off-tr.png` });
+
+    await page.getByTestId('partners-tab-cordis').click();
+    await expect(page.getByTestId('partners-cordis-results')).toBeVisible();
+    await expect(page.getByTestId('partners-live')).toHaveCount(0);
+
+    const after = await prisma.platformSetting.findUnique({ where: { key: 'partner_search_ingestion_enabled' } });
+    expect(after?.value ?? null).toEqual(flag?.value ?? null);
+  });
+
   for (const locale of ['tr', 'en'] as const) {
     test(`discover (${locale}): signal is free, list says the month is spent, M1 is limited not locked`, async ({ page }) => {
       const callPath = locale === 'tr' ? 'cagrilar' : 'calls';

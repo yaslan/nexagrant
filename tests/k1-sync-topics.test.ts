@@ -21,6 +21,18 @@ const calls = new Map<string, StubRow>();
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    // NG-417 K3-5: the change entry is appended in SQL inside a transaction with the topic write.
+    $executeRaw: vi.fn(async (_sql: TemplateStringsArray, json: string, max: number, topicId: string) => {
+      for (const [identifier, row] of topics) {
+        if (row.id === topicId) {
+          const log = Array.isArray(row.changeLog) ? (row.changeLog as unknown[]) : [];
+          topics.set(identifier, { ...row, changeLog: [...log, JSON.parse(json)].slice(-max) });
+          return 1;
+        }
+      }
+      return 0;
+    }),
+    $transaction: vi.fn(async (ops: Array<Promise<unknown>>) => Promise.all(ops)),
     systemAlert: {
       create: vi.fn(async ({ data }: { data: StubRow }) => {
         alerts.push(data);
@@ -75,6 +87,13 @@ vi.mock('@/lib/db', () => ({
 vi.mock('@/lib/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
+
+// NG-48: the fan-out is observed, not run; the sync must hand it the events it planned.
+const carry = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => null));
+vi.mock('@/lib/calls/call-changes', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/calls/call-changes')>();
+  return { ...actual, carryCallChanges: carry };
+});
 
 const { syncK1Topics } = await import('../src/lib/jobs/tasks/k1-daily-calls');
 
@@ -174,5 +193,66 @@ describe('syncK1Topics', () => {
     expect(alert).toBeDefined();
     expect(alert!.level).toBe('warn');
     expect((alert!.meta as { duplicateIdentifiers: string[] }).duplicateIdentifiers).toEqual(['DUP-1']);
+  });
+
+  // NG-13 K2-1: Prisma skips an `undefined` field on update, so a type of action the feed stopped
+  // publishing would stay on the row and the call detail would keep showing it.
+  it('clears a stored typeOfAction when the adapter now returns null (null, not undefined)', async () => {
+    const { prisma } = await import('@/lib/db');
+    const update = vi.mocked(prisma.topic.update);
+    update.mockClear();
+
+    await syncK1Topics([source([topic('TOA-1', { typeOfAction: 'RIA' } as Partial<BaseTopic>)])]);
+    expect(topics.get('TOA-1')!.typeOfAction).toBe('RIA');
+
+    await syncK1Topics([source([topic('TOA-1', { typeOfAction: null } as unknown as Partial<BaseTopic>)])]);
+
+    expect(update).toHaveBeenCalledTimes(1);
+    const data = update.mock.calls[0]![0].data as StubRow;
+    expect(Object.prototype.hasOwnProperty.call(data, 'typeOfAction')).toBe(true);
+    expect(data.typeOfAction).toBeNull();
+    expect(topics.get('TOA-1')!.typeOfAction).toBeNull();
+  });
+});
+
+// NG-48 K2-1: a tracked change is logged in the same topic write and carried once to the linked
+// opportunities. Each mutant (no changeLog in the write, no carry call) must turn one of these red.
+describe('syncK1Topics: call change log and fan-out (NG-48)', () => {
+  const DEADLINE_A = [{ stage: 1, at: '2026-12-04T20:59:00Z', tz: 'Europe/Brussels' }];
+  const DEADLINE_B = [{ stage: 1, at: '2026-12-09T20:59:00Z', tz: 'Europe/Brussels' }];
+
+  it('a moved deadline is logged with its field and zone, and carried once as one event', async () => {
+    await syncK1Topics([source([topic('CH-1', { deadlines: DEADLINE_A })])]);
+    carry.mockClear();
+
+    await syncK1Topics([source([topic('CH-1', { deadlines: DEADLINE_B })])]);
+
+    const log = topics.get('CH-1')!.changeLog as Array<{ id: string; tz: string; fields: Array<{ field: string }> }>;
+    const last = log.at(-1)!;
+    expect(last.fields.map((f) => f.field)).toEqual(['deadlines']);
+    expect(last.tz).toBe('Europe/Brussels');
+
+    expect(carry).toHaveBeenCalledTimes(1);
+    const [events, alertSource] = carry.mock.calls[0] as unknown as [Array<Record<string, unknown>>, string];
+    expect(alertSource).toBe('k1_daily_calls');
+    expect(events).toEqual([
+      expect.objectContaining({ identifier: 'CH-1', fields: ['deadlines'], changeId: last.id }),
+    ]);
+  });
+
+  it('an unchanged topic writes no change log and carries no event', async () => {
+    const { prisma } = await import('@/lib/db');
+    const update = vi.mocked(prisma.topic.update);
+    await syncK1Topics([source([topic('CH-2', { deadlines: DEADLINE_A })])]);
+    update.mockClear();
+    carry.mockClear();
+
+    await syncK1Topics([source([topic('CH-2', { deadlines: DEADLINE_A })])]);
+
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(Object.prototype.hasOwnProperty.call(update.mock.calls[0]![0].data, 'changeLog')).toBe(false);
+    expect(topics.get('CH-2')!.changeLog).toBeUndefined();
+    expect(carry).toHaveBeenCalledTimes(1);
+    expect(carry.mock.calls[0]![0]).toEqual([]);
   });
 });

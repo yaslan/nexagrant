@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { encode } from 'next-auth/jwt';
 import { withSystemScope } from '../../src/lib/system-scope';
 import { encodeVerifiedOutcome } from '../../src/lib/expert-prereg/server/verified-outcome';
-import { FOUNDER_SEAT_LIMIT, VERIFY_TOKEN_TTL_MS } from '../../src/lib/expert-prereg/server/constants';
+import { EXPERT_PREREG_CONSENT_VERSION, FOUNDER_SEAT_LIMIT, VERIFY_TOKEN_TTL_MS } from '../../src/lib/expert-prereg/server/constants';
 import { shotsDir } from './fixtures/shots';
 import { e2eAuthSecret } from './fixtures/auth-secret';
 
@@ -43,7 +43,7 @@ async function acceptCookies(page: Page) {
   await page.addInitScript(() => {
     window.localStorage.setItem(
       'fabrika_cookie_consent',
-      JSON.stringify({ necessary: true, analytics: false, marketing: false }),
+      JSON.stringify({ necessary: true, analytics: false, marketing: false, time: new Date().toISOString(), version: 'draft-2026-11-18' }),
     );
   });
 }
@@ -129,7 +129,7 @@ async function noHorizontalScroll(page: Page) {
 }
 
 test.afterAll(async () => {
-  await withSystemScope('platform-admin', 'e2e.fo20.cleanup', async (tx) => {
+  await withSystemScope('cross-tenant-job', 'e2e.fo20.cleanup', async (tx) => {
     await tx.expertPreRegistration.deleteMany({ where: { email: { startsWith: 'fo20-e2e-' } } });
   });
 });
@@ -162,6 +162,23 @@ test.describe('expert pre-registration (FO-20)', () => {
     await page.screenshot({ path: `${SHOTS}/e2e-01-empty-submit.png`, fullPage: true });
   });
 
+  // NG-7 (madde 4): the pre-registration is free. The form carries no price, fee, card or payment field,
+  // and its text has no amount; the registration itself is covered by the `register → verify mail → Founding Expert number` test below.
+  test('NG-7: the free pre-registration form asks for no payment, fee or price', async ({ page }) => {
+    await page.goto('/tr/uzman');
+    const form = page.locator('form').filter({ has: page.getByRole('button', { name: 'Ön kaydı gönder' }) });
+    await expect(form).toHaveCount(1);
+    const paymentField = /price|fee|card|iban|payment|amount|fiyat|ucret|ücret|odeme|ödeme|kart|tutar/i;
+    const fieldNames = await form.locator('input, select, textarea').evaluateAll((els) =>
+      els.map((el) => `${el.getAttribute('name') ?? ''} ${el.id} ${el.getAttribute('autocomplete') ?? ''}`)
+    );
+    expect(fieldNames.length).toBeGreaterThan(0);
+    expect(fieldNames.filter((name) => paymentField.test(name))).toEqual([]);
+    const formText = (await form.innerText()).toLowerCase();
+    expect(formText).not.toMatch(/₺|€|\$|ücret|ödeme|kredi kart|fiyat|abonelik/);
+    await page.screenshot({ path: `${shotsDir('NG-7-evidence')}/ng-7-expert-prereg-no-fee.png`, fullPage: true });
+  });
+
   // FO-25 (K-516717): Kurum is required on its own; leaving it blank keeps the form here.
   test('no organisation: field error on Kurum, focus there, nothing is posted', async ({ page }) => {
     let posts = 0;
@@ -187,9 +204,24 @@ test.describe('expert pre-registration (FO-20)', () => {
     const dialog = page.getByRole('dialog', { name: 'Uzman Ön Kayıt Aydınlatma Metni' });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText('Fonbridge Eğitim, Proje ve Danışmanlık Ltd. Şti.');
+    // FO-332: the notice names the product NexaGrant, not FonBridge, and is the version the server stores.
+    await expect(dialog).toContainText('NexaGrant');
+    await expect(dialog).toContainText(`Sürüm: ${EXPERT_PREREG_CONSENT_VERSION}`);
+    await expect(dialog).not.toContainText('FonBridge');
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(page.getByLabel(/KVKK Aydınlatma Metni/)).not.toBeChecked();
+  });
+
+  test('FO-332: the English KVKK notice names NexaGrant and carries the stored version', async ({ page }) => {
+    await page.goto('/en/experts');
+    await page.getByRole('button', { name: 'KVKK Privacy Notice' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Expert Pre-registration Privacy Notice' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('NexaGrant');
+    await expect(dialog).toContainText(`Version: ${EXPERT_PREREG_CONSENT_VERSION}`);
+    await expect(dialog).toContainText('Fonbridge Eğitim, Proje ve Danışmanlık Ltd. Şti.');
+    await expect(dialog).not.toContainText('FonBridge');
   });
 
   test('register → verify mail → Founding Expert number → admin row + CSV; same e-mail refused', async ({
@@ -208,6 +240,12 @@ test.describe('expert pre-registration (FO-20)', () => {
     await noRawMessageKeys(page);
     await expect(page.getByTestId('ep-share-linkedin')).toHaveAttribute('href', /linkedin\.com/);
     await page.screenshot({ path: `${SHOTS}/e2e-02-success.png`, fullPage: true });
+    // FO-332: the stored row names the notice version the visitor saw (kvkk-v4, product NexaGrant).
+    const stored = await withSystemScope('platform-admin', 'e2e.fo332.read', (tx) =>
+      tx.expertPreRegistration.findUnique({ where: { email }, select: { consentTextVersion: true } }),
+    );
+    expect(stored?.consentTextVersion).toBe(EXPERT_PREREG_CONSENT_VERSION);
+    expect(stored?.consentTextVersion).toBe('kvkk-v4');
 
     let link = '';
     await expect

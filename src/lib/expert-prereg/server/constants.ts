@@ -7,10 +7,11 @@
 /**
  * Version of the consent text the expert ticks. A stored row never claims
  * agreement to a text nobody saw: bump this together with the copy in
- * messages/*.json when the consent wording changes. kvkk-v3 (FO-149): the notice no
+ * messages/*.json when the consent wording changes. kvkk-v4 (FO-332): the notice names the
+ * product NexaGrant (was FonBridge) and ties it to its operator. kvkk-v3 (FO-149): the notice no
  * longer lists announcement e-mails, which FO-144 took off the form.
  */
-export const EXPERT_PREREG_CONSENT_VERSION = 'kvkk-v3';
+export const EXPERT_PREREG_CONSENT_VERSION = 'kvkk-v4';
 
 /** The first this many verified experts get a founder number ("Kurucu Uzman"). */
 export const FOUNDER_SEAT_LIMIT = 100;
@@ -30,6 +31,14 @@ export const VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
  * after the last one: without it one e-mail address could be sent mail forever.
  */
 export const RESEND_COOLDOWN_MS = 5 * 60 * 1000;
+
+/**
+ * NG-407 (sec-gnd NG-398 K3-b): a re-issue keeps the link it replaced (…Prev columns) only to undo a
+ * failed mail. The database restores it only within this long after the re-issue (expert_prereg_rollback,
+ * `interval '10 minutes'`, keep the two equal); the nightly purge clears …Prev columns older than this.
+ * The mailer gives up well within it (mailer.ts: 10 s connect, 10 s greeting, 30 s socket).
+ */
+export const REISSUE_RESTORE_WINDOW_MS = 10 * 60 * 1000;
 
 /**
  * At most this many verification mails to one address in {@link MAIL_DAY_MS} (FO-45 F5).

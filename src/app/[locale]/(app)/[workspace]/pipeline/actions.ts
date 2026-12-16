@@ -3,26 +3,31 @@
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { tenantScopeOf, TenantScope, assertTenantActionWritable, assertTenantActionRole } from '@/lib/tenant';
-import { Gate } from '@prisma/client';
+import type { Gate } from '@prisma/client';
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import {
   addInMemoryOpportunity,
   updateInMemoryOpportunityStage,
   updateInMemoryOpportunityOwner,
-  addInMemoryOpportunityNote,
   getWorkspaceMembers,
+  type NoteEntry,
   type OpportunityItem,
   type WorkspaceMember
 } from '@/lib/k5-pipeline/pipelineStore';
 import { errorMessage } from '@/lib/errors';
 import { isPresentId } from '@/lib/required-id';
 import { rescoreOpportunityG0 } from '@/lib/scoring/g0-compute';
+import { canonicalTopicRef, normalizeTopicRef } from '@/lib/calls/topic-ref';
 import { withTenant } from '@/lib/db';
+import { createOpportunityNote, createFirstOpportunityNote } from '@/lib/k5-pipeline/opportunity-notes';
 import { findScopedWorkspace, isWorkspaceSlug } from '@/lib/workspaces';
 import { isDatabaseUnavailable } from '@/lib/db-unavailable';
 import { evaluateGate } from '@/lib/gates/evaluate';
+import type { GateReason } from '@/lib/gates/reasons';
+import { classifyStageMove, gateMayRun, isStage, nextStageOf } from '@/lib/gates/transition';
 import { canArchiveOpportunity } from '@/lib/pipeline/archive';
+import { WITHDRAWAL_REASON_MAX, reactivateOpportunity, withdrawOpportunity } from '@/lib/k5-pipeline/withdrawal';
 import {
   APPLICATION_DECLARATIONS,
   nextApplicationStatus,
@@ -78,7 +83,7 @@ const text = (max: number) => z.string().max(max).regex(/^[^\u0000-\u0008\u000b\
  * signature is not checked at runtime. A `workspaceSlug` of `{foo:1}`, `["ws-a"]`,
  * `7` or `"ws-a\u0000"` used to reach the workspace query and make it throw, and the
  * catch below buffered the row as if the database were down. Every field is now a
- * bounded string (or the Gate enum) before anything touches the database.
+ * bounded string before anything touches the database.
  */
 const CreateOpportunityInput = z.object({
   workspaceSlug: z.string().refine(isWorkspaceSlug),
@@ -87,9 +92,10 @@ const CreateOpportunityInput = z.object({
   intendedRole: text(50).optional(),
   ownerId: text(200).optional(),
   ownerName: text(200).optional(),
-  stage: z.nativeEnum(Gate).optional(),
   notes: text(10_000).optional(),
-});
+  // A new opportunity starts at G0 and nothing else. Strict, so a client that still names a stage
+  // is refused rather than quietly put somewhere it did not ask for.
+}).strict();
 
 /** B7 declaration input. */
 const DeclareInput = z.object({
@@ -103,16 +109,21 @@ const DeclareInput = z.object({
  * it has no server context — so this is the round trip that stands in for the
  * literal member array it used to import directly.
  */
-export async function getOpportunityFormMembers(): Promise<{ success: boolean; members: WorkspaceMember[] }> {
+export async function getOpportunityFormMembers(): Promise<{
+  success: boolean;
+  members: WorkspaceMember[];
+  /** The signed-in user's own member row, or null when they have none in this tenant. */
+  currentMember: WorkspaceMember | null;
+}> {
   const scope = await sessionScope();
-  if (!scope) return { success: false, members: [] };
+  if (!scope) return { success: false, members: [], currentMember: null };
 
   try {
     const members = await getWorkspaceMembers(scope.tenantId);
-    return { success: true, members };
+    return { success: true, members, currentMember: members.find((m) => m.id === scope.userId) ?? null };
   } catch (err) {
     console.warn(`[getOpportunityFormMembers] query bypassed: ${errorMessage(err)}`);
-    return { success: false, members: [] };
+    return { success: false, members: [], currentMember: null };
   }
 }
 
@@ -166,7 +177,6 @@ export async function createOpportunity(input: {
   intendedRole?: string;
   ownerId?: string;
   ownerName?: string;
-  stage?: Gate;
   notes?: string;
 }) {
   const scope = await sessionScope();
@@ -180,7 +190,6 @@ export async function createOpportunity(input: {
     intendedRole = 'coordinator',
     ownerId,
     ownerName,
-    stage = 'G0',
     notes,
   } = parsed.data;
   // Read-only once a free pilot has ended (src/lib/billing/pilot.ts).
@@ -201,23 +210,15 @@ export async function createOpportunity(input: {
     ? members.find((m) => m.id === ownerId)
     : members.find((m) => m.id === userId);
 
-  const nowFormatted = new Date().toLocaleString('tr-TR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  });
-
   const newOpp: Omit<OpportunityItem, 'tenantId'> = {
     id: `opp-${Date.now()}`,
     workspaceId: workspaceSlug,
     title,
-    topicId: topicId ? topicId.trim() : null,
+    topicId: normalizeTopicRef(topicId),
     intendedRole,
     ownerId: ownerId || resolvedOwner?.id || userId,
     ownerName: ownerName || resolvedOwner?.name || null,
-    stage: stage || 'G0',
+    stage: 'G0',
     status: 'ACTIVE',
     // Scored below, from the opportunity's own evidence. This used to be
     // `Math.floor(Math.random() * 15 + 80)` — an invented 80–94 that the board displayed as a
@@ -232,7 +233,8 @@ export async function createOpportunity(input: {
             text: notes,
             authorName: ownerName || resolvedOwner?.name || 'Atanmadı',
             authorAvatar: resolvedOwner?.avatar || '👤',
-            createdAt: nowFormatted
+            // An instant, as on a stored note: the board formats it in the viewer's time zone.
+            createdAt: new Date().toISOString()
           }
         ]
       : [],
@@ -269,20 +271,31 @@ export async function createOpportunity(input: {
         return null;
       }
 
-      return tx.opportunity.create({
+      const opportunity = await tx.opportunity.create({
         data: {
           tenantId,
           workspaceId: workspace.id,
           title,
-          topicId: topicId ? topicId.trim() : null,
+          // NG-417 K3-4: the topic's own spelling, so the G0 score and call changes find it.
+          topicId: await canonicalTopicRef(tx, topicId),
           intendedRole,
           ownerId: ownerId || userId || null,
-          stage: stage || 'G0',
+          stage: 'G0',
           status: 'ACTIVE',
           g0Score: null,
           notes: notes || null
         }
       });
+      // NG-455: the "first note / strategy" field is the card's first note row, in the same
+      // transaction as the opportunity: both are filed or neither is. `Opportunity.notes` keeps the
+      // creation-time text, but the board reads notes only from `OpportunityNote`.
+      const firstNote = await createFirstOpportunityNote(tx, {
+        tenantId,
+        opportunityId: opportunity.id,
+        authorUserId: userId,
+        text: notes,
+      });
+      return { ...opportunity, notesList: firstNote ? [firstNote] : [] };
     });
 
     if (created) {
@@ -322,6 +335,7 @@ export async function createOpportunity(input: {
         status: created.status,
         g0Score: scored?.score ?? created.g0Score ?? null,
         notes: created.notes,
+        notesList: created.notesList,
         createdAt: created.createdAt,
         updatedAt: created.updatedAt
       };
@@ -394,82 +408,174 @@ export async function assignOpportunityOwner({
   return { success: true, ownerId, ownerName };
 }
 
+/**
+ * A note's text and target, validated on the server. Any other field a caller sends (an
+ * `authorName`, an `authorAvatar`) is not in the signature and zod strips it: the author is the
+ * signed-in user, never a value from the browser (TASK-NG-450).
+ */
+const AddNoteInput = z.object({
+  opportunityId: z.string().min(1),
+  text: text(2000).refine((v) => v.trim().length > 0),
+});
+
 export async function addOpportunityNote({
   opportunityId,
   text,
-  authorName,
-  authorAvatar,
 }: {
   opportunityId: string;
   text: string;
-  authorName: string;
-  authorAvatar: string;
-}) {
+}): Promise<
+  | { success: true; note: NoteEntry }
+  | {
+      success: false;
+      error: 'TENANT_SCOPE_REQUIRED' | 'INVALID_INPUT' | 'AUTHOR_UNRESOLVED' | 'OPPORTUNITY_NOT_FOUND' | 'NOTE_SAVE_FAILED';
+    }
+> {
   const scope = await sessionScope();
   if (!scope) return NO_TENANT;
   // Read-only once a free pilot has ended (src/lib/billing/pilot.ts).
   await assertTenantActionWritable(scope.tenantId);
   // The role half (rbac.ts; TASK-MUN80UOUPB2A4, FB GÜVENLİK Y-3).
   assertTenantActionRole(scope, 'edit_proposal');
-  const { tenantId } = scope;
+  const { tenantId, userId } = scope;
 
-  const nowFormatted = new Date().toLocaleString('tr-TR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const parsed = AddNoteInput.safeParse({ opportunityId, text });
+  if (!parsed.success) return INVALID_INPUT;
 
-  const noteObj = {
-    id: `note-${Date.now()}`,
-    text,
-    authorName,
-    authorAvatar,
-    createdAt: nowFormatted,
-  };
+  // The author is the member row of the session user, looked up in this tenant. A session with
+  // no membership here has no name to write under, so the note is refused rather than attributed
+  // to someone else.
+  let author: WorkspaceMember | undefined;
+  try {
+    author = (await getWorkspaceMembers(tenantId)).find((m) => m.id === userId);
+  } catch (err) {
+    console.warn(`[addOpportunityNote] author lookup failed: ${errorMessage(err)}`);
+  }
+  if (!author) return { success: false, error: 'AUTHOR_UNRESOLVED' };
 
-  addInMemoryOpportunityNote(tenantId, opportunityId, noteObj);
+  // NG-455: the note is a row in `OpportunityNote`, written in the tenant scope (RLS) under the
+  // session user. It used to go only to the process-local buffer, which never holds a
+  // database-loaded card: the `false` it returned was ignored and the board was told `success`
+  // for a note the next page load did not have. `success` now means a committed row; anything
+  // else is a refusal the board shows as an error.
+  const authorUserId = author.id;
+  let note: NoteEntry | null;
+  try {
+    note = await withTenant<NoteEntry | null>(tenantId, (tx) =>
+      createOpportunityNote(tx, {
+        tenantId,
+        opportunityId: parsed.data.opportunityId,
+        authorUserId,
+        text: parsed.data.text.trim(),
+      }),
+    );
+  } catch (err) {
+    console.warn(`[addOpportunityNote] note not saved: ${errorMessage(err)}`);
+    return { success: false, error: 'NOTE_SAVE_FAILED' };
+  }
+  if (!note) return { success: false, error: 'OPPORTUNITY_NOT_FOUND' };
 
   try {
     revalidatePath('/[locale]/(app)/[workspace]/pipeline', 'page');
     revalidatePath('/[locale]/(app)/[workspace]/firsatlar', 'page');
   } catch {}
 
-  return { success: true, note: noteObj };
+  return { success: true, note };
 }
 
-export async function moveOpportunityStage(opportunityId: string, newStage: Gate) {
+/**
+ * What a stage move answers. `success` says the action ran; `passed` says the card may stand in the
+ * column it was dropped on. A refusal is a normal answer, an error is not: a database failure
+ * comes back as `success: false` and must never read as a move.
+ */
+export type MoveStageResult =
+  | { success: true; passed: true; reasons: string[] }
+  | { success: true; passed: false; reasons: string[]; reasonDetails?: GateReason[]; refusal?: 'STAGE_SKIP'; nextStage?: Gate }
+  | {
+      success: false;
+      error: 'TENANT_SCOPE_REQUIRED' | 'INVALID_INPUT' | 'OPPORTUNITY_NOT_FOUND' | 'STAGE_MOVE_FAILED';
+    };
+
+/**
+ * The pipeline board's drop.
+ *
+ * Forward to the next stage runs that stage's gate, and only the gate writes the stage. A skip is
+ * refused without running anything: the stages in between were never decided. Backward stays free
+ * and files no decision; the specification's reopen rules are separate work.
+ *
+ * The role check is `manage_workspaces` alone: rbac.ts grants `evaluate_gates` to the same roles.
+ */
+export async function moveOpportunityStage(opportunityId: string, newStage: Gate): Promise<MoveStageResult> {
   const scope = await sessionScope();
   if (!scope) return NO_TENANT;
   // Read-only once a free pilot has ended (src/lib/billing/pilot.ts).
   await assertTenantActionWritable(scope.tenantId);
   // The role half (rbac.ts; TASK-MUN80UOUPB2A4, FB GÜVENLİK Y-3).
   assertTenantActionRole(scope, 'manage_workspaces');
-  const { tenantId } = scope;
+  const { tenantId, userId } = scope;
   // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18).
-  if (!isPresentId(opportunityId)) return { success: false as const, error: 'INVALID_INPUT' as const };
-
-  updateInMemoryOpportunityStage(tenantId, opportunityId, newStage);
-
-  try {
-    // `tenantId` is always part of the filter — an empty tenant clause here used
-    // to update the row whatever tenant it belonged to.
-    await withTenant(tenantId, (tx) =>
-      tx.opportunity.updateMany({
-        where: { id: opportunityId, tenantId },
-        data: { stage: newStage }
-      })
-    );
-  } catch (err) {
-    console.warn(`[moveOpportunityStage] DB update bypassed: ${errorMessage(err)}`);
+  if (!isPresentId(opportunityId) || !isStage(newStage)) {
+    return { success: false, error: 'INVALID_INPUT' };
   }
 
   try {
+    const owned = await findOwnedStage(tenantId, opportunityId);
+    // Also the answer for a row that lives only in the in-memory fallback: there is nothing on
+    // file for a gate to decide on, so it cannot move.
+    if (!owned) return { success: false, error: 'OPPORTUNITY_NOT_FOUND' };
+
+    const move = classifyStageMove(owned.stage, newStage);
+    if (move === 'same') return { success: true, passed: true, reasons: [] };
+    if (move === 'skip') {
+      const nextStage = nextStageOf(owned.stage) ?? undefined;
+      return {
+        success: true,
+        passed: false,
+        refusal: 'STAGE_SKIP',
+        nextStage,
+        reasons: [`Cannot skip from ${owned.stage} to ${newStage}: ${nextStage} comes first`],
+      };
+    }
+
+    if (move === 'next') {
+      const gate = await evaluateGate(opportunityId, newStage, tenantId, userId || 'system');
+      revalidatePipeline();
+      if (!gate.passed) return { success: true, passed: false, reasons: gate.reasons, reasonDetails: gate.reasonDetails };
+    } else {
+      const { count } = await withTenant(tenantId, (tx) =>
+        tx.opportunity.updateMany({
+          where: { id: opportunityId, tenantId, deletedAt: null },
+          data: { stage: newStage },
+        }),
+      );
+      if (count === 0) return { success: false, error: 'OPPORTUNITY_NOT_FOUND' };
+      revalidatePipeline();
+    }
+
+    updateInMemoryOpportunityStage(tenantId, opportunityId, newStage);
+    return { success: true, passed: true, reasons: [] };
+  } catch (err) {
+    // The raw driver message is kept in the server log, not handed to the browser.
+    console.warn(`[moveOpportunityStage] failed: ${errorMessage(err)}`);
+    return { success: false, error: 'STAGE_MOVE_FAILED' };
+  }
+}
+
+function findOwnedStage(tenantId: string, opportunityId: string) {
+  return withTenant<{ stage: Gate; g0ReapprovalRequiredAt: Date | null } | null>(tenantId, (tx) =>
+    tx.opportunity.findFirst({
+      where: { id: opportunityId, tenantId, deletedAt: null },
+      select: { stage: true, g0ReapprovalRequiredAt: true },
+    }),
+  );
+}
+
+function revalidatePipeline() {
+  try {
     revalidatePath('/[locale]/(app)/[workspace]/pipeline', 'page');
+    revalidatePath('/[locale]/(app)/[workspace]/pipeline/[id]', 'page');
     revalidatePath('/[locale]/(app)/[workspace]/firsatlar', 'page');
   } catch {}
-  return { success: true };
 }
 
 /**
@@ -486,6 +592,10 @@ export async function moveOpportunityStage(opportunityId: string, newStage: Gate
  * answers this action can give (`OPPORTUNITY_NOT_FOUND` for an id that is not this tenant's or
  * lives only in the in-memory fallback, `GATE_EVALUATION_FAILED` for a gate that broke), and a
  * future third caller inherits the engine's guarantee rather than this file's.
+ *
+ * The engine writes `stage = gate` on a pass and trusts the gate it is handed, so the browser may
+ * only name the next gate or re-run the current one. Any other gate would be a way round the
+ * order: G4 passes on a G0 opportunity, and an old gate would pull a later one backward.
  */
 export async function evaluateOpportunityGate({
   opportunityId,
@@ -494,8 +604,11 @@ export async function evaluateOpportunityGate({
   opportunityId: string;
   gate: Gate;
 }): Promise<
-  | { success: true; passed: boolean; reasons: string[] }
-  | { success: false; error: 'TENANT_SCOPE_REQUIRED' | 'OPPORTUNITY_NOT_FOUND' | 'GATE_EVALUATION_FAILED' }
+  | { success: true; passed: boolean; reasons: string[]; reasonDetails?: GateReason[] }
+  | {
+      success: false;
+      error: 'TENANT_SCOPE_REQUIRED' | 'OPPORTUNITY_NOT_FOUND' | 'GATE_OUT_OF_ORDER' | 'GATE_EVALUATION_FAILED';
+    }
 > {
   const scope = await sessionScope();
   if (!scope) return NO_TENANT;
@@ -508,24 +621,22 @@ export async function evaluateOpportunityGate({
   if (!isPresentId(opportunityId)) return { success: false, error: 'OPPORTUNITY_NOT_FOUND' };
 
   try {
-    const owned = await withTenant<{ id: string } | null>(tenantId, (tx) =>
-      tx.opportunity.findFirst({
-        where: { id: opportunityId, tenantId, deletedAt: null },
-        select: { id: true },
-      }),
-    );
+    const owned = await findOwnedStage(tenantId, opportunityId);
     // Also the honest answer for an opportunity that only exists in the in-memory fallback
     // buffer: there is nothing on file to evaluate, so no gate decision can be recorded.
     if (!owned) return { success: false, error: 'OPPORTUNITY_NOT_FOUND' };
 
+    // NG-48: a changed call sends the opportunity back to G0 re-approval; G0 is then the one
+    // earlier gate that may run, and the engine keeps the stage where it is on a pass.
+    if (!gateMayRun(owned.stage, gate, owned.g0ReapprovalRequiredAt !== null)) {
+      return { success: false, error: 'GATE_OUT_OF_ORDER' };
+    }
+
     const result = await evaluateGate(opportunityId, gate, tenantId, userId || 'system');
 
-    try {
-      revalidatePath('/[locale]/(app)/[workspace]/pipeline', 'page');
-      revalidatePath('/[locale]/(app)/[workspace]/pipeline/[id]', 'page');
-    } catch {}
+    revalidatePipeline();
 
-    return { success: true, passed: result.passed, reasons: result.reasons };
+    return { success: true, ...result };
   } catch (err) {
     // The raw driver message is kept in the server log, not handed to the browser.
     console.warn(`[evaluateOpportunityGate] failed: ${errorMessage(err)}`);
@@ -747,6 +858,7 @@ export async function declareApplication({
         | 'OPPORTUNITY_NOT_FOUND'
         | 'DECLARE_FORBIDDEN'
         | DeclarationRefusal
+        | 'DECLARE_CONFLICT'
         | 'DECLARE_FAILED';
     }
 > {
@@ -761,7 +873,8 @@ export async function declareApplication({
 
   try {
     const result = await withTenant<
-      { ok: true; status: string } | { ok: false; error: 'OPPORTUNITY_NOT_FOUND' | 'DECLARE_FORBIDDEN' | DeclarationRefusal }
+      | { ok: true; status: string }
+      | { ok: false; error: 'OPPORTUNITY_NOT_FOUND' | 'DECLARE_FORBIDDEN' | DeclarationRefusal | 'DECLARE_CONFLICT' }
     >(tenantId, async (tx) => {
       const opp = await tx.opportunity.findFirst({
         where: { id: parsed.data.opportunityId, tenantId, deletedAt: null },
@@ -772,6 +885,28 @@ export async function declareApplication({
 
       const next = nextApplicationStatus(opp.status, Boolean(opp.proposal?.submittedAt), parsed.data.declaration);
       if ('refused' in next) return { ok: false, error: next.refused };
+
+      if (next.status !== opp.status) {
+        // NG-282: conditional on the status just read, like the withdrawal (withdrawal.ts). A
+        // withdrawal committed in between leaves count 0 here instead of being overwritten —
+        // the decision log's last row WITHDRAW with the status SUBMITTED. It runs before the
+        // proposal write, so a refused declaration writes nothing at all.
+        const moved = await tx.opportunity.updateMany({
+          where: { id: opp.id, tenantId, deletedAt: null, status: opp.status },
+          data: { status: next.status },
+        });
+        if (moved.count === 0) {
+          // Read again in this transaction (READ COMMITTED: it sees the concurrent commit) and
+          // answer the real reason: gone, or the rule's refusal for the status it has now.
+          const now = await tx.opportunity.findFirst({
+            where: { id: opp.id, tenantId, deletedAt: null },
+            select: { status: true, proposal: { select: { submittedAt: true } } },
+          });
+          if (!now) return { ok: false, error: 'OPPORTUNITY_NOT_FOUND' };
+          const again = nextApplicationStatus(now.status, Boolean(now.proposal?.submittedAt), parsed.data.declaration);
+          return { ok: false, error: 'refused' in again ? again.refused : 'DECLARE_CONFLICT' };
+        }
+      }
 
       if (parsed.data.declaration === 'submitted') {
         // The first submission date is the one that counts; declaring again does not move it.
@@ -788,10 +923,6 @@ export async function declareApplication({
       }
 
       if (next.status !== opp.status) {
-        await tx.opportunity.updateMany({
-          where: { id: opp.id, tenantId, deletedAt: null },
-          data: { status: next.status },
-        });
         await tx.auditEvent.create({
           data: {
             tenantId,
@@ -818,5 +949,183 @@ export async function declareApplication({
   } catch (err) {
     console.warn(`[declareApplication] failed: ${errorMessage(err)}`);
     return { success: false, error: 'DECLARE_FAILED' };
+  }
+}
+
+/**
+ * Withdraw ("vazgeç") with a reason — NG-15 calls the BE-05 layer (NG-38) and nothing else.
+ *
+ * The rule (reason required, withdrawable statuses) lives in `withdrawOpportunity`; this action
+ * does not repeat it. The form may send an empty reason: the refusal is returned here and shown.
+ * Who may withdraw is the same rule as archiving and declaring (`canArchiveOpportunity`). The
+ * check here answers early and is what tests/server-action-rbac-guard.test.ts reads; the binding
+ * one is in `withdrawOpportunity` (NG-241, inceleme Ö-2): same rule, inside the writing
+ * transaction and in the conditional update's `where`, so an owner change between this read and
+ * the write cannot let the write through.
+ */
+const WithdrawOpportunityInput = z.object({
+  opportunityId: z.string().min(1),
+  reason: z.string().max(WITHDRAWAL_REASON_MAX),
+});
+
+export async function withdrawOpportunityAction({
+  opportunityId,
+  reason,
+}: {
+  opportunityId: string;
+  reason: string;
+}): Promise<
+  | { success: true }
+  | {
+      success: false;
+      error:
+        | 'TENANT_SCOPE_REQUIRED'
+        | 'INVALID_INPUT'
+        | 'REASON_TOO_LONG'
+        | 'REASON_REQUIRED'
+        | 'OPPORTUNITY_NOT_FOUND'
+        | 'WITHDRAW_FORBIDDEN'
+        | 'ALREADY_WITHDRAWN'
+        | 'ALREADY_DECIDED'
+        | 'WITHDRAW_CONFLICT'
+        | 'WITHDRAW_FAILED';
+    }
+> {
+  const parsed = WithdrawOpportunityInput.safeParse({ opportunityId, reason });
+  if (!parsed.success) {
+    const reasonTooLong = parsed.error.issues.some((i) => i.path[0] === 'reason');
+    return { success: false, error: reasonTooLong ? 'REASON_TOO_LONG' : 'INVALID_INPUT' };
+  }
+
+  const scope = await sessionScope();
+  if (!scope) return NO_TENANT;
+  await assertTenantActionWritable(scope.tenantId);
+  const { tenantId, userId, role } = scope;
+
+  try {
+    const owner = await withTenant(tenantId, (tx) =>
+      tx.opportunity.findFirst({
+        where: { id: parsed.data.opportunityId, tenantId, deletedAt: null },
+        select: { ownerId: true },
+      }),
+    );
+    if (!owner) return { success: false, error: 'OPPORTUNITY_NOT_FOUND' };
+    if (!canArchiveOpportunity(role, owner.ownerId, userId)) {
+      return { success: false, error: 'WITHDRAW_FORBIDDEN' };
+    }
+
+    const result = await withdrawOpportunity({ tenantId, userId, role }, parsed.data.opportunityId, {
+      reason: parsed.data.reason,
+    });
+    if ('refused' in result) {
+      const map = {
+        REASON_REQUIRED: 'REASON_REQUIRED',
+        NOT_FOUND: 'OPPORTUNITY_NOT_FOUND',
+        FORBIDDEN: 'WITHDRAW_FORBIDDEN',
+        ALREADY_WITHDRAWN: 'ALREADY_WITHDRAWN',
+        ALREADY_DECIDED: 'ALREADY_DECIDED',
+        CONFLICT: 'WITHDRAW_CONFLICT',
+      } as const;
+      return { success: false, error: map[result.refused] };
+    }
+
+    try {
+      revalidatePath('/[locale]/(app)/[workspace]/pipeline', 'page');
+      revalidatePath('/[locale]/(app)/[workspace]/pipeline/[id]', 'page');
+      revalidatePath('/[locale]/(app)/[workspace]/dashboard', 'page');
+    } catch {}
+
+    return { success: true };
+  } catch (err) {
+    console.warn(`[withdrawOpportunityAction] failed: ${errorMessage(err)}`);
+    return { success: false, error: 'WITHDRAW_FAILED' };
+  }
+}
+
+/**
+ * Reactivate ("yeniden etkinleştir") a withdrawn opportunity with a reason — NG-241, K-584158 = A.
+ *
+ * Same order as `withdrawOpportunityAction`: Zod → session → `assertTenantActionWritable` → the
+ * layer. The role rule (`canArchiveOpportunity`) is read here for an early answer and checked
+ * again, binding, by the layer in the transaction that writes (inceleme Ö-2). The
+ * rule (only WITHDRAWN, reason required, back to the status the withdrawal left) lives in
+ * `reactivateOpportunity`; this action maps its refusals and does not repeat them.
+ * `status` on success is where the opportunity went back to (ACTIVE or SUBMITTED).
+ */
+export async function reactivateOpportunityAction({
+  opportunityId,
+  reason,
+}: {
+  opportunityId: string;
+  reason: string;
+}): Promise<
+  | { success: true; status: 'ACTIVE' | 'SUBMITTED' }
+  | {
+      success: false;
+      error:
+        | 'TENANT_SCOPE_REQUIRED'
+        | 'INVALID_INPUT'
+        | 'REASON_TOO_LONG'
+        | 'REASON_REQUIRED'
+        | 'OPPORTUNITY_NOT_FOUND'
+        | 'REACTIVATE_FORBIDDEN'
+        | 'NOT_WITHDRAWN'
+        | 'REACTIVATE_CONFLICT'
+        | 'REACTIVATE_FAILED';
+    }
+> {
+  const parsed = WithdrawOpportunityInput.safeParse({ opportunityId, reason });
+  if (!parsed.success) {
+    const reasonTooLong = parsed.error.issues.some((i) => i.path[0] === 'reason');
+    return { success: false, error: reasonTooLong ? 'REASON_TOO_LONG' : 'INVALID_INPUT' };
+  }
+
+  const scope = await sessionScope();
+  if (!scope) return NO_TENANT;
+  await assertTenantActionWritable(scope.tenantId);
+  const { tenantId, userId, role } = scope;
+
+  try {
+    const owner = await withTenant(tenantId, (tx) =>
+      tx.opportunity.findFirst({
+        where: { id: parsed.data.opportunityId, tenantId, deletedAt: null },
+        select: { ownerId: true },
+      }),
+    );
+    if (!owner) return { success: false, error: 'OPPORTUNITY_NOT_FOUND' };
+    if (!canArchiveOpportunity(role, owner.ownerId, userId)) {
+      return { success: false, error: 'REACTIVATE_FORBIDDEN' };
+    }
+
+    const result = await reactivateOpportunity({
+      tenantId,
+      userId,
+      role,
+      opportunityId: parsed.data.opportunityId,
+      reason: parsed.data.reason,
+    });
+    if ('refused' in result) {
+      const map = {
+        REASON_REQUIRED: 'REASON_REQUIRED',
+        NOT_FOUND: 'OPPORTUNITY_NOT_FOUND',
+        FORBIDDEN: 'REACTIVATE_FORBIDDEN',
+        NOT_WITHDRAWN: 'NOT_WITHDRAWN',
+        CONFLICT: 'REACTIVATE_CONFLICT',
+      } as const;
+      return { success: false, error: map[result.refused] };
+    }
+    // reactivationTarget only ever answers a withdrawable status.
+    const status = result.status === 'SUBMITTED' ? 'SUBMITTED' : 'ACTIVE';
+
+    try {
+      revalidatePath('/[locale]/(app)/[workspace]/pipeline', 'page');
+      revalidatePath('/[locale]/(app)/[workspace]/pipeline/[id]', 'page');
+      revalidatePath('/[locale]/(app)/[workspace]/dashboard', 'page');
+    } catch {}
+
+    return { success: true, status };
+  } catch (err) {
+    console.warn(`[reactivateOpportunityAction] failed: ${errorMessage(err)}`);
+    return { success: false, error: 'REACTIVATE_FAILED' };
   }
 }

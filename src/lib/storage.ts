@@ -9,6 +9,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { errorMessage } from '@/lib/errors';
 import { env } from '@/lib/env';
+import { evidenceScanRefusal } from '@/lib/evidence-scan-gate';
 
 // R2_ENDPOINT points the client at another S3-compatible store (a MinIO
 // container in the live tests); unset, the account's R2 endpoint is used.
@@ -18,20 +19,32 @@ import { env } from '@/lib/env';
 // any real file.
 // R2_REGION: R2 ignores the region ('auto'); another S3-compatible store
 // (Supabase Storage) signs with its project's region and refuses any other.
-const s3 = process.env.R2_ACCOUNT_ID ? new S3Client({
-  region: process.env.R2_REGION?.trim() || 'auto',
-  endpoint: process.env.R2_ENDPOINT || `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-  forcePathStyle: Boolean(process.env.R2_ENDPOINT),
+// Credentials come from the validated `env` (NG-487), not from process.env.
+const s3 = env.R2_ACCOUNT_ID ? new S3Client({
+  region: env.R2_REGION?.trim() || 'auto',
+  endpoint: env.R2_ENDPOINT || `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+  forcePathStyle: Boolean(env.R2_ENDPOINT),
   requestChecksumCalculation: 'WHEN_REQUIRED',
   responseChecksumValidation: 'WHEN_REQUIRED',
   credentials: {
-    accessKeyId: process.env.R2_ACCESS_KEY_ID || '',
-    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || '',
+    accessKeyId: env.R2_ACCESS_KEY_ID || '',
+    secretAccessKey: env.R2_SECRET_ACCESS_KEY || '',
   },
 }) : null;
 
 /** Whether uploads go to a real object store; false means the local dev stand-in. */
 export const hasObjectStore = s3 !== null;
+
+// An explicit warning, not a crash: a production server without the store still boots, and every
+// evidence upload is refused with `object_store_unconfigured` (NG-487). The warning fires only when
+// R2_ACCOUNT_ID is blank (`hasObjectStore` is keyed on it). A set account with a blank access key or
+// secret builds the client anyway and the upload then fails with a signature error, so no warning.
+// Names only, never values.
+if (env.NODE_ENV === 'production' && !hasObjectStore) {
+  console.warn(
+    '[R2 Storage] Object store is not configured: R2_ACCOUNT_ID is unset; evidence uploads are refused until it is set.',
+  );
+}
 
 /**
  * True when this is a production server with no object store configured.
@@ -418,8 +431,17 @@ export async function statObject(
  * as a download. Evidence is never read from a public host any more; the only
  * caller is the authenticated, tenant-checked download route. Null without an
  * object store (the route then serves the dev store's bytes itself).
+ *
+ * NG-239: the row's `scanStatus` is part of the signature, so a caller cannot
+ * sign a URL for a file without saying where its scan stands, and anything but
+ * CLEAN gets no URL (same rule as the route, {@link evidenceScanRefusal}).
  */
-export async function getPresignedDownloadUrl(objectKey: string, fileName: string): Promise<string | null> {
+export async function getPresignedDownloadUrl(
+  objectKey: string,
+  fileName: string,
+  scanStatus: unknown
+): Promise<string | null> {
+  if (evidenceScanRefusal(scanStatus) !== null) return null;
   if (!s3) return null;
   const { getSignedUrl } = await import('@aws-sdk/s3-request-presigner');
   const safeName = fileName.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120) || 'evidence';

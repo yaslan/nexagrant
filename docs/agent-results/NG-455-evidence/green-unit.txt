@@ -1,0 +1,256 @@
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - `__dirname` (vitest.config.mts:6:37). Use `import.meta.dirname` instead
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+ RUN  v4.1.11 /home/aslan/alan/FONBRIDGE-ng455
+
+ ✓ tests/k5-pipeline-store-tenant.test.ts (7 tests) 7ms
+stderr | tests/pipeline-note-author-session.test.ts > addOpportunityNote: success means a saved row (NG-455) > answers NOTE_SAVE_FAILED, not success, when the write throws
+[addOpportunityNote] note not saved: connection reset
+
+ ✓ tests/pipeline-note-author-session.test.ts (6 tests) 15ms
+ ✓ tests/pipeline-actions-pilot-digest.test.ts (15 tests) 10ms
+(node:631712) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ tests/opportunity-note.live.test.ts (6 tests) 499ms
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > pipeline.createOpportunity needs manage_workspaces
+[createOpportunity] member lookup bypassed: REACHED_BEHIND_THE_GATE
+[createOpportunity] refused by the database, not buffered: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > pipeline.createOpportunity needs manage_workspaces
+[createOpportunity] member lookup bypassed: REACHED_BEHIND_THE_GATE
+[createOpportunity] refused by the database, not buffered: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > pipeline.createOpportunity needs manage_workspaces
+[createOpportunity] member lookup bypassed: REACHED_BEHIND_THE_GATE
+[createOpportunity] refused by the database, not buffered: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > pipeline.moveOpportunityStage needs manage_workspaces
+[moveOpportunityStage] failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > pipeline.moveOpportunityStage needs manage_workspaces
+[moveOpportunityStage] failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > pipeline.moveOpportunityStage needs manage_workspaces
+[moveOpportunityStage] failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > pipeline.evaluateOpportunityGate needs evaluate_gates
+[evaluateOpportunityGate] failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > pipeline.evaluateOpportunityGate needs evaluate_gates
+[evaluateOpportunityGate] failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > pipeline.evaluateOpportunityGate needs evaluate_gates
+[evaluateOpportunityGate] failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > pipeline.addOpportunityNote needs edit_proposal
+[addOpportunityNote] author lookup failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > pipeline.addOpportunityNote needs edit_proposal
+[addOpportunityNote] author lookup failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > pipeline.addOpportunityNote needs edit_proposal
+[addOpportunityNote] author lookup failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > pipeline.addOpportunityNote needs edit_proposal
+[addOpportunityNote] author lookup failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > pipeline.logEffort needs edit_proposal
+[logEffort] failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > pipeline.logEffort needs edit_proposal
+[logEffort] failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > pipeline.logEffort needs edit_proposal
+[logEffort] failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > pipeline.logEffort needs edit_proposal
+[logEffort] failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > evidence.getPresignedUploadUrlAction needs edit_proposal
+[getPresignedUploadUrlAction] presign error: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > evidence.getPresignedUploadUrlAction needs edit_proposal
+[getPresignedUploadUrlAction] presign error: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > evidence.getPresignedUploadUrlAction needs edit_proposal
+[getPresignedUploadUrlAction] presign error: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > evidence.getPresignedUploadUrlAction needs edit_proposal
+[getPresignedUploadUrlAction] presign error: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > evidence.createEvidence needs edit_proposal
+[createEvidence] DB fallback: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > evidence.createEvidence needs edit_proposal
+[createEvidence] DB fallback: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > evidence.createEvidence needs edit_proposal
+[createEvidence] DB fallback: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > evidence.createEvidence needs edit_proposal
+[createEvidence] DB fallback: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > evidence.deleteEvidence needs edit_proposal
+[deleteEvidence] DB error: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > evidence.deleteEvidence needs edit_proposal
+[deleteEvidence] DB error: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > evidence.deleteEvidence needs edit_proposal
+[deleteEvidence] DB error: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > evidence.deleteEvidence needs edit_proposal
+[deleteEvidence] DB error: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > evidence.verifyEvidenceAction needs edit_proposal
+[verifyEvidenceAction] DB error: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > evidence.verifyEvidenceAction needs edit_proposal
+[verifyEvidenceAction] DB error: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > evidence.verifyEvidenceAction needs edit_proposal
+[verifyEvidenceAction] DB error: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > evidence.verifyEvidenceAction needs edit_proposal
+[verifyEvidenceAction] DB error: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m7.generateIpChecklist needs edit_proposal
+[generateIpChecklist] LLM fallback: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m7.generateIpChecklist needs edit_proposal
+[generateIpChecklist] LLM fallback: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m7.generateIpChecklist needs edit_proposal
+[generateIpChecklist] LLM fallback: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m7.generateIpChecklist needs edit_proposal
+[generateIpChecklist] LLM fallback: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m9.savePostMeetingNotes needs edit_proposal
+[savePostMeetingNotes] DB update failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m9.savePostMeetingNotes needs edit_proposal
+[savePostMeetingNotes] DB update failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m9.savePostMeetingNotes needs edit_proposal
+[savePostMeetingNotes] DB update failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m9.savePostMeetingNotes needs edit_proposal
+[savePostMeetingNotes] DB update failed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.acquireSectionLock needs edit_proposal
+[m11 acquireSectionLock] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.acquireSectionLock needs edit_proposal
+[m11 acquireSectionLock] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.acquireSectionLock needs edit_proposal
+[m11 acquireSectionLock] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.acquireSectionLock needs edit_proposal
+[m11 acquireSectionLock] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.releaseSectionLock needs edit_proposal
+[m11 releaseSectionLock] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.releaseSectionLock needs edit_proposal
+[m11 releaseSectionLock] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.releaseSectionLock needs edit_proposal
+[m11 releaseSectionLock] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.releaseSectionLock needs edit_proposal
+[m11 releaseSectionLock] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.updateSectionContent needs edit_proposal
+[m11 updateSectionContent] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.updateSectionContent needs edit_proposal
+[m11 updateSectionContent] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.updateSectionContent needs edit_proposal
+[m11 updateSectionContent] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.updateSectionContent needs edit_proposal
+[m11 updateSectionContent] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.addSectionComment needs edit_proposal
+[m11 addSectionComment] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.addSectionComment needs edit_proposal
+[m11 addSectionComment] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.addSectionComment needs edit_proposal
+[m11 addSectionComment] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.addSectionComment needs edit_proposal
+[m11 addSectionComment] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.resolveSectionComment needs edit_proposal
+[m11 resolveSectionComment] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.resolveSectionComment needs edit_proposal
+[m11 resolveSectionComment] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.resolveSectionComment needs edit_proposal
+[m11 resolveSectionComment] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.resolveSectionComment needs edit_proposal
+[m11 resolveSectionComment] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.restoreSectionRevision needs edit_proposal
+[m11 restoreSectionRevision] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.restoreSectionRevision needs edit_proposal
+[m11 restoreSectionRevision] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.restoreSectionRevision needs edit_proposal
+[m11 restoreSectionRevision] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.restoreSectionRevision needs edit_proposal
+[m11 restoreSectionRevision] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.updatePresenceHeartbeat needs edit_proposal
+[m11 updatePresenceHeartbeat] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.updatePresenceHeartbeat needs edit_proposal
+[m11 updatePresenceHeartbeat] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.updatePresenceHeartbeat needs edit_proposal
+[m11 updatePresenceHeartbeat] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.updatePresenceHeartbeat needs edit_proposal
+[m11 updatePresenceHeartbeat] DB bypass: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.addBudgetLine needs edit_proposal
+[m11 addBudgetLine] DB update bypassed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.addBudgetLine needs edit_proposal
+[m11 addBudgetLine] DB update bypassed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.addBudgetLine needs edit_proposal
+[m11 addBudgetLine] DB update bypassed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.addBudgetLine needs edit_proposal
+[m11 addBudgetLine] DB update bypassed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.addWorkPackage needs edit_proposal
+[m11 addWorkPackage] DB update bypassed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.addWorkPackage needs edit_proposal
+[m11 addWorkPackage] DB update bypassed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.addWorkPackage needs edit_proposal
+[m11 addWorkPackage] DB update bypassed: REACHED_BEHIND_THE_GATE
+
+stderr | tests/server-action-rbac.test.ts > every mapped write action follows rbac.ts for all six roles > m11.addWorkPackage needs edit_proposal
+[m11 addWorkPackage] DB update bypassed: REACHED_BEHIND_THE_GATE
+
+ ✓ tests/server-action-rbac.test.ts (71 tests) 83ms
+
+ Test Files  5 passed (5)
+      Tests  105 passed (105)
+   Start at  21:05:39
+   Duration  1.52s (transform 1.85s, setup 0ms, import 3.43s, tests 613ms, environment 0ms)
+
