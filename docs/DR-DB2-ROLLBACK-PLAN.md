@@ -102,7 +102,7 @@ Saklama (karar 2026-12-16, patron): yerelde 7 gün (betik), R2'de **30 gün** (y
 | D4 | S4 geri dönüş yolu | (a) DNS / (b) veri taşıma / (c) bakım + karar | (c) ile başla | DB-1 teyidi (K13) yok. **Karar: C (bakım modu, sonra karar), kullanıcı, 2026-12-16.** |
 | D5 | DB-1 (Supabase) teyidi | Proje, bölge, host, erişilebilirlik | Teyit edilsin | S4 için şart. **Karar: A (canlı erişim ve son veri durumu kontrol edilsin; her okuma için ayrı onay), kullanıcı, 2026-12-16. Henüz koşulmadı.** |
 | D6 | `age` özel anahtarı ve R2 token'ı (K8) | Patron kasası / başka | Patron kasası; token `Object Read & Write`, yalnız yedek kovasına sınırlı (Cloudflare'de "yalnız yazma" izni yok; `head-object` okuma ister) | RUNBOOK §8.1, `deploy/vps/BACKUP-R2-KURULUM.md` §1. **Karar: A (patron yönetir; anahtar yalnız parola yöneticisinde, ikinci kopya ayrı yerde), kullanıcı, 2026-12-16.** |
-| D7 | Dış kalp atışı (K9) | Var / yok | Var | Yedek sessiz başarısızlığı için. **Karar: A (harici izleme servisi kurulsun), kullanıcı, 2026-12-16.** |
+| D7 | Dış kalp atışı (K9) | Var / yok | Var | Yedek sessiz başarısızlığı için. **Karar: ERTELENDİ (patron ek kararı, 2026-12-16): dış servis şimdilik kurulmaz; `BACKUP_HEARTBEAT_URL` boş kalır, kod ve test yerinde durur.** **Açık risk:** yedek durursa dışarıya haber gitmez; yalnız sunucu logunda (`FAIL:` veya eksik `ok:` satırı) görünür. Seçenekler ve öneri: `deploy/vps/BACKUP-R2-KURULUM.md` §3. |
 | D8 | Yedekten geri yükleme provası sıklığı | Ayda bir / üç ayda bir | Ayda bir | RELEASE_CHECKLIST §4.2 önerisi. **Karar: A (ayda bir), kullanıcı, 2026-12-16.** |
 
 ## 5. Geri yükleme provası (izole DB)

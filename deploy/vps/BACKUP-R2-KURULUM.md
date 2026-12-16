@@ -1,7 +1,8 @@
 # DB-2 günlük yedek → R2 (AB kovası) — patron adımları ve canlı kurulum planı (NG-579)
 
 **Durum (2026-12-16, 2. tur düzeltmesinden sonra):** Bu belge plandır. Canlıda hiçbir adım koşulmadı; R2'de işlem
-yapılmadı; sır üretilmedi. İzole provada (§7) P3 → `--check` → P6 → P8 uçtan uca koştu; sonuçlar NG-579 raporunda.
+yapılmadı; sır üretilmedi. İzole provada (§7) yalnız P8 gerçek şemayla koştu (yedek → age → yerel S3 → geri yükleme →
+döküm envanteriyle karşılaştırma). P3, P3c ve P6 izole ortamda koşulmadı. Sonuçlar NG-579 raporunda.
 Adım 1–5 (kova, kilit, yaşam döngüsü, token, age anahtar çifti) için tamamlandığı **henüz bildirilmedi**; bunları
 patron yapacak ve sonucu beyan edecek. Beyan edilen her değer **ölçülmemiş** sayılır; ilk kurulumda §1.1 ile doğrulanır.
 Her ✋ adım patron onayı ister.
@@ -39,12 +40,13 @@ Parola yöneticisinde tutulur; sohbete ve ekran görüntüsüne girmez.
 Açık anahtar (`age1...`) sunucuya girilecek olandır. Özel anahtar (`AGE-SECRET-KEY-...`) sunucuya **hiç konmaz**; iki
 ayrı yerde (parola yöneticisi + şifreli USB) tutulur; masaüstündeki dosya silinir.
 
-**Adım 6 — Kalp atışı servisi (karar bekleniyor, §3).** Bir ping adresi seçip parola yöneticisine koyun.
+**Adım 6 — Kalp atışı servisi: ertelendi** (patron ek kararı, 16.12.2026). Bir şey yapmayın; P3'te kalp atışı adresini
+boş bırakın. Ayrıntı ve risk: §3.
 
 **Adım 7 — Değerleri sunucuya girmek (P3, §2.1).** Sunucuya kendi SSH oturumunuzla bağlanın ve
 `sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh` çalıştırın. Sonra yalnız "değerler girildi" yazın.
 
-**Adım 8 — Geri yükleme provası (P8, §5).** WSL Ubuntu ve Docker olan makinenizde tek komut:
+**Adım 8 — Geri yükleme provası (P8, §5).** P6'dan sonra (R2'de en az bir yedek olmalı), WSL Ubuntu ve Docker olan makinenizde tek komut:
 `bash <depo>/deploy/vps/restore-drill-local.sh` — betik sırları sorar, yedeği indirir, doğrular, izole konteynere
 geri yükler, sayıları basar ve her çıkışta geçici her şeyi siler.
 
@@ -82,7 +84,7 @@ yedek gider ve 30 gün silinemez. Canlı checkout `/opt/fonbridge` ile kalır; p
 | P0 | Araçlar ✋ | §2.2 (age, AWS CLI v2; pg_dump ≥16 zaten var) | `pg_dump --version` ≥16; `age --version`; `aws --version` (v2) | Biri yok ya da imza doğrulanamadı | §2.2 | ajan (onayla) |
 | P1 | Betik kopyası ✋ | `git archive <sha> deploy/vps scripts/backup \| ssh … 'sudo tar -x -C /opt/fonbridge-backup'`; `<sha>` = NG-579'un birleşik `dev` commit'i | `sha256sum` değeri kayda geçer; `/opt/fonbridge-backup/deploy/vps/backup-env-setup.sh` var | Commit NG-579 öncesiyse dur | `sudo rm -rf /opt/fonbridge-backup` | ajan (onayla) |
 | P2 | Dizin ve izinler ✋ | `sudo install -d -m 700 /etc/fonbridge /var/backups/fonbridge`; `sudo touch /var/log/fonbridge-backup.log && sudo chmod 640 /var/log/fonbridge-backup.log`; `sudo chown -R root:root /opt/fonbridge-backup` | `ls -ld /etc/fonbridge` → 700 root | İzin farklıysa dur | `sudo rm` ile geri alınır | ajan (onayla) |
-| P3 | Değerler ✋ | §2.1: `sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh` | Zorunlu 7 satır `dolu`; `BACKUP_HEARTBEAT_URL` dolu ya da açıkça boş | Herhangi `BOS`, `DUR:` | `sudo shred -u /etc/fonbridge/backup.env` | **patron** |
+| P3 | Değerler ✋ | §2.1: `sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh` | Zorunlu 7 satır `dolu`; `BACKUP_HEARTBEAT_URL: boş (dış kalp atışı kapalı ...)` | Herhangi `BOS`, `DUR:` | `sudo shred -u /etc/fonbridge/backup.env` | **patron** |
 | P3b | Salt-okur rol kontrolü ✋ | Canlı DB'de: `select rolsuper, rolbypassrls from pg_roles where rolname='fabrika'` (yalnız okuma) | `true` / `true` (yedek rolü RLS'i atlar) | İkisi de `false` → dur; yedek boş çıkar | — | ajan (onayla) |
 | P3c | Kuru kontrol ✋ | `sudo /opt/fonbridge-backup/deploy/vps/backup-to-r2.sh --check` | Her satır `KONTROL ok`; son satır `KONTROL sonucu: HAZIR`; çıkış 0. Yükleme, yerel döküm, kalp atışı yok | Herhangi `KONTROL FAIL` → dur, düzelt, yeniden koş | — (yalnız okur) | ajan (onayla) |
 | P5 | Disk payı | `df -h /var/backups`; `select pg_size_pretty(pg_database_size(current_database()))` (salt-okur) | Boş alan ≥ 3 × DB boyutu (P3c bunu zaten ölçer) | P3c "boş alan yetersiz" | — | ajan (onayla) |
@@ -99,7 +101,7 @@ yedek gider ve 30 gün silinemez. Canlı checkout `/opt/fonbridge` ile kalır; p
 1. Sunucuya kendi terminalinizden bağlanın (P2 tamamlanmış olmalı).
 2. Çalıştırın: `sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh`
 3. Betik sırayla sorar: R2 Account ID, kova adı, age açık anahtarı, Access Key ID (gizli), Secret Access Key (gizli),
-   isteğe bağlı kalp atışı adresi (gizli; boş bırakılabilir). Gizli değerler ekranda görünmez.
+   kalp atışı adresi (gizli; **ertelendi: boş bırakın**). Gizli değerler ekranda görünmez.
 4. Veritabanı bağlantısı, canlı `deploy/vps/.env.db` içindeki `POSTGRES_PASSWORD` değerinden **ekrana basılmadan**
    kurulur: kullanıcı `fabrika` (compose'daki süper kullanıcı), adres `127.0.0.1:<PG_HOST_PORT veya 5432>`.
    Kaynak dosya yoksa betik durur. Parola yüzde-kodlanır.
@@ -130,16 +132,26 @@ Bu adımlar yalnız araç ekler; canlı uygulamanın paketlerine dokunmaz.
 ### 2.3 Sonraki patron adımları (kopyalanabilir)
 
 ```text
-1) Kalp atışı servisini seçin (§3); adresi parola yöneticisine koyun.
-2) Sunucuda (SSH): sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh     (P3)
-3) "değerler girildi" yazın.
-4) Sırayla onay verin: P0, P1, P2, P3b, P3c, P6, P4 (her biri ayrı onay).
-5) Kendi WSL makinenizde: bash <depo>/deploy/vps/restore-drill-local.sh                 (P8)
+Adım 1: Cloudflare'de kova, kilit ve yaşam döngüsü, token, age anahtar çifti (§1, Adım 1–5).
+Paket A  (ajan, tek onay): P0 + P1 + P2
+Adım P3  (patron, kendi SSH oturumu): sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh
+         kalp atışı adresi BOŞ; "değerler girildi" yazın.
+Paket B  (ajan, tek onay): P3b + P3c + P5   (salt-okur kontroller; hiçbir şey yüklenmez)
+Paket C  (ajan, tek onay): P6              (ilk gerçek yedek; kilit nedeniyle geri alınamaz)
+Paket D  (ajan, tek onay): P4              (yalnız P6 başarılıysa; 01:30 UTC cron)
+Adım P8  (patron, kendi WSL makinesi): bash <depo>/deploy/vps/restore-drill-local.sh
+         P6'dan sonra çalıştırın: R2'de yedek olmalı.
 ```
+
+Kural: Paketler sırayla; bir paketteki herhangi bir satır `FAIL`/`DUR` ise sonraki paket koşulmaz.
 
 ---
 
 ## 3. Başarısızlıkta haber verme (D7)
+
+**Durum: ertelendi** (patron ek kararı, 16.12.2026). Dış servis şimdilik kurulmaz; `BACKUP_HEARTBEAT_URL` boş kalır.
+Kod ve testi yerinde durur; servis eklenirse yalnız `backup.env`'e adres girilir. **Açık risk:** yedek durursa dışarıya
+haber gitmez; yalnız sunucu logunda (`FAIL:` ya da eksik `ok:` satırı) görünür. Bu risk `docs/DR-DB2-ROLLBACK-PLAN.md` D7'de kayıtlı.
 
 Betik başarısızlığı çıkış koduyla ve `FAIL:` satırıyla yazar. Sunucu tamamen çökerse yerel log da kaybolur; bu yüzden
 **başarıda** dış bir "ölü adam anahtarı" isteği gider. Betik bu isteği yalnız başarıda, tek bir GET ile yapar:
@@ -203,9 +215,12 @@ age özel anahtar dosyasının tam yolu. Sonra:
 1. En yeni `db/*.dump.age` nesnesini seçer ve indirir (yalnız okuma).
 2. **sha256'yı çözmeden önce** doğrular; uyuşmazsa durur.
 3. `age -d` ile geçici dizinde çözer (özel anahtar kopyalanmaz).
-4. İzole konteyner (`pgvector/pgvector:pg16`, rastgele parola, ağa yayımlanmaz) kurar; `fabrika_app` ve
-   `fabrika_system` rollerini oluşturur; `pg_restore --exit-on-error` çalıştırır.
-5. Tablo başına satır sayısı, RLS durumu ve süreyi basar. Satır içeriği ve sır basılmaz.
+4. İzole konteyner (`pgvector/pgvector:pg16`, rastgele parola, ağa yayımlanmaz) canlıdaki süper kullanıcı adıyla
+   (`fabrika`) kurulur; canlı rol adlarını (`fabrika_owner`, `fabrika_jobs`, `fabrika_app`, `fabrika_system`,
+   `fabrika_migrate`; login ve parolasız) oluşturur; `pg_restore --exit-on-error` çalıştırır. Dökümdeki bir rol bu listede
+   yoksa geri yükleme durur.
+5. Döküm envanteriyle (`pg_restore --list`) geri yüklenen tablo, RLS ve politika sayılarını karşılaştırır; uyuşmazsa `FAIL`.
+   Tablo başına satır sayısı, RLS durumu ve süreyi basar. Satır içeriği ve sır basılmaz.
 6. **Her çıkışta** (başarı ya da hata) konteyneri ve geçici dizini siler; `temizlik: konteyner kalan=…, geçici dizin
    kalan=…` satırı silindiğini kanıtlar.
 
@@ -217,11 +232,11 @@ Provanın canlı veritabanına ve R2'ye yazma yetkisi yoktur: betik yalnız okur
 
 ## 6. Ön koşul ve geri alma özeti
 
-- `fabrika_system` (ve `DATABASE_URL_SYSTEM`) yedek kurulumu için **gerekmez**. Geri yükleme ve drill için **gerekir**
-  (hedef kümede yoksa betik reddeder). Canlıda bu rolü oluşturmak ADR-0013 uygulamasıdır; ayrı patron onayı gerekir.
+- `fabrika_system` (ve `DATABASE_URL_SYSTEM`) yedek kurulumu için **gerekmez**. Geri yükleme provası bu rolü kendi
+  izole konteynerinde oluşturur; canlıda bu rolü oluşturmak ADR-0013 uygulamasıdır; ayrı patron onayı gerekir.
 - Geri alma: P4 cron dosyasını kaldır → yeni yedek üretilmez. R2 nesneleri kilit süresince silinemez (beklenen).
   Token'ı Cloudflare'de iptal et → yazma biter. Canlı uygulama etkilenmez.
-- Açık kalanlar: (1) kalp atışı servisi seçimi (patron, §3); (2) yedek rolü `fabrika` süper kullanıcıdır; RLS'i
+- Açık kalanlar: (1) kalp atışı servisi ertelendi (§3; risk kayıtlı); (2) yedek rolü `fabrika` süper kullanıcıdır; RLS'i
   atlar ama süper kullanıcı yetkisi taşır. Ayrı salt-okur yedek rolü önerilir, **ölçülmedi**; (3) KVKK m.9 hukuk
   görüşü (bölge kararı verildi, görüş bekleniyor); (4) ADR-0013 `fabrika_system` (ayrı onay).
 
@@ -229,7 +244,9 @@ Provanın canlı veritabanına ve R2'ye yazma yetkisi yoktur: betik yalnız okur
 
 ## 7. İzole prova (NG-579, 2026-12-16)
 
-Canlıya benzer kurulum: Postgres 16 + pgvector; süper kullanıcı `fabrika`; `fabrika_owner` süper kullanıcı değil,
-BYPASSRLS; `graphile_worker` şeması; RLS politikalı tablo. Yerel S3 uyumlu depo (`cgr.dev/chainguard/minio`).
-`.env.db` gerçek biçimde (`POSTGRES_PASSWORD`, `PG_HOST_PORT`). Ölçümler ve ham çıktılar NG-579 raporunda.
-Test kopyasında yalnız `FONBRIDGE_REPO` ve `BACKUP_DIR` satırları değişti (`/opt` ve `/var/backups` sudo ister).
+Kaynak: Postgres 16 + pgvector konteyneri (`ng579docs`), şema 127 public tablo, 96 RLS açık, 220 politika,
+`graphile_worker` 5 tablo. Canlı rol modeli: süper kullanıcı `fabrika`; `fabrika_owner` sahip (süper kullanıcı değil,
+BYPASSRLS, login yok); ACL `fabrika_app`'e. Yedek: `pg_dump --format=custom --no-owner` → age → yerel S3 uyumlu depo
+(`cgr.dev/chainguard/minio`, test; gerçek R2 değil) → **gerçek `restore-drill-local.sh`** indirir, doğrular, geri yükler.
+Test anahtarı yalnız prova içindir; patron anahtarı değildir. Ölçümler ve ham çıktılar NG-579 raporunda.
+Betikte düzeltme öncesi (eski `restore-drill-local.sh`): `role "fabrika" does not exist` ile `pg_restore` düşüyor.

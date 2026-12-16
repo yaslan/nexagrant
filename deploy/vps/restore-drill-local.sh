@@ -8,9 +8,11 @@
 #   1. R2'de en yeni db/*.dump.age nesnesi seçilir ve indirilir (yalnız okuma).
 #   2. sha256, age ÇÖZMEDEN ÖNCE doğrulanır.
 #   3. age -d ile geçici dizinde çözülür (özel anahtar yalnız bu dosyayı okur; kopyalanmaz).
-#   4. İzole konteyner (pgvector/pgvector:pg16, rastgele parola, ağa yayımlanmaz) kalkar; roller
-#      fabrika_app ve fabrika_system oluşturulur; pg_restore koşar.
-#   5. Tablo başına satır sayısı, RLS durumu ve süre basılır. Hiçbir sır ya da satır içeriği basılmaz.
+#   4. İzole konteyner (pgvector/pgvector:pg16, rastgele parola, ağa yayımlanmaz) canlıdaki süper kullanıcı
+#      adıyla (fabrika) kalkar; canlı rol modelinin adları oluşturulur (ROLLER); pg_restore koşar.
+#      Dökümdeki her rol bu listede olmalı: eksik rol pg_restore --exit-on-error ile durdurur.
+#   5. Dökümün kendi envanteri (pg_restore --list) ile geri yüklenen tablo, RLS ve politika sayıları karşılaştırılır;
+#      uyuşmazlık FAIL. Satır sayıları basılır; satır içeriği ya da sır basılmaz.
 #   6. ÇIKIŞTA (başarı ya da hata) konteyner ve geçici dizin silinir; silindiği kontrol edilip basılır.
 #
 # Ortam (yalnız test provası; patron ayarlamaz): R2_ENDPOINT_URL (yerel S3 uyumlu depo), RESTORE_IMAGE.
@@ -19,6 +21,11 @@ set -euo pipefail
 IMAGE="${RESTORE_IMAGE:-pgvector/pgvector:pg16}"
 DEFAULT_BUCKET="fonbridge-db-yedek"
 TIMEOUT_READY=60
+# Canlı süper kullanıcı (.env.db: POSTGRES_USER=fabrika). Döküm bu rolün varsayılan ACL'lerini taşır.
+SUP="fabrika"
+# ROLLER: canlı rol modeli (deploy/vps/bootstrap-roles.sql ve prisma/rls-app-role.sql, satır 136 listesi).
+# Parola ve login yok; yalnız adları gerekir (--no-owner; ACL ve ALTER DEFAULT PRIVILEGES FOR ROLE bunlara bağlı).
+ROLLER="fabrika_owner fabrika_jobs fabrika_app fabrika_system fabrika_migrate"
 
 log()  { printf '%s [restore-drill] %s\n' "$(date -u +%FT%TZ)" "$*"; }
 fail() { log "FAIL: $*"; exit 1; }
@@ -63,7 +70,7 @@ printf '== Geri yükleme provası (R2 AB kovası, izole konteyner; canlı DEĞİ
 ask R2_ACCOUNT_ID "R2 Account ID (32 küçük harf/rakam)" '^[0-9a-f]{32}$'
 ask BUCKET "Yedek kova adı (Enter = $DEFAULT_BUCKET)" '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$|^$'
 BUCKET="${BUCKET:-$DEFAULT_BUCKET}"
-ask KEY_ID "R2 Access Key ID (yalnız okuma iznli ayrı token)" '^[0-9a-f]{32}$' secret
+ask KEY_ID "R2 Access Key ID (yedek kovasının anahtarı; betik yalnız okur)" '^[0-9a-f]{32}$' secret
 ask KEY_SECRET "R2 Secret Access Key" '^[^[:space:]]{32,256}$' secret
 ask AGE_KEY_FILE "age özel anahtar dosyasının tam yolu (örn. /home/<kullanici>/fonbridge-yedek-ozel.txt)" '^/.+'
 [ -f "$AGE_KEY_FILE" ] || fail "özel anahtar dosyası bulunamadı (yol kontrol edin)"
@@ -103,35 +110,52 @@ age -d -i "$AGE_KEY_FILE" -o "$workdir/$dump" "$workdir/$name" 2>/dev/null \
 rm -f "$workdir/$name"   # şifreli kopya artık gerekmiyor
 log "çözüldü: $dump ($(wc -c < "$workdir/$dump" | tr -d ' ') bayt)"
 
-log "izole konteyner kalkıyor ($IMAGE)"
+log "izole konteyner kalkıyor ($IMAGE, süper kullanıcı: $SUP)"
 pw="$(openssl rand -hex 24)"
-docker run -d --name "$cname" -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=fabrika "$IMAGE" >/dev/null
+docker run -d --name "$cname" -e POSTGRES_USER="$SUP" -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=fabrika "$IMAGE" >/dev/null
 unset pw
 
-ready=0
+# Hazır olma: resmî imaj kurulumda geçici bir sunucuyu kapatıp yeniden açar; soket üzerinden tek başarı
+# yanıltır. TCP (127.0.0.1) üzerinden ARDIŞIK İKİ başarılı sorgu beklenir.
+ready=0; streak=0
 for _ in $(seq 1 "$TIMEOUT_READY"); do
-  if docker exec "$cname" pg_isready -U postgres -q 2>/dev/null; then ready=1; break; fi
+  if docker exec "$cname" psql -h 127.0.0.1 -U "$SUP" -d fabrika -Atqc "select 1" >/dev/null 2>&1; then
+    streak=$((streak + 1))
+    if [ "$streak" -ge 2 ]; then ready=1; break; fi
+  else
+    streak=0
+  fi
   sleep 1
 done
-[ "$ready" -eq 1 ] || fail "konteyner $TIMEOUT_READY sn içinde hazır olmadı"
+[ "$ready" -eq 1 ] || fail "konteyner $TIMEOUT_READY sn içinde hazır olmadı (TCP)"
 
-# Yedek rolleri (dump GRANT'leri bunlara bağlı; ADR-0013). Parola ve login yok.
-docker exec "$cname" psql -U postgres -d fabrika -v ON_ERROR_STOP=1 -q -c "
+# Canlı rol modelinin adları (login ve parola yok). Eksik rol pg_restore'da açıkça düşer.
+for r in $ROLLER; do
+  docker exec "$cname" psql -h 127.0.0.1 -U "$SUP" -d fabrika -v ON_ERROR_STOP=1 -q -c "
 do \$\$ begin
-  if not exists (select from pg_roles where rolname='fabrika_app') then create role fabrika_app nologin nobypassrls; end if;
-  if not exists (select from pg_roles where rolname='fabrika_system') then create role fabrika_system nologin nobypassrls; end if;
-end \$\$;" >/dev/null || fail "roller oluşturulamadı"
+  if not exists (select from pg_roles where rolname='$r') then create role $r nologin nosuperuser nobypassrls; end if;
+end \$\$;" >/dev/null || fail "rol oluşturulamadı: $r"
+done
+log "roller hazır: $ROLLER"
 
 docker cp "$workdir/$dump" "$cname:/tmp/restore.dump" >/dev/null || fail "döküm konteynere kopyalanamadı"
+
+# Döküm envanteri (kaynak tarafı): TOC girdilerinden beklenen sayılar.
+toc="$(docker exec "$cname" pg_restore --list /tmp/restore.dump)" || fail "döküm envanteri okunamadı (pg_restore --list)"
+exp_tables="$(printf '%s\n' "$toc" | awk '$4=="TABLE" && ($5=="public"||$5=="graphile_worker"){n++} END{print n+0}')"
+exp_rls="$(printf '%s\n' "$toc" | awk '$4=="ROW" && $5=="SECURITY" && $6=="public"{n++} END{print n+0}')"
+exp_pol="$(printf '%s\n' "$toc" | awk '$4=="POLICY" && $5=="public"{n++} END{print n+0}')"
+log "döküm envanteri: tablo=$exp_tables, RLS açık=$exp_rls, politika=$exp_pol"
+
 log "pg_restore koşuyor"
-docker exec "$cname" pg_restore --no-owner --exit-on-error -U postgres -d fabrika /tmp/restore.dump \
-  || fail "pg_restore başarısız"
+docker exec "$cname" pg_restore --no-owner --exit-on-error -U "$SUP" -d fabrika /tmp/restore.dump \
+  || fail "pg_restore başarısız (dökümdeki bir rol ya da şema nesnesi konteynerde yok; yukarıdaki pg_restore satırına bakın)"
 log "pg_restore bitti"
 
 # Satır sayıları (tablo adı ve sayı; satır içeriği yok).
-count_sql="$(docker exec "$cname" psql -U postgres -d fabrika -At -c "select string_agg(format('select %L as t, count(*) as n from %I.%I', schemaname||'.'||tablename, schemaname, tablename), ' union all ') from pg_tables where schemaname in ('public','graphile_worker')")"
+count_sql="$(docker exec "$cname" psql -h 127.0.0.1 -U "$SUP" -d fabrika -At -c "select string_agg(format('select %L as t, count(*) as n from %I.%I', schemaname||'.'||tablename, schemaname, tablename), ' union all ') from pg_tables where schemaname in ('public','graphile_worker')")"
 [ -n "$count_sql" ] || fail "tablo listesi boş: döküm beklenen şemaları içermiyor"
-counts="$(docker exec "$cname" psql -U postgres -d fabrika -At -F ' ' -c "$count_sql")" || fail "satır sayımı başarısız"
+counts="$(docker exec "$cname" psql -h 127.0.0.1 -U "$SUP" -d fabrika -At -F ' ' -c "$count_sql")" || fail "satır sayımı başarısız"
 log "tablo satır sayıları:"
 printf '%s\n' "$counts" | sed 's/^/  /'
 total_rows="$(printf '%s\n' "$counts" | awk '{s+=$2} END{print s+0}')"
@@ -139,10 +163,17 @@ table_n="$(printf '%s\n' "$counts" | awk 'NF{n++} END{print n+0}')"
 log "toplam: $table_n tablo, $total_rows satır"
 [ "$table_n" -gt 0 ] || fail "hiç tablo geri yüklenmedi"
 
-rls="$(docker exec "$cname" psql -U postgres -d fabrika -At -F ' ' -c "select count(*) filter (where c.relrowsecurity), count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind='r'")"
-policies="$(docker exec "$cname" psql -U postgres -d fabrika -At -c "select count(*) from pg_policies where schemaname='public'")"
+rls="$(docker exec "$cname" psql -h 127.0.0.1 -U "$SUP" -d fabrika -At -F ' ' -c "select count(*) filter (where c.relrowsecurity), count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind='r'")"
+policies="$(docker exec "$cname" psql -h 127.0.0.1 -U "$SUP" -d fabrika -At -c "select count(*) from pg_policies where schemaname='public'")"
+rls_on="${rls% *}"
 log "RLS (public şeması, RLS açık / tablo): $rls; politika sayısı: $policies"
+
+# Döküm envanteriyle karşılaştırma: sayılar tutmuyorsa geri yükleme eksik sayılır.
+[ "$table_n" -eq "$exp_tables" ] || fail "tablo sayısı dökümle uyuşmuyor: geri yüklenen $table_n, dökümde $exp_tables"
+[ "$rls_on" -eq "$exp_rls" ] || fail "RLS açık tablo sayısı dökümle uyuşmuyor: $rls_on, dökümde $exp_rls"
+[ "$policies" -eq "$exp_pol" ] || fail "politika sayısı dökümle uyuşmuyor: $policies, dökümde $exp_pol"
+log "döküm envanteriyle uyuşuyor: tablo $table_n, RLS açık $rls_on, politika $policies"
 
 end="$(date +%s)"
 log "süre: $((end - start)) sn"
-log "PROVA: ok (yedek indirildi, sha256 doğrulandı, çözüldü, geri yüklendi; canlıya dokunulmadı)"
+log "PROVA: ok (yedek indirildi, sha256 doğrulandı, çözüldü, geri yüklendi, döküm envanteriyle uyuşuyor; canlıya dokunulmadı)"
