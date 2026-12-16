@@ -78,6 +78,20 @@ let skipReason = '';
 const t = { tenant: '', user: '' };
 const keys: string[] = [];
 const alertIds: string[] = [];
+/** Every evidence row this run uploaded: teardown deletes the SystemAlert rows that name them (NG-578). */
+const runEvidenceIds: string[] = [];
+
+/**
+ * A repeat of an open alert is folded into the old row (system-alert.ts): that row keeps its first
+ * createdAt and the repeat is stamped in meta.alertLastSeenAt. Match on either, or a folded repeat
+ * looks absent and the test stays red for as long as the stale row is open (NG-578).
+ */
+function touchedSince<T extends { createdAt: Date; meta: unknown }>(rows: T[], since: Date): T[] {
+  return rows.filter((a) => {
+    const seen = (a.meta as { alertLastSeenAt?: string } | null)?.alertLastSeenAt;
+    return a.createdAt >= since || (seen !== undefined && Date.parse(seen) >= since.getTime());
+  });
+}
 
 const finalOf = (stagingKey: string) => stagingKey.replace(/^([^/]+)\/incoming\//, '$1/');
 
@@ -106,6 +120,7 @@ async function uploadPresigned(name: string, body: Buffer) {
     mimeType: DOCX_MIME,
   });
   if (!res.success || !res.evidence) throw new Error(`confirm refused: ${'error' in res ? res.error : '?'}`);
+  runEvidenceIds.push(res.evidence.id as string);
   return res.evidence.id as string;
 }
 
@@ -118,6 +133,7 @@ async function uploadFormData(name: string, body: Buffer) {
   const row = (await evidence.createEvidence(fd)) as { id: string; r2ObjectKey?: string | null };
   expect(row.id.startsWith('ev-mock-'), 'a real row was written').toBe(false);
   if (row.r2ObjectKey) keys.push(row.r2ObjectKey);
+  runEvidenceIds.push(row.id);
   return row.id;
 }
 
@@ -159,6 +175,16 @@ afterAll(async () => {
   for (const key of keys) await storage.deleteObjectBytes(key).catch(() => {});
   if (admin) {
     await admin.systemAlert.deleteMany({ where: { id: { in: alertIds } } }).catch(() => {});
+    // The rows named by this run's evidence, including the ones a failing test never pushed (NG-578 B-2).
+    if (runEvidenceIds.length) {
+      await admin
+        .$executeRawUnsafe(
+          `DELETE FROM "SystemAlert" WHERE source = $1 AND meta->>'evidenceId' = ANY($2::text[])`,
+          'evidence-scan',
+          runEvidenceIds
+        )
+        .catch(() => {});
+    }
     await admin
       .$queryRawUnsafe(
         `select graphile_worker.remove_job(key)::text from graphile_worker.jobs where task_identifier = 'evidence-scan' and payload->>'tenantId' = $1 and key is not null`,
@@ -299,11 +325,11 @@ describe.skipIf(!CLAMD_HOST)(`NG-239 against a real clamd (${CLAMD_HOST || 'not 
 
     const alerts = await admin!.systemAlert.findMany({ where: { source: 'evidence-scan', level: 'error', createdAt: { gte: since } } });
     const mine = alerts.filter((a) => (a.meta as { evidenceId?: string } | null)?.evidenceId === id);
+    alertIds.push(...mine.map((a) => a.id));
     expect(mine, 'one SystemAlert for this file').toHaveLength(1);
     // SystemAlert has no tenant isolation: neither the tenant id nor the file name is in it.
     expect(JSON.stringify(mine[0])).not.toContain(t.tenant);
     expect(JSON.stringify(mine[0])).not.toContain('eicar-');
-    alertIds.push(...mine.map((a) => a.id));
 
     const res = await callDownload(id);
     expect(res.status).toBe(409);
@@ -416,9 +442,10 @@ describe('NG-239: clamd down or silent → ERROR, no download, a retry', () => {
     const out = await scanner.scanEvidence({ tenantId: t.tenant, evidenceId: id, attempt: waits }, { clamd: DOWN, enqueue });
     expect(out).toMatchObject({ status: 'ERROR', retryQueued: false });
     expect(enqueue).not.toHaveBeenCalled();
-    const alerts = await admin!.systemAlert.findMany({ where: { source: 'evidence-scan', level: 'warn', createdAt: { gte: since } } });
-    expect(alerts.some((a) => /after all retries/.test(a.message))).toBe(true);
+    const alerts = touchedSince(await admin!.systemAlert.findMany({ where: { source: 'evidence-scan', level: 'warn' } }), since);
+    // Pushed BEFORE the assertion: a failing run still deletes the row it touched (NG-578 B-1).
     alertIds.push(...alerts.map((a) => a.id));
+    expect(alerts.some((a) => /after all retries/.test(a.message))).toBe(true);
 
     const row = await rowOf(id);
     const sweptBefore = await scanner.sweepUnscannedEvidence({ tenantIds: [t.tenant], now: new Date(row.scannedAt!.getTime() + 60_000), enqueue });
