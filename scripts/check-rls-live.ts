@@ -68,8 +68,12 @@ import {
 } from './rls-models';
 import { publicExecutableFunctions } from './public-execute';
 
-/** Fixed name so a crashed run leaves one droppable object, never a pile. */
-const PROBE_ROLE = 'rls_verify_probe';
+/**
+ * NG-547: the probe role is cluster-wide, so each run gets its own name. A fixed name let one run drop
+ * the role another run on the same cluster was measuring with. The name is built from this process's
+ * pid plus random bytes, so it is a plain identifier (safe to interpolate into the DDL below).
+ */
+const PROBE_ROLE_PREFIX = 'rls_verify_probe';
 
 /** Reserved tenant ids for the write probe. Every row written is rolled back. */
 const PROBE_TENANT_A = 'rls-verify-probe-a';
@@ -165,7 +169,16 @@ async function tryConnection(url: string, source: string): Promise<Measurer | nu
  * it always rolls back. No DDL, no DELETE, no ownership.
  */
 async function createProbeRole(admin: pg.Client, adminUrl: string): Promise<Measurer | null> {
+  const PROBE_ROLE = `${PROBE_ROLE_PREFIX}_${process.pid}_${randomBytes(4).toString('hex')}`;
   const password = randomBytes(24).toString('base64url');
+  // Roles left by crashed runs are reported, never dropped: one with this prefix may belong to a run in progress.
+  const { rows: stale } = await admin.query<{ rolname: string }>(
+    'select rolname from pg_roles where rolname like $1 and rolname <> $2',
+    [`${PROBE_ROLE_PREFIX}\\_%`, PROBE_ROLE]
+  );
+  if (stale.length > 0) {
+    console.log(`   ⚠ ${stale.length} geçici ölçüm rolü önceki koşudan kalmış (silinmedi): ${stale.map((r) => r.rolname).join(', ')}`);
+  }
   const drop = async () => {
     await admin.query(`DO $$
       BEGIN
@@ -177,7 +190,6 @@ async function createProbeRole(admin: pg.Client, adminUrl: string): Promise<Meas
   };
 
   try {
-    await drop(); // a previous crashed run must not block this one
     // The password travels as a session GUC and reaches DDL through format(%L),
     // so it is never string-interpolated here. Same pattern as
     // prisma/rls-app-role.sql, deliberately.

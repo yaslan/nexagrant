@@ -32,9 +32,12 @@ function onDatabase(url: string, database: string): string {
   return next.toString();
 }
 
-/** The probe role is cluster-wide, so a run that skips its cleanup leaves it behind. */
+/**
+ * The probe role is cluster-wide, so a run that skips its cleanup leaves it behind. NG-547: each run
+ * names its own role `rls_verify_probe_<pid>_<hex>`, so count that prefix.
+ */
 async function probeRoles(): Promise<number> {
-  const r = await admin.query<{ n: number }>(`select count(*)::int as n from pg_roles where rolname = 'rls_verify_probe'`);
+  const r = await admin.query<{ n: number }>(`select count(*)::int as n from pg_roles where rolname like 'rls_verify_probe\\_%'`);
   return r.rows[0]!.n;
 }
 
