@@ -34,7 +34,7 @@ Durum etiketleri: **HAZIR** = repoda var ve kanıtlı · **EKSİK** = bizim (aja
 | 1.4 | SMTP (`mail.fonbridge.com`) | **PATRON** | 1.1'e bağlı; kutular, DKIM, AutoSSL `docs/SMTP-SUNUCU.md` §8 |
 | 2 | Üretim ortam değişkenleri | **EKSİK** (liste hazır, değerler PATRON) | §2 |
 | 3 | Migration sırası + geri dönüş | **HAZIR** (2 not) | §3 |
-| 4 | Yedekleme / felaket kurtarma | **EKSİK** (betikler HAZIR, zamanlayıcı/dış kopya sunucuya bağlı) | `pnpm backup:db`, `backup:restore-drill`, `backup:restore` repoda; izole DB provası FO-165'te yeşil. Zamanlayıcı, sunucu dışı kopya, saklama katmanları yok (§4) |
+| 4 | Yedekleme / felaket kurtarma | **KISMEN** (günlük R2 yedeği canlıda çalışıyor, 17.12.2026 ölçümü; geri yükleme kovadan denenmedi, kova bölgesi/saklama ölçülmedi) | `pnpm backup:db`, `backup:restore-drill`, `backup:restore` repoda; izole DB provası FO-165'te yeşil. Cron ve R2 kopyası canlıda (§4 durum notu). Saklama katmanları ve AB kovası geçişi ayrı patron onayı (§4) |
 | 5 | İzleme / alarm | **EKSİK** (kısmi) | `SystemAlert` yalnız `/[locale]/admin/alerts` ekranında; e-posta/push yok; dış kalp atışı yok (§5) |
 | 6 | GitHub push + CI | **PATRON** (push) / **EKSİK** (yerel kanca) | `dev` origin'den **223 commit** ileride; `core.hooksPath` var olmayan dizini gösteriyor (§6) |
 | 7 | Anahtar yenileme (OpenAI) | **PATRON** | anahtar sohbette açığa çıktı → yenile + harcama limiti (§2.3) |
@@ -313,22 +313,26 @@ Aynı UTC gününün sonunda `psql -Atq "$DATABASE_URL" -f m4-claims.sql | comm 
 
 ---
 
-## 4. Yedekleme ve felaket kurtarma — betik var, canlı sunucu kararı bekliyor
+## 4. Yedekleme ve felaket kurtarma — betik var; canlıda günlük R2 yedeği çalışıyor (17.12.2026 ölçümü)
 
 Yerel yedek ve geri yükleme provası repoda: `pnpm backup:db` (`scripts/backup/pg-backup.sh`, `pg_dump --format=custom`, dökümü `pg_restore --list` ile okuyup SHA-256 yazar) ve `pnpm backup:restore-drill` (`scripts/backup/pg-restore-drill.sh`, ayrı bir DB'ye geri yükler, tablo başına satır sayısını iki tarafta karşılaştırır) ve `pnpm backup:restore` (`scripts/backup/pg-restore.sh`, gerçek geri yükleme: önceden oluşturulmuş **boş** bir DB'ye yükler, dolu hedefi reddeder; §4.4). Zamanlayıcı, dış kopya ve saklama katmanları (4 haftalık / 12 aylık) **henüz yok**; sunucu belli olunca kurulur.
 
-**Durum (2026-12-16, NG-576; canlıda doğrulanmadı):** Canlı veritabanı DB-2 (VPS Postgres). Canlıda günlük otomatik yedek ve R2 kopyası **kurulu değil** (`deploy/vps/RUNBOOK.md` §4-D). DB-2 geri dönüş planı, dört senaryo ve patron kararları: `docs/DR-DB2-ROLLBACK-PLAN.md`. İzole DB'de geri yükleme provası (küçük veri): yedek 191 ms, geri yükleme 6,3 s, dolu hedef reddi exit 1, `db:rls` ve `rls:verify --require-db` yeşil. Canlı büyüklükte süre bilinmiyor; RPO/RTO ve yedek sıklığı patron kararıdır. Uygulama sunucusu belli olmadan (madde 1.2) bu bölümün 4.1 zamanlayıcısı kurulamaz; plan aşağıda.
+**Durum (17.12.2026, NG-579 belge turu; lider salt-okur ölçümü):** Canlıda günlük otomatik yedek **çalışıyor**: `/etc/cron.d/fonbridge-backup` sunucu saatiyle 01:30 (İstanbul, 22:30 UTC); son otomatik yedek 2026-12-16T22:30Z (`fonbridge-20261216T223001Z.dump.age`, 9 047 840 bayt, "R2'de doğrulandı"). Ölçülmeyenler: R2 kovasının bölgesi, kovadaki saklama kuralı, bu kovadan geri yükleme. Önceki "kurulu değil" ifadesi (16.12.2026) yanlıştı; düzeltildi. AB kovasına geçiş patron kararıyla, sonra ve ayrı onayla yapılır (`deploy/vps/BACKUP-R2-KURULUM.md`).
+>
+> Önceki durum (2026-12-16, NG-576; canlıda doğrulanmadı; "canlıda günlük yedek ve R2 kopyası kurulu değil" iddiası 17.12'de çürütüldü): Canlı veritabanı DB-2 (VPS Postgres). DB-2 geri dönüş planı, dört senaryo ve patron kararları: `docs/DR-DB2-ROLLBACK-PLAN.md`. İzole DB'de geri yükleme provası (küçük veri): yedek 191 ms, geri yükleme 6,3 s, dolu hedef reddi exit 1, `db:rls` ve `rls:verify --require-db` yeşil. Canlı büyüklükte süre bilinmiyor; RPO/RTO ve yedek sıklığı patron kararıdır. Uygulama sunucusu belli olmadan (madde 1.2) bu bölümün 4.1 zamanlayıcısı kurulamaz; plan aşağıda.
 
-### 4.1 Günlük yedek (öneri — sunucu belli olunca EKSİK kartı)
+### 4.1 Günlük yedek (canlıda çalışıyor; 17.12.2026 ölçümü)
 
 - Yönetilen Postgres seçilirse: sağlayıcının otomatik günlük yedeği + PITR (en az 7 gün). Aşağıdaki mantıksal yedek yine de alınır (sağlayıcı dışı kopya).
-- Kendi sunucumuzda: her gün 01:30 UTC (en erken iş 02:00 UTC'den önce)
+- Kendi sunucumuzda (canlı): cron 01:30 sunucu saatiyle (17.12.2026 ölçümü: sunucu saati İstanbul, yani 22:30 UTC). Karar (17.12.2026, patron): cron sunucu saatinde kalır; saat dilimi değişmez, cron satırı (`30 1 * * *`) değiştirilmez. Repo dosyası (`fonbridge-backup.cron`) artık "01:30 UTC" demez; yorumu sunucu saatini ve 22:30 UTC karşılığını yazar. k1-daily-calls 02:00 UTC'de koşar; yedek 22:30 UTC'de başlar. Yedeğin süresi ölçülmedi; "02:00 UTC'den önce biter" varsayımı doğrulanmadı (BACKUP-R2-KURULUM.md §0, §6).
   `pg_dump --format=custom --no-owner --file=fonbridge-$(date -u +%F).dump "$BACKUP_DATABASE_URL"`
   - `BACKUP_DATABASE_URL`: salt okur ama RLS'i atlayabilen ayrı rol (`fabrika_app` RLS yüzünden kiracı satırlarını **göremez**; onunla alınan yedek boş çıkar).
   - `graphile_worker` şeması dahil (kuyruk durumu); `pgvector` uzantısı hedefte kurulu olmalı.
-  - Saklama: 7 günlük + 4 haftalık + 12 aylık. **Sunucu dışına** kopya (R2/S3 ya da Vulut yedek alanı), şifreli (`age`/`gpg`); anahtar sunucuda değil, patronun kasasında.
-  - Başarısızlık: betik çıkış kodu ≠ 0 → `SystemAlert(source='db-backup', level='error')` + dış kalp atışı (§5.3).
-- **KVKK notu:** kişisel verinin imhası (`users-scheduled-deletion`, `public-lead-cleanup` 12 ay) yedeklerde saklama süresi kadar gecikir → yedek saklama süresi (en uzun 12 ay) `docs/legal/processing-register.md`'ye yazılmalı. Geri yüklemeden sonra imha işleri bir kez elle koşulur (`pnpm jobs:enqueue -- users-scheduled-deletion`, `-- public-lead-cleanup`) ki geri gelen silinmiş kayıtlar yeniden silinsin.
+  - Saklama (karar 2026-12-16, patron): yerelde **7 gün** (`BACKUP_KEEP_DAYS`; AB geçişi boyunca yerel temizlik kapalıdır, yerel süre 7 günü aşar: `deploy/vps/BACKUP-R2-KURULUM.md` §2.5); **R2'de 30 gün** (kova yaşam döngüsü kuralı, önek `db/`, + Bucket Lock 30 gün, önek boş; betik bunları uygulamaz, Cloudflare'de tanımlanır). **Sunucu dışına** kopya, `age` ile şifreli; özel anahtar sunucuda değil, patronun kasasında (iki ayrı kopya). Kurulum adımları ve çakışma analizi: `deploy/vps/BACKUP-R2-KURULUM.md`.
+  - R2 token'ı: yalnız bu kovaya sınırlı `Object Read & Write` (Cloudflare'de "yalnız yazma" izni yok; `head-object` okuma ister).
+  - Ön koşul: geri yükleme ve drill için hedef kümede `fabrika_app` **ve** `fabrika_system` (ADR-0013); yedek alımı için gerekmez.
+  - Başarısızlık: betik çıkış kodu ≠ 0 ve `FAIL:` satırı yerel log'a yazılır. **`SystemAlert(source='db-backup')` bugün kodda YOK** (bağlantı yazılmadı); DB çökerse de yazılamaz. Dış kalp atışı (§5.3) kurulana kadar yedek "izlenmiyor" sayılır.
+- **KVKK notu:** kişisel verinin imhası (`users-scheduled-deletion`, `public-lead-cleanup` 12 ay) yedeklerde saklama süresi kadar gecikir → yedek saklama süresi (R2 30 gün, yerel 7 gün) `docs/legal/processing-register.md` §15'te yazılı; hukuk onayı bekliyor. Geri yüklemeden sonra imha işleri bir kez elle koşulur (`pnpm jobs:enqueue -- users-scheduled-deletion`, `-- public-lead-cleanup`) ki geri gelen silinmiş kayıtlar yeniden silinsin.
 
 ### 4.2 Geri yükleme testi planı (canlıdan önce bir kez, sonra ayda bir)
 

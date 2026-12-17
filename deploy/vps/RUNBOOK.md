@@ -26,7 +26,7 @@ Dosyalar (hepsi `deploy/vps/` altında):
 | `.env` (sunucuda, git'e girmez) | yalnız compose interpolasyonu: `WEB_HOST_PORT`, `PG_HOST_PORT`. RUNBOOK §2 |
 | `.env.db.example` | veritabanı sır ADLARI (`POSTGRES_PASSWORD`, `OWNER_DATABASE_URL`); değer yok. Sunucuda `.env.db` olarak kopyalanır. DB-2'de (canlı) iki satır: `POSTGRES_PASSWORD` ve `OWNER_DATABASE_URL`; `postgres` konteyneri ve `ops.sh` okur. RUNBOOK §2, §4-D |
 | `backup-to-r2.sh` | günlük `pg_dump` → yerel → R2 + boyut doğrulama (yerel Postgres için; DB-1'e uyarlanmadı, §8) |
-| `fonbridge-backup.cron` | `/etc/cron.d` girdisi (01:30 UTC) |
+| `fonbridge-backup.cron` | `/etc/cron.d` girdisi (01:30; cron sunucu saatiyle çalışır. 17.12 ölçümünde sunucu saati İstanbul: 22:30 UTC. Repo, UTC varsayıyor; ayrıntı §8.1) |
 | `bootstrap-roles.sql` | ilk kurulum rolleri (yalnız yerel prova): `fabrika_owner`, `fabrika_jobs`, pgvector |
 | `ops.sh` | DB işleri: `bootstrap` (yalnız yerel), `r1`, `diff`, `push` (yalnız boş DB), `rls-role`, `rls`, `migrate`, `seed`, `verify` |
 
@@ -54,7 +54,7 @@ Dosyalar (hepsi `deploy/vps/` altında):
 - **DB bağlantısı TLS'siz (DB-2, ölçüldü):** `SHOW ssl` = `off`; Postgres yalnız `127.0.0.1` ve compose iç
   ağında. Patron kararı A (K5). `sslmode=verify-full` ve `certs/supabase-prod-ca-2021.crt` yalnız DB-1'e
   dönülürse geçerlidir.
-- **Canlı yedek:** §8.1 betiği DB-2'ye uygundur (yerel süper kullanıcı). R2 hedefi ve cron ayrı patron kararıdır
+- **Canlı yedek (17.12.2026 düzeltmesi):** günlük R2 yedeği canlıda çalışıyor (cron; ilk kayıt 2026-12-08, son otomatik 2026-12-16T22:30Z). §8.1 betiği DB-2'ye uygundur (yerel süper kullanıcı). Kova bölgesi ve saklama kuralı ölçülmedi; AB kovası geçişi ayrı patron onayıdır
   (K14, §4-D). Bu belge, yedeğin alındığını varsaymaz.
 - **`docker compose config` sırları ekrana basar.** Çıktıyı paylaşma, log'a koyma.
 
@@ -74,7 +74,7 @@ ss -ltnp | grep -E ':(22|80|443|8443|3000|6081)\b'      # hangi servis hangi por
 free -h; swapon --show; df -h /
 docker --version; docker compose version                # yoksa "command not found" olarak kaydedilir
 id deploy 2>&1                                          # kullanıcı yoksa "no such user"
-timedatectl | grep -E 'Time zone|NTP'                   # UTC olmalı (yedek ve cron saatleri UTC)
+timedatectl | grep -E 'Time zone|NTP'                   # UTC önerilir; 17.12 ölçümünde sunucu saati İstanbul. Yedek cron'u sunucu saatiyle koşar (01:30 yerel = 22:30 UTC)
 nc -vz -w 5 smtp.hostinger.com 465                      # giden SMTP 465 erişilebilir mi (yalnız deneme)
 ```
 
@@ -280,14 +280,14 @@ dış erişim (`nc -z <sunucu-ip> 5432`) kapalı kalmalıdır.
 **Güncelleme migrasyonu:** dolu veritabanında `ops.sh push` ÇALIŞTIRILMAZ. §4-C'deki (a)–(d) sırası kullanılır;
 Supabase önkoşullarının yerine taze bir `pg_dump` yedeği alınır. (DB-2 üzerinde güncelleme henüz koşulmadı.)
 
-**Yedek (elle; cron ve R2 kurulu DEĞİL, aynı diskte durur):**
+**Yedek (elle; aynı diskte durur. 17.12.2026 düzeltmesi: günlük R2 yedeği canlıda ÇALIŞIYOR, bkz. §8.1):**
 
 ```bash
 (umask 077; docker exec fonbridge-postgres pg_dump -U fabrika -d fabrika -Fc   > /var/backups/fonbridge-db/fabrika-$(date -u +%Y%m%dT%H%M%SZ).dump)
 docker exec -i fonbridge-postgres pg_restore -l < <dosya> | grep -c 'TABLE DATA'   # 0 olmamalı
 ```
 
-Günlük şifreli R2 yedeği için §8.1 betiği DB-2'ye uygundur; R2 hedefi ve cron ayrı patron kararıdır.
+Günlük şifreli R2 yedeği canlıda çalışıyor (cron `/etc/cron.d/fonbridge-backup`; ölçüm 17.12.2026, §8.1). AB kovasına geçiş ayrı ve sonradan patron onayıyla yapılır.
 
 Geri dönüş planı (dört senaryo, RPO/RTO önerileri, patron kararları D1–D8): `docs/DR-DB2-ROLLBACK-PLAN.md` (NG-576). Bu makinede DB-2 geri dönüşü yalnız DNS değildir; veritabanındaki yazılar hesaba katılır.
 
@@ -440,7 +440,8 @@ docker compose -f deploy/vps/docker-compose.prod.yml ps
 
 Her geri alma adımı canlıyı değiştirir; her biri ayrı patron onayı gerektirir. Onay bir geri almayı kapsar.
 
-> NG-576 (2026-12-16): Dört senaryo (S1 uygulama, S2 migrasyon, S3 VPS kaybı, S4 eski barındırma), her biri için RPO/RTO önerisi ve patron kararları (D1–D8) `docs/DR-DB2-ROLLBACK-PLAN.md` içinde. Aşağıdaki komutlar **belgede yazıyor, canlıda doğrulanmadı**; S3 için dış yedek (R2) bugün kurulu değildir.
+> NG-576 (2026-12-16): Dört senaryo (S1 uygulama, S2 migrasyon, S3 VPS kaybı, S4 eski barındırma), her biri için RPO/RTO önerisi ve patron kararları (D1–D8) `docs/DR-DB2-ROLLBACK-PLAN.md` içinde. Aşağıdaki komutlar **belgede yazıyor, canlıda doğrulanmadı**.
+> NG-579 düzeltmesi (2026-12-17): S3 için dış yedek (R2) bugün **canlıda çalışıyor** (lider salt-okur ölçümü; son otomatik yedek 2026-12-16T22:30Z). Önceki "kurulu değildir" ifadesi yanlıştı. Geri yükleme bu kovadan henüz denenmedi.
 
 Uygulama geri alma (şema değişmediyse):
 
@@ -474,29 +475,64 @@ Vekil (§5.1) önce kaldırılır ya da DNS geri alınır; ikisi birden değişm
 DB-1 (Supabase) için uyarlanmadı. Supabase'in yedek politikası ve bu veritabanı için ayrı bir yedek kararı
 **✋ patron kararıdır** (K14). Bu bölüm, DB-1 için yedek alındığını varsaymaz.
 
-### 8.1 Günlük yedek (kur; yalnız yerel prova veya uyarlamadan sonra)
+### 8.1 Günlük yedek
+
+**Canlı durum (lider salt-okur ölçümü, 17.12.2026):** cron çalışıyor; `/etc/cron.d/fonbridge-backup` sunucu saatiyle
+01:30 (İstanbul, 22:30 UTC) koşuyor; log `/var/log/fonbridge-backup.log`. Canlıda cron, yukarıdaki kurulum sırasından
+ÖNCE kurulmuş görünüyor ve betiği `/opt/fonbridge/deploy/vps/` altından (canlı checkout) çağırıyor; BACKUP-R2-KURULUM.md
+P1/P4 ise ayrı kopya `/opt/fonbridge-backup` ister. Bu fark kapatılmadı (bkz. BACKUP-R2-KURULUM.md §0). Aşağıdaki
+kurulum adımları, bu canlı durum düşünülerek, mevcut yedeğin üzerine yazmadan okunmalıdır.
+
+Aşağıdaki sıra (NG-579) **sıfırdan kurulum** içindir (canlıda yedek hattı yokken). Canlıda hat zaten çalışıyor; bu durumda
+değişiklik `deploy/vps/BACKUP-R2-KURULUM.md` §2'deki **geçiş** sırasıyla (G0–G9) yapılır: eski `backup.env` ve cron yedeklenir,
+yeni kova ayrı env dosyasıyla doğrulanır, cron yalnız ilk yeni yedek başarılıysa değiştirilir. Tam adım tablosu ve "kim koşar"
+sütunu aynı dosyada.
 
 ```bash
-✋ sudo install -m 600 /dev/null /etc/fonbridge/backup.env   # sonra değerleri doldur
-✋ sudo install -m 644 /opt/fonbridge/deploy/vps/fonbridge-backup.cron /etc/cron.d/fonbridge-backup
+# Bu bloğun TAMAMI yalnız sıfırdan kurulum içindir. /etc/fonbridge/backup.env zaten varsa DUR: komutlar varsayılan olarak o
+# dosyayı kullanır. Canlıda değerler ayrı dosyaya girilir (BACKUP_ENV_FILE=/etc/fonbridge/backup-eu.env): BACKUP-R2-KURULUM.md §1 Adım 7 (G3), G4.
+# P3: değerleri sunucuda betik sorar (gizli değerler ekranda görünmez; dosya 600 yazılır)
+✋ sudo test ! -e /etc/fonbridge/backup.env && sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh
+# P3c: kuru kontrol (yükleme, yerel döküm, kalp atışı yok)
+✋ sudo /opt/fonbridge-backup/deploy/vps/backup-to-r2.sh --check
+# P6 sonrası (ilk elle yedek başarılıysa): cron. YALNIZ sıfırdan kurulum; canlıda hat varken KOŞULMAZ
+# (satırda BACKUP_ENV_FILE yok, yedek eski kovaya döner). Canlıda: BACKUP-R2-KURULUM.md §2.4 (G6).
+# Betik yoksa cron her gece sessizce 127 ile düşer; bu yüzden önce test, sonra kurulum.
+✋ test -x /opt/fonbridge-backup/deploy/vps/backup-to-r2.sh && sudo install -m 644 /opt/fonbridge-backup/deploy/vps/fonbridge-backup.cron /etc/cron.d/fonbridge-backup
 ```
 
-`/etc/fonbridge/backup.env` içinde: `BACKUP_DATABASE_URL` (süper kullanıcı `fabrika`, `127.0.0.1`),
-`BACKUP_AGE_RECIPIENT` (açık anahtar), `R2_ACCOUNT_ID`, `R2_BACKUP_BUCKET`, `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY`. R2 token'ı **yalnız yedek kovasına yazabilen** ayrı bir token olmalı.
+`/etc/fonbridge/backup.env` (betik yazar): `BACKUP_DATABASE_URL` (kaynak: canlı `deploy/vps/.env.db` içindeki
+`POSTGRES_PASSWORD`; kullanıcı `fabrika`, `127.0.0.1:<PG_HOST_PORT veya 5432>`; parola yüzde-kodlanır),
+`BACKUP_AGE_RECIPIENT` (açık anahtar), `R2_ACCOUNT_ID`, `R2_BACKUP_BUCKET`, `R2_JURISDICTION=eu`,
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, isteğe bağlı `BACKUP_HEARTBEAT_URL` (başarıda tek GET; sır
+sayılır, log'a yazılmaz), `FONBRIDGE_REPO` (ayrı kopya, ör. `/opt/fonbridge-backup`; canlı checkout'a
+dokunulmaz). R2 token'ı **yalnız bu kovaya sınırlı, `Object Read & Write`** izniyle ayrı bir token olmalı.
+Cloudflare'de "yalnız yazma" izni **yoktur**; betik `head-object` ile boyut doğrular, bu da okuma ister
+(`s3:GetObject`). Token kovaya sınırlanır; uygulama anahtarından ayrıdır.
 
-Elle bir kez koş ve çıktıyı gör:
+**Ön koşul (kurulumdan önce):** kurulum adımları ve patron sırası `deploy/vps/BACKUP-R2-KURULUM.md`'de.
+Yedek kendi başına `fabrika_system` gerektirmez; geri yükleme ve drill ise hedef kümede `fabrika_app` **ve**
+`fabrika_system` rollerini ister (`scripts/backup/pg-app-role.sh`, ADR-0013). Canlıda `fabrika_system` yoksa
+geri yükleme reddedilir (fail-closed).
+
+Elle bir kez koş ve çıktıyı gör (sıfırdan kurulum; geçişte BACKUP-R2-KURULUM.md G5 komutu kullanılır):
 
 ```bash
-✋ sudo /opt/fonbridge/deploy/vps/backup-to-r2.sh
+✋ sudo /opt/fonbridge-backup/deploy/vps/backup-to-r2.sh
 # beklenen: "ok: fonbridge-<damga>.dump.age <n> bayt R2'de doğrulandı"
 ```
 
 Kanıt olarak log satırını rapora koy. Başarısız cron çıkış kodunu `/var/log/fonbridge-backup.log`'a yazar;
 dış kalp atışı (RELEASE_CHECKLIST §5.3) patron kararıdır.
 
-**Saklama:** yerelde 7 gün (betik). R2 kovasında yaşam döngüsü kuralı (ör. 7/28/365 gün) Cloudflare
-panelinde tanımlanır; betik bu katmanları kendisi uygulamaz.
+**Saklama (karar: 2026-12-16, patron):** yerelde 7 gün (`BACKUP_KEEP_DAYS`). `backup-to-r2.sh` bunu yalnız
+`BACKUP_LOCAL_PRUNE=on` iken uygular; AB geçişi boyunca kapalıdır (`BACKUP-R2-KURULUM.md` §2.5). R2'de **30 gün**:
+Cloudflare'de hem yaşam döngüsü kuralı (önek `db/`, 30 gün) hem Bucket Lock (30 gün, önek boş) tanımlanır;
+betik bu katmanları uygulamaz. Çakışma analizi: `deploy/vps/BACKUP-R2-KURULUM.md` §4.
+
+**Dış izleme (D7):** betik başarısızlığını çıkış kodu ve `FAIL:` satırıyla yazar; sunucu çökerse yerel log da
+kaybolur. Dış kalp atışı (RELEASE_CHECKLIST §5.3) kurulana kadar bu yedek "izlenmiyor" sayılır. Seçenek ve öneri:
+`BACKUP-R2-KURULUM.md` §3.
 
 ### 8.2 Geri yükleme (provası, ayda bir; yerel)
 
