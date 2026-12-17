@@ -32,6 +32,7 @@ DECLARE
   keep_pw    boolean := coalesce(current_setting('fabrika.system_password_keep', true), '') = 'on';
   owner_role text;
   owner_super boolean;
+  att        record;
 BEGIN
   -- The inherited grants come from fabrika_app: it has to exist first (rls-app-role.sql).
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = app_role) THEN
@@ -49,22 +50,29 @@ BEGIN
       sys_role, sys_pw
     );
     RAISE NOTICE 'created role %', sys_role;
-  ELSIF keep_pw THEN
-    EXECUTE format(
-      'ALTER ROLE %I LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE INHERIT',
-      sys_role
-    );
-    RAISE NOTICE 'role % already existed; password kept', sys_role;
   ELSE
-    IF sys_pw IS NULL OR sys_pw = '' THEN
+    -- Existing role (NG-581): a non-superuser may not write NOSUPERUSER / NOBYPASSRLS at all, so
+    -- the attributes are read and compared, and ALTER ROLE runs only for LOGIN or the password.
+    -- Same rule as rls-app-role.sql; a mismatch is refused, never patched.
+    SELECT * INTO att FROM pg_roles WHERE rolname = sys_role;
+    IF att.rolsuper OR att.rolbypassrls OR att.rolcreatedb OR att.rolcreaterole OR NOT att.rolinherit THEN
       RAISE EXCEPTION
-        'fabrika.system_password is not set. Role % already exists; set the password or run with the keep flag. Password left unchanged.', sys_role;
+        '% is not NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE INHERIT. Refusing to change it: run pnpm db:rls-role:rollback, then pnpm db:rls-role.',
+        sys_role;
     END IF;
-    EXECUTE format(
-      'ALTER ROLE %I LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE INHERIT PASSWORD %L',
-      sys_role, sys_pw
-    );
-    RAISE NOTICE 'role % already existed; password rotated', sys_role;
+    IF NOT att.rolcanlogin THEN
+      EXECUTE format('ALTER ROLE %I LOGIN', sys_role);
+    END IF;
+    IF keep_pw THEN
+      RAISE NOTICE 'role % already existed; password kept', sys_role;
+    ELSE
+      IF sys_pw IS NULL OR sys_pw = '' THEN
+        RAISE EXCEPTION
+          'fabrika.system_password is not set. Role % already exists; set the password or run with the keep flag. Password left unchanged.', sys_role;
+      END IF;
+      EXECUTE format('ALTER ROLE %I PASSWORD %L', sys_role, sys_pw);
+      RAISE NOTICE 'role % already existed; password rotated', sys_role;
+    END IF;
   END IF;
 
   -- 2. Connect, and inherit everything fabrika_app is granted (one direction only).
@@ -91,7 +99,7 @@ BEGIN
     FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
    WHERE c.oid = to_regclass('public."Tenant"');
   IF owner_role IS NOT NULL AND NOT owner_super AND owner_role NOT IN (sys_role, app_role)
-     AND NOT pg_has_role(owner_role, sys_role, 'MEMBER') THEN
+     AND NOT pg_has_role(owner_role, sys_role, 'SET') THEN
     EXECUTE format('GRANT %I TO %I', sys_role, owner_role);
     RAISE NOTICE 'granted % to schema owner % (db:rls hands identity_create_user to it)', sys_role, owner_role;
   END IF;
