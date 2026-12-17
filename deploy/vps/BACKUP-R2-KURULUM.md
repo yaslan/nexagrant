@@ -234,7 +234,7 @@ yedek 9 047 840 bayt, yani günde yaklaşık 9 MB; disk payı G4b'de ölçülür
 Sonra `/etc/fonbridge/backup-eu.env` içinde satır `BACKUP_LOCAL_PRUNE='on'` yapılır.
 
 Açıkken kural: yeni yedek R2'de doğrulandıktan sonra, `BACKUP_KEEP_DAYS` (7) günden eski bir yerel `.dump.age` yalnız kendisi ve
-`.sha256` eşi **aynı kovada aynı boyutta** bulunuyorsa silinir. Bulunmuyorsa ya da sorgu hata verirse dosya kalır,
+(yerelde varsa) `.sha256` eşi **aynı kovada aynı boyutta** bulunuyorsa silinir. Bulunmuyorsa ya da sorgu hata verirse dosya kalır,
 log'a `UYARI` düşer; yedek başarısız sayılmaz.
 
 - Geçişten önce eski kovaya gitmiş yerel dosyaların yeni kovada karşılığı yoktur: silinmezler ve her gece `UYARI` verirler.

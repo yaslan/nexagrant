@@ -489,8 +489,10 @@ yeni kova ayrı env dosyasıyla doğrulanır, cron yalnız ilk yeni yedek başar
 sütunu aynı dosyada.
 
 ```bash
+# Bu bloğun TAMAMI yalnız sıfırdan kurulum içindir. /etc/fonbridge/backup.env zaten varsa DUR: komutlar varsayılan olarak o
+# dosyayı kullanır. Canlıda değerler ayrı dosyaya girilir (BACKUP_ENV_FILE=/etc/fonbridge/backup-eu.env): BACKUP-R2-KURULUM.md §1 Adım 7 (G3), G4.
 # P3: değerleri sunucuda betik sorar (gizli değerler ekranda görünmez; dosya 600 yazılır)
-✋ sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh
+✋ sudo test ! -e /etc/fonbridge/backup.env && sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh
 # P3c: kuru kontrol (yükleme, yerel döküm, kalp atışı yok)
 ✋ sudo /opt/fonbridge-backup/deploy/vps/backup-to-r2.sh --check
 # P6 sonrası (ilk elle yedek başarılıysa): cron. YALNIZ sıfırdan kurulum; canlıda hat varken KOŞULMAZ
