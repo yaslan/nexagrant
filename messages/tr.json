@@ -1985,7 +1985,7 @@
             "period": "Oturum açma çerezi 30 gün (kullandıkça yenilenir); dil tercihi çerezi tarayıcı oturumu süresince; tema çerezi 1 yıl; davet ve kayıt adımlarındaki geçici çerezler 15–30 dakika; çerez tercihiniz, sepet içeriği ve anonim analiz kimliği (tarayıcı depolaması) tarayıcınızdan silinene kadar"
           }
         },
-        "disposal": "Süresi dolan kayıtlar her gece çalışan otomatik silme işleriyle silinir. Hesabınızı silmeniz hâlinde, yasal saklama yükümlülüğü bulunmayan veriler 30 günlük bekleme süresinin sonunda silinir.",
+        "disposal": "Süresi dolan kayıtlar her gece çalışan otomatik silme işleriyle silinir. Hesabınızı silmeniz hâlinde, yasal saklama yükümlülüğü bulunmayan veriler 30 günlük bekleme süresinin sonunda silinir. Silinen veriler şifreli veritabanı yedeklerinde bir süre daha kalabilir.",
         "securityHeading": "Güvenlik",
         "securityBody": "Kiracıya ait verileriniz uygulama katmanında diğer kiracılardan ayrılır: kiracı verisine erişen sorgular kiracı kimliğinizle sınırlanır; tanımlı ve sınırlı sistem işlemleri (platform yönetimi, veri sahibi talepleri, zamanlanmış işler) kiracılar arası çalışabilir. PostgreSQL Row-Level Security (RLS) politikaları veritabanında tanımlıdır; ancak bu politikalar uygulamanın veritabanı bağlantısında etkin değildir. Dosya ekleriniz şifreli bulut depolama (R2/S3) üzerinde saklanır."
       },

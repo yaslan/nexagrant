@@ -1985,7 +1985,7 @@
             "period": "Sign-in cookie 30 days (renewed as you use the site); language preference cookie for the browser session; theme cookie 1 year; temporary cookies during invitation and sign-up steps 15–30 minutes; your cookie choice, cart contents and the anonymous analytics identifier (browser storage) until they are cleared from your browser"
           }
         },
-        "disposal": "Expired records are deleted by automated jobs that run every night. If you delete your account, data that is not subject to a statutory retention duty is deleted at the end of the 30-day waiting period.",
+        "disposal": "Expired records are deleted by automated jobs that run every night. If you delete your account, data that is not subject to a statutory retention duty is deleted at the end of the 30-day waiting period. Deleted data may remain in encrypted database backups for some time.",
         "securityHeading": "Security",
         "securityBody": "Tenant data is separated at the application layer: queries that access tenant data are restricted to your tenant identifier; a defined, limited set of system operations (platform administration, data-subject requests, scheduled jobs) may operate across tenants. PostgreSQL Row-Level Security (RLS) policies are defined in the database, but they are not in effect on the application's database connection. Uploaded files are stored in encrypted cloud object storage (R2/S3)."
       },
