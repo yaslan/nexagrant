@@ -31,6 +31,7 @@ import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import pg from 'pg';
+import { withRoleDdlLock } from './role-ddl-lock';
 
 type RoleSpec = {
   role: string;
@@ -135,29 +136,6 @@ async function main() {
       await admin.end();
     }
   });
-}
-
-/**
- * NG-574: the one lock every role-DDL run takes (this script, and nothing else writes these rows).
- * An advisory lock is scoped to the database it is taken in, so every run takes it on the same
- * database, `postgres` (present on every cluster and never dropped by a test), whatever database
- * its own URL names. The lock is the outermost one a run holds and it never waits for another
- * lock while holding it, so no wait cycle can form with the test-db locks (test-db-lock.ts).
- * Released when the connection closes, so a crashed run cannot leave it held.
- */
-const ROLE_DDL_LOCK = 'cluster:rls-role-ddl';
-
-async function withRoleDdlLock<T>(adminUrl: string, fn: () => Promise<T>): Promise<T> {
-  const lockUrl = new URL(adminUrl);
-  lockUrl.pathname = '/postgres';
-  const lock = new pg.Client({ connectionString: lockUrl.toString() });
-  await lock.connect();
-  try {
-    await lock.query('SELECT pg_advisory_lock(hashtext($1))', [ROLE_DDL_LOCK]);
-    return await fn();
-  } finally {
-    await lock.end().catch(() => {});
-  }
 }
 
 async function provision(admin: pg.Client, adminUrl: string, dotenv: Record<string, string>, spec: RoleSpec) {
