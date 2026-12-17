@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { logger } from '@/lib/logger';
 
 /**
  * NG-552 Ö-R1: a blocked and an unblocked address get the same work from the route: the same
@@ -68,6 +69,11 @@ function workDone() {
   };
 }
 
+/** Lets the deferred work (NG-561: a setImmediate after the answer) run. */
+function flushAfterAnswer(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
 beforeEach(() => {
   state.blocked = false;
   state.subjectKey = SUBJECT_KEY;
@@ -85,6 +91,7 @@ describe('NG-552 Ö-R1: blocked and unblocked addresses do the same work', () =>
     state.blocked = true;
     const blockedRes = await POST(request(address));
     const blockedWork = workDone();
+    await flushAfterAnswer();
     const blockedMails = smtpSend.mock.calls.length;
 
     vi.clearAllMocks();
@@ -131,5 +138,54 @@ describe('NG-552 Ö-3: the mail-not-configured report is at most once a minute p
     } finally {
       clock.mockRestore();
     }
+  });
+});
+
+describe('NG-561: the blocked send starts only after the answer', () => {
+  it('a blocked and an unblocked address send nothing before the answer; the blocked mail goes out after it', async () => {
+    // Mutation check: if the route sends synchronously again, `sentAtAnswer` is 1 for the blocked
+    // address and this test fails.
+    state.blocked = true;
+    const blockedRes = await POST(request('timing1.blocked@example.invalid'));
+    const blockedSentAtAnswer = smtpSend.mock.calls.length;
+    await flushAfterAnswer();
+    const blockedSentAfter = smtpSend.mock.calls.length;
+
+    state.blocked = false;
+    const cleanRes = await POST(request('timing1.clean@example.invalid'));
+    const cleanSentAtAnswer = smtpSend.mock.calls.length - blockedSentAfter;
+    await flushAfterAnswer();
+
+    expect(blockedSentAtAnswer).toBe(0);
+    expect(cleanSentAtAnswer).toBe(0);
+    expect(blockedSentAfter).toBe(1);
+    expect(smtpSend.mock.calls.length - blockedSentAfter).toBe(0);
+    expect(blockedRes.status).toBe(cleanRes.status);
+    expect(await blockedRes.json()).toEqual(await cleanRes.json());
+  });
+
+  it('a failing send (rejected or thrown) is logged and does not change the answer', async () => {
+    const ok = await (async () => {
+      state.blocked = false;
+      return POST(request('timing2.clean@example.invalid'));
+    })();
+
+    state.blocked = true;
+    smtpSend.mockRejectedValueOnce(new Error('smtp down'));
+    const rejected = await POST(request('timing2.rejected@example.invalid'));
+    await flushAfterAnswer();
+
+    smtpSend.mockImplementationOnce(() => {
+      throw new Error('sync throw');
+    });
+    const thrown = await POST(request('timing2.thrown@example.invalid'));
+    await flushAfterAnswer();
+
+    const okBody = await ok.json();
+    expect(rejected.status).toBe(ok.status);
+    expect(thrown.status).toBe(ok.status);
+    expect(await rejected.json()).toEqual(okBody);
+    expect(await thrown.json()).toEqual(okBody);
+    expect(logger.error).toHaveBeenCalledWith('resubscribe request mail failed', { error: 'Error' });
   });
 });
