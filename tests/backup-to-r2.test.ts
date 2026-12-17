@@ -2,7 +2,7 @@
 // Gerçek R2 ya da gerçek Postgres kullanılmaz: aws, curl ve pg-backup.sh sahte betiklerle
 // değiştirilir; betik kendi akışını (sıra, çıkış kodu, log, uç nokta, kalp atışı argümanları) koşar.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -195,5 +195,117 @@ describe('canlı backup.env biçimi (bölgesiz kova, yeni değişken yok)', () =
     expect(awsCalls()).toContain('s3://fonbridge-db-yedek/db/');
     expect(awsCalls()).not.toMatch(/fonbridge-db-yedek\s+\//);
     expect(r.stdout).toContain('ok: fonbridge-TEST.dump.age');
+  });
+});
+
+// Yerel temizlik: GERÇEK pg-backup.sh koşar (pg_dump, pg_restore, age sahte), çünkü kusur iki betiğin sırasındaydı.
+// Sahte aws, "R2"yi bir dizinde tutar: s3 cp oraya kopyalar, head-object oradaki dosyanın boyutunu verir.
+describe('yerel temizlik (R2 doğrulamasından sonra)', () => {
+  const REPO = resolve(__dirname, '..');
+  let r2: string;
+
+  /** 10 günlük yerel yedek; `remote` verilirse R2'ye o içerikle konur. */
+  function oldBackup(name: string, remote?: string, body = 'ESKI-YEDEK') {
+    const old = new Date(Date.now() - 10 * 86_400_000);
+    for (const [f, b] of [[name, body], [`${name}.sha256`, 'OZET']] as const) {
+      writeFileSync(join(backupDir, f), b);
+      utimesSync(join(backupDir, f), old, old);
+    }
+    if (remote !== undefined) {
+      writeFileSync(join(r2, name), remote);
+      writeFileSync(join(r2, `${name}.sha256`), 'OZET');
+    }
+  }
+  const local = () => readdirSync(backupDir);
+  const OLD = 'fonbridge-20261201T000000Z.dump.age';
+  const prune = (value?: string, extra: Record<string, string> = {}) => {
+    writeEnv({ BACKUP_DATABASE_URL: 'postgresql://u:p@127.0.0.1:5432/fabrika', ...(value === undefined ? {} : { BACKUP_LOCAL_PRUNE: value }), ...extra });
+  };
+  const go = (env: Record<string, string> = {}) => {
+    const r = run({ FONBRIDGE_REPO: REPO, ...env });
+    return { status: r.status, out: r.stdout + r.stderr };
+  };
+
+  beforeEach(() => {
+    r2 = join(dir, 'r2');
+    mkdirSync(r2);
+    fakeBin('pg_dump', `for a in "$@"; do case "$a" in --file=*) echo DOKUM > "\${a#--file=}" ;; esac; done`);
+    fakeBin('pg_restore', `echo '1; 1259 1 TABLE public Tenant fabrika_owner'`);
+    fakeBin('age', `while [ $# -gt 1 ]; do [ "$1" = -o ] && out="$2"; shift; done\ncat "$1" > "$out"`);
+    fakeBin(
+      'aws',
+      `[ -z "\${FAKE_R2_DOWN:-}" ] || exit 255\n` +
+        `if [ "$1" = s3 ]; then cp "$3" '${r2}'/"$(basename "$4")"; exit; fi\n` +
+        `while [ $# -gt 0 ]; do [ "$1" = --key ] && key="$2"; shift; done\n` +
+        `f='${r2}'/"$(basename "$key")"\n` +
+        `[ "$(basename "$key")" != "\${FAKE_HEAD_ERR:-}" ] || exit 254\n` +
+        `[ -f "$f" ] || exit 254\nwc -c < "$f"`,
+    );
+  });
+
+  it('açıkken: R2\'de aynı boyutta karşılığı olan eski yedek ve .sha256 eşi silinir, yenisi kalır', () => {
+    prune('on');
+    oldBackup(OLD, 'ESKI-YEDEK');
+    const r = go();
+    expect(r.status, r.out).toBe(0);
+    expect(local()).not.toContain(OLD);
+    expect(local()).not.toContain(`${OLD}.sha256`);
+    expect(local().filter((f) => f.endsWith('.dump.age'))).toHaveLength(1);
+  });
+
+  it('R2 erişilemezken yedek FAIL olur ve eski yerel yedek silinmez', () => {
+    prune('on');
+    oldBackup(OLD, 'ESKI-YEDEK');
+    const r = go({ FAKE_R2_DOWN: '1' });
+    expect(r.status).not.toBe(0);
+    expect(local()).toEqual(expect.arrayContaining([OLD, `${OLD}.sha256`]));
+  });
+
+  it.each<[string, string | undefined, Record<string, string>]>([
+    ["R2'de karşılığı yok", undefined, {}],
+    ["R2'deki boyut farklı", 'KISA', {}],
+    ['head-object hata veriyor', 'ESKI-YEDEK', { FAKE_HEAD_ERR: OLD }],
+    ['.sha256 eşi doğrulanamıyor', 'ESKI-YEDEK', { FAKE_HEAD_ERR: `${OLD}.sha256` }],
+  ])('%s: dosya kalır, UYARI düşer, yedek başarılı sayılır', (_n, remote, env) => {
+    prune('on');
+    oldBackup(OLD, remote);
+    const r = go(env);
+    expect(r.status, r.out).toBe(0);
+    expect(local()).toEqual(expect.arrayContaining([OLD, `${OLD}.sha256`]));
+    expect(r.out).toContain(`UYARI: R2'de doğrulanamadı, yerelde kaldı: ${OLD}`);
+  });
+
+  it.each([['off'], [undefined], ['evet']])('ayar %s iken hiçbir şey silinmez', (value) => {
+    prune(value);
+    oldBackup(OLD, 'ESKI-YEDEK');
+    const r = go();
+    expect(r.status, r.out).toBe(0);
+    expect(local()).toEqual(expect.arrayContaining([OLD, `${OLD}.sha256`]));
+    expect(r.out).toContain(value === 'evet' ? 'BACKUP_LOCAL_PRUNE geçersiz' : 'yerel temizlik kapalı');
+  });
+
+  it('saklama süresi dolmamış yedek, R2\'de olsa da kalır', () => {
+    prune('on', { BACKUP_KEEP_DAYS: '30' });
+    oldBackup(OLD, 'ESKI-YEDEK');
+    expect(go().status).toBe(0);
+    expect(local()).toContain(OLD);
+  });
+
+  it('eski şifresiz kalıntı silinmez ama UYARI ile görünür', () => {
+    prune();
+    oldBackup('fonbridge-20261201T000000Z.dump');
+    const r = go();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('UYARI: 1 eski şifresiz/yarım döküm var');
+  });
+
+  it('pg-backup.sh tek başına çağrılınca kendi 7 gün temizliği eskisi gibi çalışır', () => {
+    oldBackup(OLD);
+    const r = spawnSync('bash', [join(REPO, 'scripts/backup/pg-backup.sh')], {
+      encoding: 'utf8',
+      env: { NODE_ENV: 'test', PATH: `${binDir}:${process.env.PATH ?? ''}`, BACKUP_DIR: backupDir, BACKUP_DATABASE_URL: 'postgresql://u:p@127.0.0.1:5432/fabrika' },
+    });
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(local()).not.toContain(OLD);
   });
 });

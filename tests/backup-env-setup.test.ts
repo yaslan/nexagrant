@@ -3,7 +3,7 @@
 // Kaynak dosya CANLIDAKİ biçimde kurulur (tırnaksız, compose .env.db); test kendi uydurduğu bir anahtarla
 // geçmez: DATABASE_URL_MIGRATE canlıda yoktur, o satır tek başına yeterli sayılmaz.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -23,6 +23,13 @@ let dir: string;
 let envFile: string;
 let srcFile: string;
 let etcDir: string;
+let binDir: string;
+
+function fakeBin(name: string, body: string) {
+  const p = join(binDir, name);
+  writeFileSync(p, `#!/bin/bash\n${body}\n`);
+  chmodSync(p, 0o755);
+}
 
 const okInput = (extra: string[] = []) =>
   [ACCOUNT, 'fonbridge-db-yedek', RECIPIENT, SECRET_KEY, SECRET_VAL, HB, ...extra].join('\n') + '\n';
@@ -44,6 +51,8 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ng579-env-'));
   etcDir = join(dir, 'etc-fonbridge');
   mkdirSync(etcDir);
+  binDir = join(dir, 'bin');
+  mkdirSync(binDir);
   envFile = join(etcDir, 'backup.env');
   srcFile = join(dir, '.env.db');
   setSource([`POSTGRES_PASSWORD=${DB_PW}`, 'PG_HOST_PORT=5433', 'OWNER_DATABASE_URL=postgresql://fabrika_owner:OWN@postgres:5432/fabrika']);
@@ -116,13 +125,64 @@ describe('backup-env-setup.sh', () => {
     expect(r.stdout + r.stderr).toContain('biçim uymuyor');
   });
 
-  it('mevcut dosyanın üzerine "evet" onayı olmadan yazmaz', () => {
-    writeFileSync(envFile, 'ESKI=1\n');
-    chmodSync(envFile, 0o600);
-    const r = run(okInput(), {});
-    // İlk soru yerine onay istenir; girdi "evet" değilse iptal.
-    expect(r.status).not.toBe(0);
-    expect(readFileSync(envFile, 'utf8')).toBe('ESKI=1\n');
+  it('yerel temizlik kapalı yazılır (BACKUP_LOCAL_PRUNE=off)', () => {
+    expect(run(okInput()).status).toBe(0);
+    expect(readFileSync(envFile, 'utf8')).toContain("BACKUP_LOCAL_PRUNE='off'\n");
+  });
+
+  describe('mevcut dosya', () => {
+    const OLD = 'ESKI=GIZLI-ESKI-DEGER\n';
+    const copies = () => readdirSync(etcDir).filter((f) => f.startsWith('backup.env.bak-')).sort();
+    beforeEach(() => {
+      writeFileSync(envFile, OLD);
+      chmodSync(envFile, 0o644); // kopyanın 600 olması kaynaktan miras değil, betiğin işi
+    });
+
+    // Onaydan SONRAKİ girdi her iki durumda da eksiksiz: betik yalnız onay yüzünden durabilir (girdi bitmesi yüzünden değil).
+    it.each(['hayır', 'e', 'Evet', 'evet ama', ''])('onay "%s" ise iptal eder; dosya değişmez, kopya oluşmaz', (ans) => {
+      const r = run(ans + '\n' + okInput());
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toContain('iptal edildi');
+      expect(readFileSync(envFile, 'utf8')).toBe(OLD);
+      expect(copies()).toEqual([]);
+    });
+
+    it('onay "evet" ise yazar; önceki içerik 600 izinli kopyada kalır, yol basılır, değer basılmaz', () => {
+      const r = run('evet\n' + okInput());
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      expect(readFileSync(envFile, 'utf8')).toContain(`R2_ACCOUNT_ID='${ACCOUNT}'`);
+      const c = copies();
+      expect(c).toHaveLength(1);
+      const bak = join(etcDir, c[0]!);
+      expect(c[0]).toMatch(/^backup\.env\.bak-\d{8}T\d{6}Z\./);
+      expect(readFileSync(bak, 'utf8')).toBe(OLD);
+      expect((statSync(bak).mode & 0o777).toString(8)).toBe('600');
+      expect(r.stdout).toContain(bak);
+      expect(r.stdout + r.stderr).not.toContain('GIZLI-ESKI-DEGER');
+    });
+
+    it('aynı saniyedeki ikinci koşu önceki kopyayı ezmez', () => {
+      fakeBin('date', 'echo 20261217T000000Z');
+      const env = { PATH: `${binDir}:${process.env.PATH ?? ''}` };
+      expect(run('evet\n' + okInput(), env).status).toBe(0);
+      const first = readFileSync(envFile, 'utf8');
+      expect(run('evet\n' + okInput(), env).status).toBe(0);
+      const bodies = copies().map((f) => readFileSync(join(etcDir, f), 'utf8'));
+      expect(bodies).toHaveLength(2);
+      expect(new Set(bodies)).toEqual(new Set([OLD, first]));
+    });
+
+    it.each([
+      ['dosya açılamıyor', 'mktemp', 'case "$1" in *.bak-*) exit 1 ;; esac\nexec /usr/bin/mktemp "$@"'],
+      ['kopya eksik (cmp farklı)', 'cmp', 'exit 1'],
+    ])('kopya alınamazsa durur; mevcut dosya değişmez (%s)', (_n, bin, body) => {
+      fakeBin(bin, body);
+      const r = run('evet\n' + okInput(), { PATH: `${binDir}:${process.env.PATH ?? ''}` });
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toContain('kopyası alınamadı');
+      expect(readFileSync(envFile, 'utf8')).toBe(OLD);
+      expect(readdirSync(etcDir)).toEqual(['backup.env']); // geçici dosya ve yarım kopya kalmaz
+    });
   });
 
   it('/etc/fonbridge yoksa P2 adımını ister ve durur', () => {

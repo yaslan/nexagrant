@@ -21,9 +21,14 @@
 #   R2_JURISDICTION       "eu" (AB yargı bölgesi kovası; üretimde zorunlu) ya da boş
 #   BACKUP_HEARTBEAT_URL  dış kalp atışı adresi (isteğe bağlı; yalnız başarıda GET; sır)
 #   BACKUP_DIR            yerel çıktı dizini (varsayılan /var/backups/fonbridge)
+#   BACKUP_LOCAL_PRUNE    "on" = yerel temizlik açık; "off" ya da boş = KAPALI, hiçbir yerel yedek silinmez
+#                         (patron kararı: AB kovası doğrulanana kadar kapalı; BACKUP-R2-KURULUM G9)
+#   BACKUP_KEEP_DAYS      temizlik açıkken yerel saklama günü (varsayılan 7)
 #   FONBRIDGE_REPO        depo kökü (varsayılan /opt/fonbridge)
 #
-# Saklama: yerelde 7 gün (pg-backup.sh). R2'de yaşam döngüsü kuralı kovada tanımlanır
+# Yerel saklama: temizlik bu betikte, yeni yedek R2'de doğrulandıktan SONRA çalışır ve yalnız R2'de aynı boyutta
+# karşılığı bulunan eski .dump.age (ve .sha256) dosyasını siler. pg-backup.sh'in kendi temizliği (yüklemeden
+# önce, R2'ye bakmadan siler) bu yolda devre dışıdır; tek başına çağrıldığında eskisi gibi çalışır. R2'de yaşam döngüsü kuralı kovada tanımlanır
 # (RELEASE_CHECKLIST §4.1: 4 hafta / 12 ay katmanları bu betikte YOK).
 #
 # Gereken araçlar: pg_dump/pg_restore/psql 16 (PGDG paketi), age, aws (AWS CLI v2), perl (shasum).
@@ -121,12 +126,16 @@ if [ "${1:-}" = "--check" ]; then
     log "UYARI: dış kalp atışı kapalı (BACKUP_HEARTBEAT_URL boş)"
   fi
 
+  log "yerel temizlik: ${BACKUP_LOCAL_PRUNE:-off} (BACKUP_LOCAL_PRUNE)"
+
   if [ "$rc" -eq 0 ]; then log "KONTROL sonucu: HAZIR (P6 kapısı açık; yine de patron onayı)"; else log "KONTROL sonucu: DUR"; fi
   exit "$rc"
 fi
 
 # 1) Yerel yedek (şifreleme ve doğrulama pg-backup.sh içinde).
-bash "$REPO/scripts/backup/pg-backup.sh"
+# BACKUP_KEEP_DAYS=36500: pg-backup.sh'in yükleme öncesi temizliği bir şey silmesin (adım 6 siler). Ayrı bir bayrak
+# yerine bu değer, çünkü FONBRIDGE_REPO eski bir pg-backup.sh kopyasını gösterse de işler.
+BACKUP_KEEP_DAYS=36500 bash "$REPO/scripts/backup/pg-backup.sh"
 
 # 2) En yeni döküm. Yalnız şifreli (.age) kabul edilir; .sha256 dosyaları hariç.
 # xargs -r: dosya yoksa `ls` cwd'de koşmaz (boş girdide GNU xargs yine çalıştırır).
@@ -169,3 +178,37 @@ if [ -n "${BACKUP_HEARTBEAT_URL:-}" ]; then
 else
   log "UYARI: dış kalp atışı kapalı (BACKUP_HEARTBEAT_URL boş)"
 fi
+
+# 6) Yerel temizlik. Buraya yalnız yeni yedek R2'de doğrulandıysa gelinir. Hiçbir sonucu yedeği FAIL yapmaz.
+remote_matches() { # <yerel dosya>: R2'de aynı adlı ve aynı boyutta nesne var mı?
+  local size
+  size="$(aws s3api head-object --bucket "$R2_BACKUP_BUCKET" --key "db/$(basename "$1")" \
+    --endpoint-url "$ENDPOINT" --query ContentLength --output text 2>/dev/null </dev/null)" || return 1
+  [ "$size" = "$(wc -c < "$1" | tr -d ' ')" ]
+}
+prune_local() {
+  local old plain_n
+  if ! [[ "$BACKUP_KEEP_DAYS" =~ ^[0-9]+$ ]]; then
+    log "UYARI: BACKUP_KEEP_DAYS sayı değil; yerel temizlik yapılmadı"; return 0
+  fi
+  # Yarıda kesilmiş koşunun şifresiz kalıntısı R2'de karşılığı olmadığı için silinmez; görünür kalsın.
+  plain_n="$(find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'fonbridge-*.dump' -o -name 'fonbridge-*.partial' \) \
+    -mtime +"$BACKUP_KEEP_DAYS" | wc -l | tr -d ' ')"
+  [ "$plain_n" = "0" ] || log "UYARI: $plain_n eski şifresiz/yarım döküm var ($BACKUP_DIR); elle inceleyin"
+  case "${BACKUP_LOCAL_PRUNE:-off}" in
+    on) ;;
+    off) log "yerel temizlik kapalı (BACKUP_LOCAL_PRUNE=off); yerel yedek silinmedi"; return 0 ;;
+    *) log "UYARI: BACKUP_LOCAL_PRUNE geçersiz (yalnız on ya da off); yerel temizlik yapılmadı"; return 0 ;;
+  esac
+  while IFS= read -r -d '' old; do
+    if ! remote_matches "$old" || { [ -f "$old.sha256" ] && ! remote_matches "$old.sha256"; }; then
+      log "UYARI: R2'de doğrulanamadı, yerelde kaldı: $(basename "$old")"
+    elif rm -f "$old" "$old.sha256"; then
+      log "yerel temizlik: silindi (R2'de doğrulandı): $(basename "$old")"
+    else
+      log "UYARI: silinemedi: $(basename "$old")"
+    fi
+  done < <(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'fonbridge-*.dump.age' ! -name "$name" \
+    -mtime +"$BACKUP_KEEP_DAYS" -print0)
+}
+prune_local || log "UYARI: yerel temizlik tamamlanamadı (yedek başarılı)"

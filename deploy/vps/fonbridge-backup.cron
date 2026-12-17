@@ -4,7 +4,10 @@
 # Çakışma: k1-daily-calls 02:00 UTC'de koşar. İstanbul ölçümünde yedek 22:30 UTC'de başlar (3,5 saat önce).
 #   Yedeğin süresi ölçülmedi; "yedek 02:00 UTC'den önce biter" varsayımı bu ölçüme bağlıdır ve doğrulanmadı.
 # Betik, canlı uygulama checkout'undan (/opt/fonbridge) AYRI bir dizinde çalışır (NG-579 P1);
-# bu yüzden yol doğrudan /opt/fonbridge-backup'tır. Kurulum (P4):
+# bu yüzden yol doğrudan /opt/fonbridge-backup'tır.
+# YALNIZ SIFIRDAN KURULUM. Canlıda hat varken kurmayın: satırda BACKUP_ENV_FILE yok, yedek eski kovaya döner;
+#   canlı geçiş BACKUP-R2-KURULUM.md §2.4 (G6) iledir. Betik yoksa iş her gece 127 ile düşer, önce test edin. Kurulum (P4):
+#   test -x /opt/fonbridge-backup/deploy/vps/backup-to-r2.sh && \
 #   sudo install -m 644 /opt/fonbridge-backup/deploy/vps/fonbridge-backup.cron /etc/cron.d/fonbridge-backup
 # Sed ile yol düzeltmesi gerekmez. Ayrıntı: deploy/vps/BACKUP-R2-KURULUM.md §2.
 SHELL=/bin/bash

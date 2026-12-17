@@ -114,16 +114,16 @@ Canlı checkout `/opt/fonbridge` olduğu gibi kalır; geçiş onu değiştirmez.
 |---|---|---|---|---|---|---|
 | G0 | Yedekleme ✋ | `sudo cp -a /etc/fonbridge/backup.env /etc/fonbridge/backup.env.bak-<tarih>`; `sudo cp -a /etc/cron.d/fonbridge-backup /root/fonbridge-backup.cron.bak-<tarih>`; `sha256sum` ile kayıt | İki yedek dosya var; sha256 kayda geçer; izinler 600 / 644 | Yedek alınamadı | — (yalnız kopya) | ajan (onayla) |
 | G1 | Araçlar ✋ | §2.2 (age, AWS CLI v2; pg_dump ≥16) | `pg_dump --version` ≥16; `age --version`; `aws --version` (v2) | Biri yok ya da imza doğrulanamadı | §2.2 | ajan (onayla) |
-| G2 | Betik kopyası ✋ | `git archive <sha> deploy/vps scripts/backup \| ssh … 'sudo tar -x -C /opt/fonbridge-backup'`; `<sha>` = NG-579'un birleşik commit'i | `sha256sum` kayda geçer; `/opt/fonbridge-backup/deploy/vps/backup-to-r2.sh` var; **canlı checkout'a dokunulmaz** | Commit NG-579 öncesiyse dur | `sudo rm -rf /opt/fonbridge-backup` | ajan (onayla) |
+| G2 | Betik kopyası ✋ | `git archive <sha> deploy/vps scripts/backup \| ssh … 'sudo tar -x -C /opt/fonbridge-backup'`; `<sha>` = NG-579'un birleşik commit'i | `sha256sum` kayda geçer; `/opt/fonbridge-backup/deploy/vps/backup-to-r2.sh` var; **canlı checkout'a dokunulmaz** | Commit NG-579 öncesiyse dur | `sudo rm -rf /opt/fonbridge-backup` (**G6'dan sonra koşulmaz**: cron bu dizini çağırır; önce G6 geri alınır) | ajan (onayla) |
 | G3 | Yeni değerler ✋ | §1 Adım 7: `sudo BACKUP_ENV_FILE=/etc/fonbridge/backup-eu.env bash …/backup-env-setup.sh` | Yeni dosya 600; zorunlu 7 satır `dolu`; `BACKUP_HEARTBEAT_URL: boş` | Herhangi `BOS`, `DUR:`; mevcut `backup.env` değişmiş ise dur | `sudo shred -u /etc/fonbridge/backup-eu.env` | **patron** |
 | G3b | Salt-okur rol kontrolü ✋ | Canlı DB'de: `select rolsuper, rolbypassrls from pg_roles where rolname='fabrika'` (yalnız okuma) | `true` / `true` | İkisi de `false` → dur; yedek boş çıkar | — | ajan (onayla) |
 | G4 | Kuru kontrol ✋ | `sudo BACKUP_ENV_FILE=/etc/fonbridge/backup-eu.env /opt/fonbridge-backup/deploy/vps/backup-to-r2.sh --check` | Her satır `KONTROL ok`; `KONTROL sonucu: HAZIR`; çıkış 0. Yükleme, yerel döküm, kalp atışı yok | Herhangi `KONTROL FAIL` → dur | — (yalnız okur) | ajan (onayla) |
 | G4b | Disk payı | `df -h /var/backups`; `select pg_size_pretty(pg_database_size(current_database()))` (salt-okur) | Boş alan ≥ 3 × DB boyutu | G4 "boş alan yetersiz" | — | ajan (onayla) |
 | G5 | İlk yedek, yeni kovaya ✋ | `sudo BACKUP_ENV_FILE=/etc/fonbridge/backup-eu.env /opt/fonbridge-backup/deploy/vps/backup-to-r2.sh` (cron DEĞİŞMEZ) | `ok: fonbridge-<damga>.dump.age <n> bayt R2'de doğrulandı`; yeni kovada `db/` altında nesne | `FAIL:`; `head-object` hatası; boyut uyuşmazlığı → **kör yeniden deneme yok** | Yeni kovadaki nesne silinemez (kilit 30 gün); token'ı iptal et; eski hat etkilenmedi | ajan (onayla) |
-| G6 | Cron'u geçir ✋ | Yalnız G5 başarılıysa: `/etc/cron.d/fonbridge-backup` satırına `BACKUP_ENV_FILE=/etc/fonbridge/backup-eu.env` ön eki ve betiğin `/opt/fonbridge-backup/` yolu eklenir (değişiklik öncesi dosya G0'da kayıtlı) | `grep -c 'backup-eu.env' /etc/cron.d/fonbridge-backup` → 1 | G5 başarısız ya da G4 eksik → **geçilmez** | G0'daki kopyayı geri koy: `sudo cp -a /root/fonbridge-backup.cron.bak-<tarih> /etc/cron.d/fonbridge-backup` | ajan (onayla) |
+| G6 | Cron'u geçir ✋ | Yalnız G5 başarılıysa: **§2.4'teki blok** (önce ön kontrol, sonra tek satır değişir). Repodaki `fonbridge-backup.cron` burada `install` **edilmez** | Son satır `G6 tamam`; `grep -c 'backup-eu.env' /etc/cron.d/fonbridge-backup` → 1 | G5 başarısız, G4 eksik ya da blok `DUR:` yazdı → **geçilmez**, cron eski hâlinde kalır | G0'daki kopyayı geri koy: `sudo cp -a /root/fonbridge-backup.cron.bak-<tarih> /etc/cron.d/fonbridge-backup` | ajan (onayla) |
 | G7 | Zamanlı çalışma | Cron, sunucu saatiyle 01:30; ertesi gün `sudo tail -n 20 /var/log/fonbridge-backup.log` | Yeni `ok:` satırı, yeni kovada nesne | Satır yok ya da `FAIL` → G6 geri alma | G6 geri alma | ajan (izler) |
 | G8 | Geri yükleme provası ✋ (canlı DEĞİL; karar 5) | §5: **G0–G7'den bağımsız**, önce yapılabilir. Mevcut kova `fonbridge-backups` için bölge okunmuş olmalı (karar 3). Yeni kova `fonbridge-db-yedek` için G5'ten sonra | `PROVA: ok`; `temizlik: konteyner kalan=0, geçici dizin kalan=no` | Herhangi `FAIL` → dur. Bölge okunmadan koşulmaz | — (izole) | **patron** |
-| G9 | Eski kovanın kaderi | Eski kovadaki yedekler, eski token'ın iptali, eski kovanın saklama/silme kararı | — | Karar 6: yeni kova doğrulanana kadar hiçbiri silinmez | — | **patron** (ayrı karar; bu belge silme yetkisi vermez) |
+| G9 | Eski kovanın kaderi ve yerel temizliğin açılması | Eski kovadaki yedekler, eski token'ın iptali, eski kovanın saklama/silme kararı; yerel temizlik: **§2.5** | — | Karar 6: yeni kova doğrulanana kadar hiçbiri silinmez | — | **patron** (ayrı karar; bu belge silme yetkisi vermez) |
 
 **Not (G5):** Eski kova ve yeni kova aynı `db/` önekini kullanır; ad çakışması yoktur, çünkü kovalar ayrıdır.
 Eski kovaya yazım G6'ya kadar sürer. Eski yedekler G9 kararına kadar silinmez.
@@ -142,6 +142,10 @@ Eski kovaya yazım G6'ya kadar sürer. Eski yedekler G9 kararına kadar silinmez
    Not (kod okundu, değiştirilmedi): betik yeni dosyaya `R2_JURISDICTION=eu` ve `FONBRIDGE_REPO=/opt/fonbridge-backup`
    yazar. Yani yeni dosya canlı checkout'a bağlı değildir. Mevcut `backup.env`'in hangi değerleri taşıdığı §0'da
    ölçülmedi; G0 kopyası bu yüzden önemlidir.
+   Betik ayrıca `BACKUP_LOCAL_PRUNE='off'` yazar: geçiş boyunca yerel yedek silinmez (§2.5).
+   Hedef dosya zaten varsa betik `evet` ister ve üzerine yazmadan önce aynı dizine 600 izinli
+   `<dosya>.bak-<UTC damga>.<rastgele>` kopyasını alır, yolunu basar. Kopya alınamazsa `DUR:` yazar, dosya değişmez.
+   Kopya eski sırları taşır; ne zaman silineceği G9 kararıdır.
 6. Sonra sadece "değerler girildi" yazın. Ajan G4 ile kontrol eder; değerleri istemez.
 
 ### 2.2 Adım G1 — eksik araçlar (ajan, onayla; sürümler ve imza doğrulamalı)
@@ -181,6 +185,65 @@ Adım G8  (patron): geri yükleme provası (izole, canlı değil). G0–G7'den b
 ```
 
 Kural: Paketler sırayla; bir paketteki herhangi bir satır `FAIL`/`DUR` ise sonraki paket koşulmaz.
+
+### 2.4 Adım G6 — cron'u geçirmek (ajan, onayla)
+
+**Neden ön kontrol:** `/opt/fonbridge-backup` yokken cron satırı oraya bakarsa her gece çıkış 127 alınır. Bu yalnız
+`/var/log/fonbridge-backup.log`'a düşer; kalp atışı kapalı olduğu için (§3) kimseye haber gitmez ve yedek sessizce durur.
+Bu yüzden blok önce betikleri, ayar dosyasını, G0 kopyasını ve `--check` sonucunu arar; biri eksikse `DUR:` yazar ve
+cron'a dokunmaz.
+
+**Neden repodaki cron dosyası kurulmaz:** `fonbridge-backup.cron` satırında `BACKUP_ENV_FILE` yoktur; kurulursa yedek
+`/etc/fonbridge/backup.env`'e, yani eski kovaya döner. O dosya yalnız sıfırdan kurulum içindir (RUNBOOK §8.1).
+
+```bash
+sudo bash -euo pipefail <<'G6'
+E=/etc/fonbridge/backup-eu.env
+R=/opt/fonbridge-backup
+C=/etc/cron.d/fonbridge-backup
+dur() { echo "DUR: $1; cron değişmedi" >&2; exit 1; }
+# 1) Ön kontrol
+[ -x "$R/deploy/vps/backup-to-r2.sh" ] || dur "$R/deploy/vps/backup-to-r2.sh yok ya da çalıştırılamıyor (G2)"
+[ -f "$R/scripts/backup/pg-backup.sh" ] || dur "$R/scripts/backup/pg-backup.sh yok (G2)"
+[ -s "$E" ] || dur "$E yok (G3)"
+ls /root/fonbridge-backup.cron.bak-* >/dev/null 2>&1 || dur "G0 cron kopyası yok"
+BACKUP_ENV_FILE="$E" "$R/deploy/vps/backup-to-r2.sh" --check || dur "kuru kontrol HAZIR değil (G4)"
+[ "$(grep -c '^[^#].*backup-to-r2[.]sh' "$C")" = 1 ] || dur "beklenen tek iş satırı bulunamadı"
+[ "$(grep -c '^30 1 [*] [*] [*] root .*backup-to-r2[.]sh' "$C")" = 1 ] || dur "iş satırı beklenen biçimde değil"
+# 2) Yeni dosya /root altında hazırlanır; saat alanları değişmez
+N="$(mktemp /root/fonbridge-backup.cron.yeni.XXXXXX)"
+sed "s|^30 1 [*] [*] [*] root .*backup-to-r2[.]sh.*|30 1 * * * root BACKUP_ENV_FILE=$E $R/deploy/vps/backup-to-r2.sh >> /var/log/fonbridge-backup.log 2>\&1|" "$C" > "$N"
+[ "$(grep -c "^30 1 [*] [*] [*] root BACKUP_ENV_FILE=$E $R/deploy/vps/backup-to-r2.sh >> " "$N")" = 1 ] || dur "yeni satır üretilemedi"
+diff "$C" "$N" || true
+# 3) Kur ve doğrula
+install -m 644 -o root -g root "$N" "$C"
+cmp "$N" "$C"
+echo "G6 tamam: cron yeni kovaya geçti"
+G6
+```
+
+`diff` çıktısında yalnız iş satırı değişmiş olmalı; başka satır görünürse G0 kopyası geri konur. Ertesi gün G7 ile
+logda yeni `ok:` satırı aranır; `No such file or directory` ya da satırın hiç olmaması başarısızlıktır.
+
+### 2.5 Adım G9 — yerel temizlik ne zaman açılır
+
+Geçiş boyunca `BACKUP_LOCAL_PRUNE` kapalıdır (`off`; boş da kapalı demektir) ve `/var/backups/fonbridge` büyür. Ölçülen son
+yedek 9 047 840 bayt, yani günde yaklaşık 9 MB; disk payı G4b'de ölçülür.
+
+**Açma koşulu, hepsi birden:** G5 `ok:` · G7'de zamanlı en az bir `ok:` · yeni kovadan G8 `PROVA: ok` · patronun yazılı kararı.
+Sonra `/etc/fonbridge/backup-eu.env` içinde satır `BACKUP_LOCAL_PRUNE='on'` yapılır.
+
+Açıkken kural: yeni yedek R2'de doğrulandıktan sonra, `BACKUP_KEEP_DAYS` (7) günden eski bir yerel `.dump.age` yalnız kendisi ve
+`.sha256` eşi **aynı kovada aynı boyutta** bulunuyorsa silinir. Bulunmuyorsa ya da sorgu hata verirse dosya kalır,
+log'a `UYARI` düşer; yedek başarısız sayılmaz.
+
+- Geçişten önce eski kovaya gitmiş yerel dosyaların yeni kovada karşılığı yoktur: silinmezler ve her gece `UYARI` verirler.
+  Onların kaderi eski kovayla birlikte G9'da kararlaştırılır.
+- Yeni kovada 30 günlük yaşam döngüsü vardır; temizlik 30 günden geç açılırsa kovadan düşmüş nesnelerin yerel kopyaları da
+  aynı nedenle kalır ve elle karar ister.
+- `backup-env-setup.sh` yeniden koşulursa ayar `off`'a döner.
+- **G6'ya kadar eski hat kendi kuralıyla çalışır:** canlı checkout'taki eski betik, `BACKUP_KEEP_DAYS` (varsayılan 7) günden eski
+  yerel dosyaları R2'ye bakmadan siler. Bunu G6'dan önce durdurmak canlıdaki `backup.env`'i değiştirmek demektir; ayrı patron onayı ister.
 
 ---
 
@@ -262,6 +325,8 @@ bu prova mevcut kovada koşulmaz; yanlış bölge girilirse kova listelenemez ve
    yoksa geri yükleme durur.
 5. Döküm envanteriyle (`pg_restore --list`) geri yüklenen tablo, RLS ve politika sayılarını karşılaştırır; uyuşmazsa `FAIL`.
    Tablo başına satır sayısı, RLS durumu ve süreyi basar. Satır içeriği ve sır basılmaz.
+   **Boş yedek `FAIL`'dir:** toplam 0 satır ya da çekirdek tablolardan (`ModuleCatalog`, `Plan`, `Programme`, `Tenant`, `User`,
+   `Membership`) biri boş/eksikse betik tabloyu adıyla yazar ve çıkış kodu 1 olur.
 6. **Her çıkışta** (başarı ya da hata) konteyneri ve geçici dizini siler; `temizlik: konteyner kalan=…, geçici dizin
    kalan=…` satırı silindiğini kanıtlar.
 
@@ -314,3 +379,10 @@ Bu provada gerçek R2 ve canlı kova kullanılmadı; canlı mevcut hat (§0) bu 
   (`tests/backup-to-r2.test.ts`); mevcut betikle ilk koşuda geçti (regresyon kilidi).
 - Cron satırı (`30 1 * * *`) değişmedi; yalnız yorum satırları düzeltildi (`fonbridge-backup.cron`, `backup-to-r2.sh`,
   `docs/RELEASE_CHECKLIST.md` §4.1).
+
+### 8. tur (17.12.2026, inceleme düzeltmeleri)
+
+- `restore-drill-local.sh`: 0 satırlı yedek ve boş/eksik çekirdek tablo artık `FAIL` (§5 madde 5).
+- `backup-to-r2.sh`: yerel temizlik yüklemeden sonraya alındı, R2'de karşılığı olmayan dosya silinmez, varsayılan kapalı (§2.5).
+- `backup-env-setup.sh`: üzerine yazmadan önce 600 izinli kopya; `BACKUP_LOCAL_PRUNE='off'` yazar (§2.1).
+- G6 somut komut, ön kontrol ve durma koşulu aldı (§2.4); RUNBOOK §8.1 ile çelişki giderildi.

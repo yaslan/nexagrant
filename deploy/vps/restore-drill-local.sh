@@ -17,6 +17,7 @@
 #      Dökümdeki her rol bu listede olmalı: eksik rol pg_restore --exit-on-error ile durdurur.
 #   5. Dökümün kendi envanteri (pg_restore --list) ile geri yüklenen tablo, RLS ve politika sayıları karşılaştırılır;
 #      uyuşmazlık FAIL. Satır sayıları basılır; satır içeriği ya da sır basılmaz.
+#      Boş yedek FAIL: toplam satır 0 ise ya da CEKIRDEK tablolarından biri boş/eksikse prova geçmez.
 #   6. ÇIKIŞTA (başarı ya da hata) konteyner ve geçici dizin silinir; silindiği kontrol edilip basılır.
 #
 # Ortam (yalnız test provası; patron ayarlamaz): R2_ENDPOINT_URL (yerel S3 uyumlu depo), RESTORE_IMAGE.
@@ -30,6 +31,11 @@ SUP="fabrika"
 # ROLLER: canlı rol modeli (deploy/vps/bootstrap-roles.sql ve prisma/rls-app-role.sql, satır 136 listesi).
 # Parola ve login yok; yalnız adları gerekir (--no-owner; ACL ve ALTER DEFAULT PRIVILEGES FOR ROLE bunlara bağlı).
 ROLLER="fabrika_owner fabrika_jobs fabrika_app fabrika_system fabrika_migrate"
+# CEKIRDEK: çalışan bir canlıda boş olamayacak tablolar (public şeması). Toplam satır > 0 tek başına yetmez.
+#   ModuleCatalog, Plan, Programme: seed'in referans verisi; üretimde de yazılır (prisma/seed.ts seedReferenceData).
+#   Tenant, User, Membership: ilk kayıtla birlikte oluşur; Membership FORCE RLS altındadır, yani RLS'i atlamayan
+#   bir rolle alınmış yarım dökümü (katalog dolu, kiracı verisi boş) bu satır yakalar.
+CEKIRDEK="ModuleCatalog Plan Programme Tenant User Membership"
 
 log()  { printf '%s [restore-drill] %s\n' "$(date -u +%FT%TZ)" "$*"; }
 fail() { log "FAIL: $*"; exit 1; }
@@ -174,6 +180,15 @@ total_rows="$(printf '%s\n' "$counts" | awk '{s+=$2} END{print s+0}')"
 table_n="$(printf '%s\n' "$counts" | awk 'NF{n++} END{print n+0}')"
 log "toplam: $table_n tablo, $total_rows satır"
 [ "$table_n" -gt 0 ] || fail "hiç tablo geri yüklenmedi"
+[ "$total_rows" -gt 0 ] || fail "yedek boş: $table_n tablo geri yüklendi, toplam 0 satır"
+empty_core=""
+for t in $CEKIRDEK; do
+  n="$(printf '%s\n' "$counts" | awk -v t="public.$t" '$1==t{print $2}')"
+  if [ -z "$n" ]; then empty_core="$empty_core $t(tablo yok)"
+  elif [ "$n" -eq 0 ]; then empty_core="$empty_core $t(0 satır)"; fi
+done
+[ -z "$empty_core" ] || fail "çekirdek tablo boş ya da eksik:$empty_core; bu yedek canlıyı geri getirmez"
+log "çekirdek tablolar dolu: $CEKIRDEK"
 
 rls="$(docker exec "$cname" psql -h 127.0.0.1 -U "$SUP" -d fabrika -At -F ' ' -c "select count(*) filter (where c.relrowsecurity), count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind='r'")"
 policies="$(docker exec "$cname" psql -h 127.0.0.1 -U "$SUP" -d fabrika -At -c "select count(*) from pg_policies where schemaname='public'")"

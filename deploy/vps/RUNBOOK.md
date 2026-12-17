@@ -493,8 +493,10 @@ sütunu aynı dosyada.
 ✋ sudo bash /opt/fonbridge-backup/deploy/vps/backup-env-setup.sh
 # P3c: kuru kontrol (yükleme, yerel döküm, kalp atışı yok)
 ✋ sudo /opt/fonbridge-backup/deploy/vps/backup-to-r2.sh --check
-# P6 sonrası (ilk elle yedek başarılıysa): cron
-✋ sudo install -m 644 /opt/fonbridge-backup/deploy/vps/fonbridge-backup.cron /etc/cron.d/fonbridge-backup
+# P6 sonrası (ilk elle yedek başarılıysa): cron. YALNIZ sıfırdan kurulum; canlıda hat varken KOŞULMAZ
+# (satırda BACKUP_ENV_FILE yok, yedek eski kovaya döner). Canlıda: BACKUP-R2-KURULUM.md §2.4 (G6).
+# Betik yoksa cron her gece sessizce 127 ile düşer; bu yüzden önce test, sonra kurulum.
+✋ test -x /opt/fonbridge-backup/deploy/vps/backup-to-r2.sh && sudo install -m 644 /opt/fonbridge-backup/deploy/vps/fonbridge-backup.cron /etc/cron.d/fonbridge-backup
 ```
 
 `/etc/fonbridge/backup.env` (betik yazar): `BACKUP_DATABASE_URL` (kaynak: canlı `deploy/vps/.env.db` içindeki
@@ -511,17 +513,18 @@ Yedek kendi başına `fabrika_system` gerektirmez; geri yükleme ve drill ise he
 `fabrika_system` rollerini ister (`scripts/backup/pg-app-role.sh`, ADR-0013). Canlıda `fabrika_system` yoksa
 geri yükleme reddedilir (fail-closed).
 
-Elle bir kez koş ve çıktıyı gör:
+Elle bir kez koş ve çıktıyı gör (sıfırdan kurulum; geçişte BACKUP-R2-KURULUM.md G5 komutu kullanılır):
 
 ```bash
-✋ sudo /opt/fonbridge/deploy/vps/backup-to-r2.sh
+✋ sudo /opt/fonbridge-backup/deploy/vps/backup-to-r2.sh
 # beklenen: "ok: fonbridge-<damga>.dump.age <n> bayt R2'de doğrulandı"
 ```
 
 Kanıt olarak log satırını rapora koy. Başarısız cron çıkış kodunu `/var/log/fonbridge-backup.log`'a yazar;
 dış kalp atışı (RELEASE_CHECKLIST §5.3) patron kararıdır.
 
-**Saklama (karar: 2026-12-16, patron):** yerelde 7 gün (`BACKUP_KEEP_DAYS`, betik uygular). R2'de **30 gün**:
+**Saklama (karar: 2026-12-16, patron):** yerelde 7 gün (`BACKUP_KEEP_DAYS`). `backup-to-r2.sh` bunu yalnız
+`BACKUP_LOCAL_PRUNE=on` iken uygular; AB geçişi boyunca kapalıdır (`BACKUP-R2-KURULUM.md` §2.5). R2'de **30 gün**:
 Cloudflare'de hem yaşam döngüsü kuralı (önek `db/`, 30 gün) hem Bucket Lock (30 gün, önek boş) tanımlanır;
 betik bu katmanları uygulamaz. Çakışma analizi: `deploy/vps/BACKUP-R2-KURULUM.md` §4.
 

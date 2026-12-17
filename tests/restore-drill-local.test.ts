@@ -2,6 +2,7 @@
 // Gerçek R2 ya da Docker kullanılmaz: aws, docker, age, shasum sahte betiklerle değiştirilir.
 // Betik etkileşimlidir; girdiler stdin'den (satır satır) verilir. Hiçbir sır gerçek değildir.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -96,5 +97,93 @@ describe('R2 yargı bölgesi (restore-drill-local.sh)', () => {
     expect(r.status).not.toBe(0);
     expect(out).toContain('R2_JURISDICTION geçersiz');
     expect(awsCalls()).toBe('');
+  });
+});
+
+// Tam akış: aws, age, docker sahte; shasum GERÇEK (bütünlük denetimi gerçekten çalışsın).
+// Sahte docker, betiğin sorduğu sorulara FAKE_COUNTS ve sabit bir döküm envanteriyle (TOC) yanıt verir.
+describe('yedek içeriği (restore-drill-local.sh)', () => {
+  const KEY = 'db/fonbridge-20261217T000000Z.dump.age';
+  const BODY = 'SIFRELI-DOKUM';
+  const CORE = ['ModuleCatalog', 'Plan', 'Programme', 'Tenant', 'User', 'Membership'];
+  const counts = (over: Record<string, number | null> = {}) =>
+    Object.entries({ ...Object.fromEntries(CORE.map((t) => [t, 3])), AuditEvent: 0, ...over })
+      .filter(([, n]) => n !== null)
+      .map(([t, n]) => `public.${t} ${n}`);
+  const dockerLog = () => readFileSync(join(dir, 'docker.log'), 'utf8');
+
+  function drill(rows: string[], opt: { sha?: string; restoreFail?: boolean } = {}) {
+    const sha = opt.sha ?? createHash('sha256').update(BODY).digest('hex');
+    writeFileSync(join(dir, 'counts'), rows.join('\n') + '\n');
+    writeFileSync(join(dir, 'toc'), rows.map((r, i) => `${i}; 1259 ${i} TABLE ${r.split(' ')[0]!.replace('.', ' ')} fabrika_owner`).join('\n') + '\n');
+    rmSync(join(binDir, 'shasum'));
+    fakeBin('sleep', 'exit 0');
+    fakeBin('age', `while [ $# -gt 1 ]; do [ "$1" = -o ] && out="$2"; shift; done\ncat "$1" > "$out"`);
+    fakeBin(
+      'aws',
+      `if [ "$1" = s3api ]; then echo '${KEY}'; exit 0; fi\n` +
+        `case "$3" in *.sha256) echo '${sha}  ${KEY.slice(3)}' > "$4" ;; *) printf '%s' '${BODY}' > "$4" ;; esac`,
+    );
+    fakeBin(
+      'docker',
+      `echo "$*" >> '${dir}/docker.log'\n` +
+        `case "$*" in\n` +
+        `  *"pg_restore --list"*) cat '${dir}/toc' ;;\n` +
+        `  *pg_restore*) exit ${opt.restoreFail ? 1 : 0} ;;\n` +
+        `  *string_agg*) echo SAYIM ;;\n` +
+        `  *SAYIM*) cat '${dir}/counts' ;;\n` +
+        `  *relrowsecurity*) echo '0 7' ;;\n` +
+        `  *pg_policies*) echo 0 ;;\n` +
+        `esac\nexit 0`,
+    );
+    const r = run('eu');
+    return { status: r.status, out: r.stdout + r.stderr };
+  }
+
+  it('dolu yedek geçer (çekirdek dışı bir tablo boş olabilir)', () => {
+    const r = drill(counts());
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('PROVA: ok');
+  });
+
+  it('0 satırlı yedek geçmez', () => {
+    const r = drill(counts(Object.fromEntries(CORE.map((t) => [t, 0]))));
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain('yedek boş');
+    expect(r.out).not.toContain('PROVA: ok');
+  });
+
+  it('yalnız çekirdek dışı satır varsa (toplam > 0) yine geçmez ve boş tabloların hepsini söyler', () => {
+    const r = drill(counts({ ...Object.fromEntries(CORE.map((t) => [t, 0])), AuditEvent: 1 }));
+    expect(r.status).not.toBe(0);
+    for (const t of CORE) expect(r.out).toContain(`${t}(0 satır)`);
+  });
+
+  it.each(CORE)('çekirdek tablo %s boşsa geçmez; mesaj yalnız onu adlandırır', (t) => {
+    const r = drill(counts({ [t]: 0 }));
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain(`çekirdek tablo boş ya da eksik: ${t}(0 satır);`);
+    expect(r.out).not.toContain('PROVA: ok');
+  });
+
+  it('çekirdek tablo dökümde hiç yoksa geçmez', () => {
+    const r = drill(counts({ Tenant: null }));
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain('Tenant(tablo yok)');
+  });
+
+  it('sha256 uyuşmazsa çözmeden durur; konteyner kalkmaz', () => {
+    const r = drill(counts(), { sha: '0'.repeat(64) });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain('sha256 uyuşmuyor');
+    expect(r.out).not.toContain('çözüldü:');
+    expect(dockerLog()).not.toMatch(/^run /m);
+  });
+
+  it('pg_restore ilk hatada durur (--exit-on-error) ve hatası provayı düşürür', () => {
+    const r = drill(counts(), { restoreFail: true });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain('pg_restore başarısız');
+    expect(dockerLog()).toMatch(/pg_restore .*--exit-on-error/);
   });
 });

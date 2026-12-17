@@ -11,6 +11,9 @@
 #   sunucu 127.0.0.1 (compose yalnız loopback'e yayımlar). Parola yüzde-kodlanır. Kaynak dosyada
 #   DATABASE_URL_MIGRATE aranmaz: o satır canlıda yoktur (RELEASE_CHECKLIST: kullanılmayanlar).
 # - Sonuç 600 izinli geçici dosyaya yazılır, sonra atomik olarak backup.env'in yerine geçer.
+# - Dosya zaten varsa ve 'evet' denirse, yazmadan önce aynı dizine 600 izinli kopyası alınır
+#   (<dosya>.bak-<UTC damga>.<rastgele>); kopya alınamazsa durur. Kopya da sır taşır.
+# - Yedek betiğinin yerel temizliği KAPALI yazılır (BACKUP_LOCAL_PRUNE=off; açılışı BACKUP-R2-KURULUM G9).
 # - Yalnız "dolu" / "BOS" kontrolü ekrana basılır; hiçbir değer basılmaz.
 # - Yolun varlığı (/etc/fonbridge) P2 ile oluşturulmuş olmalı; yoksa durur.
 #
@@ -115,11 +118,22 @@ trap 'rm -f "$tmp"' EXIT
   printf 'AWS_SECRET_ACCESS_KEY=%s\n' "$(quote "$AWS_SECRET_ACCESS_KEY")"
   printf 'FONBRIDGE_REPO=%s\n' "$(quote /opt/fonbridge-backup)"
   printf 'BACKUP_DIR=%s\n' "$(quote /var/backups/fonbridge)"
+  printf 'BACKUP_LOCAL_PRUNE=%s\n' "$(quote off)"
   if [ -n "$BACKUP_HEARTBEAT_URL" ]; then
     printf 'BACKUP_HEARTBEAT_URL=%s\n' "$(quote "$BACKUP_HEARTBEAT_URL")"
   fi
 } > "$tmp"
 chmod 600 "$tmp"
+# Üzerine yazmadan önce kopya. mktemp adı benzersiz ve 600 açar: aynı saniyedeki ikinci koşu öncekini ezmez.
+if [ -e "$ENV_FILE" ]; then
+  bak="$(mktemp "$ENV_FILE.bak-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")" \
+    || fail "mevcut dosyanın kopyası alınamadı; mevcut dosya değişmedi"
+  if ! cat "$ENV_FILE" > "$bak" || ! cmp -s "$ENV_FILE" "$bak"; then
+    rm -f "$bak"
+    fail "mevcut dosyanın kopyası alınamadı; mevcut dosya değişmedi"
+  fi
+  say "Önceki dosyanın kopyası: $bak (izin 600; sır taşır)"
+fi
 mv -f "$tmp" "$ENV_FILE"
 trap - EXIT
 

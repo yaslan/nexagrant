@@ -90,7 +90,7 @@ Her senaryoda RPO = "kabul edilebilir en fazla veri kaybı" (öneri), RTO = "hiz
 
 Ek (her seçenekte): **her güncelleme ve her migrasyon öncesi elle döküm** (RUNBOOK §4-D, §6 adım 0). Bu, sıklıktan bağımsız zorunludur.
 
-Saklama (karar 2026-12-16, patron): yerelde 7 gün (betik), R2'de **30 gün** (yaşam döngüsü kuralı + Bucket Lock 30 gün; bkz. `deploy/vps/BACKUP-R2-KURULUM.md` §4). **Bu katmanlar betikte yok**, kova panelinde tanımlanır. Saklama süresi KVKK imha takvimini etkiler (`docs/legal/processing-register.md` §15, hukuk onayı bekliyor).
+Saklama (karar 2026-12-16, patron): yerelde 7 gün (betik; AB geçişi boyunca yerel temizlik kapalıdır, yerel süre 7 günü aşar: `deploy/vps/BACKUP-R2-KURULUM.md` §2.5), R2'de **30 gün** (yaşam döngüsü kuralı + Bucket Lock 30 gün; bkz. `deploy/vps/BACKUP-R2-KURULUM.md` §4). **Bu katmanlar betikte yok**, kova panelinde tanımlanır. Saklama süresi KVKK imha takvimini etkiler (`docs/legal/processing-register.md` §15, hukuk onayı bekliyor).
 
 ## 4. Patron kararı gereken maddeler
 
