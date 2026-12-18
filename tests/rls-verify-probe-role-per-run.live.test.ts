@@ -5,6 +5,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { envValue } from './helpers/dotenv';
 import { skipOrFailInCi } from './helpers/live-db-role';
+import { holdTestDbLocks, INTAKE_DDL_LOCKS } from './helpers/test-db-lock';
 
 /**
  * NG-547 (NG-528 D-3): every `rls:verify` run measures through a throwaway probe role. That role used
@@ -47,8 +48,12 @@ describe.skipIf(!HAS_DB)(`NG-547: ${SUITE}`, () => {
   const password = randomBytes(24).toString('base64url');
   let standIn: pg.Client | undefined;
   let created = false;
+  let releaseLocks: (() => Promise<void>) | undefined;
 
   beforeAll(async () => {
+    // NG-575: the run measures the policies on the tables the intake DDL rewrites (and the policy-set
+    // file rewrites them under these same locks). Held for the whole file, in INTAKE_DDL_LOCKS order.
+    releaseLocks = await holdTestDbLocks(ADMIN_URL!, INTAKE_DDL_LOCKS);
     const { rows } = await admin.query<{ n: number }>(`select count(*)::int as n from pg_roles where rolname = $1`, [STAND_IN]);
     if (rows[0]!.n > 0) throw new Error(`${STAND_IN} already exists on this cluster; refusing to touch a role this file did not create.`);
     await admin.query('SELECT set_config($1, $2, false)', ['fabrika.standin_password', password]);
@@ -64,7 +69,7 @@ describe.skipIf(!HAS_DB)(`NG-547: ${SUITE}`, () => {
     url.password = password;
     standIn = new pg.Client({ connectionString: url.toString() });
     await standIn.connect();
-  }, 60_000);
+  }, 300_000);
 
   afterAll(async () => {
     await standIn?.end().catch(() => {});
@@ -78,7 +83,8 @@ describe.skipIf(!HAS_DB)(`NG-547: ${SUITE}`, () => {
         END $$;`).catch(() => {});
     }
     await admin.end().catch(() => {});
-  }, 60_000);
+    await releaseLocks?.();
+  }, 300_000);
 
   it('a run leaves a probe role in use by another session alone and still passes', async () => {
     const run = await runCheck();
