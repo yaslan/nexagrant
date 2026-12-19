@@ -609,15 +609,42 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
     expect(found.map((f) => [f.check, f.line, f.subject])).toEqual([['D', 2, 'identity-create:helper']]);
   });
 
-  test('the helper named in a comment or a string literal is not a call', () => {
+  test('the helper named in a comment is not a call', () => {
     const src = [
       '// createIdentityUserIn(tx, input) is the only path here',
       '/* createIdentityUserIn(tx, input) */',
-      "const doc = 'createIdentityUserIn(tx, x)';",
+      '/** createIdentityUserIn(tx, input) */',
       'export const ok = 1;',
       '',
     ].join('\n');
     expect(dScan('src/lib/fixture.ts', src)).toEqual([]);
+  });
+
+  test('N-1: the helper name read by bracket access from a string is a reference (identity-create:reference)', () => {
+    const src = [
+      "export const p = (m: any, tx: any) => m['createIdentityUserIn'](tx, {});",
+      'export const q = (m: any, tx: any) => m["createIdentityUserIn"](tx, {});',
+      '',
+    ].join('\n');
+    const found = dScan('scripts/fixture.ts', src);
+    expect(found.map((f) => [f.line, f.subject])).toEqual([
+      [1, 'identity-create:reference'],
+      [2, 'identity-create:reference'],
+    ]);
+  });
+
+  test('N-1: a plain string holding the helper name is a reference (identity-create:reference)', () => {
+    const src = "export const name = 'createIdentityUserIn';\n";
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([
+      [1, 'identity-create:reference'],
+    ]);
+  });
+
+  test('N-1: a string holding a call shape is a helper finding (fail-closed; a string is not a comment)', () => {
+    const src = "export const doc = 'createIdentityUserIn(tx, x)';\n";
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([
+      [1, 'identity-create:helper'],
+    ]);
   });
 
   test('raw SQL in a template literal is a finding, keyed identity-create:sql', () => {

@@ -580,9 +580,15 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
     out.push({ check: 'D', file, line, subject: `system-scope:${purpose}`, text: textAt(line) });
   }
 
+  // The helper's name is read with string contents KEPT and only comments blanked
+  // (N-1): a bracket read of the name and a plain string holding it are references,
+  // not invisible. Written with the group form, as above, so this file never holds the
+  // literal name outside a regex. Lengths match `blanked`, so `importSpans` still line up.
+  const commentsOnly = blankComments(raw);
+
   // Helper calls. The home file's declaration line is the one exempt line (B-4).
-  for (const m of blanked.matchAll(IDENTITY_HELPER)) {
-    const line = lineOf(blanked, m.index ?? 0);
+  for (const m of commentsOnly.matchAll(IDENTITY_HELPER)) {
+    const line = lineOf(commentsOnly, m.index ?? 0);
     if (isHome && IDENTITY_DECLARATION.test(textAt(line))) continue;
     out.push({ check: 'D', file, line, subject: 'identity-create:helper', text: textAt(line) });
   }
@@ -593,22 +599,22 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
     return [start, start + m[0].length] as const;
   });
   const inImportClause = (at: number) => importSpans.some(([s, e]) => at >= s && at < e);
-  for (const m of blanked.matchAll(IDENTITY_NAME)) {
+  for (const m of commentsOnly.matchAll(IDENTITY_NAME)) {
     const at = m.index ?? 0;
     if (inImportClause(at)) continue;
-    const line = lineOf(blanked, at);
+    const line = lineOf(commentsOnly, at);
     out.push({ check: 'D', file, line, subject: 'identity-create:reference', text: textAt(line) });
   }
 
   // An aliased binding hides the helper's name from every other rule: always a finding (B-1).
-  for (const m of blanked.matchAll(IDENTITY_ALIAS)) {
-    const line = lineOf(blanked, m.index ?? 0);
+  for (const m of commentsOnly.matchAll(IDENTITY_ALIAS)) {
+    const line = lineOf(commentsOnly, m.index ?? 0);
     out.push({ check: 'D', file, line, subject: 'identity-create:alias', text: textAt(line) });
   }
 
   // The SQL function. Read from the comment-blanked text as a whole, so a name split
   // over a line break still matches (B-2); a comment is blanked by position (B-2).
-  const sqlText = blankComments(raw);
+  const sqlText = commentsOnly;
   const directCalls = new Set<number>();
   for (const m of sqlText.matchAll(IDENTITY_SQL_CALL)) {
     const at = m.index ?? 0;
