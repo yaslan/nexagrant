@@ -18,12 +18,19 @@ export interface UserDirectoryParams {
   page: number;
 }
 
+/** A repeated key (`?q=a&q=b`) arrives as an array; the first value is the one we use. */
+export type SearchParamValue = string | string[] | undefined;
+
+function first(value: SearchParamValue): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
 export function parseUserDirectoryParams(raw: {
-  q?: string | undefined;
-  page?: string | undefined;
+  q?: SearchParamValue;
+  page?: SearchParamValue;
 }): UserDirectoryParams {
-  const q = (raw.q ?? '').trim().slice(0, MAX_QUERY_LENGTH);
-  const parsed = Number.parseInt(raw.page ?? '1', 10);
+  const q = (first(raw.q) ?? '').trim().slice(0, MAX_QUERY_LENGTH);
+  const parsed = Number.parseInt(first(raw.page) ?? '1', 10);
   const page = Number.isFinite(parsed) && parsed >= 1 ? Math.min(parsed, MAX_PAGE) : 1;
   return { q, page };
 }

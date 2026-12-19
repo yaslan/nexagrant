@@ -4,10 +4,13 @@ import { withSystemScope } from '@/lib/system-scope';
 import { errorMessage } from '@/lib/errors';
 import { getTranslations } from 'next-intl/server';
 import { Users } from 'lucide-react';
+import { notFound } from 'next/navigation';
+import { PlatformAdminRequiredError, requirePlatformAdmin } from '@/lib/tenant';
 import {
   parseUserDirectoryParams,
   userDirectoryFindArgs,
   userDirectoryPageCount,
+  type SearchParamValue,
   type UserDirectoryParams,
 } from '@/lib/admin/user-directory';
 
@@ -38,18 +41,25 @@ function pageHref(locale: string, params: UserDirectoryParams, page: number): st
  * every account older than the newest 100, the platform admin included.
  *
  * `User` is a platform table with no RLS, so a plain read is the right scope, the
- * same as the tenant console. The page is behind the admin layout's check and
- * `requirePlatformAdmin()` as a second gate. Real rows or an explicit empty/error
- * state, never placeholder users.
+ * same as the tenant console. Two gates: the admin layout 404s a non-admin session,
+ * and the page checks `requirePlatformAdmin()` itself before it reads the rows (the
+ * leads page pattern). A failed check becomes a 404. Real rows or an explicit
+ * empty/error state, never placeholder users.
  */
 export default async function AdminUsersPage({
   params,
   searchParams,
 }: {
   params: Promise<{ locale?: string }>;
-  searchParams: Promise<{ q?: string; page?: string }>;
+  searchParams: Promise<{ q?: SearchParamValue; page?: SearchParamValue }>;
 }) {
   const { locale = 'tr' } = await params;
+  try {
+    await requirePlatformAdmin();
+  } catch (e) {
+    if (e instanceof PlatformAdminRequiredError) notFound();
+    throw e;
+  }
   const query = parseUserDirectoryParams(await searchParams);
   const t = await getTranslations({ locale, namespace: 'adminUsers' });
 

@@ -56,6 +56,17 @@ describe('parseUserDirectoryParams', () => {
     }
   });
 
+  it('uses the first value when a key repeats (?q=a&q=b, ?page=2&page=5)', () => {
+    expect(parseUserDirectoryParams({ q: ['alice', 'bob'], page: ['2', '5'] })).toEqual({
+      q: 'alice',
+      page: 2,
+    });
+  });
+
+  it('treats an empty repeated array as no value', () => {
+    expect(parseUserDirectoryParams({ q: [], page: [] })).toEqual({ q: '', page: 1 });
+  });
+
   it('caps an absurd page number so the skip stays inside Int', () => {
     expect(parseUserDirectoryParams({ page: '99999999999' }).page).toBe(1_000_000);
   });
