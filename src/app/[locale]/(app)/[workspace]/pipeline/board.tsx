@@ -1461,9 +1461,11 @@ export default function KanbanBoard({
       {/* ─── NEW OPPORTUNITY MODAL ─── */}
       {isModalOpen && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in duration-200">
-          <div className="bg-surface rounded-2xl max-w-lg w-full p-6 md:p-8 shadow-2xl space-y-6 border border-border">
+          {/* NG-582: capped to the viewport so a tall body (many suggested-topic chips) scrolls inside
+              the form instead of pushing the submit button out of reach on short screens. */}
+          <div className="bg-surface rounded-2xl max-w-lg w-full max-h-[calc(100dvh-2rem)] flex flex-col p-6 md:p-8 shadow-2xl space-y-6 border border-border">
             {/* Modal Header */}
-            <div className="flex items-start justify-between border-b border-border pb-4">
+            <div className="flex shrink-0 items-start justify-between border-b border-border pb-4">
               <div>
                 <div className="text-xs font-bold text-accent uppercase tracking-wider mb-1">
                   {t('board.modalEyebrow')}
@@ -1484,7 +1486,11 @@ export default function KanbanBoard({
             </div>
 
             {/* Modal Form */}
-            <form onSubmit={handleCreateSubmit} data-testid="pipeline-create-form" className="space-y-4">
+            <form
+              onSubmit={handleCreateSubmit}
+              data-testid="pipeline-create-form"
+              className="space-y-4 flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1"
+            >
               {/* Title */}
               <div>
                 <label className="block text-xs font-bold text-ink mb-1">
@@ -1648,7 +1654,8 @@ export default function KanbanBoard({
               </div>
 
               {/* Modal Footer Actions */}
-              <div className="flex items-center justify-end gap-3 pt-4 border-t border-border">
+              {/* Sticky inside the scrolling form: the submit button stays on screen (NG-582). */}
+              <div className="sticky bottom-0 bg-surface flex items-center justify-end gap-3 pt-4 pb-1 border-t border-border">
                 <button
                   type="button"
                   onClick={closeCreateModal}
