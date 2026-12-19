@@ -30,6 +30,7 @@ DECLARE
   keep_pw    boolean := coalesce(current_setting('fabrika.app_password_keep', true), '') = 'on';
   owner_role text;
   fn         regprocedure;
+  att        record;
 BEGIN
   -- 1. Role, idempotently. NOSUPERUSER + NOBYPASSRLS is the whole point.
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = app_role) THEN
@@ -42,27 +43,36 @@ BEGIN
       app_role, app_pw
     );
     RAISE NOTICE 'created role %', app_role;
-  ELSIF keep_pw THEN
-    -- Keep mode (scripts/setup-rls-role.ts): attributes only, the password is
-    -- owned by the .env that created the role and must not be rewritten here.
-    EXECUTE format(
-      'ALTER ROLE %I LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE',
-      app_role
-    );
-    RAISE NOTICE 'role % already existed; password kept, grants re-applied', app_role;
   ELSE
-    -- Without the GUC this branch would send PASSWORD NULL and silently remove
-    -- the shared password (TASK-MVNMZ521MJ3AD B2). Refuse instead.
-    IF app_pw IS NULL OR app_pw = '' THEN
+    -- Existing role (NG-581). A NON-superuser may not write NOSUPERUSER or NOBYPASSRLS at all:
+    -- Postgres answers "permission denied to alter role" even when the role already has that
+    -- value (the canonical owner is CREATEROLE + BYPASSRLS, not SUPERUSER). So the attributes are
+    -- READ and compared, and ALTER ROLE runs only for a difference it can make (LOGIN) or for the
+    -- password rotation. A role that is superuser/BYPASSRLS/CREATEDB/CREATEROLE is refused, not
+    -- patched: it must be recreated (rollback + create), since fixing it needs a superuser.
+    SELECT * INTO att FROM pg_roles WHERE rolname = app_role;
+    IF att.rolsuper OR att.rolbypassrls OR att.rolcreatedb OR att.rolcreaterole THEN
       RAISE EXCEPTION
-        'fabrika.app_password is not set. Role % already exists; set the password or run with the keep flag (pnpm db:rls-role). Password left unchanged.', app_role;
+        '% has SUPERUSER, BYPASSRLS, CREATEDB or CREATEROLE, so it would not be an RLS-subject role. Refusing to change it: run pnpm db:rls-role:rollback, then pnpm db:rls-role.',
+        app_role;
     END IF;
-    -- Re-assert the attributes and rotate the password. Never widens privileges.
-    EXECUTE format(
-      'ALTER ROLE %I LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD %L',
-      app_role, app_pw
-    );
-    RAISE NOTICE 'role % already existed; attributes re-asserted', app_role;
+    IF NOT att.rolcanlogin THEN
+      EXECUTE format('ALTER ROLE %I LOGIN', app_role);
+    END IF;
+    IF keep_pw THEN
+      -- Keep mode (scripts/setup-rls-role.ts): the password is owned by the .env that created
+      -- the role and must not be rewritten here.
+      RAISE NOTICE 'role % already existed; password kept, grants re-applied', app_role;
+    ELSE
+      -- Without the GUC this branch would send PASSWORD NULL and silently remove
+      -- the shared password (TASK-MVNMZ521MJ3AD B2). Refuse instead.
+      IF app_pw IS NULL OR app_pw = '' THEN
+        RAISE EXCEPTION
+          'fabrika.app_password is not set. Role % already exists; set the password or run with the keep flag (pnpm db:rls-role). Password left unchanged.', app_role;
+      END IF;
+      EXECUTE format('ALTER ROLE %I PASSWORD %L', app_role, app_pw);
+      RAISE NOTICE 'role % already existed; password rotated', app_role;
+    END IF;
   END IF;
 
   -- 2. Connect + schema access.
