@@ -131,7 +131,7 @@ Yönetici adresi ve adı kodda yoktur; yalnız ortam değişkenlerinden okunur: 
 SUPERADMIN_EMAIL=<yönetici e-postası> SUPERADMIN_NAME="<yönetici adı>" pnpm exec tsx scripts/create-superadmin.ts
 ```
 
-Kontrol: çıktıda `✓ Superadmin user successfully created …` ya da `✓ Existing user updated to Superadmin …` görünmeli; betiği tekrar koşmak güvenlidir (var olan kullanıcıyı yükseltir). `R2_ACCOUNT_ID` doluyken `R2_ACCESS_KEY_ID` ya da `R2_SECRET_ACCESS_KEY` boşsa uyarı çıkmaz: istemci kurulur ve yükleme imza hatasıyla düşer (bu hata "dosya deposu yapılandırılmamış" metni değildir). Go-live kontrolü: canlıda bir PDF yükle, satır oluşmalı; "dosya deposu yapılandırılmamış" görülürse `R2_ACCOUNT_ID` eksiktir, imza hatası görülürse `R2_ACCESS_KEY_ID` ya da `R2_SECRET_ACCESS_KEY` eksiktir veya yanlıştır.
+Kontrol: çıktıda `✓ Superadmin user successfully created …` ya da `✓ Existing user updated to Superadmin …` görünmeli; betiği tekrar koşmak güvenlidir (var olan kullanıcıyı yükseltir ve adını `SUPERADMIN_NAME` ile değiştirir; yanlış bir ad verirseniz tekrar koşumda düzelir). `R2_ACCOUNT_ID` doluyken `R2_ACCESS_KEY_ID` ya da `R2_SECRET_ACCESS_KEY` boşsa uyarı çıkmaz: istemci kurulur ve yükleme imza hatasıyla düşer (bu hata "dosya deposu yapılandırılmamış" metni değildir). Go-live kontrolü: canlıda bir PDF yükle, satır oluşmalı; "dosya deposu yapılandırılmamış" görülürse `R2_ACCOUNT_ID` eksiktir, imza hatası görülürse `R2_ACCESS_KEY_ID` ya da `R2_SECRET_ACCESS_KEY` eksiktir veya yanlıştır.
 
 ## 3. Şema: migration sırası ve geri dönüş
 

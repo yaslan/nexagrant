@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { env } from '@/lib/env';
 
 /**
@@ -22,11 +23,25 @@ export class SuperadminIdentityMissingError extends Error {
   }
 }
 
+/**
+ * A key is set but its value is not usable (today: not an e-mail address). Only the script that
+ * uses the identity stops on it; the app's env schema accepts any string so it still boots.
+ */
+export class SuperadminIdentityInvalidError extends Error {
+  constructor(public readonly key: string) {
+    super(`${key} geçerli bir e-posta adresi değil. .env dosyasındaki değeri düzeltip yeniden çalıştırın.`);
+    this.name = 'SuperadminIdentityInvalidError';
+  }
+}
+
 type IdentitySource = { SUPERADMIN_EMAIL?: string | undefined; SUPERADMIN_NAME?: string | undefined };
 
+const emailSchema = z.string().email();
+
 /**
- * Returns the superadmin identity, or throws {@link SuperadminIdentityMissingError} naming every
- * missing key. Blank values count as missing (the env schema already maps blank to unset).
+ * Returns the superadmin identity. Throws {@link SuperadminIdentityMissingError} naming every
+ * missing key (blank counts as missing; the env schema maps blank to unset), or
+ * {@link SuperadminIdentityInvalidError} when the e-mail is not an address.
  * Pure: `source` defaults to the validated env and is injected in tests.
  */
 export function readSuperadminIdentity(source: IdentitySource = env): SuperadminIdentity {
@@ -36,5 +51,6 @@ export function readSuperadminIdentity(source: IdentitySource = env): Superadmin
   if (!email) missing.push('SUPERADMIN_EMAIL');
   if (!name) missing.push('SUPERADMIN_NAME');
   if (!email || !name) throw new SuperadminIdentityMissingError(missing);
+  if (!emailSchema.safeParse(email).success) throw new SuperadminIdentityInvalidError('SUPERADMIN_EMAIL');
   return { email, name };
 }

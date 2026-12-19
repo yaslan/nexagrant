@@ -1,10 +1,17 @@
 import fs from 'fs';
 import path from 'path';
 import { describe, it, expect } from 'vitest';
+import { envSchema } from '@/lib/env';
 import {
   readSuperadminIdentity,
+  SuperadminIdentityInvalidError,
   SuperadminIdentityMissingError,
 } from '@/lib/superadmin-identity';
+
+/** Script source without comments, so examples in comments never count as code. */
+function codeOf(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
+}
 
 /**
  * NG-594. `scripts/create-superadmin.ts` must take the platform superadmin's address and name from
@@ -59,6 +66,22 @@ describe('readSuperadminIdentity (NG-594)', () => {
       SuperadminIdentityMissingError
     );
   });
+
+  it('env schema accepts a malformed SUPERADMIN_EMAIL, so the app still boots (format is checked by the script)', () => {
+    expect(envSchema.shape.SUPERADMIN_EMAIL.safeParse('bozuk-adres').success).toBe(true);
+  });
+
+  it('rejects a malformed e-mail and names the key', () => {
+    let caught: unknown;
+    try {
+      readSuperadminIdentity({ SUPERADMIN_EMAIL: 'bozuk-adres', SUPERADMIN_NAME: 'Ops Lead' });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(SuperadminIdentityInvalidError);
+    expect((caught as SuperadminIdentityInvalidError).key).toBe('SUPERADMIN_EMAIL');
+    expect((caught as Error).message).toContain('SUPERADMIN_EMAIL');
+  });
 });
 
 describe('create-superadmin.ts has no hardcoded identity (NG-594)', () => {
@@ -66,6 +89,10 @@ describe('create-superadmin.ts has no hardcoded identity (NG-594)', () => {
 
   it('contains no e-mail address literal', () => {
     expect(source).not.toMatch(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+  });
+
+  it('assigns no string literal to name or email (a fixed name would pass the other checks)', () => {
+    expect(codeOf(source)).not.toMatch(/\b(name|email)\s*=\s*['"`]/);
   });
 
   it('reads the identity through readSuperadminIdentity, not process.env', () => {

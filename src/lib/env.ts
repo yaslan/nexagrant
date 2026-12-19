@@ -212,7 +212,7 @@ export const envSchema = z.object({
    * default and no address in the code: the script stops with a clear error while either is unset
    * (src/lib/superadmin-identity.ts). Read through {@link readSuperadminIdentity}.
    */
-  SUPERADMIN_EMAIL: blankToUndefined(z.string().email().optional()),
+  SUPERADMIN_EMAIL: blankToUndefined(z.string().optional()),
   SUPERADMIN_NAME: blankToUndefined(z.string().trim().min(1).max(120).optional()),
   /**
    * NG-179. Publication gate for the separate "transfer to the province's consultancy" box on the
