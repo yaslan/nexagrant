@@ -1,6 +1,6 @@
 import { prisma, withTenant, type TenantTx } from '@/lib/db';
 import { errorMessage } from '@/lib/errors';
-import { EXPIRING_SOON_DAYS, VERIFIED_STATUSES, evidenceBadge } from '@/lib/evidence-status';
+import { VERIFIED_STATUSES, evidenceBadge, expiringSoonWindow } from '@/lib/evidence-status';
 import { evidenceExpiringDedupeKey, recordNotifications, type NewNotification } from '@/lib/notifications/store';
 
 /**
@@ -26,8 +26,6 @@ import { evidenceExpiringDedupeKey, recordNotifications, type NewNotification } 
  */
 
 export const EVIDENCE_EXPIRING_PAGE_SIZE = 500;
-
-const DAY_MS = 24 * 3600 * 1000;
 
 export interface EvidenceExpiringResult {
   tenants: number;
@@ -85,12 +83,13 @@ async function notifyPage(
   cursor: string
 ): Promise<{ counts: TenantCounts; next: string | null }> {
   const counts: TenantCounts = { documentsDue: 0, notificationsWritten: 0, notificationsSkipped: 0, documentsWithoutRecipient: 0 };
-  const horizon = new Date(now.getTime() + EXPIRING_SOON_DAYS * DAY_MS);
+  // Same calendar-day window the badge uses (evidence-status.ts); the badge decides per row.
+  const dueWindow = expiringSoonWindow(now);
   const page = await tx.evidence.findMany({
     where: {
       tenantId,
       status: { in: [...VERIFIED_STATUSES] },
-      validUntil: { gt: now, lte: horizon },
+      validUntil: { gte: dueWindow.from, lt: dueWindow.to },
       id: { gt: cursor },
     },
     select: { id: true, status: true, validUntil: true, createdBy: true },

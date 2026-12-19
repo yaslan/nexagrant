@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { evidenceBadge, isVerifiedStatus } from '../src/lib/evidence-status';
+import {
+  EXPIRING_SOON_DAYS,
+  evidenceBadge,
+  expiringSoonWindow,
+  isVerifiedStatus,
+} from '../src/lib/evidence-status';
 import { calculateEvidenceHealthScore } from '../src/lib/evidence-health';
 
 /**
@@ -80,6 +85,90 @@ describe('evidenceBadge — verification', () => {
     expect(evidenceBadge({ status: 'VALID', validUntil: 'not-a-date' }, NOW)).toEqual({
       kind: 'VALID',
     });
+  });
+});
+
+/**
+ * TASK-MXUX01JCPCHBM — a bare date ("valid until 19.12.2026") is the whole of that day.
+ * It is stored as 00:00 UTC of the day; the badge must not turn it EXPIRED before the
+ * day has ended in Türkiye (Europe/Istanbul, UTC+3 with no DST).
+ */
+describe('evidenceBadge — a bare expiry date covers its whole last day', () => {
+  // What the date input writes: `new Date('2026-12-19')` is 00:00 UTC of that day.
+  const LAST_DAY = new Date('2026-12-19');
+  const verified = (now: string) =>
+    evidenceBadge({ status: 'VALID', validUntil: LAST_DAY }, new Date(now));
+
+  it('is not EXPIRED at the start of the last day in Türkiye (00:00 Istanbul = 21:00 UTC of the day before)', () => {
+    expect(verified('2026-12-18T21:00:00Z')).toEqual({ kind: 'EXPIRING_SOON', daysLeft: 0 });
+  });
+
+  it('is not EXPIRED at noon of the last day in Türkiye', () => {
+    expect(verified('2026-12-19T09:00:00Z')).toEqual({ kind: 'EXPIRING_SOON', daysLeft: 0 });
+  });
+
+  it('is not EXPIRED in the last minute of the last day in Türkiye (23:59 Istanbul)', () => {
+    expect(verified('2026-12-19T20:59:00Z')).toEqual({ kind: 'EXPIRING_SOON', daysLeft: 0 });
+  });
+
+  it('is EXPIRED from 00:00 Istanbul on the next day', () => {
+    expect(verified('2026-12-19T21:00:00Z')).toEqual({ kind: 'EXPIRED' });
+  });
+
+  it('keeps the UTC reading of the last day valid too (00:00 and 12:00 UTC)', () => {
+    expect(verified('2026-12-19T00:00:00Z')).toEqual({ kind: 'EXPIRING_SOON', daysLeft: 0 });
+    expect(verified('2026-12-19T12:00:00Z')).toEqual({ kind: 'EXPIRING_SOON', daysLeft: 0 });
+  });
+
+  it('is EXPIRED from 00:00 UTC of the next day', () => {
+    expect(verified('2026-12-20T00:00:00Z')).toEqual({ kind: 'EXPIRED' });
+  });
+
+  it('counts EXPIRING_SOON days by calendar day in Türkiye, not by elapsed hours', () => {
+    // 10 Dec 15:00 Istanbul → last day 19 Dec: nine calendar days left, whatever the hour.
+    const at = (now: string) => evidenceBadge({ status: 'VALID', validUntil: LAST_DAY }, new Date(now));
+    expect(at('2026-12-10T12:00:00Z')).toEqual({ kind: 'EXPIRING_SOON', daysLeft: 9 });
+    expect(at('2026-12-10T20:30:00Z')).toEqual({ kind: 'EXPIRING_SOON', daysLeft: 9 }); // 23:30 Istanbul
+    expect(at('2026-12-10T21:30:00Z')).toEqual({ kind: 'EXPIRING_SOON', daysLeft: 8 }); // 00:30 on 11 Dec
+  });
+
+  it('warns exactly up to EXPIRING_SOON_DAYS calendar days ahead and no further', () => {
+    const now = new Date('2026-12-10T12:00:00Z');
+    const days = (last: string) =>
+      evidenceBadge({ status: 'VALID', validUntil: new Date(last) }, now);
+    expect(days('2027-01-09')).toEqual({ kind: 'EXPIRING_SOON', daysLeft: EXPIRING_SOON_DAYS });
+    expect(days('2027-01-10')).toEqual({ kind: 'VALID' });
+  });
+
+  it('gives the same answer for a stored instant that is not midnight', () => {
+    // A timestamp on the last day at 10:00 UTC still belongs to that day.
+    expect(
+      evidenceBadge(
+        { status: 'VALID', validUntil: new Date('2026-12-19T10:00:00Z') },
+        new Date('2026-12-19T09:00:00Z'),
+      ),
+    ).toEqual({ kind: 'EXPIRING_SOON', daysLeft: 0 });
+  });
+});
+
+describe('expiringSoonWindow — the notification scan and the badge cover the same rows', () => {
+  it('starts at the Türkiye calendar day of now and ends after the warning window', () => {
+    // 19 Dec 21:30 UTC is 20 Dec 00:30 in Istanbul: "today" is 20 Dec.
+    const { from, to } = expiringSoonWindow(new Date('2026-12-19T21:30:00Z'));
+    expect(from.toISOString()).toBe('2026-12-20T00:00:00.000Z');
+    // 20 Dec + 31 days (the 30-day window plus the day it ends on, exclusive).
+    expect(to.toISOString()).toBe('2027-01-20T00:00:00.000Z');
+  });
+
+  it('includes exactly the stored dates the badge calls EXPIRING_SOON', () => {
+    const now = new Date('2026-12-19T21:30:00Z'); // Istanbul 20 Dec 00:30
+    const { from, to } = expiringSoonWindow(now);
+    for (let offset = -3; offset <= EXPIRING_SOON_DAYS + 3; offset++) {
+      const stored = new Date(Date.UTC(2026, 11, 20 + offset));
+      const inWindow = stored.getTime() >= from.getTime() && stored.getTime() < to.getTime();
+      const soon = evidenceBadge({ status: 'VALID', validUntil: stored }, now).kind === 'EXPIRING_SOON';
+      expect(inWindow, `offset ${offset}`).toBe(soon);
+    }
   });
 });
 

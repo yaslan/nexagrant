@@ -19,6 +19,58 @@
  */
 export const EXPIRING_SOON_DAYS = 30;
 
+/**
+ * The zone whose calendar decides when a document's last day ends (TASK-MXUX01JCPCHBM).
+ *
+ * A bare date ("valid until 19.12") is stored as 00:00 UTC of that day. Read as an
+ * instant, that is 03:00 on the last day in Türkiye, so the document was shown as
+ * EXPIRED from the start of its own last day. The product's users work in Türkiye, so
+ * the day ends at local midnight of the next day: 21:00 UTC on the previous calendar
+ * day, i.e. valid through 23:59 Istanbul on its last day.
+ */
+export const EVIDENCE_DAY_TZ = 'Europe/Istanbul';
+
+const DAY_MS = 24 * 3600 * 1000;
+
+/** `YYYY-MM-DD` of `instant` as seen on the wall clock of `timeZone`. */
+export function calendarDay(instant: Date, timeZone: string = EVIDENCE_DAY_TZ): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(instant);
+  const pick = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${pick('year')}-${pick('month')}-${pick('day')}`;
+}
+
+/**
+ * The calendar day a stored `validUntil` names. A bare date is stored as UTC midnight
+ * of that day, so its UTC date is the day the user typed. Any other stored instant is
+ * read on its UTC date too; that keeps one rule for every row already in the database.
+ */
+export function validUntilDay(validUntil: Date): string {
+  return validUntil.toISOString().slice(0, 10);
+}
+
+/** Whole days from calendar day `from` to calendar day `to` (both `YYYY-MM-DD`). */
+function dayCount(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
+}
+
+/**
+ * The stored `validUntil` range a document must fall in to be EXPIRING_SOON at `now`:
+ * `from` is UTC midnight of today's calendar day, `to` is exclusive and is UTC midnight
+ * of the day after the warning window. The notification job queries with this window,
+ * so its scan and the badge cover the same documents.
+ */
+export function expiringSoonWindow(now: Date = new Date()): { from: Date; to: Date } {
+  const today = calendarDay(now);
+  const from = new Date(`${today}T00:00:00Z`);
+  const to = new Date(from.getTime() + (EXPIRING_SOON_DAYS + 1) * DAY_MS);
+  return { from, to };
+}
+
 /** The states in which a document has actually passed verification. */
 export const VERIFIED_STATUSES: ReadonlySet<string> = new Set(['VALID', 'EXPIRING_SOON']);
 
@@ -50,11 +102,6 @@ export function isVerifiedStatus(status?: string | null): boolean {
   return status !== null && status !== undefined && VERIFIED_STATUSES.has(status);
 }
 
-/** Days from `now` until `validUntil`, rounded up. */
-function daysUntil(validUntil: Date, now: Date): number {
-  return Math.ceil((validUntil.getTime() - now.getTime()) / (1000 * 3600 * 24));
-}
-
 /**
  * Decide the badge for one document.
  *
@@ -72,7 +119,13 @@ export function evidenceBadge(
   const expiry = item.validUntil ? new Date(item.validUntil) : null;
   const hasExpiry = expiry !== null && !Number.isNaN(expiry.getTime());
 
-  if (item.status === 'EXPIRED' || (hasExpiry && expiry.getTime() < now.getTime())) {
+  // Calendar days, not instants: the document is valid through the end of its last day
+  // in EVIDENCE_DAY_TZ. daysLeft is 0 on that last day, negative once the day is over.
+  const daysLeft = expiry !== null && hasExpiry
+    ? dayCount(calendarDay(now), validUntilDay(expiry))
+    : Number.POSITIVE_INFINITY;
+
+  if (item.status === 'EXPIRED' || daysLeft < 0) {
     return { kind: 'EXPIRED' };
   }
 
@@ -84,11 +137,8 @@ export function evidenceBadge(
     return { kind: 'UNVERIFIED' };
   }
 
-  if (hasExpiry) {
-    const daysLeft = daysUntil(expiry, now);
-    if (daysLeft > 0 && daysLeft <= EXPIRING_SOON_DAYS) {
-      return { kind: 'EXPIRING_SOON', daysLeft };
-    }
+  if (daysLeft <= EXPIRING_SOON_DAYS) {
+    return { kind: 'EXPIRING_SOON', daysLeft };
   }
 
   return { kind: 'VALID' };
