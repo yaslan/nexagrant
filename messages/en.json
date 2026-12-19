@@ -463,6 +463,7 @@
       "consortium": "Consortium",
       "modalEyebrow": "Stage-Gate management",
       "modalTitle": "Add a new funding opportunity / proposal",
+      "closeCreate": "Close the opportunity form",
       "modalDescription": "Add the opportunity to the pipeline, assign it to someone in your workspace and start G0 triage.",
       "titleLabel": "Project / proposal title",
       "titlePlaceholder": "e.g. AI-Optimized Battery Systems for Heavy Transport",

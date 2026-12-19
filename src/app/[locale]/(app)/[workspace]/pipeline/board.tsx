@@ -256,6 +256,49 @@ export default function KanbanBoard({
     dismissCallPrefill();
   };
 
+  // The create form is a native <dialog> opened with showModal(), like KvkkDialog and the editor's ToolDialog:
+  // that gives the inert background, Escape (the `cancel`/`close` path, which clears `isModalOpen` through
+  // onClose) and the return of focus to the element that opened it. Tab wrapping is not guaranteed by the
+  // browser, so handleCreateKeyDown adds it.
+  const createDialogRef = useRef<HTMLDialogElement>(null);
+  const createTitleRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const dialog = createDialogRef.current;
+    if (!dialog) return;
+    if (isModalOpen && !dialog.open) {
+      dialog.showModal();
+      // First field, not the close button that showModal() would otherwise pick.
+      createTitleRef.current?.focus();
+    }
+    if (!isModalOpen && dialog.open) dialog.close();
+  }, [isModalOpen]);
+
+  // showModal() makes the page inert but does not keep Tab inside the dialog in every browser: in
+  // Chromium the focus can leave for the browser UI. Wrap it here: Tab on the last focusable element
+  // goes to the first, Shift+Tab on the first goes to the last, and a focus that is somehow outside
+  // the dialog is pulled back to the first element.
+  const handleCreateKeyDown = (e: React.KeyboardEvent<HTMLDialogElement>) => {
+    if (e.key !== 'Tab') return;
+    const dialog = createDialogRef.current;
+    if (!dialog) return;
+    const focusable = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (!first || !last) return;
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || !dialog.contains(active))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (active === last || !dialog.contains(active))) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+
   // Full-Window Modal State
   const [selectedOppId, setSelectedOppId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -1459,10 +1502,19 @@ export default function KanbanBoard({
       </div>
 
       {/* ─── NEW OPPORTUNITY MODAL ─── */}
-      {isModalOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in duration-200">
-          {/* NG-582: capped to the viewport so a tall body (many suggested-topic chips) scrolls inside
-              the form instead of pushing the submit button out of reach on short screens. */}
+      <dialog
+        ref={createDialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pipeline-create-title"
+        onClose={closeCreateModal}
+        onKeyDown={handleCreateKeyDown}
+        className="m-auto w-[calc(100%-2rem)] max-w-lg bg-transparent p-0 backdrop:bg-black/60 backdrop:backdrop-blur-xs"
+      >
+        {/* The content mounts only while open, so a closed form is not in the DOM (the e2e specs count on that). */}
+        {/* NG-582: capped to the viewport so a tall body (many suggested-topic chips) scrolls inside
+            the form instead of pushing the submit button out of reach on short screens. */}
+        {isModalOpen && (
           <div className="bg-surface rounded-2xl max-w-lg w-full max-h-[calc(100dvh-2rem)] flex flex-col p-6 md:p-8 shadow-2xl space-y-6 border border-border">
             {/* Modal Header */}
             <div className="flex shrink-0 items-start justify-between border-b border-border pb-4">
@@ -1470,7 +1522,7 @@ export default function KanbanBoard({
                 <div className="text-xs font-bold text-accent uppercase tracking-wider mb-1">
                   {t('board.modalEyebrow')}
                 </div>
-                <h2 className="text-xl font-bold font-heading text-ink">
+                <h2 id="pipeline-create-title" className="text-xl font-bold font-heading text-ink">
                   {t('board.modalTitle')}
                 </h2>
                 <p className="text-xs text-muted mt-0.5">
@@ -1478,10 +1530,12 @@ export default function KanbanBoard({
                 </p>
               </div>
               <button
+                type="button"
                 onClick={closeCreateModal}
+                aria-label={t('board.closeCreate')}
                 className="text-muted hover:text-ink text-lg font-bold p-1 transition-colors"
               >
-                ✕
+                <span aria-hidden="true">✕</span>
               </button>
             </div>
 
@@ -1497,6 +1551,7 @@ export default function KanbanBoard({
                   {t('board.titleLabel')} <span className="text-bad">*</span>
                 </label>
                 <input
+                  ref={createTitleRef}
                   type="text"
                   required
                   data-testid="pipeline-create-title"
@@ -1680,8 +1735,8 @@ export default function KanbanBoard({
               </div>
             </form>
           </div>
-        </div>
-      )}
+        )}
+      </dialog>
     </div>
   );
 }
