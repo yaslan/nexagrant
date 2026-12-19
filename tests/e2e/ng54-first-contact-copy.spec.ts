@@ -7,6 +7,8 @@ import { presentIds } from '../helpers/teardown-guard';
 import { expectHydrated } from './fixtures/hydration';
 import { shotsDir } from './fixtures/shots';
 import { cleanupIdentity, seedIdentity, signInAs } from './fixtures/session';
+import { INVITE_TENANT, cleanupInviteTenant, seedInviteTenant } from './fixtures/invite-tenant';
+import { COOKIE_POLICY_VERSION } from '../../src/lib/cookie-consent';
 
 /**
  * NG-54 Soru 2 (patron 11.12 = A): the first-contact mail's decline link, its confirm page and its
@@ -16,7 +18,9 @@ import { cleanupIdentity, seedIdentity, signInAs } from './fixtures/session';
  *   1. TR: first-contact send from /partners/[pic] → mailpit → click the decline link → confirm page
  *      → button → result page, all in Turkish.
  *   2. EN: the same path with the English browser locale (the confirm and result copy is per locale).
- *   3. The invitation mail (POST /api/invitations) still carries the old decline text.
+ *   3. The invitation mail (POST /api/invitations) still carries the old decline text, and its link opens the
+ *      invitation confirm and result pages. This runs on its own seat-unlimited tenant (fixtures/invite-tenant.ts,
+ *      NG-545): demo-tenant is at its seat limit and would answer 403 SEAT_LIMIT_REACHED.
  *
  * The switch is a shared PlatformSetting row and the Q7 parts sit on the demo tenant's settings: both are
  * remembered and put back. The rows of these sends are removed afterwards.
@@ -32,6 +36,7 @@ const OWNER = {
   role: 'TENANT_OWNER' as const,
   tenantId: TENANT,
 };
+const INVITE_OWNER = { userId: `e2e-ng545-owner-${RUN}`, email: `ng545-owner-${RUN}@e2e.fabrika.test` };
 const PIC = `NG54C-PIC-${RUN}`;
 const PROJECT = `NG54C-PROJ-${RUN}`;
 const ORG_NAME = 'NG54C Örnek Üniversitesi';
@@ -233,12 +238,18 @@ test.describe('EN', () => {
 test.describe('invitation keeps the old copy', () => {
   test.use({ locale: 'tr-TR' });
 
-  // Blocked, not failing: the seeded demo tenant is over its plan's seat limit (6 seats, 12 members), so
-  // POST /api/invitations answers 403 SEAT_LIMIT_REACHED before any mail is written. The invitation copy is
-  // covered by src/lib/email/__tests__/opt-out.test.ts ("NG-54 Soru 2 ..."), which renders the real withOptOut.
-  test.skip('the invitation mail still says "Bu daveti reddediyorum / Decline this invitation"', async ({ page }) => {
-    test.setTimeout(120_000);
-    await signInAs(page, { id: OWNER.userId, email: OWNER.email, tenantId: OWNER.tenantId, role: OWNER.role });
+  // NG-545: the invitation runs on its own seat-unlimited tenant (fixtures/invite-tenant.ts). demo-tenant is at
+  // its seat limit, so POST /api/invitations answered 403 SEAT_LIMIT_REACHED and this block was skipped (NG-535).
+  test.beforeAll(async () => {
+    await seedInviteTenant(INVITE_OWNER);
+  });
+  test.afterAll(async () => {
+    await cleanupInviteTenant(INVITE_OWNER);
+  });
+
+  test('the invitation mail says "Bu daveti reddediyorum"; its link opens the invitation confirm and result pages', async ({ page }) => {
+    test.setTimeout(180_000);
+    await signInAs(page, { id: INVITE_OWNER.userId, email: INVITE_OWNER.email, tenantId: INVITE_TENANT, role: 'TENANT_OWNER' });
     const res = await page.request.post('/api/invitations', { data: { email: INVITEE, role: 'MEMBER' } });
     expect(res.ok(), `POST /api/invitations ${res.status()}: ${await res.text()}`).toBe(true);
 
@@ -248,7 +259,25 @@ test.describe('invitation keeps the old copy', () => {
     expect(mail.html).toContain(`>${TR_DECLINE_INVITE}<`);
     expect(mail.html).not.toContain(`>${EN_STOP_ORG}<`);
 
-    await page.setContent(mail.html);
-    await page.screenshot({ path: `${SHOTS}/07-davet-eski-metin.png`, fullPage: true });
+    const mailPage = await page.context().newPage();
+    // The cookie banner is a modal over the confirm page; answer it (necessary only) before the click, as the other specs do.
+    // try/catch: the same script also runs on the about:blank page that setContent uses (no storage there).
+    await mailPage.addInitScript((v: string) => { try { window.localStorage.setItem('fabrika_cookie_consent', v); } catch { /* opaque origin */ } }, JSON.stringify({
+      necessary: true, analytics: false, marketing: false, accepted: true, level: 'necessary',
+      time: new Date().toISOString(), version: COOKIE_POLICY_VERSION,
+    }));
+    await clickDeclineFromMail(mailPage, mail.html, TR_DECLINE_INVITE, `${SHOTS}/07-davet-posta.png`);
+    await expect(mailPage).toHaveURL(/\/tr\/email-opt-out\?t=/);
+    const confirm = mailPage.getByTestId('email-opt-out');
+    await expect(confirm.getByRole('heading', { level: 1 })).toHaveText('Bu kurumun davetini reddedin');
+    await expect(confirm).toContainText('Bu kurum size bir daha e-posta gönderemez. Başka kurumların davetleri bundan etkilenmez.');
+    await confirm.screenshot({ path: `${SHOTS}/08-davet-onay.png` });
+
+    await mailPage.getByTestId('email-opt-out-confirm').click();
+    await expect(mailPage).toHaveURL(/status=done&k=decline&t=/);
+    const done = mailPage.getByTestId('email-opt-out');
+    await expect(done.getByRole('heading', { level: 1 })).toHaveText('Ret kaydedildi');
+    await done.screenshot({ path: `${SHOTS}/09-davet-sonuc.png` });
+    await mailPage.close();
   });
 });
