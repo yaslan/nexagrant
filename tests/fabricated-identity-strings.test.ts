@@ -270,15 +270,21 @@ describe('blog — a byline names a real author or there is none', () => {
   // TASK-MVDPA19QP3M9A: the byline is seeded from User.name, so a role written
   // into the admin's name ("Yasin Aslan (Süperadmin)") was published with every
   // post. The role is `isPlatformAdmin`, not part of the name.
-  test.each(['prisma/seed-tenant-workspace.ts', 'scripts/create-superadmin.ts'])(
-    '%s names the platform admin without a role label',
-    (file) => {
-      const source = readCode(file);
-      expect(source).not.toContain('(Süperadmin)');
-      expect(source).toContain("'Yasin Aslan'");
-      expect(source).toContain('isPlatformAdmin: true');
-    }
-  );
+  test('prisma/seed-tenant-workspace.ts names the platform admin without a role label', () => {
+    const source = readCode('prisma/seed-tenant-workspace.ts');
+    expect(source).not.toContain('(Süperadmin)');
+    expect(source).toContain("'Yasin Aslan'");
+    expect(source).toContain('isPlatformAdmin: true');
+  });
+
+  // NG-594: the superadmin's name now comes from SUPERADMIN_NAME (no literal in the script). The
+  // rule still holds: no role label in the name, and the role is set by the flag.
+  test('scripts/create-superadmin.ts takes the name from the environment, without a role label', () => {
+    const source = readCode('scripts/create-superadmin.ts');
+    expect(source).not.toContain('(Süperadmin)');
+    expect(source).toContain('readSuperadminIdentity()');
+    expect(source).toContain('isPlatformAdmin: true');
+  });
 
   test('a new post starts with no stock cover and no fixed read time', () => {
     const client = readCode('src/app/[locale]/admin/blog/client.tsx');

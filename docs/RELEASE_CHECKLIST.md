@@ -119,7 +119,19 @@ Adlar (değer yok):
 - `R2_ENDPOINT` (yalnız R2 dışı, S3 uyumlu depo için; R2'de boş)
 - `R2_REGION` (boş = `auto`)
 
-Kontrol: üretimde `R2_ACCOUNT_ID` boşsa sunucu açılır ama uyarı log'lanır (`[R2 Storage] Object store is not configured: R2_ACCOUNT_ID is unset …`) ve kanıt yüklemesi `object_store_unconfigured` ile reddedilir; kullanıcıya "dosya deposu yapılandırılmamış" görünür. Yalnız bu durumda çıkar. `R2_ACCOUNT_ID` doluyken `R2_ACCESS_KEY_ID` ya da `R2_SECRET_ACCESS_KEY` boşsa uyarı çıkmaz: istemci kurulur ve yükleme imza hatasıyla düşer (bu hata "dosya deposu yapılandırılmamış" metni değildir). Go-live kontrolü: canlıda bir PDF yükle, satır oluşmalı; "dosya deposu yapılandırılmamış" görülürse `R2_ACCOUNT_ID` eksiktir, imza hatası görülürse `R2_ACCESS_KEY_ID` ya da `R2_SECRET_ACCESS_KEY` eksiktir veya yanlıştır.
+Kontrol: üretimde `R2_ACCOUNT_ID` boşsa sunucu açılır ama uyarı log'lanır (`[R2 Storage] Object store is not configured: R2_ACCOUNT_ID is unset …`) ve kanıt yüklemesi `object_store_unconfigured` ile reddedilir; kullanıcıya "dosya deposu yapılandırılmamış" görünür. Yalnız bu durumda çıkar.
+
+### 2.x Platform yöneticisi hesabı (`create-superadmin`, NG-594)
+
+Yönetici adresi ve adı kodda yoktur; yalnız ortam değişkenlerinden okunur: `SUPERADMIN_EMAIL` (geçerli e-posta) ve `SUPERADMIN_NAME`. İkisi de **zorunludur**, varsayılan yoktur. Biri boşsa betik veritabanına dokunmadan durur ve eksik anahtarı adıyla söyler (`✗ Superadmin kimliği eksik: SUPERADMIN_EMAIL …`), çıkış kodu 1.
+
+Çağrı (ortam başına bir kez; `.env` ya da ortam değişkeni olarak `SUPERADMIN_*` verilmiş olmalı):
+
+```bash
+SUPERADMIN_EMAIL=<yönetici e-postası> SUPERADMIN_NAME="<yönetici adı>" pnpm exec tsx scripts/create-superadmin.ts
+```
+
+Kontrol: çıktıda `✓ Superadmin user successfully created …` ya da `✓ Existing user updated to Superadmin …` görünmeli; betiği tekrar koşmak güvenlidir (var olan kullanıcıyı yükseltir). `R2_ACCOUNT_ID` doluyken `R2_ACCESS_KEY_ID` ya da `R2_SECRET_ACCESS_KEY` boşsa uyarı çıkmaz: istemci kurulur ve yükleme imza hatasıyla düşer (bu hata "dosya deposu yapılandırılmamış" metni değildir). Go-live kontrolü: canlıda bir PDF yükle, satır oluşmalı; "dosya deposu yapılandırılmamış" görülürse `R2_ACCOUNT_ID` eksiktir, imza hatası görülürse `R2_ACCESS_KEY_ID` ya da `R2_SECRET_ACCESS_KEY` eksiktir veya yanlıştır.
 
 ## 3. Şema: migration sırası ve geri dönüş
 
