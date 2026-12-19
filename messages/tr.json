@@ -463,6 +463,7 @@
       "consortium": "Konsorsiyum",
       "modalEyebrow": "Stage-Gate Yönetimi",
       "modalTitle": "Yeni Fonlama Fırsatı / Teklif Ekle",
+      "closeCreate": "Fırsat formunu kapat",
       "modalDescription": "Fırsatı boru hattına ekleyin, çalışma grubunuzdan bir kullanıcıya atayın ve G0 Triage sürecini başlatın.",
       "titleLabel": "Proje / Teklif Başlığı",
       "titlePlaceholder": "Örn: AI-Optimized Battery Systems for Heavy Transport",
