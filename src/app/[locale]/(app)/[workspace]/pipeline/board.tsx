@@ -273,10 +273,10 @@ export default function KanbanBoard({
     if (!isModalOpen && dialog.open) dialog.close();
   }, [isModalOpen]);
 
-  // showModal() makes the page inert but does not keep Tab inside the dialog in every browser: in
-  // Chromium the focus can leave for the browser UI. Wrap it here: Tab on the last focusable element
-  // goes to the first, Shift+Tab on the first goes to the last, and a focus that is somehow outside
-  // the dialog is pulled back to the first element.
+  // showModal() makes the page inert but does not keep Tab inside the dialog in every browser. Wrap it
+  // here: Tab on the last focusable element goes to the first, Shift+Tab on the first goes to the last.
+  // This handler only sees keydowns whose target is inside the dialog, so it does not catch a focus that
+  // is already outside it; that case is not guarded here (no focusin listener, out of scope).
   const handleCreateKeyDown = (e: React.KeyboardEvent<HTMLDialogElement>) => {
     if (e.key !== 'Tab') return;
     const dialog = createDialogRef.current;
@@ -290,10 +290,10 @@ export default function KanbanBoard({
     const last = focusable[focusable.length - 1];
     if (!first || !last) return;
     const active = document.activeElement;
-    if (e.shiftKey && (active === first || !dialog.contains(active))) {
+    if (e.shiftKey && active === first) {
       e.preventDefault();
       last.focus();
-    } else if (!e.shiftKey && (active === last || !dialog.contains(active))) {
+    } else if (!e.shiftKey && active === last) {
       e.preventDefault();
       first.focus();
     }
@@ -1547,10 +1547,11 @@ export default function KanbanBoard({
             >
               {/* Title */}
               <div>
-                <label className="block text-xs font-bold text-ink mb-1">
+                <label htmlFor="pipeline-create-title-input" className="block text-xs font-bold text-ink mb-1">
                   {t('board.titleLabel')} <span className="text-bad">*</span>
                 </label>
                 <input
+                  id="pipeline-create-title-input"
                   ref={createTitleRef}
                   type="text"
                   required
@@ -1608,10 +1609,11 @@ export default function KanbanBoard({
 
               {/* Assigned Responsible User */}
               <div>
-                <label className="block text-xs font-bold text-ink mb-1">
+                <label htmlFor="pipeline-create-owner-select" className="block text-xs font-bold text-ink mb-1">
                   {t('board.ownerLabel')} <span className="text-accent">*</span>
                 </label>
                 <select
+                  id="pipeline-create-owner-select"
                   value={selectedOwnerId}
                   onChange={(e) => setFormData({ ...formData, ownerId: e.target.value })}
                   className="w-full text-xs bg-ground border border-border rounded-xl p-3 text-ink font-semibold focus:outline-none focus:ring-2 focus:ring-accent"
@@ -1678,10 +1680,11 @@ export default function KanbanBoard({
 
               {/* Role */}
               <div>
-                <label className="block text-xs font-bold text-ink mb-1">
+                <label htmlFor="pipeline-create-role-select" className="block text-xs font-bold text-ink mb-1">
                   {t('board.roleLabel')}
                 </label>
                 <select
+                  id="pipeline-create-role-select"
                   value={formData.intendedRole}
                   onChange={(e) => setFormData({ ...formData, intendedRole: e.target.value })}
                   className="w-full text-xs bg-ground border border-border rounded-xl p-3 text-ink focus:outline-none focus:ring-2 focus:ring-accent"

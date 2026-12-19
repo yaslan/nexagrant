@@ -98,6 +98,8 @@ for (const locale of LOCALES) {
       await expect(dialog).toBeVisible({ timeout: 30_000 });
       await expect(dialog).toHaveAttribute('aria-modal', 'true');
       await expect(page.getByTestId('pipeline-create-title')).toBeFocused();
+      // The visible label is bound to the field, so a screen reader announces the name, not only the placeholder.
+      await expect(page.getByLabel(T.titleLabel)).toHaveAttribute('data-testid', 'pipeline-create-title');
 
       // Screenshot of the open dialog (after state) for the report.
       await page.screenshot({ path: `${SHOTS}/${locale}-dialog-open.png` });
