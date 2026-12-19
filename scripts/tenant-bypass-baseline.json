@@ -544,6 +544,69 @@
       "kind": "system-scope",
       "class": "cross-tenant-job",
       "reason": "NG-126: the daily stale-relationship digest claims (claimDigest) and gives back (releaseDigest) one user's day in \"User\".\"staleDigestOn\", where id = the owner. The job runs over every tenant's owners, and User has no tenant; identity_write_guard (prisma/rls.sql) refuses a User write outside a sealed system scope."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/auth.ts",
+      "subject": "identity-create:helper",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "identity-create",
+      "reason": "NG-529 C (ADR-0013): the credentials registration's new User row is written by createIdentityUserIn, which calls public.identity_create_user (SECURITY DEFINER, owned by fabrika_system, one INSERT) inside the same transaction as the tenant, membership and consent rows that follow it. The call sets no isPlatformAdmin: the function has no parameter for it. Recorded by NG-565 so that a new caller of the helper turns the gate red."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/invitations/accept.ts",
+      "subject": "identity-create:helper",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "identity-create",
+      "reason": "NG-529 C (ADR-0013): registerInvitedOAuthUser writes its User row through createIdentityUserIn → public.identity_create_user inside withTenantOn(invitation.tenantId), so the user stays atomic with the membership that follows. The identity function is the only write path to User from this transaction, because identity_write_guard refuses a User write outside a sealed system scope."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/oauth-registration.ts",
+      "subject": "identity-create:helper",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "identity-create",
+      "reason": "NG-529 C (ADR-0013): registerOAuthUserWithInvite writes its User row through createIdentityUserIn → public.identity_create_user inside the client.$transaction that also redeems the invite code and bootstraps the tenant, so the user stays atomic with both. Recorded by NG-565 as an identity-create call site."
+    },
+    {
+      "check": "D",
+      "file": "scripts/create-superadmin.ts",
+      "subject": "identity-create:helper",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "identity-create",
+      "reason": "NG-529 C (ADR-0013): the operator's superadmin row comes from createIdentityUserIn → public.identity_create_user inside the transaction that also creates the HQ tenant and its membership. The isPlatformAdmin flag is not a parameter of that function; it is set afterwards in its own platform-admin scope (see the create-superadmin.grant and create-superadmin.promote entry). Operator seed, not a request path."
+    },
+    {
+      "check": "D",
+      "file": "scripts/create-superadmin.ts",
+      "subject": "system-scope:platform-admin",
+      "count": 2,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Operator seed for the superadmin. The isPlatformAdmin flag is written in its own platform-admin scope: create-superadmin.grant on the row just created, create-superadmin.promote on a row that already existed. The identity function has no such parameter, so this scope is the only path that can set the flag. It is written after the transaction, so a failure leaves the row without the flag and the next run promotes it."
+    },
+    {
+      "check": "D",
+      "file": "scripts/beta-onboarding.ts",
+      "subject": "system-scope:platform-admin",
+      "count": 2,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Operator beta-onboarding script. The partner contact's User upsert (beta-onboarding.upsertUser) and the rollback delete of an orphaned user (beta-onboarding.rollbackUser) each run in a platform-admin scope, because a User write is refused outside a sealed system scope (NG-126, identity_write_guard). The rollback deletes the user only when it has no memberships left."
+    },
+    {
+      "check": "D",
+      "file": "scripts/m17-calibrate.ts",
+      "subject": "system-scope:platform-admin",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Operator calibration CLI for M17. It creates a throwaway test user (m17-calibrate.testUser) for its own test tenant in a platform-admin scope, because a User write is refused outside a sealed system scope (NG-126, identity_write_guard)."
     }
   ]
 }

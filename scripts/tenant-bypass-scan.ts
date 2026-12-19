@@ -67,6 +67,16 @@
  *   would otherwise be a call site. The call POSITION still comes from the
  *   blanked copy, so a `withSystemScope(` quoted in prose is not a finding.
  *
+ *   The identity path (ADR-0013 §7, NG-529, NG-565) is a second sanctioned
+ *   cross-tenant write, counted under the same check and kind:
+ *     - `createIdentityUserIn(` — the helper in src/lib/system-scope.ts, found
+ *       on the blanked copy, so a mention in prose is not a call.
+ *     - `identity_create_user(` — the SECURITY DEFINER function itself, written
+ *       as SQL inside a template literal. Blanking would erase it, so it is read
+ *       from the RAW lines, skipping lines that are comments (`//`, `*`, `/*`).
+ *   Both are subjects `identity-create:helper` / `identity-create:sql`. The
+ *   helper's own home (SYSTEM_SCOPE_HOME) is not a call site.
+ *
  * CHECK E — the two shapes CHECK A cannot see, because the accessor is right
  * and the SCOPE is missing (TASK-MTWOVYEKUDNZY, FA-47 / FA-50).
  *
@@ -143,11 +153,15 @@
  *    turn this gate red here and green in CI. New files are covered from the
  *    moment they are `git add`ed, which is also when githooks/pre-commit runs.
  *
- * 2. It scans src/** only, and skips *.test.ts / *.spec.ts / __tests__/ inside
- *    it. Fixtures create and delete rows across tenants on purpose, and
- *    scripts/ are operator tools that run as `fabrika` deliberately. Those
- *    counts are reported, not judged — see the gate's closing summary, so the
- *    exclusion is visible instead of silent.
+ * 2. CHECKS A, B, C and E scan src/** only, and skip *.test.ts / *.spec.ts /
+ *    __tests__/ inside it. Fixtures create and delete rows across tenants on
+ *    purpose, and scripts/ are operator tools that run as `fabrika`
+ *    deliberately. Those counts are reported, not judged — see the gate's
+ *    closing summary, so the exclusion is visible instead of silent.
+ *    CHECK D is the one exception: it also reads scripts/*.ts (NG-565). An
+ *    operator script that leaves a tenant scope, or that creates a User row
+ *    through identity_create_user, is exactly the call the ratchet exists for
+ *    (scripts/create-superadmin.ts is the live example).
  *
  * 3. CHECK E judges the call site it can see, not the helper it calls. A bare
  *    `$transaction` that hands `tx` to a function in another file
@@ -377,6 +391,8 @@ export interface ScanResult {
   /** CHECK E1 blocks exempted by a bind call (K-570148 = A), src/** only. */
   exemptions: Exemption[];
   filesScanned: number;
+  /** scripts/*.ts files read for CHECK D only. */
+  scriptFilesScanned: number;
   models: string[];
   catalogue: CatalogueNote[];
 }
@@ -434,8 +450,9 @@ export function gitEnvFor(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return out;
 }
 
-function gitTrackedSources(cwd: string): string[] {
-  const out = execFileSync('git', ['ls-files', '-z', '--', 'src/*.ts', 'src/*.tsx'], {
+/** Tracked files under the given pathspecs; read from the index (see limit 1). */
+function gitTracked(cwd: string, pathspecs: string[]): string[] {
+  const out = execFileSync('git', ['ls-files', '-z', '--', ...pathspecs], {
     cwd,
     env: gitEnvFor(process.env),
     encoding: 'utf8',
@@ -502,6 +519,48 @@ const KNOWN_PURPOSES: ReadonlySet<string> = new Set([
 ]);
 /** Where the path is defined; its own internal delegation is not a call site. */
 const SYSTEM_SCOPE_HOME = 'src/lib/system-scope.ts';
+/** CHECK D, identity path: the helper that wraps identity_create_user (blanked copy). */
+const IDENTITY_HELPER = /\bcreateIdentityUserIn\s*\(/g;
+/** CHECK D, identity path: the SQL function itself (raw lines; see the header). */
+const IDENTITY_SQL = /\bidentity_create_user\s*\(/;
+/** A raw line that is a comment, so the SQL name in prose is not a call. */
+const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*)/;
+
+/**
+ * CHECK D for one file: every sanctioned cross-tenant write or read, counted.
+ * Whole-file, because the purpose can sit on the next line. Pure over the text
+ * it is given, so the fixture tests can drive it without a repository.
+ */
+export function sanctionedEscapeFindings(file: string, raw: string, codeLines: readonly string[]): Finding[] {
+  if (file === SYSTEM_SCOPE_HOME) return [];
+  const out: Finding[] = [];
+  const rawLines = raw.split('\n');
+  const blanked = codeLines.join('\n');
+  const textAt = (line: number) => (rawLines[line - 1] ?? '').trim();
+
+  for (const m of blanked.matchAll(SYSTEM_SCOPE_CALL)) {
+    const at = m.index ?? 0;
+    const line = lineOf(blanked, at);
+    // The window starts at the same offset in the raw text: blankNonCode
+    // preserves length byte for byte, which is what makes this sound.
+    const window = raw.slice(at, at + 200);
+    const found = SYSTEM_SCOPE_PURPOSE.exec(window)?.[1];
+    const purpose = found && KNOWN_PURPOSES.has(found) ? found : 'unreadable-purpose';
+    out.push({ check: 'D', file, line, subject: `system-scope:${purpose}`, text: textAt(line) });
+  }
+
+  for (const m of blanked.matchAll(IDENTITY_HELPER)) {
+    const line = lineOf(blanked, m.index ?? 0);
+    out.push({ check: 'D', file, line, subject: 'identity-create:helper', text: textAt(line) });
+  }
+
+  rawLines.forEach((text, idx) => {
+    if (COMMENT_LINE.test(text) || !IDENTITY_SQL.test(text)) return;
+    out.push({ check: 'D', file, line: idx + 1, subject: 'identity-create:sql', text: text.trim() });
+  });
+
+  return out;
+}
 
 /**
  * CHECK E1: a transaction opened on the singleton — or on a variable that falls
@@ -622,7 +681,10 @@ export function scan(cwd = process.cwd()): ScanResult {
   for (const m of models) accessors.set(accessorFor(m), m);
   const relations = tenantScopedRelations(new Set(models));
 
-  const files = gitTrackedSources(cwd);
+  const files = gitTracked(cwd, ['src/*.ts', 'src/*.tsx']);
+  // CHECK D only (see the header, limit 2): operator scripts are read for the
+  // sanctioned escapes and nothing else.
+  const scriptFiles = gitTracked(cwd, ['scripts/*.ts']);
   const findings: Finding[] = [];
   const testFindings: Finding[] = [];
   const exemptions: Exemption[] = [];
@@ -689,25 +751,7 @@ export function scan(cwd = process.cwd()): ScanResult {
     });
 
     // CHECK D — whole-file, because the purpose can sit on the next line.
-    if (file !== SYSTEM_SCOPE_HOME) {
-      const blanked = codeLines.join('\n');
-      for (const m of blanked.matchAll(SYSTEM_SCOPE_CALL)) {
-        const at = m.index ?? 0;
-        const line = blanked.slice(0, at).split('\n').length;
-        // The window starts at the same offset in the raw text: blankNonCode
-        // preserves length byte for byte, which is what makes this sound.
-        const window = raw.slice(at, at + 200);
-        const found = SYSTEM_SCOPE_PURPOSE.exec(window)?.[1];
-        const purpose = found && KNOWN_PURPOSES.has(found) ? found : 'unreadable-purpose';
-        sink.push({
-          check: 'D',
-          file,
-          line,
-          subject: `system-scope:${purpose}`,
-          text: (rawLines[line - 1] ?? '').trim(),
-        });
-      }
-    }
+    sink.push(...sanctionedEscapeFindings(file, raw, codeLines));
 
     // CHECK E — whole-file, because a transaction block and a wrapped include
     // both span lines. Works on the blanked copy throughout; offsets map 1:1
@@ -777,6 +821,12 @@ export function scan(cwd = process.cwd()): ScanResult {
     }
   }
 
+  for (const file of scriptFiles) {
+    const raw = readFileSync(resolve(cwd, file), 'utf8');
+    const sink = isTestFile(file) ? testFindings : findings;
+    sink.push(...sanctionedEscapeFindings(file, raw, blankNonCode(raw).split('\n')));
+  }
+
   const catalogue: CatalogueNote[] = [...catalogueCounts.entries()]
     .map(([model, callSites]) => ({
       model,
@@ -789,5 +839,5 @@ export function scan(cwd = process.cwd()): ScanResult {
     }))
     .sort((a, b) => b.callSites - a.callSites);
 
-  return { findings, testFindings, exemptions, filesScanned: files.length, models, catalogue };
+  return { findings, testFindings, exemptions, filesScanned: files.length, scriptFilesScanned: scriptFiles.length, models, catalogue };
 }

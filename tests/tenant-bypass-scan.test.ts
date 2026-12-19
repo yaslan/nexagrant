@@ -4,11 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
+  blankNonCode,
   closingParen,
   gitEnvFor,
   HOOK_GIT_VARS,
   kindMatchesCheck,
   qualifyingBindAt,
+  sanctionedEscapeFindings,
   scan,
   tenantScopedRelations,
   type Finding,
@@ -588,5 +590,85 @@ export const t = prisma.tenant.findMany({ include: { users: true } });
       encoding: 'utf8',
     });
     expect(bare.trim()).toBe('false');
+  });
+});
+
+/**
+ * CHECK D, identity path and operator scripts (NG-565). The identity write
+ * (`createIdentityUserIn` → `public.identity_create_user`) is a sanctioned
+ * cross-tenant write, so it has to be counted like withSystemScope, and
+ * scripts/*.ts is read for CHECK D (not for the other checks).
+ */
+describe('CHECK D — identity path (createIdentityUserIn / identity_create_user)', () => {
+  const dScan = (file: string, source: string) =>
+    sanctionedEscapeFindings(file, source, blankNonCode(source).split('\n'));
+
+  test('a helper call in src is a finding, keyed identity-create:helper', () => {
+    const src = `export async function f(tx) {\n  return createIdentityUserIn(tx, { email: 'a@b.c' });\n}\n`;
+    const found = dScan('src/lib/fixture.ts', src);
+    expect(found.map((f) => [f.check, f.line, f.subject])).toEqual([['D', 2, 'identity-create:helper']]);
+  });
+
+  test('the helper named in a comment or a string literal is not a call', () => {
+    const src = [
+      '// createIdentityUserIn(tx, input) is the only path here',
+      '/* createIdentityUserIn(tx, input) */',
+      "const doc = 'createIdentityUserIn(tx, x)';",
+      'export const ok = 1;',
+      '',
+    ].join('\n');
+    expect(dScan('src/lib/fixture.ts', src)).toEqual([]);
+  });
+
+  test('raw SQL in a template literal is a finding, keyed identity-create:sql', () => {
+    const src = [
+      'export async function f(tx) {',
+      '  return tx.$queryRaw`',
+      '    SELECT public.identity_create_user(${e}::text, NULL::text, NULL::text, NULL::timestamptz, NULL::text) AS id`;',
+      '}',
+      '',
+    ].join('\n');
+    const found = dScan('scripts/fixture.ts', src);
+    expect(found.map((f) => [f.check, f.line, f.subject])).toEqual([['D', 3, 'identity-create:sql']]);
+  });
+
+  test('the SQL name in a comment line is not a call', () => {
+    const src = [
+      ' * identity_create_user(...) belongs to fabrika_system.',
+      '// identity_create_user(...) belongs to fabrika_system.',
+      '/* identity_create_user(...) */',
+      '',
+    ].join('\n');
+    expect(dScan('scripts/fixture.ts', src)).toEqual([]);
+  });
+
+  test('the helper home (src/lib/system-scope.ts) is not a call site', () => {
+    const src = `export async function createIdentityUserIn(tx) {\n  return tx.$queryRaw\`SELECT public.identity_create_user(\${e}::text)\`;\n}\n`;
+    expect(dScan('src/lib/system-scope.ts', src)).toEqual([]);
+  });
+
+  test('a new caller of the helper turns the gate red: scan() reports it as a fresh CHECK D finding', () => {
+    const r = scanOne(`export const p = (tx) => createIdentityUserIn(tx, { email: 'a@b.c' });\n`, 'src/lib/new-caller.ts');
+    const d = r.findings.filter((f) => f.check === 'D');
+    expect(d.map((f) => [f.file, f.subject])).toEqual([['src/lib/new-caller.ts', 'identity-create:helper']]);
+  });
+
+  test('scripts/*.ts is read for CHECK D (nested too), and only for CHECK D', () => {
+    const r = scan(
+      fixtureRepo({
+        'scripts/op.ts': `export async function op(tx) {\n  await withSystemScope('platform-admin', 'op.x', (t) => t.user.delete({ where: { id: '1' } }));\n  return createIdentityUserIn(tx, { email: 'a@b.c' });\n}\n`,
+        'scripts/nested/deep.ts': `export const d = (tx) => createIdentityUserIn(tx, { email: 'a@b.c' });\n`,
+        // A bare singleton read in a script is NOT judged: scripts are operator tools.
+        'scripts/bare.ts': `export const b = prisma.tenant.findMany({ include: { users: true } });\n`,
+      })
+    );
+    expect(r.scriptFilesScanned).toBe(3);
+    expect(r.filesScanned).toBe(0);
+    const d = r.findings.map((f) => `${f.file}|${f.check}|${f.subject}`).sort();
+    expect(d).toEqual([
+      'scripts/nested/deep.ts|D|identity-create:helper',
+      'scripts/op.ts|D|identity-create:helper',
+      'scripts/op.ts|D|system-scope:platform-admin',
+    ]);
   });
 });

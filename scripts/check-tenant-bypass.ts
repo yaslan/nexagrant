@@ -239,7 +239,8 @@ function main(): void {
 
   console.log(
     `Scanned ${result.filesScanned} tracked source files in src/** against ` +
-      `${result.models.length} tenant-scoped models.`
+      `${result.models.length} tenant-scoped models, and ${result.scriptFilesScanned} ` +
+      'operator scripts in scripts/** for CHECK D.'
   );
   console.log(
     `  ${result.findings.length} call site(s) outside a tenant scope; ` +
