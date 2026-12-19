@@ -54,7 +54,7 @@
  * TLS failure, TASK-MUOG51GJ3PUOG R-S7) must not read as exit 0.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import pg from 'pg';
 import { rlsVerdict } from './rls-verdict';
@@ -385,6 +385,21 @@ async function populatedTables(
     }
   }
   return out;
+}
+
+/**
+ * NG-584 test seam, inert unless RLS_VERIFY_TEST_PAUSE_FILE is set. The live test
+ * (tests/rls-verify-positive-read-race.live.test.ts) reads `<file>.ready`, commits deletions
+ * in the window before the positive read, then creates `<file>.go`. It makes the race of the
+ * NG-575 red gate reproducible instead of timing-dependent. Never set in a real gate run.
+ */
+async function testPauseBeforePositiveRead(sample: Populated | undefined): Promise<void> {
+  const base = process.env.RLS_VERIFY_TEST_PAUSE_FILE;
+  if (!base) return;
+  writeFileSync(`${base}.ready`, JSON.stringify(sample ? { table: sample.table, tenantId: sample.tenantId, rows: sample.rows } : null));
+  for (let i = 0; i < 2400 && !existsSync(`${base}.go`); i += 1) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
 }
 
 const isRlsViolation = (e: unknown): boolean =>
@@ -2478,6 +2493,7 @@ async function main() {
     const sys = sealer.client;
 
     const populated = await populatedTables(truth.client, models, existing);
+    await testPauseBeforePositiveRead(populated[0]);
     const { failures, checks } = await probeIsolation(
       measurer.client,
       populated,
