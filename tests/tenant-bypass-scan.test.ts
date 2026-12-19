@@ -633,8 +633,12 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
   });
 
   test('the SQL name in a comment line is not a call', () => {
+    // Comments are blanked by position: a block comment's continuation line is a
+    // comment because the block is, not because it starts with `*`.
     const src = [
+      '/**',
       ' * identity_create_user(...) belongs to fabrika_system.',
+      ' */',
       '// identity_create_user(...) belongs to fabrika_system.',
       '/* identity_create_user(...) */',
       '',
@@ -642,9 +646,77 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
     expect(dScan('scripts/fixture.ts', src)).toEqual([]);
   });
 
-  test('the helper home (src/lib/system-scope.ts) is not a call site', () => {
-    const src = `export async function createIdentityUserIn(tx) {\n  return tx.$queryRaw\`SELECT public.identity_create_user(\${e}::text)\`;\n}\n`;
-    expect(dScan('src/lib/system-scope.ts', src)).toEqual([]);
+  test('B-4: the helper home exempts only its declaration line; other identity calls there count', () => {
+    const src = [
+      'export async function createIdentityUserIn(tx, input) {',
+      '  return tx.$queryRaw`SELECT public.identity_create_user(${e}::text)`;',
+      '}',
+      'export const z = (tx) => createIdentityUserIn(tx, { email: "a@b.c" });',
+      '',
+    ].join('\n');
+    const found = dScan('src/lib/system-scope.ts', src);
+    expect(found.map((f) => [f.line, f.subject])).toEqual([
+      [4, 'identity-create:helper'],
+      [2, 'identity-create:sql'],
+    ]);
+  });
+
+  test('B-1: an aliased import of the helper is a finding (identity-create:alias)', () => {
+    const src = [
+      "import { createIdentityUserIn as x } from '@/lib/system-scope';",
+      'export const p = (tx) => x(tx, { email: "a@b.c" });',
+      '',
+    ].join('\n');
+    const found = dScan('src/lib/fixture.ts', src);
+    expect(found.map((f) => [f.line, f.subject])).toEqual([[1, 'identity-create:alias']]);
+  });
+
+  test('a plain named import of the helper is not a finding (sanctioned callers import it)', () => {
+    const src = "import { createIdentityUserIn } from '@/lib/system-scope';\nexport const ok = 1;\n";
+    expect(dScan('src/lib/fixture.ts', src)).toEqual([]);
+  });
+
+  test('a non-call reference to the helper (callback, re-export) is a finding (identity-create:reference)', () => {
+    const src = [
+      "export { createIdentityUserIn } from '@/lib/system-scope';",
+      'export const all = rows.map(createIdentityUserIn);',
+      '',
+    ].join('\n');
+    const found = dScan('src/lib/fixture.ts', src);
+    expect(found.map((f) => [f.line, f.subject])).toEqual([
+      [1, 'identity-create:reference'],
+      [2, 'identity-create:reference'],
+    ]);
+  });
+
+  test('B-2: the SQL name split from its paren over a line break is a finding (identity-create:sql)', () => {
+    const src = [
+      'export async function f(tx, e) {',
+      '  return tx.$queryRaw`',
+      '    SELECT public.identity_create_user',
+      '      (${e}::text, NULL::text, NULL::text, NULL::timestamptz, NULL::text) AS id`;',
+      '}',
+      '',
+    ].join('\n');
+    const found = dScan('scripts/fixture.ts', src);
+    expect(found.map((f) => [f.line, f.subject])).toEqual([[3, 'identity-create:sql']]);
+  });
+
+  test('B-3: a SQL name built at run time from a prefix is a finding (identity-create:sql-dynamic)', () => {
+    const src = [
+      'export async function f(tx, e) {',
+      "  const fn = 'identity_create_' + 'user';",
+      '  return tx.$queryRawUnsafe(`SELECT ${fn}(${e}::text)`);',
+      '}',
+      '',
+    ].join('\n');
+    const found = dScan('scripts/fixture.ts', src);
+    expect(found.map((f) => [f.line, f.subject])).toEqual([[2, 'identity-create:sql-dynamic']]);
+  });
+
+  test('a trailing // comment carrying the SQL name is not a call (comments are blanked by position)', () => {
+    const src = 'export const a = 1; // identity_create_user(x) is the only path\n';
+    expect(dScan('scripts/fixture.ts', src)).toEqual([]);
   });
 
   test('a new caller of the helper turns the gate red: scan() reports it as a fresh CHECK D finding', () => {

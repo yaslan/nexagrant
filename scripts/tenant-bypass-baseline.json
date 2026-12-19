@@ -547,6 +547,24 @@
     },
     {
       "check": "D",
+      "file": "src/lib/system-scope.ts",
+      "subject": "identity-create:sql",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "identity-create",
+      "reason": "NG-565 B-4: the helper's own body, the one place public.identity_create_user is called by name in src (ADR-0013 C). The home file exempts only the createIdentityUserIn declaration line; this call is the sanctioned SQL path itself and is ratcheted here so a second SQL call in the file turns the gate red."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/system-scope.ts",
+      "subject": "identity-create:sql-dynamic",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "identity-create",
+      "reason": "NG-565 B-3: not a built name. The error message 'identity_create_user returned no id' names the function as text; the prefix rule counts every non-call mention of the name, so this one is recorded instead of being hidden. Any new non-call mention in src or scripts turns the gate red."
+    },
+    {
+      "check": "D",
       "file": "src/lib/auth.ts",
       "subject": "identity-create:helper",
       "count": 1,

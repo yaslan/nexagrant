@@ -74,8 +74,13 @@
  *     - `identity_create_user(` — the SECURITY DEFINER function itself, written
  *       as SQL inside a template literal. Blanking would erase it, so it is read
  *       from the RAW lines, skipping lines that are comments (`//`, `*`, `/*`).
- *   Both are subjects `identity-create:helper` / `identity-create:sql`. The
- *   helper's own home (SYSTEM_SCOPE_HOME) is not a call site.
+ *   Subjects: `identity-create:helper` (a call), `identity-create:alias` (an
+ *   aliased import, always a finding), `identity-create:reference` (a non-call
+ *   use of the helper's name, outside import clauses), `identity-create:sql`
+ *   (a direct call of the SQL name, read from the comment-blanked text so a
+ *   line break inside it still matches), `identity-create:sql-dynamic` (any other
+ *   occurrence of the name prefix, including one built at run time). The home
+ *   file (SYSTEM_SCOPE_HOME) exempts only the helper's declaration line.
  *
  * CHECK E — the two shapes CHECK A cannot see, because the accessor is right
  * and the SCOPE is missing (TASK-MTWOVYEKUDNZY, FA-47 / FA-50).
@@ -229,6 +234,20 @@ export function isTestFile(file: string): boolean {
  * comment, which covers the `/\/\//` shape.
  */
 export function blankNonCode(src: string): string {
+  return blankWith(src, false);
+}
+
+/**
+ * The same state machine, but string and template-literal contents are KEPT and
+ * only comments are blanked. CHECK D reads the identity SQL here: it lives in a
+ * template literal (which blankNonCode erases), and a comment that names it must
+ * still be dropped by position, not by the line it starts on (NG-565 B-2 / B-3).
+ */
+export function blankComments(src: string): string {
+  return blankWith(src, true);
+}
+
+function blankWith(src: string, keepStrings: boolean): string {
   const out: string[] = [];
   // 'code' | 'line' | 'block' | "'" | '"' | '`'
   const stack: string[] = ['code'];
@@ -261,7 +280,7 @@ export function blankNonCode(src: string): string {
       }
       if (c === '\'' || c === '"' || c === '`') {
         push(c);
-        out.push(' ');
+        out.push(keepStrings ? c : ' ');
         i += 1;
         continue;
       }
@@ -303,23 +322,23 @@ export function blankNonCode(src: string): string {
 
     // Inside a string or template literal.
     if (c === '\\') {
-      out.push('  ');
+      out.push(keepStrings ? src.slice(i, i + 2) : '  ');
       i += 2;
       continue;
     }
     if (state === '`' && c === '$' && d === '{') {
       push('code');
-      out.push('  ');
+      out.push(keepStrings ? '${' : '  ');
       i += 2;
       continue;
     }
     if (c === state) {
       pop();
-      out.push(' ');
+      out.push(keepStrings ? c : ' ');
       i += 1;
       continue;
     }
-    emit(c);
+    out.push(keepStrings ? c : c === '\n' ? '\n' : ' ');
     i += 1;
   }
 
@@ -517,14 +536,25 @@ const KNOWN_PURPOSES: ReadonlySet<string> = new Set([
   'expert-directory',
   'cookie-consent',
 ]);
-/** Where the path is defined; its own internal delegation is not a call site. */
+/** Where the path is defined; its own withSystemScope delegation is not a call site. */
 const SYSTEM_SCOPE_HOME = 'src/lib/system-scope.ts';
-/** CHECK D, identity path: the helper that wraps identity_create_user (blanked copy). */
-const IDENTITY_HELPER = /\bcreateIdentityUserIn\s*\(/g;
-/** CHECK D, identity path: the SQL function itself (raw lines; see the header). */
-const IDENTITY_SQL = /\bidentity_create_user\s*\(/;
-/** A raw line that is a comment, so the SQL name in prose is not a call. */
-const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*)/;
+// The identity regexes below are written with a group inside the name, e.g.
+// `createIdentity(?:UserIn)`, so this file never contains the literal names it
+// counts: CHECK D scans scripts/** and would otherwise flag its own patterns.
+/** CHECK D, identity path: a call of the helper that wraps the SQL function (blanked copy). */
+const IDENTITY_HELPER = /\bcreateIdentity(?:UserIn)\s*\(/g;
+/** Any other mention of the helper's name — a callback, a re-export; a call is counted above. */
+const IDENTITY_NAME = /\bcreateIdentity(?:UserIn)\b(?!\s*\()/g;
+/** An import clause with a brace list: its names are bindings, not uses (blanked copy). */
+const IMPORT_CLAUSE = /\bimport\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{[^}]*\}\s*from\b/g;
+/** An aliased binding of the helper, in an import or a re-export (blanked copy). */
+const IDENTITY_ALIAS = /\bcreateIdentity(?:UserIn)\s+as\s+[\w$]+/g;
+/** The helper's one exempt line in its home file: its declaration, nothing else. */
+const IDENTITY_DECLARATION = /^export\s+async\s+function\s+createIdentity(?:UserIn)\s*\(/;
+/** CHECK D, identity path: the SQL function called by name (comments blanked, strings kept). */
+const IDENTITY_SQL_CALL = /\bidentity_(?:create_)user\s*\(/g;
+/** Any occurrence of the SQL name prefix that is not a direct call: built at run time. */
+const IDENTITY_SQL_PREFIX = /identity_(?:create_)/g;
 
 /**
  * CHECK D for one file: every sanctioned cross-tenant write or read, counted.
@@ -532,13 +562,14 @@ const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*)/;
  * it is given, so the fixture tests can drive it without a repository.
  */
 export function sanctionedEscapeFindings(file: string, raw: string, codeLines: readonly string[]): Finding[] {
-  if (file === SYSTEM_SCOPE_HOME) return [];
   const out: Finding[] = [];
   const rawLines = raw.split('\n');
   const blanked = codeLines.join('\n');
   const textAt = (line: number) => (rawLines[line - 1] ?? '').trim();
+  const isHome = file === SYSTEM_SCOPE_HOME;
 
-  for (const m of blanked.matchAll(SYSTEM_SCOPE_CALL)) {
+  // The home file's own withSystemScope delegation is not a call site (as before).
+  for (const m of isHome ? [] : blanked.matchAll(SYSTEM_SCOPE_CALL)) {
     const at = m.index ?? 0;
     const line = lineOf(blanked, at);
     // The window starts at the same offset in the raw text: blankNonCode
@@ -549,15 +580,49 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
     out.push({ check: 'D', file, line, subject: `system-scope:${purpose}`, text: textAt(line) });
   }
 
+  // Helper calls. The home file's declaration line is the one exempt line (B-4).
   for (const m of blanked.matchAll(IDENTITY_HELPER)) {
     const line = lineOf(blanked, m.index ?? 0);
+    if (isHome && IDENTITY_DECLARATION.test(textAt(line))) continue;
     out.push({ check: 'D', file, line, subject: 'identity-create:helper', text: textAt(line) });
   }
 
-  rawLines.forEach((text, idx) => {
-    if (COMMENT_LINE.test(text) || !IDENTITY_SQL.test(text)) return;
-    out.push({ check: 'D', file, line: idx + 1, subject: 'identity-create:sql', text: text.trim() });
+  // Non-call uses of the helper's name, outside import clauses (B-1 / reference).
+  const importSpans = [...blanked.matchAll(IMPORT_CLAUSE)].map((m) => {
+    const start = m.index ?? 0;
+    return [start, start + m[0].length] as const;
   });
+  const inImportClause = (at: number) => importSpans.some(([s, e]) => at >= s && at < e);
+  for (const m of blanked.matchAll(IDENTITY_NAME)) {
+    const at = m.index ?? 0;
+    if (inImportClause(at)) continue;
+    const line = lineOf(blanked, at);
+    out.push({ check: 'D', file, line, subject: 'identity-create:reference', text: textAt(line) });
+  }
+
+  // An aliased binding hides the helper's name from every other rule: always a finding (B-1).
+  for (const m of blanked.matchAll(IDENTITY_ALIAS)) {
+    const line = lineOf(blanked, m.index ?? 0);
+    out.push({ check: 'D', file, line, subject: 'identity-create:alias', text: textAt(line) });
+  }
+
+  // The SQL function. Read from the comment-blanked text as a whole, so a name split
+  // over a line break still matches (B-2); a comment is blanked by position (B-2).
+  const sqlText = blankComments(raw);
+  const directCalls = new Set<number>();
+  for (const m of sqlText.matchAll(IDENTITY_SQL_CALL)) {
+    const at = m.index ?? 0;
+    directCalls.add(at);
+    const line = lineOf(sqlText, at);
+    out.push({ check: 'D', file, line, subject: 'identity-create:sql', text: textAt(line) });
+  }
+  // Any other use of the prefix is a name built at run time (B-3).
+  for (const m of sqlText.matchAll(IDENTITY_SQL_PREFIX)) {
+    const at = m.index ?? 0;
+    if (directCalls.has(at)) continue;
+    const line = lineOf(sqlText, at);
+    out.push({ check: 'D', file, line, subject: 'identity-create:sql-dynamic', text: textAt(line) });
+  }
 
   return out;
 }
