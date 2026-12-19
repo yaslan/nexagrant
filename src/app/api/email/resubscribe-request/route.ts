@@ -97,9 +97,15 @@ export async function POST(req: NextRequest) {
       // NG-552 Ö-2: the mail is rendered for both addresses (the same CPU work); only a blocked one is sent.
       const mail = link && send ? renderResubscribeRequestMail(address, link) : null;
       if (blocked && mail && send) {
-        // Not awaited: the answer must not depend on whether the address is blocked.
-        void send(mail).catch((error: unknown) => {
-          logger.error('resubscribe request mail failed', { error: error instanceof Error ? error.name : 'unknown' });
+        // NG-561: the send starts only after the answer is returned (setImmediate), so a blocked
+        // address does no send work before the answer; the send is not awaited and a failure is
+        // logged, never answered. The Promise.resolve().then wraps a synchronous throw too.
+        setImmediate(() => {
+          void Promise.resolve()
+            .then(() => send(mail))
+            .catch((error: unknown) => {
+              logger.error('resubscribe request mail failed', { error: error instanceof Error ? error.name : 'unknown' });
+            });
         });
       }
     } else {
