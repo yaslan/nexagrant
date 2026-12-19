@@ -682,6 +682,21 @@
       "scan_error": "Taranamadı, yeniden denenecek",
       "scan_clean": "Taranıp temiz bulundu",
       "announce": "{title}: {status}"
+    },
+    "verify": {
+      "title": "Doğrulama",
+      "notYet": "Henüz kimse bu belgeyi kontrol etmedi.",
+      "verifiedOn": "Doğrulandı: {date}",
+      "rejectedOn": "Reddedildi: {date}",
+      "verify": "Doğrula",
+      "reject": "Reddet",
+      "reset": "Kararı geri al",
+      "scanNotClean": "Dosyanın virüs taraması henüz temiz sonuçlanmadı; temiz çıkmadan belge doğrulanamaz.",
+      "saveFailed": "Doğrulama kaydedilemedi. Değişiklik yapılmadı; yeniden deneyin."
+    },
+    "category": {
+      "label": "Kategori",
+      "saveFailed": "Kategori kaydedilemedi. Değişiklik yapılmadı; yeniden deneyin."
     }
   },
   "ConceptNote": {

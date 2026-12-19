@@ -86,6 +86,14 @@ yüzden bir tasarım ortağının hattında ya da KPI panosunda **görünmez**. 
 ## 4. Kanıt (M3) ve YZ (K6)
 
 - `Evidence` kiracıya özel; `sourceUrl` zorunlu (kind=stat için). `validUntil` geçince UI uyarısı.
+- `Evidence` doğrulama (NG-588; migration `add-evidence-verified-by.sql`, mevcut `tenant_isolation` kapsar, yeni
+  tablo yok): `status` yükleme ile `UNVERIFIED` yazılır; detay panelinden `edit_proposal` yetkili üye Doğrula
+  (`VALID`), Reddet (`REJECTED`) ya da Geri al (`UNVERIFIED`) der. `verifiedBy String?` (kullanıcı id) +
+  `verifiedAt DateTime?` karar verilince dolar, Geri al ile boşalır. Dosyası olan belge yalnız virüs taraması
+  `CLEAN` iken doğrulanabilir. Kurallar tek yerde: `src/lib/evidence-verification.ts`. Sağlık skorunun zorunlu
+  belge listesi kategori kodlarıyla eşleşir (CAT-01 kurumsal kimlik, başlığında KOBİ/SME geçen CAT-01 KOBİ beyanı,
+  CAT-02 mali, CAT-06 etik/GEP) ve yalnız doğrulanmış, süresi geçmemiş belge sayılır. Kategori detay panelinden
+  değiştirilebilir; `kind` kategoriden türetilir.
 - `Evidence` kurum tipi (NG-468, K-590630 = C; migration `add-evidence-org-type.sql`, mevcut `tenant_isolation`
   politikası kapsar, yeni tablo yok): `orgType OrgType?` (`Tenant.orgType` ile aynı enum) + `orgTypeSource
   EvidenceOrgTypeSource?` (`CORDIS|USER`). CHECK `Evidence_orgType_source_pair`: ikisi birlikte NULL ya da birlikte

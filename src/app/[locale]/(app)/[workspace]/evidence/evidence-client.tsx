@@ -10,10 +10,13 @@ import {
   confirmEvidenceUploadAction,
   deleteEvidence,
   setEvidenceOrgTypeAction,
+  setEvidenceCategoryAction,
+  verifyEvidenceAction,
 } from './actions';
+import type { EvidenceDecision } from '@/lib/evidence-verification';
 import { ORG_TYPES, type OrgTypeSourceValue, type OrgTypeValue } from '@/lib/org-type';
 import { calculateEvidenceHealthScore, HealthScoreResult } from '@/lib/evidence-health';
-import { evidenceBadge } from '@/lib/evidence-status';
+import { evidenceBadge, isVerifiedStatus } from '@/lib/evidence-status';
 import { evidenceCsv } from '@/lib/evidence/evidence-csv';
 import {
   ShieldCheck,
@@ -59,6 +62,9 @@ export interface EvidenceItemData {
   /** NG-468: organisation type; null = not stated. Source: CORDIS (tenant PIC) or USER. */
   orgType?: OrgTypeValue | null;
   orgTypeSource?: OrgTypeSourceValue | null;
+  /** NG-588: who verified or rejected the document, and when; null while UNVERIFIED. */
+  verifiedBy?: string | null;
+  verifiedAt?: Date | string | null;
   tags?: string[];
   createdAt?: Date | string;
   claimLinks?: Array<{
@@ -144,6 +150,8 @@ function scanAnnouncement(
 interface EvidenceClientProps {
   initialData: EvidenceItemData[];
   locale?: string;
+  /** NG-588: the role carries `edit_proposal`; only then are verify and category controls shown. The server checks again. */
+  canEdit?: boolean;
 }
 
 const TAXONOMY_CATEGORIES = [
@@ -160,7 +168,7 @@ const TAXONOMY_CATEGORIES = [
 // makes this a fixed 8-element tuple, so the compiler itself proves index 2
 // exists instead of being told to trust it. The list is read-only everywhere.
 
-export default function EvidenceClient({ initialData, locale = 'tr' }: EvidenceClientProps) {
+export default function EvidenceClient({ initialData, locale = 'tr', canEdit = false }: EvidenceClientProps) {
   const [items, setItems] = useState<EvidenceItemData[]>(initialData || []);
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
@@ -477,6 +485,48 @@ export default function EvidenceClient({ initialData, locale = 'tr' }: EvidenceC
     setSelectedDoc((prev) => (prev && prev.id === id ? { ...prev, ...patch } : prev));
   };
 
+  // NG-588: verify / reject / reset, and the category. The screen applies what the server wrote
+  // (status, verifier, date, category), never its own guess; a refusal leaves the row as it was.
+  // The health score above is computed from `items`, so it follows at once.
+  const [docSaving, setDocSaving] = useState<boolean>(false);
+  const [docError, setDocError] = useState<string | null>(null);
+  const applyPatch = (id: string, patch: Partial<EvidenceItemData>) => {
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)));
+    setSelectedDoc((prev) => (prev && prev.id === id ? { ...prev, ...patch } : prev));
+  };
+  const runDocAction = async <R extends { success: boolean }>(call: () => Promise<R>): Promise<R | null> => {
+    setDocSaving(true);
+    setDocError(null);
+    try {
+      return await call();
+    } catch (err) {
+      const text = errorText(err, null);
+      if (text === null) throw err;
+      setDocError(text);
+      return null;
+    } finally {
+      setDocSaving(false);
+    }
+  };
+  const handleDecision = async (id: string, decision: EvidenceDecision) => {
+    const res = await runDocAction(() => verifyEvidenceAction({ evidenceId: id, decision }));
+    if (!res) return;
+    if (!res.success) {
+      setDocError(t(res.error === 'scan_not_clean' ? 'verify.scanNotClean' : 'verify.saveFailed'));
+      return;
+    }
+    applyPatch(id, { status: res.status, verifiedBy: res.verifiedBy, verifiedAt: res.verifiedAt });
+  };
+  const handleCategoryChange = async (id: string, category: string) => {
+    const res = await runDocAction(() => setEvidenceCategoryAction({ evidenceId: id, category }));
+    if (!res) return;
+    if (!res.success) {
+      setDocError(t('category.saveFailed'));
+      return;
+    }
+    applyPatch(id, { category: res.category, kind: res.kind });
+  };
+
   const exportCSV = () => {
     // No file link in the export (B-2, TASK-MUNODY0DVDWC5): a CSV travels, and a
     // link in it used to open the file for anyone. The name identifies it; the
@@ -524,7 +574,7 @@ export default function EvidenceClient({ initialData, locale = 'tr' }: EvidenceC
                   {t('ui.missingCoreDocs')}
                 </span>
                 {healthResult.missingCoreDocs.map((doc, idx) => (
-                  <span key={idx} className="text-[11px] bg-amber-500/15 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded font-medium">
+                  <span key={idx} data-testid="evidence-missing-core-doc" className="text-[11px] bg-amber-500/15 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded font-medium">
                     {doc}
                   </span>
                 ))}
@@ -535,7 +585,7 @@ export default function EvidenceClient({ initialData, locale = 'tr' }: EvidenceC
           {/* Health Score Gauge Box */}
           <div className="flex items-center gap-6 bg-slate-800/80 border border-slate-700/80 p-5 rounded-2xl shrink-0 w-full sm:w-auto justify-between sm:justify-start">
             <div className="text-center">
-              <div className="text-4xl font-extrabold font-mono text-emerald-400">
+              <div data-testid="evidence-health-score" data-score={healthResult.score} className="text-4xl font-extrabold font-mono text-emerald-400">
                 {healthResult.score}<span className="text-sm text-slate-400">/100</span>
               </div>
               <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mt-1">
@@ -936,9 +986,29 @@ export default function EvidenceClient({ initialData, locale = 'tr' }: EvidenceC
           <div className="bg-surface border-l border-border h-full max-w-lg w-full p-6 sm:p-8 space-y-6 overflow-y-auto animate-in slide-in-from-right duration-200">
             <div className="flex items-center justify-between border-b border-border pb-4">
               <div>
-                <span className="text-[10px] font-mono font-bold bg-accent/15 text-accent-ink border border-accent/20 px-2 py-0.5 rounded">
-                  {selectedDoc.category || 'CAT-03'}
-                </span>
+                {canEdit ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <label htmlFor="evidence-category-select" className="sr-only">{t('category.label')}</label>
+                    <select
+                      id="evidence-category-select"
+                      data-testid="evidence-category-select"
+                      value={selectedDoc.category || 'CAT-03'}
+                      disabled={docSaving}
+                      onChange={(e) => void handleCategoryChange(selectedDoc.id, e.target.value)}
+                      className="text-[11px] font-bold bg-accent/15 text-accent-ink border border-accent/20 px-2 py-0.5 rounded disabled:opacity-60"
+                    >
+                      {TAXONOMY_CATEGORIES.map((cat) => (
+                        <option key={cat.code} value={cat.code}>
+                          {cat.code} · {isTr ? cat.labelTr : cat.labelEn}
+                        </option>
+                      ))}
+                    </select>
+                  </span>
+                ) : (
+                  <span data-testid="evidence-category" className="text-[10px] font-mono font-bold bg-accent/15 text-accent-ink border border-accent/20 px-2 py-0.5 rounded">
+                    {selectedDoc.category || 'CAT-03'}
+                  </span>
+                )}
                 <h3 className="font-bold font-heading text-ink text-base mt-1 leading-snug">
                   {selectedDoc.title}
                 </h3>
@@ -947,6 +1017,7 @@ export default function EvidenceClient({ initialData, locale = 'tr' }: EvidenceC
                 onClick={() => {
                   setSelectedDoc(null);
                   setOrgTypeError(null);
+                  setDocError(null);
                 }}
                 className="text-muted hover:text-ink font-bold text-xl p-1"
               >
@@ -1009,6 +1080,66 @@ export default function EvidenceClient({ initialData, locale = 'tr' }: EvidenceC
                 </div>
                 {orgTypeError && (
                   <p role="alert" data-testid="evidence-org-type-error" className="text-bad text-[11px]">{orgTypeError}</p>
+                )}
+              </div>
+
+              <div data-testid="evidence-verification" className="bg-ground border border-border rounded-2xl p-4 space-y-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-ink">{t('verify.title')}</span>
+                  {getStatusBadge(selectedDoc.status, selectedDoc.validUntil)}
+                </div>
+                <p data-testid="evidence-verified-at" className="text-muted">
+                  {selectedDoc.verifiedAt
+                    ? t(selectedDoc.status === 'REJECTED' ? 'verify.rejectedOn' : 'verify.verifiedOn', {
+                        date: new Date(selectedDoc.verifiedAt).toLocaleString(dateLocale),
+                      })
+                    : t('verify.notYet')}
+                </p>
+                {canEdit && (
+                  <>
+                    {selectedDoc.r2ObjectKey && selectedDoc.scanStatus !== 'CLEAN' && (
+                      <p className="text-amber text-[11px]">{t('verify.scanNotClean')}</p>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      {!isVerifiedStatus(selectedDoc.status) && (
+                        <button
+                          type="button"
+                          data-testid="evidence-verify"
+                          disabled={docSaving || (!!selectedDoc.r2ObjectKey && selectedDoc.scanStatus !== 'CLEAN')}
+                          onClick={() => void handleDecision(selectedDoc.id, 'VERIFY')}
+                          className="bg-good text-white font-bold py-2 px-3 rounded-xl hover:opacity-90 transition disabled:opacity-50 flex items-center gap-1.5"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>{t('verify.verify')}</span>
+                        </button>
+                      )}
+                      {selectedDoc.status !== 'REJECTED' && (
+                        <button
+                          type="button"
+                          data-testid="evidence-reject"
+                          disabled={docSaving}
+                          onClick={() => void handleDecision(selectedDoc.id, 'REJECT')}
+                          className="text-bad border border-bad/30 hover:bg-bad/10 font-bold py-2 px-3 rounded-xl transition disabled:opacity-50"
+                        >
+                          {t('verify.reject')}
+                        </button>
+                      )}
+                      {(isVerifiedStatus(selectedDoc.status) || selectedDoc.status === 'REJECTED') && (
+                        <button
+                          type="button"
+                          data-testid="evidence-reset"
+                          disabled={docSaving}
+                          onClick={() => void handleDecision(selectedDoc.id, 'RESET')}
+                          className="text-muted border border-border hover:text-ink font-bold py-2 px-3 rounded-xl transition disabled:opacity-50"
+                        >
+                          {t('verify.reset')}
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+                {docError && (
+                  <p role="alert" data-testid="evidence-doc-error" className="text-bad text-[11px]">{docError}</p>
                 )}
               </div>
 

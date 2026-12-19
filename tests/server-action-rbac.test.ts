@@ -133,7 +133,8 @@ const ACTIONS: [string, Action, () => Promise<unknown>][] = [
   ['evidence.confirmEvidenceUploadAction', 'edit_proposal', () => evidence.confirmEvidenceUploadAction({ title: 't', category: 'c', objectKey: 'tenants/tenant-A/x', fileName: 'f', fileSizeBytes: 1, mimeType: 'application/pdf' })],
   ['evidence.createEvidence', 'edit_proposal', () => evidence.createEvidence(form())],
   ['evidence.deleteEvidence', 'edit_proposal', () => evidence.deleteEvidence('ev-1')],
-  ['evidence.verifyEvidenceAction', 'edit_proposal', () => evidence.verifyEvidenceAction('ev-1', 'VERIFIED')],
+  ['evidence.setEvidenceCategoryAction', 'edit_proposal', () => evidence.setEvidenceCategoryAction({ evidenceId: 'ev-1', category: 'CAT-08' })],
+  ['evidence.verifyEvidenceAction', 'edit_proposal', () => evidence.verifyEvidenceAction({ evidenceId: 'ev-1', decision: 'VERIFY' })],
   // concept notes
   ['conceptNotes.createConceptNote', 'edit_proposal', () => conceptNotes.createConceptNote('opp-1', 'tpl-1')],
   ['conceptNotes.saveSectionContent', 'edit_proposal', () => conceptNotes.saveSectionContent('note-1', 's', 'md')],
@@ -211,8 +212,8 @@ beforeEach(() => {
 });
 
 describe('every mapped write action follows rbac.ts for all six roles', () => {
-  test('the table covers all 64 mapped actions (NG-464 adds the two task writes; NG-420 adds the decline pair; Y-3 appendix A minus the portal and two reads, plus 8 the inventory mis-marked, plus updateRelationship, plus the 2 seat confirmations)', () => {
-    expect(ACTIONS).toHaveLength(64);
+  test('the table covers all 65 mapped actions (NG-588 adds the evidence category write; NG-464 adds the two task writes; NG-420 adds the decline pair; Y-3 appendix A minus the portal and two reads, plus 8 the inventory mis-marked, plus updateRelationship, plus the 2 seat confirmations)', () => {
+    expect(ACTIONS).toHaveLength(65);
   });
 
   for (const [name, permission, call] of ACTIONS) {

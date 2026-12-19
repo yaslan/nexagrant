@@ -1,4 +1,5 @@
 import { evidenceBadge } from './evidence-status';
+import { evidenceCategoryOf, type EvidenceCategoryCode } from './evidence-verification';
 
 export interface HealthScoreResult {
   score: number;
@@ -21,11 +22,46 @@ export interface MinimalEvidenceItem {
   title?: string;
 }
 
-const CORE_DOC_TYPES = [
-  { key: 'CORPORATE_IDENTITY', labelTr: 'Ticaret Sicil / Faaliyet Belgesi', labelEn: 'Trade Registry / Activity Cert' },
-  { key: 'SME_DECLARATION', labelTr: 'KOBİ Beyannamesi (SME Declaration)', labelEn: 'SME Declaration' },
-  { key: 'FINANCIAL', labelTr: 'Son Yıl Bilanço / Bağımsız Denetim', labelEn: 'Audit Balance Sheet' },
-  { key: 'ETHICS_GEP', labelTr: 'Gender Equality Plan (GEP) / Etik Uyum', labelEn: 'Gender Equality Plan (GEP)' },
+/** An SME declaration is filed under CAT-01 with the trade registry; its title tells them apart. */
+const SME_TITLE = /kob[iİı]|\bsme\b/i;
+
+/**
+ * The documents every EU application asks for, and which evidence category satisfies each
+ * (NG-588). The check used to look for the key text ("CORPORATE_IDENTITY") inside the
+ * category, but categories are stored as CAT-01..CAT-08, so no upload ever satisfied it and
+ * the list said "missing" forever. Only a verified, unexpired document counts: an unchecked
+ * upload is not a document the tenant can rely on (CLAUDE.md §7).
+ */
+const CORE_DOC_TYPES: ReadonlyArray<{
+  key: string;
+  labelTr: string;
+  labelEn: string;
+  matches: (category: EvidenceCategoryCode | null, title: string) => boolean;
+}> = [
+  {
+    key: 'CORPORATE_IDENTITY',
+    labelTr: 'Ticaret Sicil / Faaliyet Belgesi',
+    labelEn: 'Trade Registry / Activity Cert',
+    matches: (c, title) => c === 'CAT-01' && !SME_TITLE.test(title),
+  },
+  {
+    key: 'SME_DECLARATION',
+    labelTr: 'KOBİ Beyannamesi (SME Declaration)',
+    labelEn: 'SME Declaration',
+    matches: (c, title) => c === 'CAT-01' && SME_TITLE.test(title),
+  },
+  {
+    key: 'FINANCIAL',
+    labelTr: 'Son Yıl Bilanço / Bağımsız Denetim',
+    labelEn: 'Audit Balance Sheet',
+    matches: (c) => c === 'CAT-02',
+  },
+  {
+    key: 'ETHICS_GEP',
+    labelTr: 'Gender Equality Plan (GEP) / Etik Uyum',
+    labelEn: 'Gender Equality Plan (GEP)',
+    matches: (c) => c === 'CAT-06',
+  },
 ];
 
 /**
@@ -71,14 +107,14 @@ export function calculateEvidenceHealthScore(items: MinimalEvidenceItem[]): Heal
     // not readiness, and reporting it as such is what CLAUDE.md §7 forbids.
   });
 
-  // Check core document presence
+  // Core documents: only a verified, unexpired document of the right category counts.
+  const usable = items.filter((item) => {
+    const kind = evidenceBadge(item, now).kind;
+    return kind === 'VALID' || kind === 'EXPIRING_SOON';
+  });
   const missingCoreDocs: string[] = [];
-  CORE_DOC_TYPES.forEach(core => {
-    const hasDoc = items.some(i => 
-      (i.category && i.category.toUpperCase().includes(core.key)) ||
-      (i.kind && i.kind.toUpperCase().includes(core.key)) ||
-      (i.title && i.title.toUpperCase().includes(core.key))
-    );
+  CORE_DOC_TYPES.forEach((core) => {
+    const hasDoc = usable.some((i) => core.matches(evidenceCategoryOf(i), i.title ?? ''));
     if (!hasDoc) {
       missingCoreDocs.push(core.labelTr);
     }

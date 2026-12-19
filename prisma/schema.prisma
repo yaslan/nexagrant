@@ -1956,6 +1956,12 @@ model Evidence {
   orgType            OrgType?
   orgTypeSource      EvidenceOrgTypeSource?
 
+  // Who moved `status` out of UNVERIFIED, and when (NG-588). Both NULL until a member
+  // verifies or rejects the document in the drawer; RESET clears them again.
+  // prisma/migrations/add-evidence-verified-by.sql
+  verifiedBy         String?
+  verifiedAt         DateTime?
+
   // YZ & OCR Metadata
   ocrText            String?              @db.Text
   extractedFields    Json                 @default("{}")
