@@ -571,14 +571,20 @@ export async function verifyEvidenceAction(input: unknown) {
       if (refusal) return { kind: 'refused', error: refusal };
       // `updateMany` so the tenant id is part of the WHERE clause; `update` only
       // accepts a unique selector and would flip another tenant's row.
-      const result = await tx.evidence.updateMany({
-        where: {
-          id: evidenceId,
-          tenantId,
-          ...(decision === 'VERIFY' && row.r2ObjectKey ? { scanStatus: 'CLEAN' as const } : {}),
-        },
-        data: fields,
-      });
+      // Verifying a stored file re-checks CLEAN in the same statement, so a scan
+      // result that changed after the read above cannot be verified over. Two
+      // literal wheres, not a conditional spread: every key is visibly present
+      // (tests/where-guard-src.test.ts).
+      const result =
+        decision === 'VERIFY' && row.r2ObjectKey
+          ? await tx.evidence.updateMany({
+              where: { id: evidenceId, tenantId, scanStatus: 'CLEAN' },
+              data: fields,
+            })
+          : await tx.evidence.updateMany({
+              where: { id: evidenceId, tenantId },
+              data: fields,
+            });
       return { kind: 'updated', count: result.count };
     });
   } catch (error) {
