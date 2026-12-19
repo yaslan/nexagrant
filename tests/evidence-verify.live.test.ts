@@ -96,7 +96,7 @@ let seq = 0;
 
 const select = { status: true, verifiedBy: true, verifiedAt: true, category: true, scanStatus: true } as const;
 const read = (id: string) =>
-  admin!.evidence.findFirst({ where: { id, tenantId: requireId(tenantId, 'tenantId') }, select });
+  admin!.evidence.findFirst({ where: { id: requireId(id, 'id'), tenantId: requireId(tenantId, 'tenantId') }, select });
 
 async function seed(data: { scanStatus?: 'CLEAN' | 'PENDING'; status?: string; category?: string; withFile?: boolean }) {
   const t = requireId(tenantId, 'tenantId');
@@ -182,7 +182,7 @@ describe('M-1: the scan state is re-checked in the UPDATE', () => {
   test('a scan that turns PENDING between read and write is not verified over', async () => {
     const id = await seed({ scanStatus: 'CLEAN' });
     state.afterRead = async () => {
-      await admin!.evidence.updateMany({ where: { id, tenantId: requireId(tenantId, 'tenantId') }, data: { scanStatus: 'PENDING' } });
+      await admin!.evidence.updateMany({ where: { id: requireId(id, 'id'), tenantId: requireId(tenantId, 'tenantId') }, data: { scanStatus: 'PENDING' } });
     };
     expect(await evidence.verifyEvidenceAction({ evidenceId: id, decision: 'VERIFY', expectedStatus: 'UNVERIFIED' })).toEqual({
       success: false,
@@ -215,7 +215,7 @@ describe('L-1: a decision on an out-of-date status is refused', () => {
   test('another decision lands between read and write', async () => {
     const id = await seed({ scanStatus: 'CLEAN' });
     state.afterRead = async () => {
-      await admin!.evidence.updateMany({ where: { id, tenantId: requireId(tenantId, 'tenantId') }, data: { status: 'REJECTED' } });
+      await admin!.evidence.updateMany({ where: { id: requireId(id, 'id'), tenantId: requireId(tenantId, 'tenantId') }, data: { status: 'REJECTED' } });
     };
     expect(await evidence.verifyEvidenceAction({ evidenceId: id, decision: 'VERIFY', expectedStatus: 'UNVERIFIED' })).toEqual({
       success: false,
