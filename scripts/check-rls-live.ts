@@ -388,15 +388,31 @@ async function populatedTables(
 }
 
 /**
- * NG-584 test seam, inert unless RLS_VERIFY_TEST_PAUSE_FILE is set. The live test
- * (tests/rls-verify-positive-read-race.live.test.ts) reads `<file>.ready`, commits deletions
- * in the window before the positive read, then creates `<file>.go`. It makes the race of the
- * NG-575 red gate reproducible instead of timing-dependent. Never set in a real gate run.
+ * NG-584: the tenant with the most non-null rows in `table`, read on `client` (the snapshot the
+ * caller is in). Same choice as populatedTables, so the sample is the one the gate would pick.
  */
-async function testPauseBeforePositiveRead(sample: Populated | undefined): Promise<void> {
+async function busiestTenant(
+  client: pg.Client,
+  table: string
+): Promise<{ tenantId: string; rows: number } | null> {
+  const { rows } = await client.query<{ tid: string; n: number }>(
+    `select "tenantId" as tid, count(*)::int as n from ${quoteIdent(table)}
+      where "tenantId" is not null group by 1 order by n desc limit 1`
+  );
+  const first = rows[0];
+  return first ? { tenantId: first.tid, rows: first.n } : null;
+}
+
+/**
+ * NG-584 test seam, inert unless RLS_VERIFY_TEST_PAUSE_FILE is set. Called between the tenant pick
+ * and the positive read. The live test (tests/rls-verify-positive-read-race.live.test.ts) reads
+ * `<file>.ready`, commits deletions of the picked tenant's rows, then creates `<file>.go`. This
+ * makes the NG-575 race reproducible instead of timing-dependent. Never set in a real gate run.
+ */
+async function testPauseBeforePositiveRead(picked: { table: string; tenantId: string; rows: number }): Promise<void> {
   const base = process.env.RLS_VERIFY_TEST_PAUSE_FILE;
   if (!base) return;
-  writeFileSync(`${base}.ready`, JSON.stringify(sample ? { table: sample.table, tenantId: sample.tenantId, rows: sample.rows } : null));
+  writeFileSync(`${base}.ready`, JSON.stringify(picked));
   for (let i = 0; i < 2400 && !existsSync(`${base}.go`); i += 1) {
     await new Promise((r) => setTimeout(r, 50));
   }
@@ -479,24 +495,36 @@ async function probeIsolation(
 
   // 2. Positive read: with the right tenant set, the same table must be visible.
   //    Without this, a connection pointed at an empty database would "pass".
+  //    NG-584: the tenant is picked AND read in one shared snapshot (NG-569 pattern). Picked on
+  //    one moment and read on another, a commit that removed the picked tenant's rows in between
+  //    read 0 on the right tenant, a red gate with no leak behind it.
   const sample = populated[0];
   if (sample) {
-    await m.query('BEGIN');
+    await beginSharedSnapshot(truth, m);
     try {
-      await m.query(`select set_config('app.tenant_id', $1, true)`, [sample.tenantId]);
-      const { rows } = await m.query<{ n: string }>(
-        `select count(*)::int as n from ${quoteIdent(sample.table)}`
-      );
-      const seen = Number(rows[0]?.n ?? 0);
-      if (seen === 0) {
-        failures.push(
-          `${sample.table}: DOĞRU kiracı bağlamında da 0 satır okunuyor — ölçüm geçersiz (yetki/veri sorunu), izolasyon kanıtlanmadı.`
-        );
+      const picked = await busiestTenant(truth, sample.table);
+      if (!picked) {
+        checks.push(`okuma (pozitif): ${sample.table} ölçüm anında kiracı satırı içermiyor (ortak snapshot) — atlandı`);
       } else {
-        checks.push(`okuma (pozitif): ${sample.table} kendi kiracısı bağlamında ${seen} satır döndü`);
+        await testPauseBeforePositiveRead({ table: sample.table, tenantId: picked.tenantId, rows: picked.rows });
+        await m.query(`select set_config('app.tenant_id', $1, true)`, [picked.tenantId]);
+        const { rows } = await m.query<{ n: string }>(
+          `select count(*)::int as n from ${quoteIdent(sample.table)}`
+        );
+        const seen = Number(rows[0]?.n ?? 0);
+        if (seen !== picked.rows) {
+          failures.push(
+            seen === 0
+              ? `${sample.table}: DOĞRU kiracı bağlamında da 0 satır okunuyor — ölçüm geçersiz (yetki/veri sorunu), izolasyon kanıtlanmadı.`
+              : `${sample.table}: DOĞRU kiracı bağlamında ${seen}/${picked.rows} satır okunuyor (tek snapshot) — görünürlük ${seen < picked.rows ? 'eksik' : 'fazla'}, ölçüm geçersiz.`
+          );
+        } else {
+          checks.push(`okuma (pozitif): ${sample.table} kendi kiracısı bağlamında ${seen} satır döndü (sahip sayımıyla tek snapshot)`);
+        }
       }
     } finally {
       await m.query('ROLLBACK');
+      await truth.query('ROLLBACK');
     }
   }
 
@@ -2493,7 +2521,6 @@ async function main() {
     const sys = sealer.client;
 
     const populated = await populatedTables(truth.client, models, existing);
-    await testPauseBeforePositiveRead(populated[0]);
     const { failures, checks } = await probeIsolation(
       measurer.client,
       populated,
