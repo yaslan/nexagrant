@@ -4,7 +4,7 @@ import pg from 'pg';
 import { afterAll, describe, expect, it } from 'vitest';
 import { envValue } from './helpers/dotenv';
 import { skipOrFailInCi } from './helpers/live-db-role';
-import { EXPERT_DIRECTORY_POLICY_LOCK, PUBLIC_LEAD_TABLE_LOCK, withTestDbLocks } from './helpers/test-db-lock';
+import { INTAKE_DDL_LOCKS, withTestDbLocks } from './helpers/test-db-lock';
 
 /**
  * NG-528: `ops.sh verify` runs check-rls-live with DATABASE_URL = fabrika_app. The populated tables
@@ -22,9 +22,13 @@ const owner = new pg.Client({ connectionString: OWNER_URL ?? 'postgresql://local
 const HAS_DB = Boolean(OWNER_URL && RLS_URL) && (await owner.connect().then(() => true).catch(() => false));
 if (!HAS_DB) skipOrFailInCi(SUITE, 'DATABASE_URL / DATABASE_URL_RLS_TEST is not set, or Postgres is unreachable');
 
-/** Under the locks of the tests that commit a mutated policy, so their mutation is not what we measure. */
+/**
+ * Under the locks of the tests that commit a mutated policy, so their mutation is not what we measure.
+ * NG-575: all of INTAKE_DDL_LOCKS (not only PUBLIC and EXPERT): the run reads CookieConsentRecord and
+ * ExpertPreRegAttempt too, and an unlocked read of those tables deadlocked with the intake restore.
+ */
 function rlsVerifyAsAppRole(ownerUrl: string): Promise<{ status: number | null; out: string }> {
-  return withTestDbLocks(OWNER_URL!, [PUBLIC_LEAD_TABLE_LOCK, EXPERT_DIRECTORY_POLICY_LOCK], async () => {
+  return withTestDbLocks(OWNER_URL!, INTAKE_DDL_LOCKS, async () => {
     const run = spawnSync(TSX, ['scripts/check-rls-live.ts', '--require-db'], {
       cwd: REPO,
       // '' rather than unset: the script would otherwise fall back to the .env file.

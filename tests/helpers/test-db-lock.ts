@@ -101,6 +101,27 @@ export async function holdTestDbLock(url: string, name: string): Promise<() => P
 }
 
 /**
+ * NG-575: the same as holdTestDbLock, for several locks at once, held from a `beforeAll` to its
+ * `afterAll`. They are taken in the order given, on one connection; the release closes it, which
+ * drops every session lock it holds. A file holds INTAKE_DDL_LOCKS (lock order: see
+ * COOKIE_CONSENT_RECORD_LOCK) so a `rls:verify` measurement in it never reads a table while another
+ * file rewrites that table's policies (the deadlock and the "tenant isolation not applied" run).
+ */
+export async function holdTestDbLocks(url: string, names: readonly string[]): Promise<() => Promise<void>> {
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  try {
+    for (const name of names) await client.query('SELECT pg_advisory_lock(hashtext($1))', [testDbLockKey(name)]);
+  } catch (error) {
+    await client.end().catch(() => {});
+    throw error;
+  }
+  return async () => {
+    await client.end().catch(() => {});
+  };
+}
+
+/**
  * purgeExpiredInterregText() is cross-tenant and date-driven: a run from one live file empties the
  * due texts another file is counting. m17-text-retention.live and m17-interreg-fo191.live hold this
  * for their whole file (beforeAll → afterAll), so neither one's purge can take the other's rows.
