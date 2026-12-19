@@ -10,5 +10,6 @@
 -- DESTRUCTIVE for the verifier record only: who verified a document and when is dropped.
 -- Evidence.status (the verification result itself) is untouched. Idempotent: IF EXISTS.
 
+ALTER TABLE "Evidence" ALTER COLUMN "status" SET DEFAULT 'VALID';
 ALTER TABLE "Evidence" DROP COLUMN IF EXISTS "verifiedAt";
 ALTER TABLE "Evidence" DROP COLUMN IF EXISTS "verifiedBy";

@@ -476,6 +476,8 @@ export async function createEvidence(formData: FormData) {
         fileUrl: null,
         ocrText: extracted.ocrSummary,
         tags: extracted.tags,
+        // NG-588 B-1: same as the presigned path. Nobody has checked an upload yet.
+        status: 'UNVERIFIED',
         createdBy: userId,
       },
       })
@@ -553,20 +555,26 @@ export async function verifyEvidenceAction(input: unknown) {
   const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
   const parsed = EvidenceVerifyInputSchema.safeParse(input);
   if (!parsed.success) return { success: false as const, error: 'invalid_input' as const };
-  const { evidenceId, decision } = parsed.data;
+  const { evidenceId, decision, expectedStatus } = parsed.data;
   // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18).
   if (!isPresentId(evidenceId)) return { success: false as const, error: 'invalid_input' as const };
 
   const fields = verificationFields(decision, userId);
-  type Outcome = { kind: 'not_found' } | { kind: 'refused'; error: VerificationRefusal } | { kind: 'updated'; count: number };
+  type Outcome =
+    | { kind: 'not_found' }
+    | { kind: 'refused'; error: VerificationRefusal | 'stale' }
+    | { kind: 'updated'; count: number };
   let outcome: Outcome;
   try {
     outcome = await withTenant<Outcome>(tenantId, async (tx) => {
       const row = await tx.evidence.findFirst({
         where: { id: evidenceId, tenantId },
-        select: { r2ObjectKey: true, scanStatus: true },
+        select: { r2ObjectKey: true, scanStatus: true, status: true },
       });
       if (!row) return { kind: 'not_found' };
+      // NG-588 L-1: the drawer decided on the status it showed. If someone else decided
+      // since, refuse instead of silently overwriting their decision.
+      if (row.status !== expectedStatus) return { kind: 'refused', error: 'stale' };
       const refusal = verificationRefusal(decision, row);
       if (refusal) return { kind: 'refused', error: refusal };
       // `updateMany` so the tenant id is part of the WHERE clause; `update` only
@@ -574,17 +582,29 @@ export async function verifyEvidenceAction(input: unknown) {
       // Verifying a stored file re-checks CLEAN in the same statement, so a scan
       // result that changed after the read above cannot be verified over. Two
       // literal wheres, not a conditional spread: every key is visibly present
-      // (tests/where-guard-src.test.ts).
+      // (tests/where-guard-src.test.ts). `status: row.status` is the optimistic guard
+      // (L-1): a decision written between the read and this UPDATE makes it match nothing.
       const result =
         decision === 'VERIFY' && row.r2ObjectKey
           ? await tx.evidence.updateMany({
-              where: { id: evidenceId, tenantId, scanStatus: 'CLEAN' },
+              where: { id: evidenceId, tenantId, status: row.status, scanStatus: 'CLEAN' },
               data: fields,
             })
           : await tx.evidence.updateMany({
-              where: { id: evidenceId, tenantId },
+              where: { id: evidenceId, tenantId, status: row.status },
               data: fields,
             });
+      if (result.count === 0) {
+        // Tell the two misses apart by reading the row again.
+        const now = await tx.evidence.findFirst({
+          where: { id: evidenceId, tenantId },
+          select: { scanStatus: true, status: true },
+        });
+        if (now && now.status === row.status && decision === 'VERIFY' && row.r2ObjectKey && now.scanStatus !== 'CLEAN') {
+          return { kind: 'refused', error: 'scan_not_clean' };
+        }
+        return { kind: 'refused', error: 'stale' };
+      }
       return { kind: 'updated', count: result.count };
     });
   } catch (error) {
@@ -593,7 +613,6 @@ export async function verifyEvidenceAction(input: unknown) {
   }
   if (outcome.kind === 'not_found') return { success: false as const, error: 'not_found' as const };
   if (outcome.kind === 'refused') return { success: false as const, error: outcome.error };
-  if (outcome.count === 0) return { success: false as const, error: 'scan_not_clean' as const };
 
   revalidatePath('/[locale]/(app)/[workspace]/evidence', 'page');
   return {
@@ -609,34 +628,56 @@ export async function verifyEvidenceAction(input: unknown) {
  *
  * zod limits the category to CAT-01..CAT-08 and the legacy `kind` follows it, so the two cannot
  * disagree. The stored file is not moved: its key keeps the category it was uploaded under and
- * stays readable through the download route, which looks the row up by id. Verification is about
- * the document, not its shelf, so the status is left as it was.
+ * stays readable through the download route, which looks the row up by id.
+ *
+ * NG-588 M-2 (owner decision A): the health score matches core documents by category, so the
+ * category is part of what a reviewer verified. Moving a document to another category returns it
+ * to UNVERIFIED and clears who decided; picking the category it already has changes nothing.
  */
 export async function setEvidenceCategoryAction(input: unknown) {
-  const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+  const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
   const parsed = EvidenceCategoryInputSchema.safeParse(input);
   if (!parsed.success) return { success: false as const, error: 'invalid_input' as const };
   const { evidenceId, category } = parsed.data;
   if (!isPresentId(evidenceId)) return { success: false as const, error: 'invalid_input' as const };
   const kind = EVIDENCE_CATEGORY_KINDS[category];
 
-  let updated = 0;
+  const reset = verificationFields('RESET', userId);
+  type Saved = { status: string; verifiedBy: string | null; verifiedAt: Date | null } | null;
+  let saved: Saved = null;
   try {
-    updated = await withTenant<number>(tenantId, async (tx) => {
+    saved = await withTenant<Saved>(tenantId, async (tx) => {
+      const row = await tx.evidence.findFirst({
+        where: { id: evidenceId, tenantId },
+        select: { category: true, status: true, verifiedBy: true, verifiedAt: true },
+      });
+      if (!row) return null;
+      if (row.category === category) {
+        // Same shelf: only the legacy `kind` is brought in line; the decision stands.
+        await tx.evidence.updateMany({ where: { id: evidenceId, tenantId }, data: { kind } });
+        return { status: row.status, verifiedBy: row.verifiedBy, verifiedAt: row.verifiedAt };
+      }
       const result = await tx.evidence.updateMany({
         where: { id: evidenceId, tenantId },
-        data: { category, kind },
+        data: { category, kind, ...reset },
       });
-      return result.count;
+      return result.count === 0 ? null : reset;
     });
   } catch (error) {
     console.warn(`[setEvidenceCategoryAction] DB error: ${errorMessage(error)}`);
     return { success: false as const, error: 'save_failed' as const };
   }
-  if (updated === 0) return { success: false as const, error: 'not_found' as const };
+  if (!saved) return { success: false as const, error: 'not_found' as const };
 
   revalidatePath('/[locale]/(app)/[workspace]/evidence', 'page');
-  return { success: true as const, category, kind };
+  return {
+    success: true as const,
+    category,
+    kind,
+    status: saved.status,
+    verifiedBy: saved.verifiedBy,
+    verifiedAt: saved.verifiedAt ? saved.verifiedAt.toISOString() : null,
+  };
 }
 
 /**
@@ -694,6 +735,7 @@ export async function getHealthScoreAction(): Promise<HealthScoreResult> {
           status: true,
           validUntil: true,
           title: true,
+          verifiedAt: true,
         },
       })
     );

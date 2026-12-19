@@ -20,11 +20,15 @@ describe('verification decisions', () => {
   });
 
   it('accepts only the three decisions — no free status string reaches the column', () => {
-    expect(EvidenceVerifyInputSchema.safeParse({ evidenceId: 'ev-1', decision: 'VERIFY' }).success).toBe(true);
-    expect(EvidenceVerifyInputSchema.safeParse({ evidenceId: 'ev-1', decision: 'verified' }).success).toBe(false);
-    expect(EvidenceVerifyInputSchema.safeParse({ evidenceId: 'ev-1', decision: 'VALID' }).success).toBe(false);
-    expect(EvidenceVerifyInputSchema.safeParse({ evidenceId: '', decision: 'VERIFY' }).success).toBe(false);
-    expect(EvidenceVerifyInputSchema.safeParse({ evidenceId: 'ev-1', decision: 'VERIFY', status: 'VALID' }).success).toBe(false);
+    const ok = { evidenceId: 'ev-1', decision: 'VERIFY', expectedStatus: 'UNVERIFIED' };
+    expect(EvidenceVerifyInputSchema.safeParse(ok).success).toBe(true);
+    expect(EvidenceVerifyInputSchema.safeParse({ ...ok, decision: 'verified' }).success).toBe(false);
+    expect(EvidenceVerifyInputSchema.safeParse({ ...ok, decision: 'VALID' }).success).toBe(false);
+    expect(EvidenceVerifyInputSchema.safeParse({ ...ok, evidenceId: '' }).success).toBe(false);
+    expect(EvidenceVerifyInputSchema.safeParse({ ...ok, status: 'VALID' }).success).toBe(false);
+    // L-1: the status the drawer showed is required.
+    expect(EvidenceVerifyInputSchema.safeParse({ evidenceId: 'ev-1', decision: 'VERIFY' }).success).toBe(false);
+    expect(EvidenceVerifyInputSchema.safeParse({ ...ok, expectedStatus: '' }).success).toBe(false);
   });
 
   it('records who decided and when, and RESET clears both', () => {
@@ -65,12 +69,20 @@ describe('category', () => {
 });
 
 describe('core document list (NG-588)', () => {
+  const at = '2026-12-19T18:00:00Z';
   const full = [
-    { id: 'a', category: 'CAT-01', title: 'Ticaret Sicil Gazetesi', status: 'VALID', validUntil: null },
-    { id: 'b', category: 'CAT-01', title: 'KOBİ Beyannamesi 2026', status: 'VALID', validUntil: null },
-    { id: 'c', category: 'CAT-02', title: 'Bilanço 2025', status: 'VALID', validUntil: null },
-    { id: 'd', category: 'CAT-06', title: 'GEP', status: 'VALID', validUntil: null },
+    { id: 'a', category: 'CAT-01', title: 'Ticaret Sicil Gazetesi', status: 'VALID', validUntil: null, verifiedAt: at },
+    { id: 'b', category: 'CAT-01', title: 'KOBİ Beyannamesi 2026', status: 'VALID', validUntil: null, verifiedAt: at },
+    { id: 'c', category: 'CAT-02', title: 'Bilanço 2025', status: 'VALID', validUntil: null, verifiedAt: at },
+    { id: 'd', category: 'CAT-06', title: 'GEP', status: 'VALID', validUntil: null, verifiedAt: at },
   ];
+
+  it('does not count a VALID status nobody decided on (old column default, no verifiedAt) — B-1', () => {
+    const legacy = full.map((i) => ({ ...i, verifiedAt: null }));
+    expect(calculateEvidenceHealthScore(legacy).missingCoreDocs).toHaveLength(4);
+    const oneLegacy = full.map((i) => (i.id === 'c' ? { ...i, verifiedAt: null } : i));
+    expect(calculateEvidenceHealthScore(oneLegacy).missingCoreDocs).toEqual(['Son Yıl Bilanço / Bağımsız Denetim']);
+  });
 
   it('is complete when each core category holds a verified document', () => {
     expect(calculateEvidenceHealthScore(full).missingCoreDocs).toEqual([]);

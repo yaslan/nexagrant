@@ -692,7 +692,8 @@
       "reject": "Reddet",
       "reset": "Kararı geri al",
       "scanNotClean": "Dosyanın virüs taraması henüz temiz sonuçlanmadı; temiz çıkmadan belge doğrulanamaz.",
-      "saveFailed": "Doğrulama kaydedilemedi. Değişiklik yapılmadı; yeniden deneyin."
+      "saveFailed": "Doğrulama kaydedilemedi. Değişiklik yapılmadı; yeniden deneyin.",
+      "stale": "Bu belgenin doğrulaması bu arada başka biri tarafından değiştirildi. Güncel durumu görmek için sayfayı yenileyin."
     },
     "category": {
       "label": "Kategori",

@@ -692,7 +692,8 @@
       "reject": "Reject",
       "reset": "Undo decision",
       "scanNotClean": "The file's virus scan has not come back clean yet; the document cannot be verified until it does.",
-      "saveFailed": "The verification could not be saved. Nothing changed; try again."
+      "saveFailed": "The verification could not be saved. Nothing changed; try again.",
+      "stale": "Someone else changed this document's verification in the meantime. Reload the page to see the current state."
     },
     "category": {
       "label": "Category",

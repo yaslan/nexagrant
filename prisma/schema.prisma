@@ -1923,7 +1923,7 @@ model Evidence {
   validFrom          DateTime?
   validUntil         DateTime?
   confidentiality    String               @default("INTERNAL") // PUBLIC | CONSORTIUM | INTERNAL | RESTRICTED
-  status             String               @default("VALID") // UNVERIFIED | VALID | EXPIRING_SOON | EXPIRED | REJECTED
+  status             String               @default("UNVERIFIED") // UNVERIFIED | VALID | EXPIRING_SOON | EXPIRED | REJECTED — NG-588: default was VALID
   version            Int                  @default(1)
   
   // Cloudflare R2 Depolama Bilgileri

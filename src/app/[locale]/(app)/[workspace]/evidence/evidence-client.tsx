@@ -508,11 +508,19 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
       setDocSaving(false);
     }
   };
-  const handleDecision = async (id: string, decision: EvidenceDecision) => {
-    const res = await runDocAction(() => verifyEvidenceAction({ evidenceId: id, decision }));
+  const handleDecision = async (id: string, decision: EvidenceDecision, expectedStatus: string) => {
+    const res = await runDocAction(() => verifyEvidenceAction({ evidenceId: id, decision, expectedStatus }));
     if (!res) return;
     if (!res.success) {
-      setDocError(t(res.error === 'scan_not_clean' ? 'verify.scanNotClean' : 'verify.saveFailed'));
+      setDocError(
+        t(
+          res.error === 'scan_not_clean'
+            ? 'verify.scanNotClean'
+            : res.error === 'stale'
+              ? 'verify.stale'
+              : 'verify.saveFailed',
+        ),
+      );
       return;
     }
     applyPatch(id, { status: res.status, verifiedBy: res.verifiedBy, verifiedAt: res.verifiedAt });
@@ -524,7 +532,13 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
       setDocError(t('category.saveFailed'));
       return;
     }
-    applyPatch(id, { category: res.category, kind: res.kind });
+    applyPatch(id, {
+      category: res.category,
+      kind: res.kind,
+      status: res.status,
+      verifiedBy: res.verifiedBy,
+      verifiedAt: res.verifiedAt,
+    });
   };
 
   const exportCSV = () => {
@@ -1101,12 +1115,13 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
                       <p className="text-amber text-[11px]">{t('verify.scanNotClean')}</p>
                     )}
                     <div className="flex flex-wrap gap-2">
-                      {!isVerifiedStatus(selectedDoc.status) && (
+                      {/* A legacy VALID row nobody decided on (no verifiedAt) can be verified too (NG-588 B-1). */}
+                      {(!isVerifiedStatus(selectedDoc.status) || !selectedDoc.verifiedAt) && (
                         <button
                           type="button"
                           data-testid="evidence-verify"
                           disabled={docSaving || (!!selectedDoc.r2ObjectKey && selectedDoc.scanStatus !== 'CLEAN')}
-                          onClick={() => void handleDecision(selectedDoc.id, 'VERIFY')}
+                          onClick={() => void handleDecision(selectedDoc.id, 'VERIFY', selectedDoc.status ?? 'UNVERIFIED')}
                           className="bg-good text-white font-bold py-2 px-3 rounded-xl hover:opacity-90 transition disabled:opacity-50 flex items-center gap-1.5"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
@@ -1118,7 +1133,7 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
                           type="button"
                           data-testid="evidence-reject"
                           disabled={docSaving}
-                          onClick={() => void handleDecision(selectedDoc.id, 'REJECT')}
+                          onClick={() => void handleDecision(selectedDoc.id, 'REJECT', selectedDoc.status ?? 'UNVERIFIED')}
                           className="text-bad border border-bad/30 hover:bg-bad/10 font-bold py-2 px-3 rounded-xl transition disabled:opacity-50"
                         >
                           {t('verify.reject')}
@@ -1129,7 +1144,7 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
                           type="button"
                           data-testid="evidence-reset"
                           disabled={docSaving}
-                          onClick={() => void handleDecision(selectedDoc.id, 'RESET')}
+                          onClick={() => void handleDecision(selectedDoc.id, 'RESET', selectedDoc.status ?? 'UNVERIFIED')}
                           className="text-muted border border-border hover:text-ink font-bold py-2 px-3 rounded-xl transition disabled:opacity-50"
                         >
                           {t('verify.reset')}

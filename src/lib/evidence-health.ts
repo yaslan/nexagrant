@@ -20,6 +20,8 @@ export interface MinimalEvidenceItem {
   status?: string;
   validUntil?: Date | string | null;
   title?: string;
+  /** Set only when a member verified (or rejected) the document (NG-588). */
+  verifiedAt?: Date | string | null;
 }
 
 /** An SME declaration is filed under CAT-01 with the trade registry; its title tells them apart. */
@@ -108,9 +110,12 @@ export function calculateEvidenceHealthScore(items: MinimalEvidenceItem[]): Heal
   });
 
   // Core documents: only a verified, unexpired document of the right category counts.
+  // "Verified" means a member is on record as having decided (verifiedAt): a VALID status
+  // left by the old column default, which nobody chose, does not satisfy a core document
+  // (NG-588 B-1, CLAUDE.md §7).
   const usable = items.filter((item) => {
     const kind = evidenceBadge(item, now).kind;
-    return kind === 'VALID' || kind === 'EXPIRING_SOON';
+    return (kind === 'VALID' || kind === 'EXPIRING_SOON') && item.verifiedAt != null;
   });
   const missingCoreDocs: string[] = [];
   CORE_DOC_TYPES.forEach((core) => {

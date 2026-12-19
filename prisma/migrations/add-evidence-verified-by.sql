@@ -24,3 +24,7 @@
 
 ALTER TABLE "Evidence" ADD COLUMN IF NOT EXISTS "verifiedBy" TEXT;
 ALTER TABLE "Evidence" ADD COLUMN IF NOT EXISTS "verifiedAt" TIMESTAMP(3);
+
+-- NG-588 B-1: a new row starts UNVERIFIED. The old default VALID claimed a check nobody made.
+-- Existing rows are not touched (see above); idempotent.
+ALTER TABLE "Evidence" ALTER COLUMN "status" SET DEFAULT 'UNVERIFIED';

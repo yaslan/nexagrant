@@ -285,7 +285,7 @@ const CASES: Case[] = [
   ['m10 createNewVersion', (id) => m10.createNewVersion(id), refused],
   ['m10 submitDualApprovalAction', (id) => m10.submitDualApprovalAction(id), refused],
   ['m10 departmentApproveAction', (id) => m10.departmentApproveAction(id, 'TECHNICAL' as never), refused],
-  ['evidence verifyEvidenceAction', (id) => evidence.verifyEvidenceAction({ evidenceId: id, decision: 'VERIFY' }), refused],
+  ['evidence verifyEvidenceAction', (id) => evidence.verifyEvidenceAction({ evidenceId: id, decision: 'VERIFY', expectedStatus: 'UNVERIFIED' }), refused],
   ['evidence setEvidenceCategoryAction', (id) => evidence.setEvidenceCategoryAction({ evidenceId: id, category: 'CAT-08' }), refused],
   ['evidence deleteEvidence', (id) => evidence.deleteEvidence(id), refused],
   ['pipeline assignOpportunityOwner', (id) => pipeline.assignOpportunityOwner({ opportunityId: id, ownerId: 'x', ownerName: 'X' }), refused],
@@ -362,7 +362,8 @@ describe('the same paths still write one row when given a real id', () => {
     expect(await admin!.followupDoc.count({ where: { tenantId: t, signedAt: { not: null } } })).toBe(1);
 
     // NG-588: the decision, not a client string, sets the status; a row without a stored file has no scan to wait for.
-    expect(await evidence.verifyEvidenceAction({ evidenceId: ids.evidence[0]!, decision: 'REJECT' })).toMatchObject({ success: true, status: 'REJECTED' });
+    const seen = (await admin!.evidence.findUnique({ where: { id: ids.evidence[0]! }, select: { status: true } }))!.status;
+    expect(await evidence.verifyEvidenceAction({ evidenceId: ids.evidence[0]!, decision: 'REJECT', expectedStatus: seen })).toMatchObject({ success: true, status: 'REJECTED' });
     expect(await admin!.evidence.count({ where: { tenantId: t, status: 'REJECTED' } })).toBe(1);
 
     // One step forward, as a real move has to be: G3 is the next stage after G2 (NG-25).

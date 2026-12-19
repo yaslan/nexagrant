@@ -134,7 +134,7 @@ const ACTIONS: [string, Action, () => Promise<unknown>][] = [
   ['evidence.createEvidence', 'edit_proposal', () => evidence.createEvidence(form())],
   ['evidence.deleteEvidence', 'edit_proposal', () => evidence.deleteEvidence('ev-1')],
   ['evidence.setEvidenceCategoryAction', 'edit_proposal', () => evidence.setEvidenceCategoryAction({ evidenceId: 'ev-1', category: 'CAT-08' })],
-  ['evidence.verifyEvidenceAction', 'edit_proposal', () => evidence.verifyEvidenceAction({ evidenceId: 'ev-1', decision: 'VERIFY' })],
+  ['evidence.verifyEvidenceAction', 'edit_proposal', () => evidence.verifyEvidenceAction({ evidenceId: 'ev-1', decision: 'VERIFY', expectedStatus: 'UNVERIFIED' })],
   // concept notes
   ['conceptNotes.createConceptNote', 'edit_proposal', () => conceptNotes.createConceptNote('opp-1', 'tpl-1')],
   ['conceptNotes.saveSectionContent', 'edit_proposal', () => conceptNotes.saveSectionContent('note-1', 's', 'md')],

@@ -52,6 +52,8 @@ export const EvidenceVerifyInputSchema = z
   .object({
     evidenceId: z.string().trim().min(1).max(64),
     decision: z.enum(EVIDENCE_DECISIONS),
+    /** The status the drawer showed when the member decided (NG-588 L-1 optimistic guard). */
+    expectedStatus: z.string().trim().min(1).max(32),
   })
   .strict();
 

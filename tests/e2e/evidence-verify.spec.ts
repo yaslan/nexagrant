@@ -12,8 +12,10 @@ import { signInAs } from './fixtures/session';
  *  1. A scanned (CLEAN) balance sheet is UNVERIFIED and the core list says the financial
  *     document is missing. The owner verifies it: the badge turns valid, the row records who and
  *     when, and the core list drops the financial entry — without a reload.
- *  2. Moving it to "Personel & CV" puts the financial entry back on the list; the row's kind follows.
- *  3. "Undo decision" returns it to UNVERIFIED and clears the verifier.
+ *  2. After a reload the decision is still there; "Undo decision" returns it to UNVERIFIED and
+ *     clears the verifier.
+ *  3. Verified again and moved to "Personel & CV": the category is part of what was verified, so the
+ *     row returns to UNVERIFIED (M-2); the financial entry comes back and the kind follows.
  *  4. A file whose scan is still PENDING cannot be verified.
  *
  * Rows carry an object key but no object: verification reads the scan state, not the file.
@@ -81,7 +83,7 @@ const row = (id: string) =>
     select: { status: true, verifiedBy: true, verifiedAt: true, category: true, kind: true },
   });
 
-test('the owner verifies a document, moves it to another category and undoes the decision', async ({ page }) => {
+test('the owner verifies a document, undoes the decision, and a category change resets it', async ({ page }) => {
   await signIn(page);
   const missing = page.getByTestId('evidence-missing-core-doc');
   await expect(missing.filter({ hasText: FINANCIAL_MISSING })).toHaveCount(1);
@@ -107,23 +109,27 @@ test('the owner verifies a document, moves it to another category and undoes the
   expect(verified?.verifiedAt).toBeInstanceOf(Date);
   await page.screenshot({ path: `${SHOTS}/02-verified.png`, fullPage: true });
 
-  // 2. Category: the financial core entry comes back once the document leaves CAT-02.
-  await page.getByTestId('evidence-category-select').selectOption('CAT-08');
-  await expect.poll(() => row(CLEAN_ROW.id)).toMatchObject({ category: 'CAT-08', kind: 'personnel', status: 'VALID' });
-  await expect(missing.filter({ hasText: FINANCIAL_MISSING })).toHaveCount(1);
-
-  // Read back from the server, not from the drawer's state.
+  // 2. Read back from the server, not from the drawer's state; then undo.
   await page.reload();
   await expectHydrated(page.getByRole('button', { name: /Belge Yükle|Upload/ }).first());
   await openDrawer(page, CLEAN_ROW.title);
-  await expect(page.getByTestId('evidence-category-select')).toHaveValue('CAT-08');
-  await expect(page.getByTestId('evidence-verification').getByTestId('evidence-badge')).toHaveAttribute('data-badge-kind', 'VALID');
-  await page.screenshot({ path: `${SHOTS}/03-category-changed.png`, fullPage: true });
-
-  // 3. Undo.
+  const badge = () => page.getByTestId('evidence-verification').getByTestId('evidence-badge');
+  await expect(badge()).toHaveAttribute('data-badge-kind', 'VALID');
   await page.getByTestId('evidence-reset').click();
-  await expect(page.getByTestId('evidence-verification').getByTestId('evidence-badge')).toHaveAttribute('data-badge-kind', 'UNVERIFIED');
+  await expect(badge()).toHaveAttribute('data-badge-kind', 'UNVERIFIED');
   await expect.poll(() => row(CLEAN_ROW.id)).toMatchObject({ status: 'UNVERIFIED', verifiedBy: null, verifiedAt: null });
+
+  // 3. Verify again, then move it out of CAT-02: the decision is undone and the financial entry is back.
+  await page.getByTestId('evidence-verify').click();
+  await expect(badge()).toHaveAttribute('data-badge-kind', 'VALID');
+  await expect(missing.filter({ hasText: FINANCIAL_MISSING })).toHaveCount(0);
+  await page.getByTestId('evidence-category-select').selectOption('CAT-08');
+  await expect
+    .poll(() => row(CLEAN_ROW.id))
+    .toMatchObject({ category: 'CAT-08', kind: 'personnel', status: 'UNVERIFIED', verifiedBy: null, verifiedAt: null });
+  await expect(badge()).toHaveAttribute('data-badge-kind', 'UNVERIFIED');
+  await expect(missing.filter({ hasText: FINANCIAL_MISSING })).toHaveCount(1);
+  await page.screenshot({ path: `${SHOTS}/03-category-changed.png`, fullPage: true });
 });
 
 test('a file whose virus scan is not clean cannot be verified', async ({ page }) => {
