@@ -81,7 +81,7 @@ Kısıt: Veritabanı içi her mekanizma (fonksiyon, GUC, tablo, imza) aynı rold
 **Enjeksiyon modeli (fabrika_app'in bu fonksiyonla yapabildikleri):**
 - Yapabildiği: geçerli bir e-posta ile **yeni** bir kullanıcı satırı oluşturmak (e-posta sahiplenme / "squatting" riski). Bu, eski `authorize` / davet akışlarının zaten yaptığı işin dar bir alt kümesidir ve kiracı verisine dokunmaz.
 - Yapamadığı: mevcut bir kullanıcıyı güncellemek, hesap bağlamak (Account), yönetici yapmak, kiracı üyeliği/rolü yazmak; `enter_system_scope` ve `system_scope_seal` çağırmak (EXECUTE yok, canlı testle doğrulandı); `fabrika_private.system_scope_key` okumak (permission denied).
-- Kalan risk (kabul edilen, izlenen): squatting. Azaltma ayrı bir iş: e-posta doğrulama akışı kullanıcı satırı oluştuktan sonra zorunlu kılınmalı (bu karar ürün tarafında, ayrı kart).
+- Kalan risk: squatting. **Kabul edilmiş risk DEĞİL** (patron kararı, 19.12.2026, NG-565 madde 4): kullanıcı satırı e-posta doğrulanmadan yaratılmaz. Uygulama ayrı kart NG-587; o kart birleşene kadar risk açık ve `rls:bypass-check` CHECK D ile izlenir (her `createIdentityUserIn` / `identity_create_user` çağıranı baseline'da, NG-565).
 
 **Doğrulama:** `tests/identity-create-user.live.test.ts` (15 durum: geçerli kayıt, 10 geçersiz girdi reddi, mühür sızıntısı yok, sahip/SECURITY DEFINER/search_path/EXECUTE ACL, imza, seal ve anahtar erişimi reddi). Mutasyon: görsel kontrolü kaldırınca iki durum kırmızı, geri alınınca yeşil. Enjeksiyon testi 6/6 korundu (`tests/system-role-injection.live.test.ts`).
 
