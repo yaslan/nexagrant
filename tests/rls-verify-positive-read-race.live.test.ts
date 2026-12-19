@@ -67,6 +67,7 @@ function startProbe(pauseFile: string): Promise<{ status: number | null; out: st
         DATABASE_URL_RLS_TEST: RLS_URL,
         OWNER_DATABASE_URL: OWNER_URL,
         RLS_VERIFY_TEST_PAUSE_FILE: pauseFile,
+        RLS_VERIFY_TEST_MODE: 'ng584-pause',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -134,8 +135,11 @@ describe.skipIf(!HAS_DB)('NG-584: ' + SUITE, () => {
     const pauseFile = join(workDir, 'pause');
     const probe = startProbe(pauseFile);
 
-    await waitForFile(`${pauseFile}.ready`, PAUSE_WAIT_MS);
-    const sample = JSON.parse(readFileSync(`${pauseFile}.ready`, 'utf8')) as { table: string; tenantId: string } | null;
+    // This test races the pick, not the snapshot: release the snapshot stage at once (the probe
+    // waits at it whenever the seam is set), then pause only at the pick stage.
+    writeFileSync(`${pauseFile}.snapshot.go`, '');
+    await waitForFile(`${pauseFile}.pick.ready`, PAUSE_WAIT_MS);
+    const sample = JSON.parse(readFileSync(`${pauseFile}.pick.ready`, 'utf8')) as { table: string; tenantId: string } | null;
     expect(sample, 'the probe picked a sample table').not.toBeNull();
     expect(sample, 'precondition: the probe samples one of the race tables for tenant A').toMatchObject({
       tenantId: RACE_A,
@@ -147,7 +151,7 @@ describe.skipIf(!HAS_DB)('NG-584: ' + SUITE, () => {
     const deleted = await owner.query(`delete from ${sampled} where "tenantId" = $1`, [RACE_A]);
     expect(deleted.rowCount ?? 0, 'the deletion really removed the sampled rows').toBeGreaterThan(0);
 
-    writeFileSync(`${pauseFile}.go`, '');
+    writeFileSync(`${pauseFile}.pick.go`, '');
     const result = await probe;
 
     expect(result.out, result.out.slice(-2000)).not.toContain('DOĞRU kiracı bağlamında da 0 satır');

@@ -54,7 +54,7 @@
  * TLS failure, TASK-MUOG51GJ3PUOG R-S7) must not read as exit 0.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import pg from 'pg';
 import { rlsVerdict } from './rls-verdict';
@@ -404,16 +404,29 @@ async function busiestTenant(
 }
 
 /**
- * NG-584 test seam, inert unless RLS_VERIFY_TEST_PAUSE_FILE is set. Called between the tenant pick
- * and the positive read. The live test (tests/rls-verify-positive-read-race.live.test.ts) reads
- * `<file>.ready`, commits deletions of the picked tenant's rows, then creates `<file>.go`. This
- * makes the NG-575 race reproducible instead of timing-dependent. Never set in a real gate run.
+ * NG-584 test seam, inert unless BOTH RLS_VERIFY_TEST_PAUSE_FILE and RLS_VERIFY_TEST_MODE=ng584-pause
+ * are set (a stray pause file alone is an error, never a silent pause). It pauses at one named
+ * stage and writes `<base>.<stage>.ready` with the payload, then waits for `<base>.<stage>.go`:
+ *  - `pick`: after the tenant pick, before the positive read (the NG-575 race, positive-read test);
+ *  - `snapshot`: after the owner count, before the shared snapshot (the tenant is gone at the read).
+ * A `.go` that never comes is a FAILED measurement, not a silent continue. Never set in a gate run.
  */
-async function testPauseBeforePositiveRead(picked: { table: string; tenantId: string; rows: number }): Promise<void> {
+const TEST_PAUSE_TIMEOUT_MS = 120_000;
+async function testPauseAt(stage: 'pick' | 'snapshot', payload: object): Promise<void> {
   const base = process.env.RLS_VERIFY_TEST_PAUSE_FILE;
   if (!base) return;
-  writeFileSync(`${base}.ready`, JSON.stringify(picked));
-  for (let i = 0; i < 2400 && !existsSync(`${base}.go`); i += 1) {
+  if (process.env.RLS_VERIFY_TEST_MODE !== 'ng584-pause') {
+    throw new Error('RLS_VERIFY_TEST_PAUSE_FILE ayarlı ama RLS_VERIFY_TEST_MODE=ng584-pause değil — test seam reddedildi.');
+  }
+  const file = `${base}.${stage}`;
+  // Written whole to a temp name and renamed: the test's existsSync poll must never read a half-written payload.
+  writeFileSync(`${file}.ready.tmp`, JSON.stringify(payload));
+  renameSync(`${file}.ready.tmp`, `${file}.ready`);
+  const deadline = Date.now() + TEST_PAUSE_TIMEOUT_MS;
+  while (!existsSync(`${file}.go`)) {
+    if (Date.now() > deadline) {
+      throw new Error(`test seam '${stage}': ${TEST_PAUSE_TIMEOUT_MS} ms içinde ${file}.go gelmedi — ölçüm geçersiz.`);
+    }
     await new Promise((r) => setTimeout(r, 50));
   }
 }
@@ -500,18 +513,29 @@ async function probeIsolation(
   //    read 0 on the right tenant, a red gate with no leak behind it.
   const sample = populated[0];
   if (sample) {
-    await beginSharedSnapshot(truth, m);
     try {
+      // NG-584 (review 2): inside the try, so the finally below ends both transactions even when
+      // the snapshot cannot be opened half-way (truth must never be left in an open transaction).
+      await testPauseAt('snapshot', { table: sample.table });
+      await beginSharedSnapshot(truth, m);
       const picked = await busiestTenant(truth, sample.table);
       if (!picked) {
-        checks.push(`okuma (pozitif): ${sample.table} ölçüm anında kiracı satırı içermiyor (ortak snapshot) — atlandı`);
+        // NG-584 (review 1): the owner count saw rows, the snapshot sees none (committed away in
+        // between). That is an invalid measurement, not a pass: the positive control did not run.
+        failures.push(
+          `${sample.table}: ölçüm anında (ortak snapshot) kiracıya ait satır yok — sayım ile ölçüm arasında satırlar silindi; ölçüm geçersiz, izolasyon kanıtlanmadı.`
+        );
       } else {
-        await testPauseBeforePositiveRead({ table: sample.table, tenantId: picked.tenantId, rows: picked.rows });
+        await testPauseAt('pick', { table: sample.table, tenantId: picked.tenantId, rows: picked.rows });
         await m.query(`select set_config('app.tenant_id', $1, true)`, [picked.tenantId]);
         const { rows } = await m.query<{ n: string }>(
           `select count(*)::int as n from ${quoteIdent(sample.table)}`
         );
         const seen = Number(rows[0]?.n ?? 0);
+        // NG-584 (review 4): this equality (`seen !== picked.rows`) assumes the sampled tables carry
+        // ONLY the `tenant_isolation` policy, so one tenant's count is exact under the policy. A
+        // future extra RLS predicate on these tables (a second policy, a row filter that also hides
+        // the tenant's own rows) would make the exact match wrong: revisit this check then.
         if (seen !== picked.rows) {
           failures.push(
             seen === 0
