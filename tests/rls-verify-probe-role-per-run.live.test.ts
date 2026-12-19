@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { withRoleDdlLock } from '../scripts/role-ddl-lock';
 import { envValue } from './helpers/dotenv';
 import { skipOrFailInCi } from './helpers/live-db-role';
 import { probeRoleNamesIn, roleExists } from './helpers/probe-role';
@@ -56,13 +57,17 @@ describe.skipIf(!HAS_DB)(`NG-547: ${SUITE}`, () => {
     releaseLocks = await holdTestDbLocks(ADMIN_URL!, INTAKE_DDL_LOCKS);
     const { rows } = await admin.query<{ n: number }>(`select count(*)::int as n from pg_roles where rolname = $1`, [STAND_IN]);
     if (rows[0]!.n > 0) throw new Error(`${STAND_IN} already exists on this cluster; refusing to touch a role this file did not create.`);
-    await admin.query('SELECT set_config($1, $2, false)', ['fabrika.standin_password', password]);
-    await admin.query(`DO $$
-      DECLARE pw text := current_setting('fabrika.standin_password', true);
-      BEGIN
-        EXECUTE format('CREATE ROLE ${STAND_IN} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD %L', pw);
-        EXECUTE format('GRANT CONNECT ON DATABASE %I TO ${STAND_IN}', current_database());
-      END $$;`);
+    // NG-575: CREATE ROLE and GRANT write the cluster-wide catalog. Unlocked, they raced setup-rls-role.ts
+    // in another file ("tuple concurrently updated", gate red on rls-verify-snapshot-race), so take the same lock.
+    await withRoleDdlLock(ADMIN_URL!, async () => {
+      await admin.query('SELECT set_config($1, $2, false)', ['fabrika.standin_password', password]);
+      await admin.query(`DO $$
+        DECLARE pw text := current_setting('fabrika.standin_password', true);
+        BEGIN
+          EXECUTE format('CREATE ROLE ${STAND_IN} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD %L', pw);
+          EXECUTE format('GRANT CONNECT ON DATABASE %I TO ${STAND_IN}', current_database());
+        END $$;`);
+    });
     created = true;
     const url = new URL(ADMIN_URL!);
     url.username = STAND_IN;
@@ -74,13 +79,16 @@ describe.skipIf(!HAS_DB)(`NG-547: ${SUITE}`, () => {
   afterAll(async () => {
     await standIn?.end().catch(() => {});
     if (created) {
-      await admin.query(`DO $$
-        BEGIN
-          IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${STAND_IN}') THEN
-            EXECUTE 'DROP OWNED BY ${STAND_IN}';
-            EXECUTE 'DROP ROLE ${STAND_IN}';
-          END IF;
-        END $$;`).catch(() => {});
+      // NG-575: DROP OWNED / DROP ROLE write the cluster-wide catalog too; same lock as the CREATE.
+      await withRoleDdlLock(ADMIN_URL!, () =>
+        admin.query(`DO $$
+          BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${STAND_IN}') THEN
+              EXECUTE 'DROP OWNED BY ${STAND_IN}';
+              EXECUTE 'DROP ROLE ${STAND_IN}';
+            END IF;
+          END $$;`)
+      ).catch(() => {});
     }
     await admin.end().catch(() => {});
     await releaseLocks?.();
