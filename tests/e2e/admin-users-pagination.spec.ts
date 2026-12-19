@@ -84,6 +84,8 @@ test.describe('NG-583 admin user list pagination and search', () => {
     const pager = page.getByRole('navigation', { name: 'Kullanıcı sayfaları' });
     for (let i = 1; i < lastPage; i++) {
       await pager.getByRole('link', { name: 'Sonraki' }).click();
+      // Wait for the navigation to land before the next click; clicking mid-load lost a step.
+      await expect(pager.getByText(`Sayfa ${i + 1} / ${lastPage}`)).toBeVisible();
     }
     await expect(pager.getByText(`Sayfa ${lastPage} / ${lastPage}`)).toBeVisible();
     await expect(page.getByRole('cell', { name: OLDEST, exact: true })).toBeVisible();
