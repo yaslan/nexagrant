@@ -5,6 +5,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { envValue } from './helpers/dotenv';
 import { skipOrFailInCi } from './helpers/live-db-role';
+import { probeRoleNamesIn, roleExists } from './helpers/probe-role';
 import { MIGRATION_OWNER_CHAIN_LOCK, withTestDbLock } from './helpers/test-db-lock';
 
 /**
@@ -30,15 +31,6 @@ function onDatabase(url: string, database: string): string {
   const next = new URL(url);
   next.pathname = `/${database}`;
   return next.toString();
-}
-
-/**
- * The probe role is cluster-wide, so a run that skips its cleanup leaves it behind. NG-547: each run
- * names its own role `rls_verify_probe_<pid>_<hex>`, so count that prefix.
- */
-async function probeRoles(): Promise<number> {
-  const r = await admin.query<{ n: number }>(`select count(*)::int as n from pg_roles where rolname like 'rls_verify_probe\\_%'`);
-  return r.rows[0]!.n;
 }
 
 const admin = new pg.Client({ connectionString: OWNER_URL ?? 'postgresql://localhost:5432/unset', connectionTimeoutMillis: 3000 });
@@ -119,7 +111,10 @@ describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
     const partial = verifyWithProbeRole();
     expect(partial.out, partial.out.slice(-3000)).toContain('geçici rol rls_verify_probe');
     expect(partial.status).toBe(1);
-    expect(await probeRoles()).toBe(0);
+    // Only this run's own role: other files and leftovers may hold other probe roles at the same time.
+    const [partialRole] = probeRoleNamesIn(partial.out);
+    expect(partialRole, partial.out.slice(-3000)).toBeDefined();
+    expect(await roleExists(admin, partialRole!), `${partialRole} was not dropped`).toBe(false);
 
     const client = new pg.Client({ connectionString: onDatabase(OWNER_URL!, DB) });
     await client.connect();
@@ -142,7 +137,9 @@ describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
       expect(failed.out, failed.out.slice(-3000)).toContain('AuditEvent: kiracı bağlamı YOKKEN');
       expect(failed.out).toContain('geçici rol rls_verify_probe');
       expect(failed.status).toBe(1);
-      expect(await probeRoles()).toBe(0);
+      const [failedRole] = probeRoleNamesIn(failed.out);
+      expect(failedRole, failed.out.slice(-3000)).toBeDefined();
+      expect(await roleExists(admin, failedRole!), `${failedRole} was not dropped`).toBe(false);
     } finally {
       await client.query('DROP POLICY IF EXISTS ng528_leak ON "AuditEvent"');
       await client.end();

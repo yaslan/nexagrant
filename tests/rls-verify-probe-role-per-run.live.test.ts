@@ -5,6 +5,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { envValue } from './helpers/dotenv';
 import { skipOrFailInCi } from './helpers/live-db-role';
+import { probeRoleNamesIn, roleExists } from './helpers/probe-role';
 import { holdTestDbLocks, INTAKE_DDL_LOCKS } from './helpers/test-db-lock';
 
 /**
@@ -22,7 +23,6 @@ const REPO = resolve(import.meta.dirname, '..');
 const TSX = join(REPO, 'node_modules/.bin/tsx');
 const ADMIN_URL = envValue('DATABASE_URL');
 const STAND_IN = 'rls_verify_probe';
-const PROBE_PATTERN = 'rls_verify_probe\\_%';
 
 type Run = { code: number | null; out: string };
 
@@ -97,9 +97,14 @@ describe.skipIf(!HAS_DB)(`NG-547: ${SUITE}`, () => {
 
   it('two runs in parallel both pass and leave no per-run probe role behind', async () => {
     const [a, b] = await Promise.all([runCheck(), runCheck()]);
-    const { rows } = await admin.query<{ n: number }>(`select count(*)::int as n from pg_roles where rolname like $1`, [PROBE_PATTERN]);
     expect(a.code, a.out.slice(-3000)).toBe(0);
     expect(b.code, b.out.slice(-3000)).toBe(0);
-    expect(rows[0]!.n, 'per-run probe roles left behind').toBe(0);
+    // NG-575 (review C1): count only the names these two runs printed. A global `rls_verify_probe_%`
+    // count also sees other files' runs and a crashed run's leftover, which this test does not own.
+    const own = [...new Set([...probeRoleNamesIn(a.out), ...probeRoleNamesIn(b.out)])];
+    expect(own, 'the runs did not report their probe roles').toHaveLength(2);
+    for (const name of own) {
+      expect(await roleExists(admin, name), `per-run probe role ${name} left behind`).toBe(false);
+    }
   }, 900_000);
 });

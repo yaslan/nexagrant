@@ -9,9 +9,17 @@ import pg from 'pg';
  *
  * An advisory lock is scoped to the database it is taken in, so every run takes it on the same
  * database, `postgres` (present on every cluster and never dropped by a test), whatever database
- * its own URL names. It is the outermost lock a run holds and it never waits for another lock while
- * holding it, so no wait cycle can form with the test-db locks (test-db-lock.ts). Released when the
- * connection closes, so a crashed run cannot leave it held.
+ * its own URL names. Released when the connection closes, so a crashed run cannot leave it held.
+ *
+ * Deadlock invariant (the one that matters; this lock is NOT always the outermost one: test files
+ * hold test-db locks (test-db-lock.ts) and a child check-rls-live takes this lock inside them):
+ *   - the holder of the role-DDL lock never waits for another lock;
+ *   - GRANT and DROP OWNED are the only statements here that touch tables, and they do not wait for
+ *     a table lock (measured on PG16, NG-575: both returned under lock_timeout while another session
+ *     held ACCESS EXCLUSIVE on the table).
+ * Under that invariant no wait cycle can close through this lock. If table DDL that waits is ever
+ * added inside this lock, a cycle with the test-db locks becomes possible: revisit the lock order in
+ * test-db-lock.ts before doing that.
  */
 export const ROLE_DDL_LOCK = 'cluster:rls-role-ddl';
 
