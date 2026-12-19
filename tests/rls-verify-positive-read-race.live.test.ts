@@ -25,9 +25,28 @@ const REPO = resolve(import.meta.dirname, '..');
 const TSX = join(REPO, 'node_modules/.bin/tsx');
 const OWNER_URL = envValue('DATABASE_URL');
 const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
-/** Probe tenants of this file. `RACE_A` must be the busiest tenant in AuditEvent (the sample). */
+/** Probe tenants of this file. `RACE_A` must be the busiest tenant in each of RACE_TABLES (the sample). */
 const RACE_A = 'ng584-race-a';
 const RACE_B = 'ng584-race-b';
+/** Tenant-scoped tables the probe may sample first; the test seeds both (see beforeAll). */
+const RACE_TABLES = ['"AiUsageLog"', '"AuditEvent"'] as const;
+
+/** Inserts `n` rows of `tenantId` into one of RACE_TABLES, through the owner connection. */
+async function seedRaceRows(client: pg.Client, table: (typeof RACE_TABLES)[number], tenantId: string, tag: string, n: number): Promise<void> {
+  const prefix = `ng584-${table.replace(/"/g, '').toLowerCase()}-${tag}-`;
+  if (table === '"AuditEvent"') {
+    await client.query(
+      `insert into "AuditEvent" (id, "tenantId", type) select $1 || g, $2, 'ng584.race' from generate_series(1, $3) g`,
+      [prefix, tenantId, n]
+    );
+    return;
+  }
+  await client.query(
+    `insert into "AiUsageLog" (id, "tenantId", module, purpose, provider, model, "promptHash", "inputTokens", "outputTokens", credits)
+     select $1 || g, $2, 'RLSVERIFY', 'isolation_probe', 'probe', 'probe', 'probe', 0, 0, 0 from generate_series(1, $3) g`,
+    [prefix, tenantId, n]
+  );
+}
 const RUN_WALL_MS = 170_000;
 const PAUSE_WAIT_MS = 120_000;
 
@@ -80,27 +99,31 @@ describe.skipIf(!HAS_DB)('NG-584: ' + SUITE, () => {
     releaseLocks = await holdTestDbLocks(OWNER_URL!, INTAKE_DDL_LOCKS);
     workDir = mkdtempSync(join(tmpdir(), 'ng584-pause-'));
 
-    // Tenant A gets more AuditEvent rows than any existing tenant, so the probe samples it.
-    const { rows } = await owner.query<{ m: number }>(
-      `select coalesce(max(c), 0)::int as m from (select count(*) as c from "AuditEvent" where "tenantId" is not null and "tenantId" not in ($1, $2) group by "tenantId") x`,
-      [RACE_A, RACE_B]
-    );
-    const aRows = (rows[0]?.m ?? 0) + 2;
     for (const id of [RACE_A, RACE_B]) {
       await owner.query(
         `insert into "Tenant" (id, name, slug, country, "updatedAt") values ($1, 'ng584 race', $1, 'TR', now()) on conflict (id) do nothing`,
         [id]
       );
     }
-    await owner.query(
-      `insert into "AuditEvent" (id, "tenantId", type) select 'ng584-a-' || g, $1, 'ng584.race' from generate_series(1, $2) g`,
-      [RACE_A, aRows]
-    );
-    await owner.query(`insert into "AuditEvent" (id, "tenantId", type) values ('ng584-b-1', $1, 'ng584.race')`, [RACE_B]);
+    // The probe samples the FIRST populated tenant table in its model order, and that order is not
+    // fixed: a seeded database holds AiUsageLog rows (the demo tenant), so AiUsageLog is sampled
+    // before AuditEvent. Tenant A is therefore made the busiest tenant in BOTH tables; whichever one
+    // the probe samples, its rows are the ones the test removes after the pick.
+    for (const table of RACE_TABLES) {
+      const { rows } = await owner.query<{ m: number }>(
+        `select coalesce(max(c), 0)::int as m from (select count(*) as c from ${table} where "tenantId" is not null and "tenantId" not in ($1, $2) group by "tenantId") x`,
+        [RACE_A, RACE_B]
+      );
+      const aRows = (rows[0]?.m ?? 0) + 2;
+      await seedRaceRows(owner, table, RACE_A, 'a', aRows);
+      await seedRaceRows(owner, table, RACE_B, 'b', 1);
+    }
   }, 300_000);
 
   afterAll(async () => {
-    await owner.query(`delete from "AuditEvent" where "tenantId" in ($1, $2)`, [RACE_A, RACE_B]).catch(() => {});
+    for (const table of RACE_TABLES) {
+      await owner.query(`delete from ${table} where "tenantId" in ($1, $2)`, [RACE_A, RACE_B]).catch(() => {});
+    }
     await owner.query(`delete from "Tenant" where id in ($1, $2)`, [RACE_A, RACE_B]).catch(() => {});
     await owner.end().catch(() => {});
     if (workDir) rmSync(workDir, { recursive: true, force: true });
@@ -114,13 +137,14 @@ describe.skipIf(!HAS_DB)('NG-584: ' + SUITE, () => {
     await waitForFile(`${pauseFile}.ready`, PAUSE_WAIT_MS);
     const sample = JSON.parse(readFileSync(`${pauseFile}.ready`, 'utf8')) as { table: string; tenantId: string } | null;
     expect(sample, 'the probe picked a sample table').not.toBeNull();
-    expect(sample, 'precondition: the probe samples AuditEvent for tenant A (earlier tables must be empty)').toMatchObject({
-      table: 'AuditEvent',
+    expect(sample, 'precondition: the probe samples one of the race tables for tenant A').toMatchObject({
       tenantId: RACE_A,
     });
+    const sampled = `"${sample!.table}"`;
+    expect(RACE_TABLES, 'the sampled table is one the test seeded').toContain(sampled);
 
     // The race: the sampled tenant's rows are committed away after the pick, before the positive read.
-    const deleted = await owner.query(`delete from "AuditEvent" where "tenantId" = $1`, [RACE_A]);
+    const deleted = await owner.query(`delete from ${sampled} where "tenantId" = $1`, [RACE_A]);
     expect(deleted.rowCount ?? 0, 'the deletion really removed the sampled rows').toBeGreaterThan(0);
 
     writeFileSync(`${pauseFile}.go`, '');
@@ -128,7 +152,7 @@ describe.skipIf(!HAS_DB)('NG-584: ' + SUITE, () => {
 
     expect(result.out, result.out.slice(-2000)).not.toContain('DOĞRU kiracı bağlamında da 0 satır');
     expect(result.out, result.out.slice(-2000)).not.toContain('KİRACI İZOLASYONU UYGULANMIYOR');
-    expect(result.out, result.out.slice(-2000)).toMatch(/okuma \(pozitif\): AuditEvent kendi kiracısı bağlamında \d+ satır/);
+    expect(result.out, result.out.slice(-2000)).toMatch(new RegExp(`okuma \\(pozitif\\): ${sample!.table} kendi kiracısı bağlamında \\d+ satır`));
     expect(result.status, result.out.slice(-2000)).toBe(0);
   }, RUN_WALL_MS + PAUSE_WAIT_MS + 60_000);
 });
