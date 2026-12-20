@@ -683,6 +683,22 @@
       "scan_error": "Could not be scanned, will retry",
       "scan_clean": "Scanned, clean",
       "announce": "{title}: {status}"
+    },
+    "verify": {
+      "title": "Verification",
+      "notYet": "Nobody has checked this document yet.",
+      "verifiedOn": "Verified: {date}",
+      "rejectedOn": "Rejected: {date}",
+      "verify": "Verify",
+      "reject": "Reject",
+      "reset": "Undo decision",
+      "scanNotClean": "The file's virus scan has not come back clean yet; the document cannot be verified until it does.",
+      "saveFailed": "The verification could not be saved. Nothing changed; try again.",
+      "stale": "Someone else changed this document's verification in the meantime. Reload the page to see the current state."
+    },
+    "category": {
+      "label": "Category",
+      "saveFailed": "The category could not be saved. Nothing changed; try again."
     }
   },
   "ConceptNote": {
