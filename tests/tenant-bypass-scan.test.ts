@@ -4,11 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
+  blankNonCode,
   closingParen,
   gitEnvFor,
   HOOK_GIT_VARS,
   kindMatchesCheck,
   qualifyingBindAt,
+  sanctionedEscapeFindings,
   scan,
   tenantScopedRelations,
   type Finding,
@@ -588,5 +590,226 @@ export const t = prisma.tenant.findMany({ include: { users: true } });
       encoding: 'utf8',
     });
     expect(bare.trim()).toBe('false');
+  });
+});
+
+/**
+ * CHECK D, identity path and operator scripts (NG-565). The identity write
+ * (`createIdentityUserIn` → `public.identity_create_user`) is a sanctioned
+ * cross-tenant write, so it has to be counted like withSystemScope, and
+ * scripts/*.ts is read for CHECK D (not for the other checks).
+ */
+describe('CHECK D — identity path (createIdentityUserIn / identity_create_user)', () => {
+  const dScan = (file: string, source: string) =>
+    sanctionedEscapeFindings(file, source, blankNonCode(source).split('\n'));
+
+  test('a helper call in src is a finding, keyed identity-create:helper', () => {
+    const src = `export async function f(tx) {\n  return createIdentityUserIn(tx, { email: 'a@b.c' });\n}\n`;
+    const found = dScan('src/lib/fixture.ts', src);
+    expect(found.map((f) => [f.check, f.line, f.subject])).toEqual([['D', 2, 'identity-create:helper']]);
+  });
+
+  test('the helper named in a comment is not a call', () => {
+    const src = [
+      '// createIdentityUserIn(tx, input) is the only path here',
+      '/* createIdentityUserIn(tx, input) */',
+      '/** createIdentityUserIn(tx, input) */',
+      'export const ok = 1;',
+      '',
+    ].join('\n');
+    expect(dScan('src/lib/fixture.ts', src)).toEqual([]);
+  });
+
+  test('N-1: the helper name read by bracket access from a string is a reference (identity-create:reference)', () => {
+    const src = [
+      "export const p = (m: any, tx: any) => m['createIdentityUserIn'](tx, {});",
+      'export const q = (m: any, tx: any) => m["createIdentityUserIn"](tx, {});',
+      '',
+    ].join('\n');
+    const found = dScan('scripts/fixture.ts', src);
+    expect(found.map((f) => [f.line, f.subject])).toEqual([
+      [1, 'identity-create:reference'],
+      [2, 'identity-create:reference'],
+    ]);
+  });
+
+  test('N-1: a plain string holding the helper name is a reference (identity-create:reference)', () => {
+    const src = "export const name = 'createIdentityUserIn';\n";
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([
+      [1, 'identity-create:reference'],
+    ]);
+  });
+
+  test('N-1: a string holding a call shape is a helper finding (fail-closed; a string is not a comment)', () => {
+    const src = "export const doc = 'createIdentityUserIn(tx, x)';\n";
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([
+      [1, 'identity-create:helper'],
+    ]);
+  });
+
+  test('raw SQL in a template literal is a finding, keyed identity-create:sql', () => {
+    const src = [
+      'export async function f(tx) {',
+      '  return tx.$queryRaw`',
+      '    SELECT public.identity_create_user(${e}::text, NULL::text, NULL::text, NULL::timestamptz, NULL::text) AS id`;',
+      '}',
+      '',
+    ].join('\n');
+    const found = dScan('scripts/fixture.ts', src);
+    expect(found.map((f) => [f.check, f.line, f.subject])).toEqual([['D', 3, 'identity-create:sql']]);
+  });
+
+  test('the SQL name in a comment line is not a call', () => {
+    // Comments are blanked by position: a block comment's continuation line is a
+    // comment because the block is, not because it starts with `*`.
+    const src = [
+      '/**',
+      ' * identity_create_user(...) belongs to fabrika_system.',
+      ' */',
+      '// identity_create_user(...) belongs to fabrika_system.',
+      '/* identity_create_user(...) */',
+      '',
+    ].join('\n');
+    expect(dScan('scripts/fixture.ts', src)).toEqual([]);
+  });
+
+  test('B-4: the helper home exempts only its declaration line; other identity calls there count', () => {
+    const src = [
+      'export async function createIdentityUserIn(tx, input) {',
+      '  return tx.$queryRaw`SELECT public.identity_create_user(${e}::text)`;',
+      '}',
+      'export const z = (tx) => createIdentityUserIn(tx, { email: "a@b.c" });',
+      '',
+    ].join('\n');
+    const found = dScan('src/lib/system-scope.ts', src);
+    expect(found.map((f) => [f.line, f.subject])).toEqual([
+      [4, 'identity-create:helper'],
+      [2, 'identity-create:sql'],
+    ]);
+  });
+
+  test('B-1: an aliased import of the helper is a finding (identity-create:alias)', () => {
+    const src = [
+      "import { createIdentityUserIn as x } from '@/lib/system-scope';",
+      'export const p = (tx) => x(tx, { email: "a@b.c" });',
+      '',
+    ].join('\n');
+    const found = dScan('src/lib/fixture.ts', src);
+    expect(found.map((f) => [f.line, f.subject])).toEqual([[1, 'identity-create:alias']]);
+  });
+
+  test('a plain named import of the helper is not a finding (sanctioned callers import it)', () => {
+    const src = "import { createIdentityUserIn } from '@/lib/system-scope';\nexport const ok = 1;\n";
+    expect(dScan('src/lib/fixture.ts', src)).toEqual([]);
+  });
+
+  test('a non-call reference to the helper (callback, re-export) is a finding (identity-create:reference)', () => {
+    const src = [
+      "export { createIdentityUserIn } from '@/lib/system-scope';",
+      'export const all = rows.map(createIdentityUserIn);',
+      '',
+    ].join('\n');
+    const found = dScan('src/lib/fixture.ts', src);
+    expect(found.map((f) => [f.line, f.subject])).toEqual([
+      [1, 'identity-create:reference'],
+      [2, 'identity-create:reference'],
+    ]);
+  });
+
+  test('B-2: the SQL name split from its paren over a line break is a finding (identity-create:sql)', () => {
+    const src = [
+      'export async function f(tx, e) {',
+      '  return tx.$queryRaw`',
+      '    SELECT public.identity_create_user',
+      '      (${e}::text, NULL::text, NULL::text, NULL::timestamptz, NULL::text) AS id`;',
+      '}',
+      '',
+    ].join('\n');
+    const found = dScan('scripts/fixture.ts', src);
+    expect(found.map((f) => [f.line, f.subject])).toEqual([[3, 'identity-create:sql']]);
+  });
+
+  test('B-3: a SQL name built at run time from a prefix is a finding (identity-create:sql-dynamic)', () => {
+    const src = [
+      'export async function f(tx, e) {',
+      "  const fn = 'identity_create_' + 'user';",
+      '  return tx.$queryRawUnsafe(`SELECT ${fn}(${e}::text)`);',
+      '}',
+      '',
+    ].join('\n');
+    const found = dScan('scripts/fixture.ts', src);
+    expect(found.map((f) => [f.line, f.subject])).toEqual([[2, 'identity-create:sql-dynamic']]);
+  });
+
+  test('a trailing // comment carrying the SQL name is not a call (comments are blanked by position)', () => {
+    const src = 'export const a = 1; // identity_create_user(x) is the only path\n';
+    expect(dScan('scripts/fixture.ts', src)).toEqual([]);
+  });
+
+  test('N-5 (X2): a \\u escape in a string hides nothing — the helper name is a reference', () => {
+    const src = "export const p = (m: any, tx: any) => m['\\u0063reateIdentityUserIn'](tx, {});\n";
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[1, 'identity-create:reference']]);
+  });
+
+  test('N-5: \\x and \\u{...} escapes in a string are decoded for the helper name too', () => {
+    const src = [
+      "export const a = (m: any) => m['\\x63reateIdentityUserIn'];",
+      "export const b = (m: any) => m['\\u{63}reateIdentityUserIn'];",
+      '',
+    ].join('\n');
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([
+      [1, 'identity-create:reference'],
+      [2, 'identity-create:reference'],
+    ]);
+  });
+
+  test('N-5 (X5): a \\u escape inside the SQL template literal is decoded (identity-create:sql)', () => {
+    const src = [
+      'export async function f(tx) {',
+      '  return tx.$queryRaw`SELECT identity_create\\u005fuser(${e}::text)`;',
+      '}',
+      '',
+    ].join('\n');
+    expect(dScan('scripts/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[2, 'identity-create:sql']]);
+  });
+
+  test('N-5: an escaped backslash is not an escape — "\\\\u0063reate…" is text, not the helper name', () => {
+    const src = "export const p = (m: any) => m['\\\\u0063reateIdentityUserIn'];\n";
+    expect(dScan('src/lib/fixture.ts', src)).toEqual([]);
+  });
+
+  test('N-5: an escaped identifier in code (JS allows \\u in identifiers) is decoded too', () => {
+    const src = 'export const p = (tx) => \\u0063reateIdentityUserIn(tx, {});\n';
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[1, 'identity-create:helper']]);
+  });
+
+  test('N-5: a decoded "//" in a string does not blank the code after it (decode runs after comment blanking)', () => {
+    const src = "export const s = '\\x2f\\x2f'; export const p = (tx) => createIdentityUserIn(tx, {});\n";
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[1, 'identity-create:helper']]);
+  });
+
+  test('a new caller of the helper turns the gate red: scan() reports it as a fresh CHECK D finding', () => {
+    const r = scanOne(`export const p = (tx) => createIdentityUserIn(tx, { email: 'a@b.c' });\n`, 'src/lib/new-caller.ts');
+    const d = r.findings.filter((f) => f.check === 'D');
+    expect(d.map((f) => [f.file, f.subject])).toEqual([['src/lib/new-caller.ts', 'identity-create:helper']]);
+  });
+
+  test('scripts/*.ts is read for CHECK D (nested too), and only for CHECK D', () => {
+    const r = scan(
+      fixtureRepo({
+        'scripts/op.ts': `export async function op(tx) {\n  await withSystemScope('platform-admin', 'op.x', (t) => t.user.delete({ where: { id: '1' } }));\n  return createIdentityUserIn(tx, { email: 'a@b.c' });\n}\n`,
+        'scripts/nested/deep.ts': `export const d = (tx) => createIdentityUserIn(tx, { email: 'a@b.c' });\n`,
+        // A bare singleton read in a script is NOT judged: scripts are operator tools.
+        'scripts/bare.ts': `export const b = prisma.tenant.findMany({ include: { users: true } });\n`,
+      })
+    );
+    expect(r.scriptFilesScanned).toBe(3);
+    expect(r.filesScanned).toBe(0);
+    const d = r.findings.map((f) => `${f.file}|${f.check}|${f.subject}`).sort();
+    expect(d).toEqual([
+      'scripts/nested/deep.ts|D|identity-create:helper',
+      'scripts/op.ts|D|identity-create:helper',
+      'scripts/op.ts|D|system-scope:platform-admin',
+    ]);
   });
 });

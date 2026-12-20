@@ -67,6 +67,21 @@
  *   would otherwise be a call site. The call POSITION still comes from the
  *   blanked copy, so a `withSystemScope(` quoted in prose is not a finding.
  *
+ *   The identity path (ADR-0013 §7, NG-529, NG-565) is a second sanctioned
+ *   cross-tenant write, counted under the same check and kind:
+ *     - `createIdentityUserIn(` — the helper in src/lib/system-scope.ts, found
+ *       on the blanked copy, so a mention in prose is not a call.
+ *     - `identity_create_user(` — the SECURITY DEFINER function itself, written
+ *       as SQL inside a template literal. Blanking would erase it, so it is read
+ *       from the RAW lines, skipping lines that are comments (`//`, `*`, `/*`).
+ *   Subjects: `identity-create:helper` (a call), `identity-create:alias` (an
+ *   aliased import, always a finding), `identity-create:reference` (a non-call
+ *   use of the helper's name, outside import clauses), `identity-create:sql`
+ *   (a direct call of the SQL name, read from the comment-blanked text so a
+ *   line break inside it still matches), `identity-create:sql-dynamic` (any other
+ *   occurrence of the name prefix, including one built at run time). The home
+ *   file (SYSTEM_SCOPE_HOME) exempts only the helper's declaration line.
+ *
  * CHECK E — the two shapes CHECK A cannot see, because the accessor is right
  * and the SCOPE is missing (TASK-MTWOVYEKUDNZY, FA-47 / FA-50).
  *
@@ -143,11 +158,15 @@
  *    turn this gate red here and green in CI. New files are covered from the
  *    moment they are `git add`ed, which is also when githooks/pre-commit runs.
  *
- * 2. It scans src/** only, and skips *.test.ts / *.spec.ts / __tests__/ inside
- *    it. Fixtures create and delete rows across tenants on purpose, and
- *    scripts/ are operator tools that run as `fabrika` deliberately. Those
- *    counts are reported, not judged — see the gate's closing summary, so the
- *    exclusion is visible instead of silent.
+ * 2. CHECKS A, B, C and E scan src/** only, and skip *.test.ts / *.spec.ts /
+ *    __tests__/ inside it. Fixtures create and delete rows across tenants on
+ *    purpose, and scripts/ are operator tools that run as `fabrika`
+ *    deliberately. Those counts are reported, not judged — see the gate's
+ *    closing summary, so the exclusion is visible instead of silent.
+ *    CHECK D is the one exception: it also reads scripts/*.ts (NG-565). An
+ *    operator script that leaves a tenant scope, or that creates a User row
+ *    through identity_create_user, is exactly the call the ratchet exists for
+ *    (scripts/create-superadmin.ts is the live example).
  *
  * 3. CHECK E judges the call site it can see, not the helper it calls. A bare
  *    `$transaction` that hands `tx` to a function in another file
@@ -215,6 +234,68 @@ export function isTestFile(file: string): boolean {
  * comment, which covers the `/\/\//` shape.
  */
 export function blankNonCode(src: string): string {
+  return blankWith(src, false);
+}
+
+/**
+ * The same state machine, but string and template-literal contents are KEPT and
+ * only comments are blanked. CHECK D reads the identity SQL here: it lives in a
+ * template literal (which blankNonCode erases), and a comment that names it must
+ * still be dropped by position, not by the line it starts on (NG-565 B-2 / B-3).
+ */
+export function blankComments(src: string): string {
+  return blankWith(src, true);
+}
+
+/** `\uXXXX`, `\u{…}` and `\xXX` escapes, with `\\` consumed first so `\\u0063` stays text. */
+const ESCAPE = /\\\\|\\u\{([0-9a-fA-F]{1,8})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})/g;
+
+/**
+ * The decoded scan text, and for every decoded index the raw index it came from.
+ * Decoding shortens the text, so a match's position in `text` is mapped back
+ * through `rawAt` before it is turned into a line number or compared to an
+ * import span (which are both raw-offset facts).
+ */
+export interface DecodedScan {
+  text: string;
+  rawAt: number[];
+}
+
+/**
+ * Decodes string and template escapes for the identity name scan only (N-5).
+ * `m['\u0063reateIdentityUserIn']` and `identity_create\u005fuser(` are the same
+ * identifiers to the runtime, so they must be the same to the scanner. Each escape
+ * becomes the one ASCII character it stands for (a non-printable or non-ASCII code
+ * point becomes a space: no identifier can contain it). `\\` is consumed as a pair,
+ * so `\\u0063` stays the six characters it is.
+ */
+export function decodeStringEscapes(src: string): DecodedScan {
+  const text: string[] = [];
+  const rawAt: number[] = [];
+  const plain = (from: number, to: number) => {
+    for (let k = from; k < to; k++) {
+      text.push(src[k] as string);
+      rawAt.push(k);
+    }
+  };
+  let cursor = 0;
+  for (const m of src.matchAll(ESCAPE)) {
+    const at = m.index ?? 0;
+    plain(cursor, at);
+    cursor = at + m[0].length;
+    if (m[0] === '\\\\') {
+      plain(at, cursor);
+      continue;
+    }
+    const code = Number.parseInt(m[1] ?? m[2] ?? m[3] ?? '', 16);
+    text.push(code >= 0x20 && code <= 0x7e ? String.fromCharCode(code) : ' ');
+    rawAt.push(at);
+  }
+  plain(cursor, src.length);
+  return { text: text.join(''), rawAt };
+}
+
+function blankWith(src: string, keepStrings: boolean): string {
   const out: string[] = [];
   // 'code' | 'line' | 'block' | "'" | '"' | '`'
   const stack: string[] = ['code'];
@@ -247,7 +328,7 @@ export function blankNonCode(src: string): string {
       }
       if (c === '\'' || c === '"' || c === '`') {
         push(c);
-        out.push(' ');
+        out.push(keepStrings ? c : ' ');
         i += 1;
         continue;
       }
@@ -289,23 +370,23 @@ export function blankNonCode(src: string): string {
 
     // Inside a string or template literal.
     if (c === '\\') {
-      out.push('  ');
+      out.push(keepStrings ? src.slice(i, i + 2) : '  ');
       i += 2;
       continue;
     }
     if (state === '`' && c === '$' && d === '{') {
       push('code');
-      out.push('  ');
+      out.push(keepStrings ? '${' : '  ');
       i += 2;
       continue;
     }
     if (c === state) {
       pop();
-      out.push(' ');
+      out.push(keepStrings ? c : ' ');
       i += 1;
       continue;
     }
-    emit(c);
+    out.push(keepStrings ? c : c === '\n' ? '\n' : ' ');
     i += 1;
   }
 
@@ -377,6 +458,8 @@ export interface ScanResult {
   /** CHECK E1 blocks exempted by a bind call (K-570148 = A), src/** only. */
   exemptions: Exemption[];
   filesScanned: number;
+  /** scripts/*.ts files read for CHECK D only. */
+  scriptFilesScanned: number;
   models: string[];
   catalogue: CatalogueNote[];
 }
@@ -434,8 +517,9 @@ export function gitEnvFor(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return out;
 }
 
-function gitTrackedSources(cwd: string): string[] {
-  const out = execFileSync('git', ['ls-files', '-z', '--', 'src/*.ts', 'src/*.tsx'], {
+/** Tracked files under the given pathspecs; read from the index (see limit 1). */
+function gitTracked(cwd: string, pathspecs: string[]): string[] {
+  const out = execFileSync('git', ['ls-files', '-z', '--', ...pathspecs], {
     cwd,
     env: gitEnvFor(process.env),
     encoding: 'utf8',
@@ -500,8 +584,109 @@ const KNOWN_PURPOSES: ReadonlySet<string> = new Set([
   'expert-directory',
   'cookie-consent',
 ]);
-/** Where the path is defined; its own internal delegation is not a call site. */
+/** Where the path is defined; its own withSystemScope delegation is not a call site. */
 const SYSTEM_SCOPE_HOME = 'src/lib/system-scope.ts';
+// The identity regexes below are written with a group inside the name, e.g.
+// `createIdentity(?:UserIn)`, so this file never contains the literal names it
+// counts: CHECK D scans scripts/** and would otherwise flag its own patterns.
+/** CHECK D, identity path: a call of the helper that wraps the SQL function (blanked copy). */
+const IDENTITY_HELPER = /\bcreateIdentity(?:UserIn)\s*\(/g;
+/** Any other mention of the helper's name — a callback, a re-export; a call is counted above. */
+const IDENTITY_NAME = /\bcreateIdentity(?:UserIn)\b(?!\s*\()/g;
+/** An import clause with a brace list: its names are bindings, not uses (blanked copy). */
+const IMPORT_CLAUSE = /\bimport\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{[^}]*\}\s*from\b/g;
+/** An aliased binding of the helper, in an import or a re-export (blanked copy). */
+const IDENTITY_ALIAS = /\bcreateIdentity(?:UserIn)\s+as\s+[\w$]+/g;
+/** The helper's one exempt line in its home file: its declaration, nothing else. */
+const IDENTITY_DECLARATION = /^export\s+async\s+function\s+createIdentity(?:UserIn)\s*\(/;
+/** CHECK D, identity path: the SQL function called by name (comments blanked, strings kept). */
+const IDENTITY_SQL_CALL = /\bidentity_(?:create_)user\s*\(/g;
+/** Any occurrence of the SQL name prefix that is not a direct call: built at run time. */
+const IDENTITY_SQL_PREFIX = /identity_(?:create_)/g;
+
+/**
+ * CHECK D for one file: every sanctioned cross-tenant write or read, counted.
+ * Whole-file, because the purpose can sit on the next line. Pure over the text
+ * it is given, so the fixture tests can drive it without a repository.
+ */
+export function sanctionedEscapeFindings(file: string, raw: string, codeLines: readonly string[]): Finding[] {
+  const out: Finding[] = [];
+  const rawLines = raw.split('\n');
+  const blanked = codeLines.join('\n');
+  const textAt = (line: number) => (rawLines[line - 1] ?? '').trim();
+  const isHome = file === SYSTEM_SCOPE_HOME;
+
+  // The home file's own withSystemScope delegation is not a call site (as before).
+  for (const m of isHome ? [] : blanked.matchAll(SYSTEM_SCOPE_CALL)) {
+    const at = m.index ?? 0;
+    const line = lineOf(blanked, at);
+    // The window starts at the same offset in the raw text: blankNonCode
+    // preserves length byte for byte, which is what makes this sound.
+    const window = raw.slice(at, at + 200);
+    const found = SYSTEM_SCOPE_PURPOSE.exec(window)?.[1];
+    const purpose = found && KNOWN_PURPOSES.has(found) ? found : 'unreadable-purpose';
+    out.push({ check: 'D', file, line, subject: `system-scope:${purpose}`, text: textAt(line) });
+  }
+
+  // The helper's name is read with string contents KEPT and only comments blanked
+  // (N-1): a bracket read of the name and a plain string holding it are references,
+  // not invisible. Written with the group form, as above, so this file never holds the
+  // literal name outside a regex. Lengths match `blanked`, so `importSpans` still line up.
+  // N-5: escapes are decoded AFTER comment blanking, never before. Decoding first
+  // would let `'\x2f\x2f'` manufacture a `//` that blankComments then reads as a
+  // comment, blanking the code after it. Length is preserved, so lines still match.
+  const commentsRaw = blankComments(raw);
+  const scan = decodeStringEscapes(commentsRaw);
+  const commentsOnly = scan.text;
+  // Line numbers come from the raw-length copy: decoding moved the offsets, the newlines did not move.
+  const lineAt = (at: number) => lineOf(commentsRaw, scan.rawAt[at] ?? 0);
+
+  // Helper calls. The home file's declaration line is the one exempt line (B-4).
+  for (const m of commentsOnly.matchAll(IDENTITY_HELPER)) {
+    const line = lineAt(m.index ?? 0);
+    if (isHome && IDENTITY_DECLARATION.test(textAt(line))) continue;
+    out.push({ check: 'D', file, line, subject: 'identity-create:helper', text: textAt(line) });
+  }
+
+  // Non-call uses of the helper's name, outside import clauses (B-1 / reference).
+  const importSpans = [...blanked.matchAll(IMPORT_CLAUSE)].map((m) => {
+    const start = m.index ?? 0;
+    return [start, start + m[0].length] as const;
+  });
+  const inImportClause = (at: number) => importSpans.some(([s, e]) => at >= s && at < e);
+  for (const m of commentsOnly.matchAll(IDENTITY_NAME)) {
+    const at = m.index ?? 0;
+    if (inImportClause(scan.rawAt[at] ?? 0)) continue;
+    const line = lineAt(at);
+    out.push({ check: 'D', file, line, subject: 'identity-create:reference', text: textAt(line) });
+  }
+
+  // An aliased binding hides the helper's name from every other rule: always a finding (B-1).
+  for (const m of commentsOnly.matchAll(IDENTITY_ALIAS)) {
+    const line = lineAt(m.index ?? 0);
+    out.push({ check: 'D', file, line, subject: 'identity-create:alias', text: textAt(line) });
+  }
+
+  // The SQL function. Read from the comment-blanked text as a whole, so a name split
+  // over a line break still matches (B-2); a comment is blanked by position (B-2).
+  const sqlText = commentsOnly;
+  const directCalls = new Set<number>();
+  for (const m of sqlText.matchAll(IDENTITY_SQL_CALL)) {
+    const at = m.index ?? 0;
+    directCalls.add(at);
+    const line = lineAt(at);
+    out.push({ check: 'D', file, line, subject: 'identity-create:sql', text: textAt(line) });
+  }
+  // Any other use of the prefix is a name built at run time (B-3).
+  for (const m of sqlText.matchAll(IDENTITY_SQL_PREFIX)) {
+    const at = m.index ?? 0;
+    if (directCalls.has(at)) continue;
+    const line = lineAt(at);
+    out.push({ check: 'D', file, line, subject: 'identity-create:sql-dynamic', text: textAt(line) });
+  }
+
+  return out;
+}
 
 /**
  * CHECK E1: a transaction opened on the singleton — or on a variable that falls
@@ -622,7 +807,10 @@ export function scan(cwd = process.cwd()): ScanResult {
   for (const m of models) accessors.set(accessorFor(m), m);
   const relations = tenantScopedRelations(new Set(models));
 
-  const files = gitTrackedSources(cwd);
+  const files = gitTracked(cwd, ['src/*.ts', 'src/*.tsx']);
+  // CHECK D only (see the header, limit 2): operator scripts are read for the
+  // sanctioned escapes and nothing else.
+  const scriptFiles = gitTracked(cwd, ['scripts/*.ts']);
   const findings: Finding[] = [];
   const testFindings: Finding[] = [];
   const exemptions: Exemption[] = [];
@@ -689,25 +877,7 @@ export function scan(cwd = process.cwd()): ScanResult {
     });
 
     // CHECK D — whole-file, because the purpose can sit on the next line.
-    if (file !== SYSTEM_SCOPE_HOME) {
-      const blanked = codeLines.join('\n');
-      for (const m of blanked.matchAll(SYSTEM_SCOPE_CALL)) {
-        const at = m.index ?? 0;
-        const line = blanked.slice(0, at).split('\n').length;
-        // The window starts at the same offset in the raw text: blankNonCode
-        // preserves length byte for byte, which is what makes this sound.
-        const window = raw.slice(at, at + 200);
-        const found = SYSTEM_SCOPE_PURPOSE.exec(window)?.[1];
-        const purpose = found && KNOWN_PURPOSES.has(found) ? found : 'unreadable-purpose';
-        sink.push({
-          check: 'D',
-          file,
-          line,
-          subject: `system-scope:${purpose}`,
-          text: (rawLines[line - 1] ?? '').trim(),
-        });
-      }
-    }
+    sink.push(...sanctionedEscapeFindings(file, raw, codeLines));
 
     // CHECK E — whole-file, because a transaction block and a wrapped include
     // both span lines. Works on the blanked copy throughout; offsets map 1:1
@@ -777,6 +947,12 @@ export function scan(cwd = process.cwd()): ScanResult {
     }
   }
 
+  for (const file of scriptFiles) {
+    const raw = readFileSync(resolve(cwd, file), 'utf8');
+    const sink = isTestFile(file) ? testFindings : findings;
+    sink.push(...sanctionedEscapeFindings(file, raw, blankNonCode(raw).split('\n')));
+  }
+
   const catalogue: CatalogueNote[] = [...catalogueCounts.entries()]
     .map(([model, callSites]) => ({
       model,
@@ -789,5 +965,5 @@ export function scan(cwd = process.cwd()): ScanResult {
     }))
     .sort((a, b) => b.callSites - a.callSites);
 
-  return { findings, testFindings, exemptions, filesScanned: files.length, models, catalogue };
+  return { findings, testFindings, exemptions, filesScanned: files.length, scriptFilesScanned: scriptFiles.length, models, catalogue };
 }
