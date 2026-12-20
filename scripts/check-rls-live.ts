@@ -500,7 +500,9 @@ async function probeIsolation(
    */
   sealer: pg.Client,
   /** NG-569: the BYPASSRLS owner; expected counts are re-taken on it in the sealer's snapshot. */
-  truth: pg.Client
+  truth: pg.Client,
+  /** NG-601: the populated-table count, re-run by the caller on the given connection, inside its snapshot. */
+  repick: (client: pg.Client) => Promise<Populated[]>
 ): Promise<{ failures: string[]; checks: string[] }> {
   const failures: string[] = [];
   const checks: string[] = [];
@@ -539,25 +541,33 @@ async function probeIsolation(
   //    one moment and read on another, a commit that removed the picked tenant's rows in between
   //    read 0 on the right tenant, a red gate with no leak behind it.
   const forced = testSampleOverride();
-  const sample = forced ? populated.find((p) => p.table === forced.table) : populated[0];
+  const populatedSeen = forced ? populated.find((p) => p.table === forced.table) : populated[0];
   // A forced sample that the owner count does not see is an invalid measurement, never a silent skip.
-  if (forced && !sample) {
+  if (forced && !populatedSeen) {
     throw new Error(`test seam: ${forced.table} dolu tablolar arasında yok — ölçüm geçersiz.`);
   }
-  if (sample) {
+  if (populated.length > 0) {
+    // NG-601: the sample (table + tenant) is chosen INSIDE the shared snapshot, together with the
+    // read. Picked from a count taken before the snapshot, a commit in between could remove the
+    // sampled rows and the gate went red with no leak behind it. The count re-runs in the snapshot.
+    const sampleTable = forced ? forced.table : populated[0]!.table;
     try {
       // NG-584 (review 2): inside the try, so the finally below ends both transactions even when
       // the snapshot cannot be opened half-way (truth must never be left in an open transaction).
-      await testPauseAt('snapshot', { table: sample.table });
+      await testPauseAt('snapshot', { table: sampleTable });
       await beginSharedSnapshot(truth, m);
-      const picked = forced
-        ? await forcedTenantRows(truth, sample.table, forced.tenantId)
-        : await busiestTenant(truth, sample.table);
-      if (!picked) {
-        // NG-584 (review 1): the owner count saw rows, the snapshot sees none (committed away in
-        // between). That is an invalid measurement, not a pass: the positive control did not run.
+      const live = await repick(truth);
+      const sample = forced ? live.find((p) => p.table === forced.table) : live[0];
+      const picked = !sample
+        ? null
+        : forced
+          ? await forcedTenantRows(truth, sample.table, forced.tenantId)
+          : await busiestTenant(truth, sample.table);
+      if (!sample || !picked) {
+        // NG-584 (review 1): the sample is not visible in the snapshot (the rows were committed
+        // away before it). That is an invalid measurement, not a pass: the positive control did not run.
         failures.push(
-          `${sample.table}: ölçüm anında (ortak snapshot) kiracıya ait satır yok — sayım ile ölçüm arasında satırlar silindi; ölçüm geçersiz, izolasyon kanıtlanmadı.`
+          `${sampleTable}: ölçüm anında (ortak snapshot) kiracıya ait satır yok — satırlar ölçümden önce silindi; ölçüm geçersiz, izolasyon kanıtlanmadı.`
         );
       } else {
         await testPauseAt('pick', { table: sample.table, tenantId: picked.tenantId, rows: picked.rows });
@@ -663,17 +673,25 @@ async function probeIsolation(
       replay = rows[0]?.t ?? null;
       // Positive control: the sealed door still opens. Without it, "0 rows
       // under a forged scope" is also what a broken system_scope looks like.
-      const probe = populated[0]!;
-      const { rows: open } = await sealer.query<{ n: string }>(
-        `select count(*)::int as n from ${quoteIdent(probe.table)}`
-      );
-      const seen = Number(open[0]?.n ?? 0);
-      if (seen === 0) {
+      // NG-601: the control's table is picked INSIDE this sealed transaction. `populated` is a count
+      // taken before the snapshot; a commit since then can have removed its rows (a red with no leak).
+      const probe = (await repick(sealer))[0];
+      if (!probe) {
         failures.push(
-          `${probe.table}: enter_system_scope ile de 0 satır okunuyor (tabloda ${probe.rows}) — meşru kapı açılmıyor, sahte kapsam ölçümü geçersiz.`
+          'enter_system_scope açık, ama ölçülecek dolu tablo kalmadı — satırlar ölçüm sırasında silindi; ölçüm geçersiz, kapı kanıtlanmadı.'
         );
       } else {
-        checks.push(`kapsam (pozitif): enter_system_scope ile ${probe.table} tablosunda ${seen} satır göründü (tabloda ${probe.rows})`);
+        const { rows: open } = await sealer.query<{ n: string }>(
+          `select count(*)::int as n from ${quoteIdent(probe.table)}`
+        );
+        const seen = Number(open[0]?.n ?? 0);
+        if (seen === 0) {
+          failures.push(
+            `${probe.table}: enter_system_scope ile de 0 satır okunuyor (tabloda ${probe.rows}) — meşru kapı açılmıyor, sahte kapsam ölçümü geçersiz.`
+          );
+        } else {
+          checks.push(`kapsam (pozitif): enter_system_scope ile ${probe.table} tablosunda ${seen} satır göründü (tabloda ${probe.rows})`);
+        }
       }
     } catch (e) {
       failures.push(
@@ -2584,7 +2602,8 @@ async function main() {
       populated,
       existing.has('AiUsageLog'),
       sys,
-      truth.client
+      truth.client,
+      (client) => populatedTables(client, models, existing)
     );
     {
       const seal = await probeAppRoleCannotSeal(measurer.client, measurer.caps);
