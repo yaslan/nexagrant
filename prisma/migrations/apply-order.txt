@@ -131,3 +131,4 @@ add-rate-limit-window.sql
 add-rate-limit-window-purge.sql
 add-systemalert-dedupe-key-index.sql
 add-outreach-step-send-claim.sql
+add-evidence-verified-by.sql
