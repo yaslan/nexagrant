@@ -1,6 +1,15 @@
 import { evidenceBadge } from './evidence-status';
 import { evidenceCategoryOf, type EvidenceCategoryCode } from './evidence-verification';
 
+/** Stable key of a core document; the UI resolves it with `Evidence.ui.coreDocs.<key>`. */
+export type CoreDocKey = 'CORPORATE_IDENTITY' | 'SME_DECLARATION' | 'FINANCIAL' | 'ETHICS_GEP';
+
+/**
+ * Which recommendation applies. The UI picks the text with `Evidence.ui.recommendation.<code>`,
+ * so this module carries no user-facing language (CLAUDE.md §8).
+ */
+export type HealthRecommendationCode = 'EMPTY' | 'EXPIRED' | 'MISSING_CORE' | 'READY';
+
 export interface HealthScoreResult {
   score: number;
   grade: 'A+' | 'A' | 'B' | 'C' | 'F';
@@ -8,9 +17,12 @@ export interface HealthScoreResult {
   validCount: number;
   expiringCount: number;
   expiredCount: number;
-  missingCoreDocs: string[];
-  recommendationTr: string;
-  recommendationEn: string;
+  missingCoreDocs: CoreDocKey[];
+  recommendation: {
+    code: HealthRecommendationCode;
+    /** Set for EXPIRED: how many expired documents there are. */
+    expiredCount: number;
+  };
 }
 
 export interface MinimalEvidenceItem {
@@ -35,33 +47,23 @@ const SME_TITLE = /kob[iİı]|\bsme\b/i;
  * upload is not a document the tenant can rely on (CLAUDE.md §7).
  */
 const CORE_DOC_TYPES: ReadonlyArray<{
-  key: string;
-  labelTr: string;
-  labelEn: string;
+  key: CoreDocKey;
   matches: (category: EvidenceCategoryCode | null, title: string) => boolean;
 }> = [
   {
     key: 'CORPORATE_IDENTITY',
-    labelTr: 'Ticaret Sicil / Faaliyet Belgesi',
-    labelEn: 'Trade Registry / Activity Cert',
     matches: (c, title) => c === 'CAT-01' && !SME_TITLE.test(title),
   },
   {
     key: 'SME_DECLARATION',
-    labelTr: 'KOBİ Beyannamesi (SME Declaration)',
-    labelEn: 'SME Declaration',
     matches: (c, title) => c === 'CAT-01' && SME_TITLE.test(title),
   },
   {
     key: 'FINANCIAL',
-    labelTr: 'Son Yıl Bilanço / Bağımsız Denetim',
-    labelEn: 'Audit Balance Sheet',
     matches: (c) => c === 'CAT-02',
   },
   {
     key: 'ETHICS_GEP',
-    labelTr: 'Gender Equality Plan (GEP) / Etik Uyum',
-    labelEn: 'Gender Equality Plan (GEP)',
     matches: (c) => c === 'CAT-06',
   },
 ];
@@ -80,9 +82,8 @@ export function calculateEvidenceHealthScore(items: MinimalEvidenceItem[]): Heal
       validCount: 0,
       expiringCount: 0,
       expiredCount: 0,
-      missingCoreDocs: CORE_DOC_TYPES.map(c => c.labelTr),
-      recommendationTr: 'Henüz hiçbir kurumsal kanıt belgesi yüklenmedi. Başlamak için Ticaret Sicil ve KOBİ beyannamesini yükleyin.',
-      recommendationEn: 'No evidence documents uploaded yet. Upload Trade Registry and SME Declaration to get started.',
+      missingCoreDocs: CORE_DOC_TYPES.map(c => c.key),
+      recommendation: { code: 'EMPTY', expiredCount: 0 },
     };
   }
 
@@ -117,11 +118,11 @@ export function calculateEvidenceHealthScore(items: MinimalEvidenceItem[]): Heal
     const kind = evidenceBadge(item, now).kind;
     return (kind === 'VALID' || kind === 'EXPIRING_SOON') && item.verifiedAt != null;
   });
-  const missingCoreDocs: string[] = [];
+  const missingCoreDocs: CoreDocKey[] = [];
   CORE_DOC_TYPES.forEach((core) => {
     const hasDoc = usable.some((i) => core.matches(evidenceCategoryOf(i), i.title ?? ''));
     if (!hasDoc) {
-      missingCoreDocs.push(core.labelTr);
+      missingCoreDocs.push(core.key);
     }
   });
 
@@ -139,15 +140,12 @@ export function calculateEvidenceHealthScore(items: MinimalEvidenceItem[]): Heal
   else if (score >= 65) grade = 'B';
   else if (score >= 50) grade = 'C';
 
-  let recommendationTr = 'Evidence Pack verileriniz AB çağrı uygunluk kontrolleri için yüksek düzeyde hazır.';
-  let recommendationEn = 'Your Evidence Pack is highly ready for EU call eligibility checks.';
+  let recommendation: HealthScoreResult['recommendation'] = { code: 'READY', expiredCount: 0 };
 
   if (expiredCount > 0) {
-    recommendationTr = `${expiredCount} adet süresi dolmuş belgeniz bulunmaktadır. AB hakem puan kaygısını önlemek için belgeleri güncelleyin.`;
-    recommendationEn = `You have ${expiredCount} expired document(s). Update them to prevent evaluator penalty points.`;
+    recommendation = { code: 'EXPIRED', expiredCount };
   } else if (missingCoreDocs.length > 0) {
-    recommendationTr = `Eksik zorunlu belgeleriniz var: ${missingCoreDocs.slice(0, 2).join(', ')}. G1 kapısı geçişi için tamamlayın.`;
-    recommendationEn = `Missing core documents: ${missingCoreDocs.slice(0, 2).join(', ')}. Complete them for G1 gate passage.`;
+    recommendation = { code: 'MISSING_CORE', expiredCount: 0 };
   }
 
   return {
@@ -158,7 +156,6 @@ export function calculateEvidenceHealthScore(items: MinimalEvidenceItem[]): Heal
     expiringCount,
     expiredCount,
     missingCoreDocs,
-    recommendationTr,
-    recommendationEn,
+    recommendation,
   };
 }
