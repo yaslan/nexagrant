@@ -5,10 +5,12 @@ import { prisma } from '../src/lib/db';
 import { PRODUCT_NAME } from '../src/lib/brand';
 import { errorMessage } from '../src/lib/errors';
 import { withNewTenantGateRules } from '../src/lib/gates/g1-rules';
+import { readSuperadminIdentity } from '../src/lib/superadmin-identity';
 
 async function main() {
-  const email = 'admin@yasinaslan.com.tr';
-  const name = 'Yasin Aslan';
+  // NG-594: the address and the name come from SUPERADMIN_EMAIL / SUPERADMIN_NAME only. A missing
+  // value throws here, before any DB work, so the script stops and says which key is missing.
+  const { email, name } = readSuperadminIdentity();
 
   console.log(`[Superadmin Seed] Creating/updating superadmin account: ${email}...`);
 
@@ -93,4 +95,9 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+main().catch((err: unknown) => {
+  // A missing SUPERADMIN_* value (or any other startup failure) is a failed run: print the reason
+  // and exit non-zero, never a bare stack that looks like a crash.
+  console.error(`✗ ${errorMessage(err)}`);
+  process.exitCode = 1;
+});
