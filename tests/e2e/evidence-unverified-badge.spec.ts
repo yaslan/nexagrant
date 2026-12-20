@@ -101,6 +101,7 @@ test('a fresh upload is recorded as unverified, not valid', async ({ page }) => 
 
   await page.getByRole('button', { name: /Yeni Belge Yükle/ }).first().click();
   await page.locator('input[type="file"]').setInputFiles(UPLOAD_FILE);
+  await page.getByTestId('evidence-upload-category').selectOption('CAT-03');
   await page.getByRole('button', { name: /Cloudflare R2/ }).click();
 
   const title = UPLOAD_FILE.name.replace(/\.[^/.]+$/, '');

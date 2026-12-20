@@ -156,7 +156,7 @@ const put = (url: string, body: Buffer) =>
 
 async function uploaded(name: string) {
   const body = PDF(name);
-  const p = await evidence.getPresignedUploadUrlAction('certificate', `${name}.pdf`, 'application/pdf', body.length);
+  const p = await evidence.getPresignedUploadUrlAction('CAT-03', `${name}.pdf`, 'application/pdf', body.length);
   if (!p.success) throw new Error(`presign refused: ${p.error}`);
   keys.push(p.objectKey, finalOf(p.objectKey));
   expect((await put(p.uploadUrl, body)).status).toBe(200);

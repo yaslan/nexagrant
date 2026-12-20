@@ -291,3 +291,80 @@ describe.skipIf(!HAS_DB)('evidence-expiring producer — a large tenant (live, f
     expect(second.notificationsSkipped).toBe(LOAD_DOCS * LOAD_OWNERS);
   }, 120_000);
 });
+
+/**
+ * NG-602 — the edges of the query window (src/lib/notifications/evidence-expiring.ts,
+ * `validUntil: { gte: from, lt: to }`), on a fixed clock. A stored validUntil is 00:00 UTC
+ * of its day (contract in src/lib/evidence-status.ts), so the three rows sit exactly on
+ * the edges:
+ *   - today 00:00Z      → daysLeft 0, the last valid day: notified;
+ *   - today+30 00:00Z   → daysLeft 30, the last day inside the window: notified;
+ *   - today+31 00:00Z   → outside the window: not notified.
+ * Mutant (NG-603 report): `gte` → `gt` drops the first row and this test goes red.
+ */
+describe.skipIf(!HAS_DB)('evidence-expiring producer — window edges (live, fabrika_app)', () => {
+  // 13:00 in Istanbul, so "today" is the same calendar day in UTC and in EVIDENCE_DAY_TZ.
+  const EDGE_NOW = new Date('2026-12-20T10:00:00Z');
+  const TODAY = Date.parse('2026-12-20T00:00:00Z');
+  const edge: { tenant?: string; owner?: string; docs: Record<string, string> } = { docs: {} };
+  const EDGES = [
+    ['today', 0, true],
+    ['plus30', EXPIRING_SOON_DAYS, true],
+    ['plus31', EXPIRING_SOON_DAYS + 1, false],
+  ] as const;
+
+  beforeAll(async () => {
+    const t = await admin.tenant.create({ data: { name: `${RUN} edge`, slug: `${RUN}-edge`, country: 'TR' } });
+    edge.tenant = t.id;
+    const u = await admin.user.create({ data: { email: `edge-owner@${RUN}.test`, name: `${RUN} edge owner` } });
+    edge.owner = u.id;
+    await admin.membership.create({ data: { tenantId: t.id, userId: u.id, role: 'TENANT_OWNER' } });
+    for (const [name, days] of EDGES) {
+      const e = await admin.evidence.create({
+        data: {
+          tenantId: t.id,
+          kind: 'certificate',
+          category: 'CAT-03',
+          title: `${RUN} edge ${name}`,
+          body: '',
+          createdBy: 'system',
+          status: 'VALID',
+          verifiedAt: EDGE_NOW,
+          validUntil: new Date(TODAY + days * DAY),
+        },
+      });
+      edge.docs[name] = e.id;
+    }
+  });
+
+  afterAll(async () => {
+    await admin.notification.deleteMany({ where: { tenantId: { in: presentIds([edge.tenant]) } } });
+    await admin.evidence.deleteMany({ where: { tenantId: { in: presentIds([edge.tenant]) } } });
+    for (const id of presentIds([edge.tenant])) await admin.tenant.delete({ where: { id } });
+    for (const id of presentIds([edge.owner])) await admin.user.delete({ where: { id } });
+  });
+
+  test('today and today+30 are notified, today+31 is not', async () => {
+    const r = await notifyExpiringEvidence({ now: EDGE_NOW, tenantIds: presentIds([edge.tenant]) });
+    expect(r.tenantsFailed).toBe(0);
+    expect(r.errors).toEqual([]);
+
+    const notified = new Set(
+      (
+        await admin.notification.findMany({
+          where: { tenantId: requireId(edge.tenant, 'edge') },
+          select: { payload: true },
+        })
+      ).map(evidenceOf)
+    );
+    expect(
+      Object.fromEntries(EDGES.map(([name]) => [name, notified.has(requireId(edge.docs[name], name))]))
+    ).toEqual(Object.fromEntries(EDGES.map(([name, , expected]) => [name, expected])));
+    expect(r.documentsDue).toBe(2);
+
+    // The badge says the same thing about each edge.
+    expect(evidenceBadge({ status: 'VALID', validUntil: new Date(TODAY) }, EDGE_NOW)).toEqual({ kind: 'EXPIRING_SOON', daysLeft: 0 });
+    expect(evidenceBadge({ status: 'VALID', validUntil: new Date(TODAY + 30 * DAY) }, EDGE_NOW)).toEqual({ kind: 'EXPIRING_SOON', daysLeft: 30 });
+    expect(evidenceBadge({ status: 'VALID', validUntil: new Date(TODAY + 31 * DAY) }, EDGE_NOW)).toEqual({ kind: 'VALID' });
+  });
+});

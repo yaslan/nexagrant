@@ -158,6 +158,8 @@ describe('Evidence.upload.error.service_busy', () => {
     fireEvent.click(view.getByRole('button', { name: locale === 'tr' ? 'Yeni Belge Yükle (R2)' : 'Upload Evidence (R2)' }));
     const input = view.container.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File(['%PDF-1.4'], 'belge.pdf', { type: 'application/pdf' })] } });
+    // NG-589: the category has no default any more; the upload waits for a choice.
+    fireEvent.change(view.getByTestId('evidence-upload-category'), { target: { value: 'CAT-03' } });
     fireEvent.submit(input.closest('form')!);
 
     const banner = await view.findByTestId('evidence-upload-error');

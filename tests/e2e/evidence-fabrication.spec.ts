@@ -58,6 +58,7 @@ test('an upload with no readable metadata does not gain invented metadata', asyn
   // ── Real upload through the real form.
   await upload.click();
   await page.locator('input[type="file"]').setInputFiles(PLAIN_FILE);
+  await page.getByTestId('evidence-upload-category').selectOption('CAT-03');
   await page.screenshot({ path: `${SHOTS}/02-upload-form.png`, fullPage: true });
   await page.getByRole('button', { name: /Cloudflare R2/ }).click();
 

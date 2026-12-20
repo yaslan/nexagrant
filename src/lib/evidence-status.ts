@@ -45,12 +45,40 @@ export function calendarDay(instant: Date, timeZone: string = EVIDENCE_DAY_TZ): 
 }
 
 /**
+ * The `validUntil` contract (NG-602).
+ *
+ * `Evidence.validUntil` stores a calendar day, not an instant: the last day the document
+ * is valid, written as 00:00 UTC of that day. Writers go through `validUntilFromInput`;
+ * readers go through `validUntilDay`, which gives the day back as `YYYY-MM-DD`. When
+ * that day ends is a separate question, answered in EVIDENCE_DAY_TZ by `evidenceBadge`
+ * and `expiringSoonWindow` — never by reading the stored value as an instant.
+ */
+
+/**
  * The calendar day a stored `validUntil` names. A bare date is stored as UTC midnight
  * of that day, so its UTC date is the day the user typed. Any other stored instant is
  * read on its UTC date too; that keeps one rule for every row already in the database.
  */
 export function validUntilDay(validUntil: Date): string {
   return validUntil.toISOString().slice(0, 10);
+}
+
+/**
+ * The one way a writer turns user input into a stored `validUntil`: 00:00 UTC of the
+ * named day. A `YYYY-MM-DD` (what `<input type="date">` sends) is taken as that day,
+ * whatever the server's own zone; a longer ISO string keeps its leading day. Anything
+ * else is parsed as before and cut to its UTC day. Empty input is "no expiry" (null).
+ * Unparseable input stays an Invalid Date, so the save fails as it always did instead
+ * of silently dropping the user's date.
+ */
+export function validUntilFromInput(input: string | null | undefined): Date | null {
+  const value = typeof input === 'string' ? input.trim() : '';
+  if (!value) return null;
+  const day = /^(\d{4}-\d{2}-\d{2})(?:$|T)/.exec(value)?.[1];
+  if (day) return new Date(`${day}T00:00:00Z`);
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return parsed;
+  return new Date(`${validUntilDay(parsed)}T00:00:00Z`);
 }
 
 /** Whole days from calendar day `from` to calendar day `to` (both `YYYY-MM-DD`). */
@@ -142,4 +170,25 @@ export function evidenceBadge(
   }
 
   return { kind: 'VALID' };
+}
+
+/**
+ * The badge the evidence screen paints (NG-603 R-1, owner decision A, 20.12.2026).
+ *
+ * Same as `evidenceBadge`, except that a verified status nobody is on record for
+ * (`verifiedAt` empty) is shown as UNVERIFIED. Such a row is a legacy `VALID` left by the
+ * old column default: the drawer already says "nobody has verified this yet" and the
+ * health score's core documents ignore it (evidence-health.ts), so a green "Valid" badge
+ * next to that sentence contradicted both. Display only: `evidenceBadge` itself, and with
+ * it the health score's validity ratio and the expiring-document bell, is unchanged.
+ */
+export function evidenceDisplayBadge(
+  item: EvidenceStatusInput & { verifiedAt?: Date | string | null },
+  now: Date = new Date(),
+): EvidenceBadge {
+  const badge = evidenceBadge(item, now);
+  if ((badge.kind === 'VALID' || badge.kind === 'EXPIRING_SOON') && !item.verifiedAt) {
+    return { kind: 'UNVERIFIED' };
+  }
+  return badge;
 }
