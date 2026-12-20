@@ -49,7 +49,7 @@ import {
   getPresignedUploadUrlAction,
 } from '@/app/[locale]/(app)/[workspace]/evidence/actions';
 import EvidenceClient, { type EvidenceItemData } from '@/app/[locale]/(app)/[workspace]/evidence/evidence-client';
-import { validUntilFromInput } from '@/lib/evidence-status';
+import { calendarDay, validUntilFromInput } from '@/lib/evidence-status';
 
 const LOCALES = [
   ['tr', trMessages],
@@ -58,6 +58,11 @@ const LOCALES = [
 type Messages = (typeof LOCALES)[number][1];
 
 const DAY = 24 * 3600 * 1000;
+
+const LAST_DAY_CLOCKS = [
+  ['2026-12-20 10:00 UTC (Istanbul afternoon)', '2026-12-20T10:00:00Z'],
+  ['2026-12-20 22:30 UTC (Istanbul already 21 Dec)', '2026-12-20T22:30:00Z'],
+] as const;
 
 function show(locale: 'tr' | 'en', messages: Messages, initialData: EvidenceItemData[] = []) {
   return render(
@@ -157,14 +162,29 @@ describe('NG-603 R-1 / NG-602: the badge', () => {
     expect(badgeText(view).textContent).toContain(messages.Evidence.badge.valid);
   });
 
-  test.each(LOCALES)('%s: the last valid day says so, not "0 days left"', (locale, messages) => {
-    // Today's calendar day, stored the way every writer stores it (00:00 UTC of that day).
-    const today = validUntilFromInput(new Date().toISOString());
-    const view = show(locale, messages, [
-      { id: 'e-1', title: 'Belge', category: 'CAT-03', status: 'VALID', verifiedAt: new Date(), validUntil: today },
-    ]);
-    expect(badgeText(view).getAttribute('data-badge-kind')).toBe('EXPIRING_SOON');
-    expect(badgeText(view).textContent).toContain(messages.Evidence.badge.lastDay);
-    expect(badgeText(view).textContent).not.toMatch(/\b0\b/);
-  });
+  // The clock is pinned: the test must not depend on when CI runs. The second instant is
+  // past 21:00 UTC, when Istanbul is already on the next calendar day.
+  for (const [clockName, clock] of LAST_DAY_CLOCKS) {
+    describe(`clock ${clockName}`, () => {
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date(clock));
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      test.each(LOCALES)('%s: the last valid day says so, not "0 days left"', (locale, messages) => {
+        // Today as the badge counts it: the Istanbul calendar day, stored the way every writer
+        // stores it (00:00 UTC of that day).
+        const today = validUntilFromInput(calendarDay(new Date()));
+        const view = show(locale, messages, [
+          { id: 'e-1', title: 'Belge', category: 'CAT-03', status: 'VALID', verifiedAt: new Date(), validUntil: today },
+        ]);
+        expect(badgeText(view).getAttribute('data-badge-kind')).toBe('EXPIRING_SOON');
+        expect(badgeText(view).textContent).toContain(messages.Evidence.badge.lastDay);
+        expect(badgeText(view).textContent).not.toMatch(/\b0\b/);
+      });
+    });
+  }
 });
