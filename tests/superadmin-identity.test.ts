@@ -92,7 +92,17 @@ describe('create-superadmin.ts has no hardcoded identity (NG-594)', () => {
   });
 
   it('assigns no string literal to name or email (a fixed name would pass the other checks)', () => {
+    // Covers the assignment form (name = '...') and the object-field form, both in the
+    // createIdentityUserIn(tx, {...}) call and in the isPlatformAdmin promote update.
     expect(codeOf(source)).not.toMatch(/\b(name|email)\s*=\s*['"`]/);
+    expect(codeOf(source)).not.toMatch(
+      /(createIdentityUserIn\(tx,\s*\{[^}]*|isPlatformAdmin:\s*true,\s*)\b(name|email)\s*:\s*['"`]/
+    );
+  });
+
+  it('passes name and email as shorthand fields to the create and the promote update', () => {
+    expect(codeOf(source)).toMatch(/createIdentityUserIn\(tx,\s*\{\s*email,\s*name,/);
+    expect(codeOf(source)).toMatch(/isPlatformAdmin:\s*true,\s*name,/);
   });
 
   it('reads the identity through readSuperadminIdentity, not process.env', () => {
