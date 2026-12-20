@@ -9,14 +9,15 @@ import { skipOrFailInCi } from './helpers/live-db-role';
 import { holdTestDbLocks, INTAKE_DDL_LOCKS } from './helpers/test-db-lock';
 
 /**
- * NG-584 review finding 1: populatedTables() counts the sampled table on the owner connection; the
- * positive-read tenant is picked later, in the shared snapshot. If every non-null row of that table
- * is committed away in between, the pick finds no tenant. The probe then must FAIL (measurement
- * invalid, nothing proven). Before the fix it skipped the check silently and rls:verify stayed green.
+ * NG-584 review finding 1: the probe counts the sampled tenant on the owner connection, and picks
+ * the positive-read tenant later, in the shared snapshot. If every row of that tenant is committed
+ * away in between, the pick finds no tenant. The probe then must FAIL (measurement invalid, nothing
+ * proven). Before the fix it skipped the check silently and rls:verify stayed green.
  *
- * The test pauses at the `snapshot` stage (after the owner count, before the snapshot) and deletes the
- * non-null rows of the sampled table. The rows are backed up first and restored afterwards, because
- * the test DB is shared by the other live tests of the same gate run.
+ * The test owns one tenant (NULL_TENANT) and forces the probe's sample onto it
+ * (RLS_VERIFY_TEST_SAMPLE). It pauses at the `snapshot` stage and deletes ONLY that tenant's rows.
+ * It never touches another tenant's rows: the other live tests of the same gate run share the DB
+ * (an earlier version deleted every non-null row of the sampled table and broke agency-invite).
  */
 const SUITE = 'rls:verify fails the measurement when the sampled tenant rows are gone before the snapshot';
 const REPO = resolve(import.meta.dirname, '..');
@@ -25,6 +26,9 @@ const OWNER_URL = envValue('DATABASE_URL');
 const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
 const RUN_WALL_MS = 170_000;
 const PAUSE_WAIT_MS = 120_000;
+/** The table the probe is forced to sample, and the tenant whose rows the test removes. */
+const SAMPLED_TABLE = 'AuditEvent';
+const NULL_TENANT = 'ng584-null-t';
 
 const owner = new pg.Client({ connectionString: OWNER_URL ?? 'postgresql://localhost:5432/unset', connectionTimeoutMillis: 3000 });
 const HAS_DB = Boolean(OWNER_URL && RLS_URL) && (await owner.connect().then(() => true).catch(() => false));
@@ -32,7 +36,7 @@ if (!HAS_DB) skipOrFailInCi(SUITE, 'DATABASE_URL / DATABASE_URL_RLS_TEST is not 
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Starts rls:verify with the snapshot-stage seam; resolves with its exit status and output. */
+/** Starts rls:verify with the seams: the sample is forced onto NULL_TENANT, the snapshot stage pauses. */
 function startProbe(pauseFile: string): Promise<{ status: number | null; out: string }> {
   return new Promise((resolveRun, reject) => {
     const child = spawn(TSX, ['scripts/check-rls-live.ts', '--require-db'], {
@@ -44,6 +48,7 @@ function startProbe(pauseFile: string): Promise<{ status: number | null; out: st
         OWNER_DATABASE_URL: OWNER_URL,
         RLS_VERIFY_TEST_PAUSE_FILE: pauseFile,
         RLS_VERIFY_TEST_MODE: 'ng584-pause',
+        RLS_VERIFY_TEST_SAMPLE: `${SAMPLED_TABLE}|${NULL_TENANT}`,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -70,19 +75,23 @@ async function waitForFile(path: string, timeoutMs: number): Promise<void> {
 describe.skipIf(!HAS_DB)('NG-584: ' + SUITE, () => {
   let releaseLocks: (() => Promise<void>) | undefined;
   let workDir = '';
-  /** Set once the rows are deleted; afterAll restores them from `backup`. */
-  let backup: { table: string; name: string } | null = null;
 
   beforeAll(async () => {
     releaseLocks = await holdTestDbLocks(OWNER_URL!, INTAKE_DDL_LOCKS);
     workDir = mkdtempSync(join(tmpdir(), 'ng584-null-'));
+    await owner.query(
+      `insert into "Tenant" (id, name, slug, country, "updatedAt") values ($1, 'ng584 null', $1, 'TR', now()) on conflict (id) do nothing`,
+      [NULL_TENANT]
+    );
+    await owner.query(
+      `insert into "AuditEvent" (id, "tenantId", type) select 'ng584-null-' || g, $1, 'ng584.null' from generate_series(1, 2) g on conflict (id) do nothing`,
+      [NULL_TENANT]
+    );
   }, 300_000);
 
   afterAll(async () => {
-    if (backup) {
-      await owner.query(`insert into "${backup.table}" select * from ${backup.name}`).catch(() => {});
-      await owner.query(`drop table if exists ${backup.name}`).catch(() => {});
-    }
+    await owner.query(`delete from "AuditEvent" where "tenantId" = $1`, [NULL_TENANT]).catch(() => {});
+    await owner.query(`delete from "Tenant" where id = $1`, [NULL_TENANT]).catch(() => {});
     await owner.end().catch(() => {});
     if (workDir) rmSync(workDir, { recursive: true, force: true });
     await releaseLocks?.();
@@ -94,14 +103,10 @@ describe.skipIf(!HAS_DB)('NG-584: ' + SUITE, () => {
 
     await waitForFile(`${pauseFile}.snapshot.ready`, PAUSE_WAIT_MS);
     const sample = JSON.parse(readFileSync(`${pauseFile}.snapshot.ready`, 'utf8')) as { table: string };
-    expect(sample.table, 'the probe sampled a table').toMatch(/^[A-Za-z]+$/);
+    expect(sample.table, 'the forced sample is the table the test seeded').toBe(SAMPLED_TABLE);
 
-    // The race: every non-null row of the sampled table is committed away after the owner count.
-    const name = `ng584_null_bak_${sample.table.toLowerCase()}`;
-    await owner.query(`drop table if exists ${name}`);
-    await owner.query(`create table ${name} as select * from "${sample.table}" where "tenantId" is not null`);
-    backup = { table: sample.table, name };
-    const deleted = await owner.query(`delete from "${sample.table}" where "tenantId" is not null`);
+    // The race: every row of the sampled tenant is committed away after the owner count.
+    const deleted = await owner.query(`delete from "${SAMPLED_TABLE}" where "tenantId" = $1`, [NULL_TENANT]);
     expect(deleted.rowCount ?? 0, 'the deletion really removed the sampled rows').toBeGreaterThan(0);
 
     writeFileSync(`${pauseFile}.snapshot.go`, '');

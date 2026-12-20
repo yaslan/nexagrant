@@ -25,11 +25,18 @@ const REPO = resolve(import.meta.dirname, '..');
 const TSX = join(REPO, 'node_modules/.bin/tsx');
 const OWNER_URL = envValue('DATABASE_URL');
 const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
-/** Probe tenants of this file. `RACE_A` must be the busiest tenant in each of RACE_TABLES (the sample). */
+/** Probe tenants of this file. */
 const RACE_A = 'ng584-race-a';
 const RACE_B = 'ng584-race-b';
-/** Tenant-scoped tables the probe may sample first; the test seeds both (see beforeAll). */
+/** Tenant-scoped tables the race may use; the test seeds both (see beforeAll). */
 const RACE_TABLES = ['"AiUsageLog"', '"AuditEvent"'] as const;
+/**
+ * The table the probe is forced to sample (RLS_VERIFY_TEST_SAMPLE, test seam in check-rls-live.ts).
+ * Forced, because the production sample is the alphabetically first populated table: a parallel
+ * live test's rows in e.g. AgencyInviteCode would otherwise take the sample to another tenant
+ * (NG-584: red "expected { table: 'AgencyInviteCode' } to match { tenantId: 'ng584-race-a' }").
+ */
+const SAMPLED_TABLE = 'AuditEvent';
 
 /** Inserts `n` rows of `tenantId` into one of RACE_TABLES, through the owner connection. */
 async function seedRaceRows(client: pg.Client, table: (typeof RACE_TABLES)[number], tenantId: string, tag: string, n: number): Promise<void> {
@@ -68,6 +75,7 @@ function startProbe(pauseFile: string): Promise<{ status: number | null; out: st
         OWNER_DATABASE_URL: OWNER_URL,
         RLS_VERIFY_TEST_PAUSE_FILE: pauseFile,
         RLS_VERIFY_TEST_MODE: 'ng584-pause',
+        RLS_VERIFY_TEST_SAMPLE: `${SAMPLED_TABLE}|${RACE_A}`,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -106,17 +114,10 @@ describe.skipIf(!HAS_DB)('NG-584: ' + SUITE, () => {
         [id]
       );
     }
-    // The probe samples the FIRST populated tenant table in its model order, and that order is not
-    // fixed: a seeded database holds AiUsageLog rows (the demo tenant), so AiUsageLog is sampled
-    // before AuditEvent. Tenant A is therefore made the busiest tenant in BOTH tables; whichever one
-    // the probe samples, its rows are the ones the test removes after the pick.
+    // Tenant A has rows in both tables; the probe is forced to sample SAMPLED_TABLE for tenant A
+    // (RLS_VERIFY_TEST_SAMPLE), so no other tenant's row counts decide the pick.
     for (const table of RACE_TABLES) {
-      const { rows } = await owner.query<{ m: number }>(
-        `select coalesce(max(c), 0)::int as m from (select count(*) as c from ${table} where "tenantId" is not null and "tenantId" not in ($1, $2) group by "tenantId") x`,
-        [RACE_A, RACE_B]
-      );
-      const aRows = (rows[0]?.m ?? 0) + 2;
-      await seedRaceRows(owner, table, RACE_A, 'a', aRows);
+      await seedRaceRows(owner, table, RACE_A, 'a', 3);
       await seedRaceRows(owner, table, RACE_B, 'b', 1);
     }
   }, 300_000);
@@ -141,7 +142,8 @@ describe.skipIf(!HAS_DB)('NG-584: ' + SUITE, () => {
     await waitForFile(`${pauseFile}.pick.ready`, PAUSE_WAIT_MS);
     const sample = JSON.parse(readFileSync(`${pauseFile}.pick.ready`, 'utf8')) as { table: string; tenantId: string } | null;
     expect(sample, 'the probe picked a sample table').not.toBeNull();
-    expect(sample, 'precondition: the probe samples one of the race tables for tenant A').toMatchObject({
+    expect(sample, 'precondition: the forced sample is the race table for tenant A').toMatchObject({
+      table: SAMPLED_TABLE,
       tenantId: RACE_A,
     });
     const sampled = `"${sample!.table}"`;

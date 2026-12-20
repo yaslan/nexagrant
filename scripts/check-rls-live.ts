@@ -431,6 +431,33 @@ async function testPauseAt(stage: 'pick' | 'snapshot', payload: object): Promise
   }
 }
 
+/**
+ * NG-584 test seam, same two-flag guard as testPauseAt: `RLS_VERIFY_TEST_SAMPLE=<table>|<tenantId>`
+ * forces the positive-read sample. Without it the probe samples populated[0] (alphabetically first
+ * table, busiest tenant) — a parallel live test's rows in an earlier table (AgencyInviteCode) then
+ * take the sample away from the tenant the race test owns. Unset = the production choice.
+ */
+function testSampleOverride(): { table: string; tenantId: string } | null {
+  const raw = process.env.RLS_VERIFY_TEST_SAMPLE;
+  if (!raw) return null;
+  if (!process.env.RLS_VERIFY_TEST_PAUSE_FILE || process.env.RLS_VERIFY_TEST_MODE !== 'ng584-pause') {
+    throw new Error('RLS_VERIFY_TEST_SAMPLE ayarlı ama test seam kapalı — reddedildi.');
+  }
+  const [table, tenantId] = raw.split('|');
+  if (!table || !tenantId) throw new Error(`RLS_VERIFY_TEST_SAMPLE '<tablo>|<kiracı>' biçiminde olmalı: '${raw}'`);
+  return { table, tenantId };
+}
+
+/** The forced tenant's rows in `table`, counted in the caller's snapshot; null when it has none. */
+async function forcedTenantRows(client: pg.Client, table: string, tenantId: string): Promise<{ tenantId: string; rows: number } | null> {
+  const { rows } = await client.query<{ n: number }>(
+    `select count(*)::int as n from ${quoteIdent(table)} where "tenantId" = $1`,
+    [tenantId]
+  );
+  const n = rows[0]?.n ?? 0;
+  return n > 0 ? { tenantId, rows: n } : null;
+}
+
 const isRlsViolation = (e: unknown): boolean =>
   e instanceof Error && /row-level security/i.test(e.message);
 
@@ -511,14 +538,21 @@ async function probeIsolation(
   //    NG-584: the tenant is picked AND read in one shared snapshot (NG-569 pattern). Picked on
   //    one moment and read on another, a commit that removed the picked tenant's rows in between
   //    read 0 on the right tenant, a red gate with no leak behind it.
-  const sample = populated[0];
+  const forced = testSampleOverride();
+  const sample = forced ? populated.find((p) => p.table === forced.table) : populated[0];
+  // A forced sample that the owner count does not see is an invalid measurement, never a silent skip.
+  if (forced && !sample) {
+    throw new Error(`test seam: ${forced.table} dolu tablolar arasında yok — ölçüm geçersiz.`);
+  }
   if (sample) {
     try {
       // NG-584 (review 2): inside the try, so the finally below ends both transactions even when
       // the snapshot cannot be opened half-way (truth must never be left in an open transaction).
       await testPauseAt('snapshot', { table: sample.table });
       await beginSharedSnapshot(truth, m);
-      const picked = await busiestTenant(truth, sample.table);
+      const picked = forced
+        ? await forcedTenantRows(truth, sample.table, forced.tenantId)
+        : await busiestTenant(truth, sample.table);
       if (!picked) {
         // NG-584 (review 1): the owner count saw rows, the snapshot sees none (committed away in
         // between). That is an invalid measurement, not a pass: the positive control did not run.
