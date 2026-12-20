@@ -2,6 +2,8 @@ import EvidenceClient, { type EvidenceItemData } from './evidence-client';
 import { errorMessage } from '@/lib/errors';
 import { moduleGate } from '@/lib/modules/guard';
 import { requireTenantPage } from '@/lib/tenant';
+import { can } from '@/lib/rbac';
+import type { Role } from '@prisma/client';
 import { getTranslations } from 'next-intl/server';
 import { loadEvidenceItems } from './data';
 import TopicStatPanel from './topic-stat-panel';
@@ -83,7 +85,7 @@ export default async function EvidencePage({
         </p>
       </div>
 
-      <EvidenceClient initialData={evidence} locale={locale} />
+      <EvidenceClient initialData={evidence} locale={locale} canEdit={can(role as Role, 'edit_proposal')} />
 
       <TopicStatPanel
         rows={topicStatRows}
