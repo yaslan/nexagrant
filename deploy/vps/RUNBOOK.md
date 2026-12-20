@@ -244,6 +244,10 @@ deploy/vps/ops.sh r1
 - `apply-migrations.sh` idempotenttir: `--list` çıktısındaki tüm dosyalar sırayla koşar, değişmeyenler etkisizdir.
   "Gereken" migrasyon, (a) ile (b) arasındaki farka göre seçilir.
 - **DB-1'de `deploy/vps/ops.sh push` ÇALIŞTIRILMAZ** (boş veritabanı içindir; dolu DB'de şema kopyası riski).
+- **Push koşulmuyorsa `rls-role`, `migrate`'ten SONRA gelir** (rol SQL'leri yalnız sahip rolün oluşturduğu rolleri
+  yeniden kullanır; `fabrika_system` için `DATABASE_URL_SYSTEM` dolu olmalı). Sıra: `migrate` → `rls-role` → `rls` → `migrate` → `rls` → `verify`.
+  `rls-role` iki kez koşulabilir: mevcut rolün öznitelikleri `pg_roles`'tan okunur, istenen durumdaysa `ALTER ROLE` koşulmaz;
+  farklıysa açık hata verir (süper olmayan sahip rolü `NOSUPERUSER` değiştiremez, NG-581).
 - **Bu dalda `add-evidence-scan-status` migrasyonu YOK** (NG-239 kodu). Bu migrasyon, NG-239 birleşmeden
   `apply-order.txt`'te görünmez; §4-C bu nedenle yayın için bloke durumdadır (§5 adım 4).
 
@@ -426,7 +430,7 @@ cd /opt/fonbridge
 # ✋ 3. Yeni imajları ÖNCE derle (FO-301 Y-6). GIT_REVISION (FO-308 R-1) zorunlu.
 #    Derleme sırasında worker durmuş olmalı (Y-2: derleme tepesi 2 vCPU / 8 GB'da worker ile birlikte taşabilir).
 ✋ GIT_REVISION="$(git rev-parse HEAD)" docker compose -f deploy/vps/docker-compose.prod.yml build web worker
-# ✋ 4. Şema değiştiyse: §4-C adımları (DB-1 ✋). DB-1'de `ops.sh push` YOK.
+# ✋ 4. Şema değiştiyse: §4-C adımları (DB-1 ✋). DB-1'de `ops.sh push` YOK. Push koşulmuyorsa `rls-role` migrate'ten sonra gelir (§4-C notu; `DATABASE_URL_SYSTEM` dolu olmalı).
 # ✋ 5. Başlat (imajlar adım 3'te derlendi; --no-build ile yeniden derlenmez)
 ✋ docker compose -f deploy/vps/docker-compose.prod.yml up -d --no-build web
 ✋ docker compose -f deploy/vps/docker-compose.prod.yml up -d --no-build worker

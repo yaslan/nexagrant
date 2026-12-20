@@ -93,6 +93,9 @@ case "${1:-}" in
   push)     worker_run owner node_modules/.bin/prisma db push ;;
   rls-role)
     [ -n "$(env_value DATABASE_URL_RLS_TEST)" ] || die "DATABASE_URL_RLS_TEST boş (scripts/setup-rls-role.ts parolayı oradan alır)"
+    # NG-581 (B3): fabrika_system'in parolası da .env.prod'dan gelir. Boşsa setup-rls-role.ts parola üretip
+    # tek seferlik run konteynerinin .env'ine yazar ve parola kaybolur; bu yüzden burada durur.
+    [ -n "$(env_value DATABASE_URL_SYSTEM)" ] || die "DATABASE_URL_SYSTEM boş (fabrika_system parolası bu anahtardan gelir; rls-role'dan önce doldurun)"
     worker_run owner node_modules/.bin/tsx scripts/setup-rls-role.ts ;;
   rls)      worker_run owner node_modules/.bin/tsx scripts/apply-rls.ts ;;
   seed)
