@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
   blankNonCode,
+  blindSpot,
   closingParen,
   gitEnvFor,
   HOOK_GIT_VARS,
@@ -516,6 +517,47 @@ describe('the baseline kind must agree with the check (E family included)', () =
       expect(kindMatchesCheck(check, 'allowed')).toBe(true);
       expect(kindMatchesCheck(check, 'debt')).toBe(true);
     }
+  });
+});
+
+describe('NG-598 — a regex literal containing a quote must not blind the scanner (fail-closed)', () => {
+  test('probe P4: a real unclosed quote before a call → the scan ends inside a string → blind spot reported', () => {
+    const src = "const s = 'unclosed;\nawait createIdentityUserIn(tx, {});\n";
+    expect(blindSpot(src)).toBe("'");
+  });
+
+  test('probe P4b: the same call without the regex line → the scan ends in code → no blind spot', () => {
+    expect(blindSpot('await createIdentityUserIn(tx, {});\n')).toBeNull();
+  });
+
+  test('a quote inside a comment, a string or a template does not count as open', () => {
+    expect(blindSpot("// it's fine\nconst s = 'a';\nconst t = `x ${y}`;\n")).toBeNull();
+  });
+
+  test('an unterminated block comment is a blind spot too', () => {
+    expect(blindSpot('const a = 1;\n/* never closed\n')).toBe('block');
+  });
+
+  test('a regex literal holding a quote is read as a unit: `/"/g` and `/[",;]/` do not blind the file', () => {
+    const src = [
+      'const A = /([;\\r\\n])(?=(?:[^\\S\\r\\n]|")*[=+\\-@])/g;',
+      'const B = s.replace(/"/g, \'""\');',
+      'return /[",;\\r\\n]/.test(text) ? `"${text}"` : text;',
+      'const C = x ? /\'/ : 1;',
+    ].join('\n');
+    expect(blindSpot(src)).toBeNull();
+  });
+
+  test('a division is not a regex: `a / b / c` and `x = a/2` keep the file in code', () => {
+    expect(blindSpot("const r = a / b / c;\nconst q = x/2;\nconst s = 'ok';\n")).toBeNull();
+  });
+
+  test('a regex that never closes on its line is read as division, not as a blind string', () => {
+    expect(blindSpot("const r = (/abc\nconst s = 'ok';\n")).toBeNull();
+  });
+
+  test('a JSX closing tag after `>` is not a regex: `<p>a</p>` keeps the file in code', () => {
+    expect(blindSpot("const el = <p>a</p>;\nconst s = 'ok';\n")).toBeNull();
   });
 });
 

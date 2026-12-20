@@ -180,7 +180,11 @@ import { resolve } from 'node:path';
 import { Prisma } from '@prisma/client';
 import { NULLABLE_TENANT, SYSTEM_WIDE, tenantScopedModels } from './rls-models';
 
-export type CheckId = 'A' | 'B1' | 'B2' | 'C' | 'D' | 'E1' | 'E2';
+/**
+ * BLIND (NG-598): the state machine ended inside a string, template or block comment, so the rest
+ * of the file was read as text and no check saw it. Always a finding (fail-closed), never baselined.
+ */
+export type CheckId = 'A' | 'B1' | 'B2' | 'C' | 'D' | 'E1' | 'E2' | 'BLIND';
 
 /**
  * Which checks record under kind "system-scope". Exactly one: CHECK D is the
@@ -234,7 +238,22 @@ export function isTestFile(file: string): boolean {
  * comment, which covers the `/\/\//` shape.
  */
 export function blankNonCode(src: string): string {
-  return blankWith(src, false);
+  return blankScan(src, false).text;
+}
+
+/** The blanked text and the state the scan ended in (`open`: a quote, backtick or `/*`, else null). */
+export interface BlankScan {
+  text: string;
+  open: string | null;
+}
+
+/**
+ * NG-598: the quote state the file ends in, or null when the file ends in code. A regex literal
+ * such as `/'/` opens a string this scanner does not know is a regex, and the rest of the file is then
+ * read as text: that is a blind spot, reported as a BLIND finding instead of passing silently.
+ */
+export function blindSpot(src: string): string | null {
+  return blankScan(src, false).open;
 }
 
 /**
@@ -244,7 +263,7 @@ export function blankNonCode(src: string): string {
  * still be dropped by position, not by the line it starts on (NG-565 B-2 / B-3).
  */
 export function blankComments(src: string): string {
-  return blankWith(src, true);
+  return blankScan(src, true).text;
 }
 
 /** `\uXXXX`, `\u{…}` and `\xXX` escapes, with `\\` consumed first so `\\u0063` stays text. */
@@ -295,7 +314,22 @@ export function decodeStringEscapes(src: string): DecodedScan {
   return { text: text.join(''), rawAt };
 }
 
-function blankWith(src: string, keepStrings: boolean): string {
+/**
+ * NG-598: does a `/` at `i` start a regex literal rather than divide? True when the previous
+ * significant character cannot end an operand (an operator, an opening bracket, a statement
+ * boundary, or a keyword such as `return`). `)`, `]`, identifiers and numbers end an operand, so
+ * they divide. `<` and `>` are left out on purpose: they are how JSX closing tags (`</p>`) begin.
+ */
+function regexAllowedAt(src: string, i: number): boolean {
+  let j = i - 1;
+  while (j >= 0 && /\s/.test(src[j] as string)) j -= 1;
+  if (j < 0) return true;
+  const p = src[j] as string;
+  if ('(,=:[!&|?{};+-*%~^'.includes(p)) return true;
+  return /\b(?:return|typeof|case|in|of|void|yield|await|throw|else|do)$/.test(src.slice(Math.max(0, j - 10), j + 1));
+}
+
+function blankScan(src: string, keepStrings: boolean): BlankScan {
   const out: string[] = [];
   // 'code' | 'line' | 'block' | "'" | '"' | '`'
   const stack: string[] = ['code'];
@@ -339,7 +373,40 @@ function blankWith(src: string, keepStrings: boolean): string {
         i += 1;
         continue;
       }
+      if (c === '/' && regexAllowedAt(src, i)) {
+        // NG-598: a regex literal may hold a quote (`/"/g`, `/[",;]/`). Read it as a unit so
+        // that quote does not open a string and blind the rest of the file.
+        push('regex');
+        out.push(keepStrings ? c : ' ');
+        i += 1;
+        continue;
+      }
       out.push(c);
+      i += 1;
+      continue;
+    }
+
+    if (state === 'regex' || state === 'regexclass') {
+      if (c === '\n') {
+        // Not a regex after all (a division the heuristic misread): stop here, the line ends.
+        pop();
+        out.push('\n');
+        i += 1;
+        continue;
+      }
+      if (c === '\\') {
+        out.push(keepStrings ? src.slice(i, i + 2) : '  ');
+        i += 2;
+        continue;
+      }
+      if (state === 'regex' && c === '[') {
+        push('regexclass');
+      } else if (state === 'regexclass' && c === ']') {
+        pop();
+      } else if (state === 'regex' && c === '/') {
+        pop();
+      }
+      out.push(keepStrings ? c : ' ');
       i += 1;
       continue;
     }
@@ -390,7 +457,9 @@ function blankWith(src: string, keepStrings: boolean): string {
     i += 1;
   }
 
-  return out.join('');
+  // NG-598: ending inside a string, template or block comment is a blind spot (see blindSpot).
+  const end = top();
+  return { text: out.join(''), open: end === 'code' || end === 'line' ? null : end };
 }
 
 /** Prisma's client accessor for a model: `SavedSearch` -> `savedSearch`. */
@@ -829,8 +898,20 @@ export function scan(cwd = process.cwd()): ScanResult {
   for (const file of files) {
     const raw = readFileSync(resolve(cwd, file), 'utf8');
     const rawLines = raw.split('\n');
-    const codeLines = blankNonCode(raw).split('\n');
+    const fileScan = blankScan(raw, false);
+    const codeLines = fileScan.text.split('\n');
     const sink = isTestFile(file) ? testFindings : findings;
+    // NG-598: a file that ends inside a string/template/comment was not scanned past that point.
+    // Fail closed: a finding, never a silent pass (the baseline cannot excuse it).
+    if (fileScan.open !== null) {
+      sink.push({
+        check: 'BLIND',
+        file,
+        line: rawLines.length,
+        subject: `blind:${fileScan.open}`,
+        text: (rawLines[rawLines.length - 1] ?? '').trim(),
+      });
+    }
 
     codeLines.forEach((code, idx) => {
       const line = idx + 1;

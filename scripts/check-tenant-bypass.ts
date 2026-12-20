@@ -103,9 +103,15 @@ const CHECK_TITLES: Record<CheckId, string> = {
   D: '`withSystemScope(…)` — a sanctioned cross-tenant escape, counted so it stays sanctioned',
   E1: '`prisma.$transaction((tx) => tx.<model>…)` — a tenant-scoped model on a transaction nothing bound (`prisma`, or a `client ?? prisma` fallback)',
   E2: 'a tenant-scoped relation joined through a model that is not tenant-scoped (include/select/_count/where)',
+  BLIND: 'scanner blind spot: the file ends inside a string, template or comment, so the rest was not checked (fail-closed)',
 };
 
 const HOW_TO_FIX: Record<CheckId, string> = {
+  BLIND:
+    'The scanner read a quote that it took for a string, so the code after it was\n' +
+    '  not checked. Usually a regex literal containing a quote (`/\'/`): write it as\n' +
+    '  `new RegExp("\'")` or escape the quote so the file reads as code again. Never add\n' +
+    '  this to the baseline: the gate must stay red until the scanner sees the whole file.',
   A:
     'Wrap it: `await withTenant(tenantId, (tx) => tx.<model>.<op>({ … }))`, keeping\n' +
     '  `tenantId` in the where/data clause. If the call genuinely cannot be scoped —\n' +
