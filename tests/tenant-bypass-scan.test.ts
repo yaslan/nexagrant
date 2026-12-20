@@ -746,6 +746,48 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
     expect(dScan('scripts/fixture.ts', src)).toEqual([]);
   });
 
+  test('N-5 (X2): a \\u escape in a string hides nothing — the helper name is a reference', () => {
+    const src = "export const p = (m: any, tx: any) => m['\\u0063reateIdentityUserIn'](tx, {});\n";
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[1, 'identity-create:reference']]);
+  });
+
+  test('N-5: \\x and \\u{...} escapes in a string are decoded for the helper name too', () => {
+    const src = [
+      "export const a = (m: any) => m['\\x63reateIdentityUserIn'];",
+      "export const b = (m: any) => m['\\u{63}reateIdentityUserIn'];",
+      '',
+    ].join('\n');
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([
+      [1, 'identity-create:reference'],
+      [2, 'identity-create:reference'],
+    ]);
+  });
+
+  test('N-5 (X5): a \\u escape inside the SQL template literal is decoded (identity-create:sql)', () => {
+    const src = [
+      'export async function f(tx) {',
+      '  return tx.$queryRaw`SELECT identity_create\\u005fuser(${e}::text)`;',
+      '}',
+      '',
+    ].join('\n');
+    expect(dScan('scripts/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[2, 'identity-create:sql']]);
+  });
+
+  test('N-5: an escaped backslash is not an escape — "\\\\u0063reate…" is text, not the helper name', () => {
+    const src = "export const p = (m: any) => m['\\\\u0063reateIdentityUserIn'];\n";
+    expect(dScan('src/lib/fixture.ts', src)).toEqual([]);
+  });
+
+  test('N-5: an escaped identifier in code (JS allows \\u in identifiers) is decoded too', () => {
+    const src = 'export const p = (tx) => \\u0063reateIdentityUserIn(tx, {});\n';
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[1, 'identity-create:helper']]);
+  });
+
+  test('N-5: a decoded "//" in a string does not blank the code after it (decode runs after comment blanking)', () => {
+    const src = "export const s = '\\x2f\\x2f'; export const p = (tx) => createIdentityUserIn(tx, {});\n";
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[1, 'identity-create:helper']]);
+  });
+
   test('a new caller of the helper turns the gate red: scan() reports it as a fresh CHECK D finding', () => {
     const r = scanOne(`export const p = (tx) => createIdentityUserIn(tx, { email: 'a@b.c' });\n`, 'src/lib/new-caller.ts');
     const d = r.findings.filter((f) => f.check === 'D');

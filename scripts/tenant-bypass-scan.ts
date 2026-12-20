@@ -247,6 +247,54 @@ export function blankComments(src: string): string {
   return blankWith(src, true);
 }
 
+/** `\uXXXX`, `\u{…}` and `\xXX` escapes, with `\\` consumed first so `\\u0063` stays text. */
+const ESCAPE = /\\\\|\\u\{([0-9a-fA-F]{1,8})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})/g;
+
+/**
+ * The decoded scan text, and for every decoded index the raw index it came from.
+ * Decoding shortens the text, so a match's position in `text` is mapped back
+ * through `rawAt` before it is turned into a line number or compared to an
+ * import span (which are both raw-offset facts).
+ */
+export interface DecodedScan {
+  text: string;
+  rawAt: number[];
+}
+
+/**
+ * Decodes string and template escapes for the identity name scan only (N-5).
+ * `m['\u0063reateIdentityUserIn']` and `identity_create\u005fuser(` are the same
+ * identifiers to the runtime, so they must be the same to the scanner. Each escape
+ * becomes the one ASCII character it stands for (a non-printable or non-ASCII code
+ * point becomes a space: no identifier can contain it). `\\` is consumed as a pair,
+ * so `\\u0063` stays the six characters it is.
+ */
+export function decodeStringEscapes(src: string): DecodedScan {
+  const text: string[] = [];
+  const rawAt: number[] = [];
+  const plain = (from: number, to: number) => {
+    for (let k = from; k < to; k++) {
+      text.push(src[k] as string);
+      rawAt.push(k);
+    }
+  };
+  let cursor = 0;
+  for (const m of src.matchAll(ESCAPE)) {
+    const at = m.index ?? 0;
+    plain(cursor, at);
+    cursor = at + m[0].length;
+    if (m[0] === '\\\\') {
+      plain(at, cursor);
+      continue;
+    }
+    const code = Number.parseInt(m[1] ?? m[2] ?? m[3] ?? '', 16);
+    text.push(code >= 0x20 && code <= 0x7e ? String.fromCharCode(code) : ' ');
+    rawAt.push(at);
+  }
+  plain(cursor, src.length);
+  return { text: text.join(''), rawAt };
+}
+
 function blankWith(src: string, keepStrings: boolean): string {
   const out: string[] = [];
   // 'code' | 'line' | 'block' | "'" | '"' | '`'
@@ -584,11 +632,18 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
   // (N-1): a bracket read of the name and a plain string holding it are references,
   // not invisible. Written with the group form, as above, so this file never holds the
   // literal name outside a regex. Lengths match `blanked`, so `importSpans` still line up.
-  const commentsOnly = blankComments(raw);
+  // N-5: escapes are decoded AFTER comment blanking, never before. Decoding first
+  // would let `'\x2f\x2f'` manufacture a `//` that blankComments then reads as a
+  // comment, blanking the code after it. Length is preserved, so lines still match.
+  const commentsRaw = blankComments(raw);
+  const scan = decodeStringEscapes(commentsRaw);
+  const commentsOnly = scan.text;
+  // Line numbers come from the raw-length copy: decoding moved the offsets, the newlines did not move.
+  const lineAt = (at: number) => lineOf(commentsRaw, scan.rawAt[at] ?? 0);
 
   // Helper calls. The home file's declaration line is the one exempt line (B-4).
   for (const m of commentsOnly.matchAll(IDENTITY_HELPER)) {
-    const line = lineOf(commentsOnly, m.index ?? 0);
+    const line = lineAt(m.index ?? 0);
     if (isHome && IDENTITY_DECLARATION.test(textAt(line))) continue;
     out.push({ check: 'D', file, line, subject: 'identity-create:helper', text: textAt(line) });
   }
@@ -601,14 +656,14 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
   const inImportClause = (at: number) => importSpans.some(([s, e]) => at >= s && at < e);
   for (const m of commentsOnly.matchAll(IDENTITY_NAME)) {
     const at = m.index ?? 0;
-    if (inImportClause(at)) continue;
-    const line = lineOf(commentsOnly, at);
+    if (inImportClause(scan.rawAt[at] ?? 0)) continue;
+    const line = lineAt(at);
     out.push({ check: 'D', file, line, subject: 'identity-create:reference', text: textAt(line) });
   }
 
   // An aliased binding hides the helper's name from every other rule: always a finding (B-1).
   for (const m of commentsOnly.matchAll(IDENTITY_ALIAS)) {
-    const line = lineOf(commentsOnly, m.index ?? 0);
+    const line = lineAt(m.index ?? 0);
     out.push({ check: 'D', file, line, subject: 'identity-create:alias', text: textAt(line) });
   }
 
@@ -619,14 +674,14 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
   for (const m of sqlText.matchAll(IDENTITY_SQL_CALL)) {
     const at = m.index ?? 0;
     directCalls.add(at);
-    const line = lineOf(sqlText, at);
+    const line = lineAt(at);
     out.push({ check: 'D', file, line, subject: 'identity-create:sql', text: textAt(line) });
   }
   // Any other use of the prefix is a name built at run time (B-3).
   for (const m of sqlText.matchAll(IDENTITY_SQL_PREFIX)) {
     const at = m.index ?? 0;
     if (directCalls.has(at)) continue;
-    const line = lineOf(sqlText, at);
+    const line = lineAt(at);
     out.push({ check: 'D', file, line, subject: 'identity-create:sql-dynamic', text: textAt(line) });
   }
 
