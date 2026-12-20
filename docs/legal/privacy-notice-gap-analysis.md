@@ -269,7 +269,7 @@ okunmadı (ve okunmamalı).
    **01.10.2026 notu:** beta `support@`/`feedback@` varsayılanları `info@fonbridge.com`'a taşındı
    (TASK-MUPIR7Y1P7AH4); `app.fabrika.dev` artık `src/`'de yok (`src/lib/app-url.ts`). Kalan tek iz
    takvim UID'lerindeki `@fabrika.dev` (`src/lib/beta/checkin-schedule.ts`) — posta adresi değil.
-   `yasinaslan.com.tr` (`admin@` — platform yöneticisi kimliği, `src/lib/auth.ts:30`).
+   `example.com` (`admin@` — platform yöneticisi kimliği, `src/lib/auth.ts:30`).
    Aydınlatma metninin başvuru kanalı olarak hangisini göstereceği **karar konusudur**.
 
    **Güncel durum (30.10.2026, FO-233, patron):** canlı alan adı `nexagrant.com`; gönderici `info@nexagrant.com`, SMTP `mail.nexagrant.com`. Bu belgedeki 29.09.2026 kayıtları ve ölçümler tarihsel olarak `fonbridge.com`'a aittir.

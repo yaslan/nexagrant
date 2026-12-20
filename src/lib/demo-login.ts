@@ -20,7 +20,7 @@ import { env } from './env';
  */
 
 /** The demo seat that is a platform admin. Grants that role only while demo sign-in is on. */
-export const PLATFORM_ADMIN_DEMO_EMAIL = 'admin@yasinaslan.com.tr';
+export const PLATFORM_ADMIN_DEMO_EMAIL = 'admin@example.com';
 
 type DemoLoginEnv = { DEMO_LOGIN_ENABLED?: string; NODE_ENV?: string };
 

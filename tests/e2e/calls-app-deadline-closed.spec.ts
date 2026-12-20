@@ -19,7 +19,7 @@ import en from '../../messages/en.json';
 // is written once, a new run gets a new folder.
 // Written only with E2E_SHOTS_ROOT=docs/agent-results.
 const SHOTS = shotsDir('NG-404-screenshots-3');
-const EMAIL = 'admin@yasinaslan.com.tr';
+const EMAIL = 'admin@example.com';
 // Same seeded platform-admin seat as calls-sedia-status.spec.ts (minted cookie, see that file).
 const SEAT = { id: 'demo-user-superadmin', email: EMAIL, tenantId: 'demo-tenant', role: 'SUPER_ADMIN' };
 

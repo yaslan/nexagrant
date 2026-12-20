@@ -29,7 +29,7 @@ Sonra `curl -b $JAR ...` ile korunan rotayı vur. `/api/auth/session` çıktıs�
 adresle giriş yaparsan paylaşılan dev DB'ye kalıcı çöp satır eklersin ve satır-sayımı
 kanıtın bozulur. **Önce var olan kullanıcıyı seç:**
 `SELECT email, "isPlatformAdmin" FROM "User" ORDER BY email`. 2026-09-08'de
-`owner@demo.fabrika.test` (isPlatformAdmin=false) ve `admin@yasinaslan.com.tr`
+`owner@demo.fabrika.test` (isPlatformAdmin=false) ve `admin@example.com`
 (isPlatformAdmin=true) mevcuttu.
 
 Bitince çerez kavanozunu sil — [[agentspace-browser-session-is-shared-between-agents]]

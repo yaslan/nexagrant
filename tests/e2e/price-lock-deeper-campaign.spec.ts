@@ -23,7 +23,7 @@ import { signInAs } from './fixtures/session';
 
 const SHOTS = shotsDir('TASK-MTR882HVZ8BG7-screenshots');
 const TENANT_ID = 'demo-tenant';
-const EMAIL = 'admin@yasinaslan.com.tr';
+const EMAIL = 'admin@example.com';
 // The seeded platform-admin seat behind EMAIL (prisma/seed-tenant-workspace.ts,
 // `isPlatformAdmin: true`). The demo sign-in form that used to resolve the address to
 // it does not exist in a production build, so the session is a minted cookie for the

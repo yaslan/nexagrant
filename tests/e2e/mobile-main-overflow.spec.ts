@@ -31,7 +31,7 @@ import {
  * were over at 320px before the fix; evaluations was still over at 472px.
  */
 
-const ADMIN_EMAIL = 'admin@yasinaslan.com.tr';
+const ADMIN_EMAIL = 'admin@example.com';
 /**
  * The db:seed admin seat itself (prisma/seed-tenant-workspace.ts DEMO_ADMIN_SEAT), not a
  * seat of this spec's own: fixtures/mobile-long-content.ts plants "my" approval requests

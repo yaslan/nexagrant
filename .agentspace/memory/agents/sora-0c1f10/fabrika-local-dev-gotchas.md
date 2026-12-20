@@ -15,7 +15,7 @@ Bu makinede (macbook, /Users/macbook/AgentSpace/fabrika) UI doğrulaması yapark
 2. **Dev server genelde zaten :3000'de açıktır** (`pnpm dev` ikinci kez çalıştırılırsa "Another next dev
    server is already running" ile ölür). Önce localhost:3000'i dene.
 3. **Giriş:** `/tr/giris` → demo credentials provider; şifre serbest, e-posta yeterli.
-   `admin@yasinaslan.com.tr` = TENANT_OWNER + platform admin (KPI paneli `evaluate_gates` ister).
+   `admin@example.com` = TENANT_OWNER + platform admin (KPI paneli `evaluate_gates` ister).
    Panel URL kalıbı: `/{locale}/{workspace}/dashboard`, workspace slug'ı `default`.
 4. **Çerez banner'ı ilk tıklamayı bloke eder** ("başka bir öğe var (üstte overlay?)" hatası).
    Önce `button[aria-label="Tümünü Kabul Et"]` tıkla, sonra forma dokun.

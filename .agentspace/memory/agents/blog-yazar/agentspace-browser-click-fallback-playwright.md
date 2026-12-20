@@ -34,6 +34,6 @@ stop intercepting pointer events, and even `{ force: true }` dispatches the clic
 does nothing (the button hadn't actually hydrated its handler yet when force skipped the
 actionability wait). Fix: before `page.goto`, call
 `page.addInitScript(() => localStorage.setItem('fabrika_cookie_consent', JSON.stringify({accepted:true, time:new Date().toISOString(), level:'all'})))`
-— the modal never mounts, and a normal (non-forced) `page.click('button:has(div:text("admin@yasinaslan.com.tr"))')`
+— the modal never mounts, and a normal (non-forced) `page.click('button:has(div:text("admin@example.com"))')`
 followed by `page.waitForURL(u => !u.pathname.includes('/giris'))` works first try. Applies to any
 Playwright-fallback script that starts from `/tr/giris` or any other page `CookieConsent` mounts on.

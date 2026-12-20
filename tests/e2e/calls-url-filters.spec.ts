@@ -19,7 +19,7 @@ import { SEDIA_RESULT_WINDOW } from '../../src/lib/calls-paging';
  */
 
 const SHOTS = shotsDir('NG-12-screenshots');
-const EMAIL = 'admin@yasinaslan.com.tr';
+const EMAIL = 'admin@example.com';
 const SEAT = { id: 'demo-user-superadmin', email: EMAIL, tenantId: 'demo-tenant', role: 'SUPER_ADMIN' };
 const CALLS_PATH = '/tr/main/calls';
 const T = tr.callsPage;

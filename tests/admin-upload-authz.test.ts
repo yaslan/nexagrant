@@ -43,7 +43,7 @@ const { POST } = await import('@/app/api/admin/documents/upload/route');
 const { requirePlatformAdminApi } = await import('@/lib/tenant');
 
 const ADMIN_SESSION = {
-  user: { id: 'user-admin', email: 'admin@yasinaslan.com.tr' },
+  user: { id: 'user-admin', email: 'admin@example.com' },
   tenantId: 'tenant-1',
   role: 'TENANT_OWNER',
   workspaceIds: [],
