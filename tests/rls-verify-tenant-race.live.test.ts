@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import pg from 'pg';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { envValue } from './helpers/dotenv';
 import { skipOrFailInCi } from './helpers/live-db-role';
+import { holdTestDbLocks, INTAKE_DDL_LOCKS } from './helpers/test-db-lock';
 
 /**
  * NG-580: the read/write probe must not depend on a shared Tenant row. It used to pick
@@ -76,8 +77,16 @@ async function raceTenant(stop: { done: boolean }): Promise<number> {
 }
 
 describe.skipIf(!HAS_DB)('NG-580: ' + SUITE, () => {
+  // NG-575: the probe is a rls:verify measurement, so it runs under the intake DDL locks like every
+  // other reader of these tables (INTAKE_DDL_LOCKS order); a policy-set file mutation can't land mid-run.
+  let releaseLocks: (() => Promise<void>) | undefined;
+  beforeAll(async () => {
+    releaseLocks = await holdTestDbLocks(OWNER_URL!, INTAKE_DDL_LOCKS);
+  }, 300_000);
+
   afterAll(async () => {
     await owner.end().catch(() => {});
+    await releaseLocks?.();
   });
 
   it('keeps the probe green and leaves no probe tenant behind', async () => {

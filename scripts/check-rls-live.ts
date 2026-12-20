@@ -67,9 +67,14 @@ import {
   tenantScopedModels,
 } from './rls-models';
 import { publicExecutableFunctions } from './public-execute';
+import { withRoleDdlLock } from './role-ddl-lock';
 
-/** Fixed name so a crashed run leaves one droppable object, never a pile. */
-const PROBE_ROLE = 'rls_verify_probe';
+/**
+ * NG-547: the probe role is cluster-wide, so each run gets its own name. A fixed name let one run drop
+ * the role another run on the same cluster was measuring with. The name is built from this process's
+ * pid plus random bytes, so it is a plain identifier (safe to interpolate into the DDL below).
+ */
+const PROBE_ROLE_PREFIX = 'rls_verify_probe';
 
 /** Reserved tenant ids for the write probe. Every row written is rolled back. */
 const PROBE_TENANT_A = 'rls-verify-probe-a';
@@ -165,41 +170,54 @@ async function tryConnection(url: string, source: string): Promise<Measurer | nu
  * it always rolls back. No DDL, no DELETE, no ownership.
  */
 async function createProbeRole(admin: pg.Client, adminUrl: string): Promise<Measurer | null> {
+  const PROBE_ROLE = `${PROBE_ROLE_PREFIX}_${process.pid}_${randomBytes(4).toString('hex')}`;
   const password = randomBytes(24).toString('base64url');
-  const drop = async () => {
-    await admin.query(`DO $$
-      BEGIN
-        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${PROBE_ROLE}') THEN
-          EXECUTE 'DROP OWNED BY ${PROBE_ROLE}';
-          EXECUTE 'DROP ROLE ${PROBE_ROLE}';
-        END IF;
-      END $$;`);
-  };
+  // Roles left by crashed runs are reported, never dropped: one with this prefix may belong to a run in progress.
+  const { rows: stale } = await admin.query<{ rolname: string }>(
+    'select rolname from pg_roles where rolname like $1 and rolname <> $2',
+    [`${PROBE_ROLE_PREFIX}\\_%`, PROBE_ROLE]
+  );
+  if (stale.length > 0) {
+    console.log(`   ⚠ ${stale.length} geçici ölçüm rolü önceki koşudan kalmış (silinmedi): ${stale.map((r) => r.rolname).join(', ')}`);
+  }
+  // NG-575: CREATE ROLE, GRANT and DROP ROLE write cluster-wide catalog rows, so two runs at once
+  // fail with "tuple concurrently updated". They take the same lock setup-rls-role.ts takes.
+  const drop = () =>
+    withRoleDdlLock(adminUrl, async () => {
+      await admin.query(`DO $$
+        BEGIN
+          IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${PROBE_ROLE}') THEN
+            EXECUTE 'DROP OWNED BY ${PROBE_ROLE}';
+            EXECUTE 'DROP ROLE ${PROBE_ROLE}';
+          END IF;
+        END $$;`);
+    });
 
   try {
-    await drop(); // a previous crashed run must not block this one
-    // The password travels as a session GUC and reaches DDL through format(%L),
-    // so it is never string-interpolated here. Same pattern as
-    // prisma/rls-app-role.sql, deliberately.
-    await admin.query('SELECT set_config($1, $2, false)', ['fabrika.probe_password', password]);
-    await admin.query(`DO $$
-      DECLARE pw text := current_setting('fabrika.probe_password', true);
-      BEGIN
-        EXECUTE format(
-          'CREATE ROLE ${PROBE_ROLE} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD %L', pw);
-        EXECUTE format('GRANT CONNECT ON DATABASE %I TO ${PROBE_ROLE}', current_database());
-        EXECUTE 'GRANT USAGE ON SCHEMA public TO ${PROBE_ROLE}';
-        EXECUTE 'GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO ${PROBE_ROLE}';
-        -- The system_scope policy calls these as the querying role; PUBLIC has
-        -- no EXECUTE on them (revoke-api-role-function-execute.sql).
-        IF to_regprocedure('public.system_scope_open(regclass)') IS NOT NULL THEN
-          EXECUTE 'GRANT EXECUTE ON FUNCTION public.system_scope_open(regclass), public.system_scope_sealed() TO ${PROBE_ROLE}';
-        END IF;
-        -- The system-scope probes enter a purpose the way fabrika_app does.
-        IF to_regprocedure('public.enter_system_scope(text)') IS NOT NULL THEN
-          EXECUTE 'GRANT EXECUTE ON FUNCTION public.enter_system_scope(text) TO ${PROBE_ROLE}';
-        END IF;
-      END $$;`);
+    await withRoleDdlLock(adminUrl, async () => {
+      // The password travels as a session GUC and reaches DDL through format(%L),
+      // so it is never string-interpolated here. Same pattern as
+      // prisma/rls-app-role.sql, deliberately.
+      await admin.query('SELECT set_config($1, $2, false)', ['fabrika.probe_password', password]);
+      await admin.query(`DO $$
+        DECLARE pw text := current_setting('fabrika.probe_password', true);
+        BEGIN
+          EXECUTE format(
+            'CREATE ROLE ${PROBE_ROLE} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD %L', pw);
+          EXECUTE format('GRANT CONNECT ON DATABASE %I TO ${PROBE_ROLE}', current_database());
+          EXECUTE 'GRANT USAGE ON SCHEMA public TO ${PROBE_ROLE}';
+          EXECUTE 'GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO ${PROBE_ROLE}';
+          -- The system_scope policy calls these as the querying role; PUBLIC has
+          -- no EXECUTE on them (revoke-api-role-function-execute.sql).
+          IF to_regprocedure('public.system_scope_open(regclass)') IS NOT NULL THEN
+            EXECUTE 'GRANT EXECUTE ON FUNCTION public.system_scope_open(regclass), public.system_scope_sealed() TO ${PROBE_ROLE}';
+          END IF;
+          -- The system-scope probes enter a purpose the way fabrika_app does.
+          IF to_regprocedure('public.enter_system_scope(text)') IS NOT NULL THEN
+            EXECUTE 'GRANT EXECUTE ON FUNCTION public.enter_system_scope(text) TO ${PROBE_ROLE}';
+          END IF;
+        END $$;`);
+    });
   } catch (e) {
     console.log(`   geçici ölçüm rolü kurulamadı: ${e instanceof Error ? e.message : String(e)}`);
     await drop().catch(() => {});
