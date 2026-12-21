@@ -236,7 +236,7 @@ function main(): void {
   console.log(
     `Scanned ${result.filesScanned} tracked source files in src/** against ` +
       `${result.models.length} tenant-scoped models, and ${result.scriptFilesScanned} ` +
-      'operator scripts in scripts/** for CHECK D.'
+      'operator scripts and seeders in scripts/** and prisma/** for CHECK D.'
   );
   console.log(
     `  ${result.findings.length} call site(s) outside a tenant scope; ` +
@@ -379,7 +379,11 @@ function main(): void {
     );
     const byPurpose = new Map<string, { files: number; sites: number }>();
     for (const e of escapes) {
-      const purpose = e.entry.subject.replace(/^system-scope:/, '');
+      // Subject is `system-scope:<purpose>/<helper>@<fn>` or `identity-create:<kind>@<fn>` (NG-593):
+      // the summary groups by purpose / identity kind, so the function name stays in the baseline only.
+      const purpose = e.entry.subject.startsWith('system-scope:')
+        ? (e.entry.subject.slice('system-scope:'.length).split('/')[0] ?? '')
+        : e.entry.subject.replace(/@.*$/, '');
       const acc = byPurpose.get(purpose) ?? { files: 0, sites: 0 };
       acc.files += 1;
       acc.sites += e.live;

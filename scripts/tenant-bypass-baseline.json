@@ -38,13 +38,13 @@
     "  TASK-MTVTMZXYT84RZ  the two scopable billing calls, now withTenant (K1)",
     "  TASK-MTVSBEO7VX6Y4  the subscription-sync fallback, removed by that card"
   ],
-  "measuredAt": "2026-09-10",
-  "measuredAgainst": "dev @ TASK-MTVTPVTEBCF5Z",
+  "measuredAt": "2026-12-22",
+  "measuredAgainst": "dev @ bf16a77f",
   "entries": [
     {
       "check": "D",
       "file": "src/lib/api-auth.ts",
-      "subject": "system-scope:tenant-discovery",
+      "subject": "system-scope:tenant-discovery/withSystemScope@authenticateApiKey",
       "count": 1,
       "kind": "system-scope",
       "class": "tenant-discovery",
@@ -53,7 +53,7 @@
     {
       "check": "D",
       "file": "src/lib/auth.ts",
-      "subject": "system-scope:tenant-discovery",
+      "subject": "system-scope:tenant-discovery/withSystemScope@jwt",
       "count": 1,
       "kind": "system-scope",
       "class": "tenant-discovery",
@@ -62,8 +62,17 @@
     {
       "check": "D",
       "file": "src/app/[locale]/(public)/portal/partner/[token]/page.tsx",
-      "subject": "system-scope:tenant-discovery",
-      "count": 2,
+      "subject": "system-scope:tenant-discovery/withSystemScope@PartnerPortalPage",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "tenant-discovery",
+      "reason": "Magic-token partner portal: there is no session at all. The token is the credential and the row names its own tenant. Two call sites, generateMetadata and the page body, both reading the same row by magicTokenHash (SHA-256 of the URL token, TASK-MULQLL2T8ZJX4). Same discovery shape as api-auth.ts."
+    },
+    {
+      "check": "D",
+      "file": "src/app/[locale]/(public)/portal/partner/[token]/page.tsx",
+      "subject": "system-scope:tenant-discovery/withSystemScope@generateMetadata",
+      "count": 1,
       "kind": "system-scope",
       "class": "tenant-discovery",
       "reason": "Magic-token partner portal: there is no session at all. The token is the credential and the row names its own tenant. Two call sites, generateMetadata and the page body, both reading the same row by magicTokenHash (SHA-256 of the URL token, TASK-MULQLL2T8ZJX4). Same discovery shape as api-auth.ts."
@@ -71,7 +80,7 @@
     {
       "check": "D",
       "file": "src/lib/invitations/accept.ts",
-      "subject": "system-scope:tenant-discovery",
+      "subject": "system-scope:tenant-discovery/withSystemScope@lookupInvitation",
       "count": 1,
       "kind": "system-scope",
       "class": "tenant-discovery",
@@ -80,7 +89,7 @@
     {
       "check": "D",
       "file": "src/modules/m11/server/actions.ts",
-      "subject": "system-scope:tenant-discovery",
+      "subject": "system-scope:tenant-discovery/withSystemScope@addBudgetLineByToken",
       "count": 1,
       "kind": "system-scope",
       "class": "tenant-discovery",
@@ -89,7 +98,7 @@
     {
       "check": "D",
       "file": "src/app/api/billing/portal/route.ts",
-      "subject": "system-scope:tenant-discovery",
+      "subject": "system-scope:tenant-discovery/withSystemScope@POST",
       "count": 1,
       "kind": "system-scope",
       "class": "tenant-discovery",
@@ -98,7 +107,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/lifetime-licence.ts",
-      "subject": "system-scope:tenant-discovery",
+      "subject": "system-scope:tenant-discovery/withSystemScope@findRecorded",
       "count": 1,
       "kind": "system-scope",
       "class": "tenant-discovery",
@@ -107,8 +116,17 @@
     {
       "check": "D",
       "file": "src/actions/user/export-data.ts",
-      "subject": "system-scope:subject-scoped",
-      "count": 2,
+      "subject": "system-scope:subject-scoped/withSystemScope@exportUserData",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "subject-scoped",
+      "reason": "GDPR Art. 15/20 portability export. ONE scope around the whole Promise.all batch, replacing six separate unscoped reads (user, membership, account, evaluation, effort, aiUsageLog, approvalRequest, opportunity): every row is selected by userId or ownerId across every tenant the data subject belongs to, and a single tenant scope would silently under-deliver the export. One transaction also makes the export a consistent snapshot. TASK-MULUJ8O4JH1PF: (2) the access-audit row for a session with no tenant. AuditEvent is strict now and that row belongs to no tenant, so it can only be written — and read back — in system scope; under the old shared policy every tenant could read it. A session WITH a tenant writes its row via withTenant instead."
+    },
+    {
+      "check": "D",
+      "file": "src/actions/user/export-data.ts",
+      "subject": "system-scope:subject-scoped/withSystemScope@recordAccessAudit",
+      "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
       "reason": "GDPR Art. 15/20 portability export. ONE scope around the whole Promise.all batch, replacing six separate unscoped reads (user, membership, account, evaluation, effort, aiUsageLog, approvalRequest, opportunity): every row is selected by userId or ownerId across every tenant the data subject belongs to, and a single tenant scope would silently under-deliver the export. One transaction also makes the export a consistent snapshot. TASK-MULUJ8O4JH1PF: (2) the access-audit row for a session with no tenant. AuditEvent is strict now and that row belongs to no tenant, so it can only be written — and read back — in system scope; under the old shared policy every tenant could read it. A session WITH a tenant writes its row via withTenant instead."
@@ -116,8 +134,26 @@
     {
       "check": "D",
       "file": "src/actions/user/request-deletion.ts",
-      "subject": "system-scope:subject-scoped",
-      "count": 6,
+      "subject": "system-scope:subject-scoped/withSystemScope@cancelAccountDeletion",
+      "count": 2,
+      "kind": "system-scope",
+      "class": "subject-scoped",
+      "reason": "Three GDPR Art. 17 reads. (1) The subject row WITH its nested `memberships` select — a nested read of the tenant-scoped Membership table obeys RLS exactly like a top-level one, so outside a scope it returns [] and the sole-owner warning below silently stops warning; this shape is invisible to CHECK A, which reads the accessor. (2) The sole-owner count, asked per tenant but for EVERY tenant the subject is in, one scope around the whole loop so N tenants do not mean N transactions. (3) cancelAccountDeletion listing the subject's tenants to revalidate them, where: { userId }. TASK-MULUJ8O4JH1PF: (4) the erasure requested/cancelled AuditEvent for a subject with no tenant. AuditEvent is strict now; the tenant-less row belongs to no tenant and is written only in system scope, where /admin/audit reads it. The per-tenant rows are withTenant. NG-126: (5) the deletion mark and (6) its cancellation on the subject's own \"User\" row. User is SYSTEM_WIDE (no tenant), and prisma/rls.sql identity_write_guard refuses any User write outside a sealed system scope, so the app role must enter one for the data subject's own row, where: { id: userId }."
+    },
+    {
+      "check": "D",
+      "file": "src/actions/user/request-deletion.ts",
+      "subject": "system-scope:subject-scoped/withSystemScope@recordErasureAudit",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "subject-scoped",
+      "reason": "Three GDPR Art. 17 reads. (1) The subject row WITH its nested `memberships` select — a nested read of the tenant-scoped Membership table obeys RLS exactly like a top-level one, so outside a scope it returns [] and the sole-owner warning below silently stops warning; this shape is invisible to CHECK A, which reads the accessor. (2) The sole-owner count, asked per tenant but for EVERY tenant the subject is in, one scope around the whole loop so N tenants do not mean N transactions. (3) cancelAccountDeletion listing the subject's tenants to revalidate them, where: { userId }. TASK-MULUJ8O4JH1PF: (4) the erasure requested/cancelled AuditEvent for a subject with no tenant. AuditEvent is strict now; the tenant-less row belongs to no tenant and is written only in system scope, where /admin/audit reads it. The per-tenant rows are withTenant. NG-126: (5) the deletion mark and (6) its cancellation on the subject's own \"User\" row. User is SYSTEM_WIDE (no tenant), and prisma/rls.sql identity_write_guard refuses any User write outside a sealed system scope, so the app role must enter one for the data subject's own row, where: { id: userId }."
+    },
+    {
+      "check": "D",
+      "file": "src/actions/user/request-deletion.ts",
+      "subject": "system-scope:subject-scoped/withSystemScope@requestAccountDeletion",
+      "count": 3,
       "kind": "system-scope",
       "class": "subject-scoped",
       "reason": "Three GDPR Art. 17 reads. (1) The subject row WITH its nested `memberships` select — a nested read of the tenant-scoped Membership table obeys RLS exactly like a top-level one, so outside a scope it returns [] and the sole-owner warning below silently stops warning; this shape is invisible to CHECK A, which reads the accessor. (2) The sole-owner count, asked per tenant but for EVERY tenant the subject is in, one scope around the whole loop so N tenants do not mean N transactions. (3) cancelAccountDeletion listing the subject's tenants to revalidate them, where: { userId }. TASK-MULUJ8O4JH1PF: (4) the erasure requested/cancelled AuditEvent for a subject with no tenant. AuditEvent is strict now; the tenant-less row belongs to no tenant and is written only in system scope, where /admin/audit reads it. The per-tenant rows are withTenant. NG-126: (5) the deletion mark and (6) its cancellation on the subject's own \"User\" row. User is SYSTEM_WIDE (no tenant), and prisma/rls.sql identity_write_guard refuses any User write outside a sealed system scope, so the app role must enter one for the data subject's own row, where: { id: userId }."
@@ -125,8 +161,26 @@
     {
       "check": "D",
       "file": "src/lib/email/first-contact-store.ts",
-      "subject": "system-scope:subject-scoped",
-      "count": 3,
+      "subject": "system-scope:subject-scoped/withSystemScope@blockContact",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "subject-scoped",
+      "reason": "NG-54, lawyer answers Q5/Q6 of 2026-12-08. Every query is about ONE person, keyed by the HMAC of their address (CONTACT_SUBJECT_HASH_KEY), across all tenants. (1) decide(): the 14-day first-contact rule must see whether ANOTHER tenant wrote to the person, which tenant_isolation hides; it reads ContactBlock (tenant-less, system_scope only) and FirstContact rows of that one hash, returns only ok / blocked / wait (never the other tenant's id or date) and, for a claim, inserts the caller's own tenant row under an advisory lock. (2) blockContact writes the platform-wide block of one hash. (3) unblockContactBySubject deletes the block of one hash, the person's own choice via a signed link."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/email/first-contact-store.ts",
+      "subject": "system-scope:subject-scoped/withSystemScope@decide",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "subject-scoped",
+      "reason": "NG-54, lawyer answers Q5/Q6 of 2026-12-08. Every query is about ONE person, keyed by the HMAC of their address (CONTACT_SUBJECT_HASH_KEY), across all tenants. (1) decide(): the 14-day first-contact rule must see whether ANOTHER tenant wrote to the person, which tenant_isolation hides; it reads ContactBlock (tenant-less, system_scope only) and FirstContact rows of that one hash, returns only ok / blocked / wait (never the other tenant's id or date) and, for a claim, inserts the caller's own tenant row under an advisory lock. (2) blockContact writes the platform-wide block of one hash. (3) unblockContactBySubject deletes the block of one hash, the person's own choice via a signed link."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/email/first-contact-store.ts",
+      "subject": "system-scope:subject-scoped/withSystemScope@unblockContactBySubject",
+      "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
       "reason": "NG-54, lawyer answers Q5/Q6 of 2026-12-08. Every query is about ONE person, keyed by the HMAC of their address (CONTACT_SUBJECT_HASH_KEY), across all tenants. (1) decide(): the 14-day first-contact rule must see whether ANOTHER tenant wrote to the person, which tenant_isolation hides; it reads ContactBlock (tenant-less, system_scope only) and FirstContact rows of that one hash, returns only ok / blocked / wait (never the other tenant's id or date) and, for a claim, inserts the caller's own tenant row under an advisory lock. (2) blockContact writes the platform-wide block of one hash. (3) unblockContactBySubject deletes the block of one hash, the person's own choice via a signed link."
@@ -134,8 +188,35 @@
     {
       "check": "D",
       "file": "src/lib/email/opt-out-store.ts",
-      "subject": "system-scope:subject-scoped",
-      "count": 4,
+      "subject": "system-scope:subject-scoped/withSystemScope@isEmailOptedOut",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "subject-scoped",
+      "reason": "NG-42 e-mail opt-out. The recipient of a first message has no account and no session, so there is no tenant to bind. (1) recordOptOut writes the choice: an unsubscribe is a NULL-tenant AuditEvent row because it binds every tenant, and a tenant session can neither read nor write NULL-tenant rows under tenant_isolation. (2) isEmailOptedOut reads that same row before a send: under withTenant it returns nothing and an unsubscribed address would keep receiving mail. (3) NG-502 liftOptOut: the recipient lifts their own block. It deletes the ContactBlock row for the subject hash and appends NULL-tenant email.resubscribed rows (append-only, no AuditEvent is deleted); the authority is the signed resubscribe token verified in the route. (4) NG-502 B-1 resubscribeBlocked: the public request for a lift link by address. It reads the ContactBlock row for the subject hash and the NULL-tenant opt-out rows for the two address hashes, and returns only a boolean that decides whether a mail is sent (never returned to the requester). It writes nothing; the address is not stored or returned, and the only effect is a mail to that same address. The queries are keyed by the hash of one address (the data subject's own choice, not a user id), return only an id or a count, and the authority for each write is the signed token verified in the route. The clock read for signing a lift link (B-1) needs no scope: it reads clock_timestamp() only, with no table and no tenant."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/email/opt-out-store.ts",
+      "subject": "system-scope:subject-scoped/withSystemScope@liftOptOut",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "subject-scoped",
+      "reason": "NG-42 e-mail opt-out. The recipient of a first message has no account and no session, so there is no tenant to bind. (1) recordOptOut writes the choice: an unsubscribe is a NULL-tenant AuditEvent row because it binds every tenant, and a tenant session can neither read nor write NULL-tenant rows under tenant_isolation. (2) isEmailOptedOut reads that same row before a send: under withTenant it returns nothing and an unsubscribed address would keep receiving mail. (3) NG-502 liftOptOut: the recipient lifts their own block. It deletes the ContactBlock row for the subject hash and appends NULL-tenant email.resubscribed rows (append-only, no AuditEvent is deleted); the authority is the signed resubscribe token verified in the route. (4) NG-502 B-1 resubscribeBlocked: the public request for a lift link by address. It reads the ContactBlock row for the subject hash and the NULL-tenant opt-out rows for the two address hashes, and returns only a boolean that decides whether a mail is sent (never returned to the requester). It writes nothing; the address is not stored or returned, and the only effect is a mail to that same address. The queries are keyed by the hash of one address (the data subject's own choice, not a user id), return only an id or a count, and the authority for each write is the signed token verified in the route. The clock read for signing a lift link (B-1) needs no scope: it reads clock_timestamp() only, with no table and no tenant."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/email/opt-out-store.ts",
+      "subject": "system-scope:subject-scoped/withSystemScope@recordOptOut",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "subject-scoped",
+      "reason": "NG-42 e-mail opt-out. The recipient of a first message has no account and no session, so there is no tenant to bind. (1) recordOptOut writes the choice: an unsubscribe is a NULL-tenant AuditEvent row because it binds every tenant, and a tenant session can neither read nor write NULL-tenant rows under tenant_isolation. (2) isEmailOptedOut reads that same row before a send: under withTenant it returns nothing and an unsubscribed address would keep receiving mail. (3) NG-502 liftOptOut: the recipient lifts their own block. It deletes the ContactBlock row for the subject hash and appends NULL-tenant email.resubscribed rows (append-only, no AuditEvent is deleted); the authority is the signed resubscribe token verified in the route. (4) NG-502 B-1 resubscribeBlocked: the public request for a lift link by address. It reads the ContactBlock row for the subject hash and the NULL-tenant opt-out rows for the two address hashes, and returns only a boolean that decides whether a mail is sent (never returned to the requester). It writes nothing; the address is not stored or returned, and the only effect is a mail to that same address. The queries are keyed by the hash of one address (the data subject's own choice, not a user id), return only an id or a count, and the authority for each write is the signed token verified in the route. The clock read for signing a lift link (B-1) needs no scope: it reads clock_timestamp() only, with no table and no tenant."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/email/opt-out-store.ts",
+      "subject": "system-scope:subject-scoped/withSystemScope@resubscribeBlocked",
+      "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
       "reason": "NG-42 e-mail opt-out. The recipient of a first message has no account and no session, so there is no tenant to bind. (1) recordOptOut writes the choice: an unsubscribe is a NULL-tenant AuditEvent row because it binds every tenant, and a tenant session can neither read nor write NULL-tenant rows under tenant_isolation. (2) isEmailOptedOut reads that same row before a send: under withTenant it returns nothing and an unsubscribed address would keep receiving mail. (3) NG-502 liftOptOut: the recipient lifts their own block. It deletes the ContactBlock row for the subject hash and appends NULL-tenant email.resubscribed rows (append-only, no AuditEvent is deleted); the authority is the signed resubscribe token verified in the route. (4) NG-502 B-1 resubscribeBlocked: the public request for a lift link by address. It reads the ContactBlock row for the subject hash and the NULL-tenant opt-out rows for the two address hashes, and returns only a boolean that decides whether a mail is sent (never returned to the requester). It writes nothing; the address is not stored or returned, and the only effect is a mail to that same address. The queries are keyed by the hash of one address (the data subject's own choice, not a user id), return only an id or a count, and the authority for each write is the signed token verified in the route. The clock read for signing a lift link (B-1) needs no scope: it reads clock_timestamp() only, with no table and no tenant."
@@ -143,8 +224,17 @@
     {
       "check": "D",
       "file": "src/lib/jobs/tasks/users-scheduled-deletion.ts",
-      "subject": "system-scope:subject-scoped",
-      "count": 4,
+      "subject": "system-scope:subject-scoped/withSystemScope@purgeDueUsers",
+      "count": 3,
+      "kind": "system-scope",
+      "class": "subject-scoped",
+      "reason": "The erasure sweep. (1) dueUsers, again for its nested `memberships` select: empty under fabrika_app means every erasure audit is written with no tenant attribution — a silently weaker audit trail, not an error. (2) One scope around the eight detach/delete statements, all `where: { userId }` with no tenantId anywhere, so scoping per tenant would mean enumerating tenants from the row set about to change. Under fabrika_app each reports count: 0 and the sweep announces a completed erasure having deleted nothing. One transaction also means a crash halfway cannot leave a half-erased person. The per-tenant erasure audit write is NOT here: it knows its tenant and now uses withTenant. TASK-MULUJ8O4JH1PF: (3) the user.erased AuditEvent for a subject with no tenant — the record that an irreversible purge happened (docs/DATA_MODEL.md §1). Strict AuditEvent refuses a NULL tenantId outside system scope, and before this card every tenant could read it. NG-126: (4) the final `user.delete` of the erased subject, where: { id: userId }. identity_write_guard (prisma/rls.sql) refuses any User/Account write outside a sealed system scope; the cascade clears Account, Session and Membership with it."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/jobs/tasks/users-scheduled-deletion.ts",
+      "subject": "system-scope:subject-scoped/withSystemScope@writeErasureAudit",
+      "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
       "reason": "The erasure sweep. (1) dueUsers, again for its nested `memberships` select: empty under fabrika_app means every erasure audit is written with no tenant attribution — a silently weaker audit trail, not an error. (2) One scope around the eight detach/delete statements, all `where: { userId }` with no tenantId anywhere, so scoping per tenant would mean enumerating tenants from the row set about to change. Under fabrika_app each reports count: 0 and the sweep announces a completed erasure having deleted nothing. One transaction also means a crash halfway cannot leave a half-erased person. The per-tenant erasure audit write is NOT here: it knows its tenant and now uses withTenant. TASK-MULUJ8O4JH1PF: (3) the user.erased AuditEvent for a subject with no tenant — the record that an irreversible purge happened (docs/DATA_MODEL.md §1). Strict AuditEvent refuses a NULL tenantId outside system scope, and before this card every tenant could read it. NG-126: (4) the final `user.delete` of the erased subject, where: { id: userId }. identity_write_guard (prisma/rls.sql) refuses any User/Account write outside a sealed system scope; the cascade clears Account, Session and Membership with it."
@@ -152,7 +242,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/feedback/page.tsx",
-      "subject": "system-scope:platform-admin",
+      "subject": "system-scope:platform-admin/withSystemScope@AdminFeedbackPage",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -161,7 +251,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/cordis/actions.ts",
-      "subject": "system-scope:platform-admin",
+      "subject": "system-scope:platform-admin/withSystemScope@handleQueueK2Import",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -170,8 +260,17 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/partner-search/actions.ts",
-      "subject": "system-scope:platform-admin",
-      "count": 2,
+      "subject": "system-scope:platform-admin/withSystemScope@audit",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "FO-64 / PS-K6: the Partner Search ingestion console, reached only from /admin/partner-search behind the admin layout and requirePlatformAdmin() in every action. The partner-search tables (UnmatchedOrganization, PartnerSearchAnnouncement) are SYSTEM_WIDE with no RLS; the scope is for the tenant-less AuditEvent (tenantId NULL) written for run-now, topic re-fetch and the manual PIC link, which the strict tenant_isolation policy refuses outside system_scope. (1) the audit() helper, (2) the manual-link transaction that writes resolvedPic, the announcement links and its AuditEvent together."
+    },
+    {
+      "check": "D",
+      "file": "src/app/[locale]/admin/partner-search/actions.ts",
+      "subject": "system-scope:platform-admin/withSystemScope@resolveUnmatchedOrganization",
+      "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
       "reason": "FO-64 / PS-K6: the Partner Search ingestion console, reached only from /admin/partner-search behind the admin layout and requirePlatformAdmin() in every action. The partner-search tables (UnmatchedOrganization, PartnerSearchAnnouncement) are SYSTEM_WIDE with no RLS; the scope is for the tenant-less AuditEvent (tenantId NULL) written for run-now, topic re-fetch and the manual PIC link, which the strict tenant_isolation policy refuses outside system_scope. (1) the audit() helper, (2) the manual-link transaction that writes resolvedPic, the announcement links and its AuditEvent together."
@@ -179,7 +278,7 @@
     {
       "check": "D",
       "file": "src/lib/blog.ts",
-      "subject": "system-scope:platform-admin",
+      "subject": "system-scope:platform-admin/withSystemScope@adminWrite",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -188,7 +287,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/feedback/actions.ts",
-      "subject": "system-scope:platform-admin",
+      "subject": "system-scope:platform-admin/withSystemScope@triageFeedbackEntry",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -197,7 +296,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/pilot.ts",
-      "subject": "system-scope:platform-admin",
+      "subject": "system-scope:platform-admin/withSystemScope@listPilots",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -206,7 +305,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/modules/page.tsx",
-      "subject": "system-scope:platform-admin",
+      "subject": "system-scope:platform-admin/withSystemScope@AdminModulesPage",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -215,7 +314,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/users/page.tsx",
-      "subject": "system-scope:platform-admin",
+      "subject": "system-scope:platform-admin/withSystemScope@AdminUsersPage",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -224,7 +323,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/modules/actions.ts",
-      "subject": "system-scope:platform-admin",
+      "subject": "system-scope:platform-admin/withSystemScope@updateTenantModuleStatus",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -233,7 +332,7 @@
     {
       "check": "D",
       "file": "src/lib/k3-topic-stats/importer.ts",
-      "subject": "system-scope:platform-admin",
+      "subject": "system-scope:platform-admin/withSystemScope@rescoreG0ForPrefixes",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -242,7 +341,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/audit/page.tsx",
-      "subject": "system-scope:platform-admin",
+      "subject": "system-scope:platform-admin/withSystemScope@AdminAuditPage",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -251,7 +350,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/tenants/page.tsx",
-      "subject": "system-scope:platform-admin",
+      "subject": "system-scope:platform-admin/withSystemScope@AdminTenantsPage",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -260,7 +359,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/internal-plan.ts",
-      "subject": "system-scope:platform-admin",
+      "subject": "system-scope:platform-admin/withSystemScope@listInternalPlans",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -269,8 +368,8 @@
     {
       "check": "D",
       "file": "src/lib/billing/plan-repository.ts",
-      "subject": "system-scope:platform-aggregate",
-      "count": 3,
+      "subject": "system-scope:platform-aggregate/withSystemScope@computePublishImpact",
+      "count": 1,
       "kind": "system-scope",
       "class": "platform-aggregate",
       "reason": "Three counts about the whole estate, never about one tenant's rows: subscription.groupBy for 'how many live subscriptions does each plan have' (the platform plan console), and subscription.count twice — computePublishImpact and countLiveSubscriptions, both asking how many tenants a plan change would touch."
@@ -278,8 +377,62 @@
     {
       "check": "D",
       "file": "src/lib/billing/plan-repository.ts",
-      "subject": "system-scope:platform-admin",
-      "count": 5,
+      "subject": "system-scope:platform-aggregate/withSystemScope@countLiveSubscriptions",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-aggregate",
+      "reason": "Three counts about the whole estate, never about one tenant's rows: subscription.groupBy for 'how many live subscriptions does each plan have' (the platform plan console), and subscription.count twice — computePublishImpact and countLiveSubscriptions, both asking how many tenants a plan change would touch."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/billing/plan-repository.ts",
+      "subject": "system-scope:platform-aggregate/withSystemScope@listPlansForAdmin",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-aggregate",
+      "reason": "Three counts about the whole estate, never about one tenant's rows: subscription.groupBy for 'how many live subscriptions does each plan have' (the platform plan console), and subscription.count twice — computePublishImpact and countLiveSubscriptions, both asking how many tenants a plan change would touch."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/billing/plan-repository.ts",
+      "subject": "system-scope:platform-admin/withSystemScope@archivePlan",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Four platform-admin plan writes — publishVersion, archivePlan, deletePlan, setPlanVisibility — each one transaction that also writes an AuditEvent with no tenantId (plan.version.published / plan.archived / plan.deleted / plan.visibility.changed). AuditEvent is strict since TASK-MULUJ8O4JH1PF, so that tenant-less row is writable only in system scope; before it, every tenant could read all of them (331 rows measured). publishVersion's subscription.updateMany is estate-wide by design (every live tenant on the plan moves to the new version) and needs the same scope. Callers sit behind requirePlatformAdmin() in the admin plan console. Fifth: listPlansForAdmin (plan-admin.listPlans), the admin plan list. The Plan rows themselves are readable under fabrika_app (Plan has a platform_read SELECT policy), but its `assignments` include reads PlanAssignment, which is tenant_isolation-scoped: measured under fabrika_app, 0 assignments unwrapped vs 1 inside the scope, so the per-plan tenant list read back empty. Read-only, behind requirePlatformAdmin() on the admin plan console."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/billing/plan-repository.ts",
+      "subject": "system-scope:platform-admin/withSystemScope@deletePlan",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Four platform-admin plan writes — publishVersion, archivePlan, deletePlan, setPlanVisibility — each one transaction that also writes an AuditEvent with no tenantId (plan.version.published / plan.archived / plan.deleted / plan.visibility.changed). AuditEvent is strict since TASK-MULUJ8O4JH1PF, so that tenant-less row is writable only in system scope; before it, every tenant could read all of them (331 rows measured). publishVersion's subscription.updateMany is estate-wide by design (every live tenant on the plan moves to the new version) and needs the same scope. Callers sit behind requirePlatformAdmin() in the admin plan console. Fifth: listPlansForAdmin (plan-admin.listPlans), the admin plan list. The Plan rows themselves are readable under fabrika_app (Plan has a platform_read SELECT policy), but its `assignments` include reads PlanAssignment, which is tenant_isolation-scoped: measured under fabrika_app, 0 assignments unwrapped vs 1 inside the scope, so the per-plan tenant list read back empty. Read-only, behind requirePlatformAdmin() on the admin plan console."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/billing/plan-repository.ts",
+      "subject": "system-scope:platform-admin/withSystemScope@listPlansForAdmin",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Four platform-admin plan writes — publishVersion, archivePlan, deletePlan, setPlanVisibility — each one transaction that also writes an AuditEvent with no tenantId (plan.version.published / plan.archived / plan.deleted / plan.visibility.changed). AuditEvent is strict since TASK-MULUJ8O4JH1PF, so that tenant-less row is writable only in system scope; before it, every tenant could read all of them (331 rows measured). publishVersion's subscription.updateMany is estate-wide by design (every live tenant on the plan moves to the new version) and needs the same scope. Callers sit behind requirePlatformAdmin() in the admin plan console. Fifth: listPlansForAdmin (plan-admin.listPlans), the admin plan list. The Plan rows themselves are readable under fabrika_app (Plan has a platform_read SELECT policy), but its `assignments` include reads PlanAssignment, which is tenant_isolation-scoped: measured under fabrika_app, 0 assignments unwrapped vs 1 inside the scope, so the per-plan tenant list read back empty. Read-only, behind requirePlatformAdmin() on the admin plan console."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/billing/plan-repository.ts",
+      "subject": "system-scope:platform-admin/withSystemScope@publishVersion",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Four platform-admin plan writes — publishVersion, archivePlan, deletePlan, setPlanVisibility — each one transaction that also writes an AuditEvent with no tenantId (plan.version.published / plan.archived / plan.deleted / plan.visibility.changed). AuditEvent is strict since TASK-MULUJ8O4JH1PF, so that tenant-less row is writable only in system scope; before it, every tenant could read all of them (331 rows measured). publishVersion's subscription.updateMany is estate-wide by design (every live tenant on the plan moves to the new version) and needs the same scope. Callers sit behind requirePlatformAdmin() in the admin plan console. Fifth: listPlansForAdmin (plan-admin.listPlans), the admin plan list. The Plan rows themselves are readable under fabrika_app (Plan has a platform_read SELECT policy), but its `assignments` include reads PlanAssignment, which is tenant_isolation-scoped: measured under fabrika_app, 0 assignments unwrapped vs 1 inside the scope, so the per-plan tenant list read back empty. Read-only, behind requirePlatformAdmin() on the admin plan console."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/billing/plan-repository.ts",
+      "subject": "system-scope:platform-admin/withSystemScope@setPlanVisibility",
+      "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
       "reason": "Four platform-admin plan writes — publishVersion, archivePlan, deletePlan, setPlanVisibility — each one transaction that also writes an AuditEvent with no tenantId (plan.version.published / plan.archived / plan.deleted / plan.visibility.changed). AuditEvent is strict since TASK-MULUJ8O4JH1PF, so that tenant-less row is writable only in system scope; before it, every tenant could read all of them (331 rows measured). publishVersion's subscription.updateMany is estate-wide by design (every live tenant on the plan moves to the new version) and needs the same scope. Callers sit behind requirePlatformAdmin() in the admin plan console. Fifth: listPlansForAdmin (plan-admin.listPlans), the admin plan list. The Plan rows themselves are readable under fabrika_app (Plan has a platform_read SELECT policy), but its `assignments` include reads PlanAssignment, which is tenant_isolation-scoped: measured under fabrika_app, 0 assignments unwrapped vs 1 inside the scope, so the per-plan tenant list read back empty. Read-only, behind requirePlatformAdmin() on the admin plan console."
@@ -287,7 +440,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/lifetime-licence.ts",
-      "subject": "system-scope:platform-aggregate",
+      "subject": "system-scope:platform-aggregate/withSystemScope@recordLifetimeLicence",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-aggregate",
@@ -296,7 +449,7 @@
     {
       "check": "D",
       "file": "src/lib/feedback/digest-run.ts",
-      "subject": "system-scope:platform-aggregate",
+      "subject": "system-scope:platform-aggregate/withSystemScope@collectDigestRows",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-aggregate",
@@ -305,7 +458,7 @@
     {
       "check": "D",
       "file": "src/lib/jobs/tasks/m4-weekly-summary.ts",
-      "subject": "system-scope:cross-tenant-job",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@<module>",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -314,7 +467,7 @@
     {
       "check": "D",
       "file": "src/lib/jobs/tasks/alerts-daily.ts",
-      "subject": "system-scope:cross-tenant-job",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@<module>",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -323,7 +476,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/stripe-event-retention.ts",
-      "subject": "system-scope:cross-tenant-job",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@pruneOldStripeEvents",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -332,7 +485,7 @@
     {
       "check": "D",
       "file": "src/lib/email/first-contact-retention.ts",
-      "subject": "system-scope:cross-tenant-job",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeOldFirstContacts",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -341,7 +494,7 @@
     {
       "check": "D",
       "file": "src/lib/notifications/email-outbox.ts",
-      "subject": "system-scope:cross-tenant-job",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@sendNotificationEmails",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -350,7 +503,7 @@
     {
       "check": "D",
       "file": "src/lib/notifications/retention.ts",
-      "subject": "system-scope:cross-tenant-job",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@pruneNotificationStores",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -359,7 +512,7 @@
     {
       "check": "D",
       "file": "src/modules/m17/server/retention.ts",
-      "subject": "system-scope:cross-tenant-job",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeExpiredInterregText",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -368,7 +521,7 @@
     {
       "check": "D",
       "file": "src/modules/m17/server/stale-runs.ts",
-      "subject": "system-scope:cross-tenant-job",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@releaseStaleRuns",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -377,7 +530,7 @@
     {
       "check": "D",
       "file": "src/lib/ai/reservation-orphans.ts",
-      "subject": "system-scope:cross-tenant-job",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@releaseOrphanReservations",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -386,7 +539,7 @@
     {
       "check": "D",
       "file": "src/lib/invitations/retention.ts",
-      "subject": "system-scope:cross-tenant-job",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeOldInvitations",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -395,8 +548,35 @@
     {
       "check": "D",
       "file": "src/lib/leads/public-lead-intake.ts",
-      "subject": "system-scope:cross-tenant-job",
-      "count": 5,
+      "subject": "system-scope:cross-tenant-job/withSystemScopeOn@claimRoute",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "cross-tenant-job",
+      "reason": "forwardPublicLead() (NG-138, NG-167): reads ONE PublicLead row by id (platform data, no tenantId, SYSTEM_WIDE) plus the ACTIVE ProvinceLeadRoute of its province (platform data, system_scope only) to pick the target tenant, then writes ONE routing mark (routeStatus/routedTenantId) on that same PublicLead row. No tenant row is read or written here: the lead itself lands afterwards through the M18 LeadIntakePort inside the target tenant's own withTenantOn transaction, and only when the row's transferConsent is true and the province is mapped. NG-174 (SEC NG-170 Y-1): the same function now also claims the target on that PublicLead row with one conditional UPDATE before the port is called, re-reads routedTenantId when it loses the claim, and releases/marks the claim afterwards (read, claim, re-read, mark-unmatched, release = 5 sites). All five touch only the PublicLead row of that id (platform data, no tenantId); no tenant row is read or written inside them."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/leads/public-lead-intake.ts",
+      "subject": "system-scope:cross-tenant-job/withSystemScopeOn@forwardPublicLead",
+      "count": 2,
+      "kind": "system-scope",
+      "class": "cross-tenant-job",
+      "reason": "forwardPublicLead() (NG-138, NG-167): reads ONE PublicLead row by id (platform data, no tenantId, SYSTEM_WIDE) plus the ACTIVE ProvinceLeadRoute of its province (platform data, system_scope only) to pick the target tenant, then writes ONE routing mark (routeStatus/routedTenantId) on that same PublicLead row. No tenant row is read or written here: the lead itself lands afterwards through the M18 LeadIntakePort inside the target tenant's own withTenantOn transaction, and only when the row's transferConsent is true and the province is mapped. NG-174 (SEC NG-170 Y-1): the same function now also claims the target on that PublicLead row with one conditional UPDATE before the port is called, re-reads routedTenantId when it loses the claim, and releases/marks the claim afterwards (read, claim, re-read, mark-unmatched, release = 5 sites). All five touch only the PublicLead row of that id (platform data, no tenantId); no tenant row is read or written inside them."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/leads/public-lead-intake.ts",
+      "subject": "system-scope:cross-tenant-job/withSystemScopeOn@markUnmatched",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "cross-tenant-job",
+      "reason": "forwardPublicLead() (NG-138, NG-167): reads ONE PublicLead row by id (platform data, no tenantId, SYSTEM_WIDE) plus the ACTIVE ProvinceLeadRoute of its province (platform data, system_scope only) to pick the target tenant, then writes ONE routing mark (routeStatus/routedTenantId) on that same PublicLead row. No tenant row is read or written here: the lead itself lands afterwards through the M18 LeadIntakePort inside the target tenant's own withTenantOn transaction, and only when the row's transferConsent is true and the province is mapped. NG-174 (SEC NG-170 Y-1): the same function now also claims the target on that PublicLead row with one conditional UPDATE before the port is called, re-reads routedTenantId when it loses the claim, and releases/marks the claim afterwards (read, claim, re-read, mark-unmatched, release = 5 sites). All five touch only the PublicLead row of that id (platform data, no tenantId); no tenant row is read or written inside them."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/leads/public-lead-intake.ts",
+      "subject": "system-scope:cross-tenant-job/withSystemScopeOn@releaseClaim",
+      "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
       "reason": "forwardPublicLead() (NG-138, NG-167): reads ONE PublicLead row by id (platform data, no tenantId, SYSTEM_WIDE) plus the ACTIVE ProvinceLeadRoute of its province (platform data, system_scope only) to pick the target tenant, then writes ONE routing mark (routeStatus/routedTenantId) on that same PublicLead row. No tenant row is read or written here: the lead itself lands afterwards through the M18 LeadIntakePort inside the target tenant's own withTenantOn transaction, and only when the row's transferConsent is true and the province is mapped. NG-174 (SEC NG-170 Y-1): the same function now also claims the target on that PublicLead row with one conditional UPDATE before the port is called, re-reads routedTenantId when it loses the claim, and releases/marks the claim afterwards (read, claim, re-read, mark-unmatched, release = 5 sites). All five touch only the PublicLead row of that id (platform data, no tenantId); no tenant row is read or written inside them."
@@ -404,7 +584,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/stuck-leads.ts",
-      "subject": "system-scope:cross-tenant-job",
+      "subject": "system-scope:cross-tenant-job/withSystemScopeOn@inStuckScope",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -413,7 +593,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/stuck-leads.ts",
-      "subject": "system-scope:platform-admin",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@inStuckScope",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -422,7 +602,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/public-lead.ts",
-      "subject": "system-scope:cross-tenant-job",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeOldPublicLeads",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -431,7 +611,7 @@
     {
       "check": "D",
       "file": "src/lib/cookie-consent-retention.ts",
-      "subject": "system-scope:cross-tenant-job",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeOldCookieConsents",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -440,7 +620,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/public-lead.ts",
-      "subject": "system-scope:public-intake",
+      "subject": "system-scope:public-intake/withSystemScopeOn@submitPublicLead",
       "count": 1,
       "kind": "system-scope",
       "class": "public-intake",
@@ -449,7 +629,7 @@
     {
       "check": "D",
       "file": "src/lib/cookie-consent-record.ts",
-      "subject": "system-scope:cookie-consent",
+      "subject": "system-scope:cookie-consent/withSystemScopeOn@recordCookieConsent",
       "count": 1,
       "kind": "system-scope",
       "class": "cookie-consent",
@@ -458,7 +638,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/public-lead.ts",
-      "subject": "system-scope:platform-admin",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@listPublicLeads",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -467,7 +647,7 @@
     {
       "check": "D",
       "file": "src/lib/expert-prereg/server/admin.ts",
-      "subject": "system-scope:platform-admin",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@listExpertPreRegistrations",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -476,7 +656,7 @@
     {
       "check": "D",
       "file": "src/lib/expert-prereg/server/register.ts",
-      "subject": "system-scope:public-intake",
+      "subject": "system-scope:public-intake/withSystemScopeOn@registerExpertPreRegistration",
       "count": 3,
       "kind": "system-scope",
       "class": "public-intake",
@@ -485,7 +665,7 @@
     {
       "check": "D",
       "file": "src/lib/expert-prereg/server/verify.ts",
-      "subject": "system-scope:public-intake",
+      "subject": "system-scope:public-intake/withSystemScopeOn@verifyExpertPreRegistration",
       "count": 1,
       "kind": "system-scope",
       "class": "public-intake",
@@ -494,7 +674,7 @@
     {
       "check": "D",
       "file": "src/lib/expert-prereg/server/seats.ts",
-      "subject": "system-scope:platform-aggregate",
+      "subject": "system-scope:platform-aggregate/withSystemScopeOn@getRemainingFounderSeats",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-aggregate",
@@ -503,7 +683,7 @@
     {
       "check": "D",
       "file": "src/lib/expert-prereg/server/directory.ts",
-      "subject": "system-scope:expert-directory",
+      "subject": "system-scope:expert-directory/withSystemScopeOn@listDirectoryExperts",
       "count": 1,
       "kind": "system-scope",
       "class": "expert-directory",
@@ -512,7 +692,7 @@
     {
       "check": "D",
       "file": "src/lib/expert-prereg/server/retention.ts",
-      "subject": "system-scope:cross-tenant-job",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeOldExpertPreRegistrations",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -521,8 +701,44 @@
     {
       "check": "D",
       "file": "src/lib/leads/province-route.ts",
-      "subject": "system-scope:platform-admin",
-      "count": 5,
+      "subject": "system-scope:platform-admin/withSystemScopeOn@deactivateProvinceLeadRoute",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Platform-admin lead routing console (NG-167): list/set/deactivate the province -> consultancy map (ProvinceLeadRoute, SYSTEM_WIDE, RLS system_scope only: a tenant reads 0 rows) and list the unmatched PublicLead worklist. The tenant table is read only to check the target is an eligible consultancy/agency. Set/deactivate write one tenantId-NULL AuditEvent in the same transaction. Every caller passes requirePlatformAdmin() first (src/app/[locale]/admin/lead-routes/actions.ts). NG-171 adds the 5th site: province-route.tenant-options, a read-only list of non-deleted Tenant id/name/orgType/kind for the route-target picker (filtered in code by isIntakeTenant, the single eligibility rule); caller listIntakeTenantOptionsAction runs requirePlatformAdmin() first. NG-205 (SEC NG-203 D-A2): the set and tenant-options sites also read each candidate tenant's M18 ModuleState row (status only) and filter by isIntakeTarget, so a tenant that cannot open M18 is never a route target."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/leads/province-route.ts",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@listIntakeTenantOptions",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Platform-admin lead routing console (NG-167): list/set/deactivate the province -> consultancy map (ProvinceLeadRoute, SYSTEM_WIDE, RLS system_scope only: a tenant reads 0 rows) and list the unmatched PublicLead worklist. The tenant table is read only to check the target is an eligible consultancy/agency. Set/deactivate write one tenantId-NULL AuditEvent in the same transaction. Every caller passes requirePlatformAdmin() first (src/app/[locale]/admin/lead-routes/actions.ts). NG-171 adds the 5th site: province-route.tenant-options, a read-only list of non-deleted Tenant id/name/orgType/kind for the route-target picker (filtered in code by isIntakeTenant, the single eligibility rule); caller listIntakeTenantOptionsAction runs requirePlatformAdmin() first. NG-205 (SEC NG-203 D-A2): the set and tenant-options sites also read each candidate tenant's M18 ModuleState row (status only) and filter by isIntakeTarget, so a tenant that cannot open M18 is never a route target."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/leads/province-route.ts",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@listProvinceLeadRoutes",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Platform-admin lead routing console (NG-167): list/set/deactivate the province -> consultancy map (ProvinceLeadRoute, SYSTEM_WIDE, RLS system_scope only: a tenant reads 0 rows) and list the unmatched PublicLead worklist. The tenant table is read only to check the target is an eligible consultancy/agency. Set/deactivate write one tenantId-NULL AuditEvent in the same transaction. Every caller passes requirePlatformAdmin() first (src/app/[locale]/admin/lead-routes/actions.ts). NG-171 adds the 5th site: province-route.tenant-options, a read-only list of non-deleted Tenant id/name/orgType/kind for the route-target picker (filtered in code by isIntakeTenant, the single eligibility rule); caller listIntakeTenantOptionsAction runs requirePlatformAdmin() first. NG-205 (SEC NG-203 D-A2): the set and tenant-options sites also read each candidate tenant's M18 ModuleState row (status only) and filter by isIntakeTarget, so a tenant that cannot open M18 is never a route target."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/leads/province-route.ts",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@listUnmatchedLeads",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Platform-admin lead routing console (NG-167): list/set/deactivate the province -> consultancy map (ProvinceLeadRoute, SYSTEM_WIDE, RLS system_scope only: a tenant reads 0 rows) and list the unmatched PublicLead worklist. The tenant table is read only to check the target is an eligible consultancy/agency. Set/deactivate write one tenantId-NULL AuditEvent in the same transaction. Every caller passes requirePlatformAdmin() first (src/app/[locale]/admin/lead-routes/actions.ts). NG-171 adds the 5th site: province-route.tenant-options, a read-only list of non-deleted Tenant id/name/orgType/kind for the route-target picker (filtered in code by isIntakeTenant, the single eligibility rule); caller listIntakeTenantOptionsAction runs requirePlatformAdmin() first. NG-205 (SEC NG-203 D-A2): the set and tenant-options sites also read each candidate tenant's M18 ModuleState row (status only) and filter by isIntakeTarget, so a tenant that cannot open M18 is never a route target."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/leads/province-route.ts",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@setProvinceLeadRoute",
+      "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
       "reason": "Platform-admin lead routing console (NG-167): list/set/deactivate the province -> consultancy map (ProvinceLeadRoute, SYSTEM_WIDE, RLS system_scope only: a tenant reads 0 rows) and list the unmatched PublicLead worklist. The tenant table is read only to check the target is an eligible consultancy/agency. Set/deactivate write one tenantId-NULL AuditEvent in the same transaction. Every caller passes requirePlatformAdmin() first (src/app/[locale]/admin/lead-routes/actions.ts). NG-171 adds the 5th site: province-route.tenant-options, a read-only list of non-deleted Tenant id/name/orgType/kind for the route-target picker (filtered in code by isIntakeTenant, the single eligibility rule); caller listIntakeTenantOptionsAction runs requirePlatformAdmin() first. NG-205 (SEC NG-203 D-A2): the set and tenant-options sites also read each candidate tenant's M18 ModuleState row (status only) and filter by isIntakeTarget, so a tenant that cannot open M18 is never a route target."
@@ -530,7 +746,7 @@
     {
       "check": "D",
       "file": "src/lib/auth.ts",
-      "subject": "system-scope:subject-scoped",
+      "subject": "system-scope:subject-scoped/withSystemScope@inIdentityScope",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -539,8 +755,17 @@
     {
       "check": "D",
       "file": "src/lib/relationships/stale-reminder.ts",
-      "subject": "system-scope:cross-tenant-job",
-      "count": 2,
+      "subject": "system-scope:cross-tenant-job/withSystemScope@claimDigest",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "cross-tenant-job",
+      "reason": "NG-126: the daily stale-relationship digest claims (claimDigest) and gives back (releaseDigest) one user's day in \"User\".\"staleDigestOn\", where id = the owner. The job runs over every tenant's owners, and User has no tenant; identity_write_guard (prisma/rls.sql) refuses a User write outside a sealed system scope."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/relationships/stale-reminder.ts",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@releaseDigest",
+      "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
       "reason": "NG-126: the daily stale-relationship digest claims (claimDigest) and gives back (releaseDigest) one user's day in \"User\".\"staleDigestOn\", where id = the owner. The job runs over every tenant's owners, and User has no tenant; identity_write_guard (prisma/rls.sql) refuses a User write outside a sealed system scope."
@@ -548,7 +773,7 @@
     {
       "check": "D",
       "file": "src/lib/system-scope.ts",
-      "subject": "identity-create:sql",
+      "subject": "identity-create:sql@createIdentityUserIn",
       "count": 1,
       "kind": "system-scope",
       "class": "identity-create",
@@ -566,7 +791,7 @@
     {
       "check": "D",
       "file": "src/lib/auth.ts",
-      "subject": "identity-create:helper",
+      "subject": "identity-create:helper@authorize",
       "count": 1,
       "kind": "system-scope",
       "class": "identity-create",
@@ -575,7 +800,7 @@
     {
       "check": "D",
       "file": "src/lib/invitations/accept.ts",
-      "subject": "identity-create:helper",
+      "subject": "identity-create:helper@registerInvitedOAuthUser",
       "count": 1,
       "kind": "system-scope",
       "class": "identity-create",
@@ -584,7 +809,7 @@
     {
       "check": "D",
       "file": "src/lib/oauth-registration.ts",
-      "subject": "identity-create:helper",
+      "subject": "identity-create:helper@registerOAuthUserWithInvite",
       "count": 1,
       "kind": "system-scope",
       "class": "identity-create",
@@ -593,7 +818,7 @@
     {
       "check": "D",
       "file": "scripts/create-superadmin.ts",
-      "subject": "identity-create:helper",
+      "subject": "identity-create:helper@main",
       "count": 1,
       "kind": "system-scope",
       "class": "identity-create",
@@ -602,7 +827,7 @@
     {
       "check": "D",
       "file": "scripts/create-superadmin.ts",
-      "subject": "system-scope:platform-admin",
+      "subject": "system-scope:platform-admin/withSystemScope@main",
       "count": 2,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -611,8 +836,17 @@
     {
       "check": "D",
       "file": "scripts/beta-onboarding.ts",
-      "subject": "system-scope:platform-admin",
-      "count": 2,
+      "subject": "system-scope:platform-admin/withSystemScope@applyPartner",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Operator beta-onboarding script. The partner contact's User upsert (beta-onboarding.upsertUser) and the rollback delete of an orphaned user (beta-onboarding.rollbackUser) each run in a platform-admin scope, because a User write is refused outside a sealed system scope (NG-126, identity_write_guard). The rollback deletes the user only when it has no memberships left."
+    },
+    {
+      "check": "D",
+      "file": "scripts/beta-onboarding.ts",
+      "subject": "system-scope:platform-admin/withSystemScope@rollback",
+      "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
       "reason": "Operator beta-onboarding script. The partner contact's User upsert (beta-onboarding.upsertUser) and the rollback delete of an orphaned user (beta-onboarding.rollbackUser) each run in a platform-admin scope, because a User write is refused outside a sealed system scope (NG-126, identity_write_guard). The rollback deletes the user only when it has no memberships left."
@@ -620,11 +854,38 @@
     {
       "check": "D",
       "file": "scripts/m17-calibrate.ts",
-      "subject": "system-scope:platform-admin",
+      "subject": "system-scope:platform-admin/withSystemScope@main",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
       "reason": "Operator calibration CLI for M17. It creates a throwaway test user (m17-calibrate.testUser) for its own test tenant in a platform-admin scope, because a User write is refused outside a sealed system scope (NG-126, identity_write_guard)."
+    },
+    {
+      "check": "D",
+      "file": "prisma/seed-m6-evaluations.ts",
+      "subject": "system-scope:platform-admin/withSystemScope@seedM6Evaluations",
+      "count": 3,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Demo seeder (`pnpm db:seed`) creating the three demo reviewer identities (reviewer1-3@demo.local). \"User\" is an identity table sealed by identity_write_guard, so each upsert must cross the system scope; the purpose is platform-admin because the seeder is operator tooling and not a tenant user. Fixed demo emails only; no tenant data is read."
+    },
+    {
+      "check": "D",
+      "file": "prisma/seed-tenant-workspace.ts",
+      "subject": "system-scope:platform-admin/withSystemScope@rollbackTenantWorkspace",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Beta-seat seeder (`pnpm db:seed`, `--rollback` undo). \"User\" is an identity table sealed by identity_write_guard, so the seat upserts (seatUser, adminUser) and the rollback deleteMany cross the system scope; purpose is platform-admin because the operator creates the seats before any tenant user exists. The rollback deletes only the seats this file owns (BETA_SEATS and DEMO_ADMIN_SEAT emails)."
+    },
+    {
+      "check": "D",
+      "file": "prisma/seed-tenant-workspace.ts",
+      "subject": "system-scope:platform-admin/withSystemScope@seedTenantWorkspace",
+      "count": 2,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Beta-seat seeder (`pnpm db:seed`, `--rollback` undo). \"User\" is an identity table sealed by identity_write_guard, so the seat upserts (seatUser, adminUser) and the rollback deleteMany cross the system scope; purpose is platform-admin because the operator creates the seats before any tenant user exists. The rollback deletes only the seats this file owns (BETA_SEATS and DEMO_ADMIN_SEAT emails)."
     }
   ]
 }
