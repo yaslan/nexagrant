@@ -5,10 +5,13 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
   blankNonCode,
+  blindSpot,
   closingParen,
+  compareToBaseline,
   gitEnvFor,
   HOOK_GIT_VARS,
   kindMatchesCheck,
+  NEVER_BASELINED,
   qualifyingBindAt,
   sanctionedEscapeFindings,
   scan,
@@ -516,6 +519,211 @@ describe('the baseline kind must agree with the check (E family included)', () =
       expect(kindMatchesCheck(check, 'allowed')).toBe(true);
       expect(kindMatchesCheck(check, 'debt')).toBe(true);
     }
+  });
+});
+
+describe('NG-598 — a regex literal containing a quote must not blind the scanner (fail-closed)', () => {
+  test('probe P4: a real unclosed quote before a call → the scan ends inside a string → blind spot reported', () => {
+    const src = "const s = 'unclosed;\nawait createIdentityUserIn(tx, {});\n";
+    expect(blindSpot(src)).toBe("'");
+  });
+
+  test('probe P4b: the same call without the regex line → the scan ends in code → no blind spot', () => {
+    expect(blindSpot('await createIdentityUserIn(tx, {});\n')).toBeNull();
+  });
+
+  test('a quote inside a comment, a string or a template does not count as open', () => {
+    expect(blindSpot("// it's fine\nconst s = 'a';\nconst t = `x ${y}`;\n")).toBeNull();
+  });
+
+  test('an unterminated block comment is a blind spot too', () => {
+    expect(blindSpot('const a = 1;\n/* never closed\n')).toBe('block');
+  });
+
+  test('a regex literal holding a quote is read as a unit: `/"/g` and `/[",;]/` do not blind the file', () => {
+    const src = [
+      'const A = /([;\\r\\n])(?=(?:[^\\S\\r\\n]|")*[=+\\-@])/g;',
+      'const B = s.replace(/"/g, \'""\');',
+      'return /[",;\\r\\n]/.test(text) ? `"${text}"` : text;',
+      'const C = x ? /\'/ : 1;',
+    ].join('\n');
+    expect(blindSpot(src)).toBeNull();
+  });
+
+  test('a division is not a regex: `a / b / c` and `x = a/2` keep the file in code', () => {
+    expect(blindSpot("const r = a / b / c;\nconst q = x/2;\nconst s = 'ok';\n")).toBeNull();
+  });
+
+  test('a regex that never closes on its line is read as division, not as a blind string', () => {
+    expect(blindSpot("const r = (/abc\nconst s = 'ok';\n")).toBeNull();
+  });
+
+  test('a JSX closing tag after `>` is not a regex: `<p>a</p>` keeps the file in code', () => {
+    expect(blindSpot("const el = <p>a</p>;\nconst s = 'ok';\n")).toBeNull();
+  });
+});
+
+/**
+ * NG-601 B-1 (PR #658 review, probes P4-P8). NG-598 taught the scanner to read a regex literal
+ * as a unit, and its heuristic read postfix `i++ / 2` as the start of one: the regex never closed,
+ * the line end dropped it, and the call after it was blanked. Dev saw those calls; the PR did
+ * not. Each probe is scanned the way the gate scans it (git index, real model inventory).
+ */
+describe('NG-601 — a division misread as a regex must not hide a call (P6, P8)', () => {
+  const a = (r: ScanResult) => ofCheck(r, 'A').map((f) => f.subject);
+  const blind = (r: ScanResult) => ofCheck(r, 'BLIND');
+
+  test('control P0: a bare call is CHECK A', () => {
+    const r = scanOne('const rows = await prisma.evidence.findMany();\n');
+    expect(a(r)).toEqual(['evidence.findMany']);
+  });
+
+  test('probe P8: `i++ / 2` on the same line as the call → CHECK A, no blind spot', () => {
+    const r = scanOne('let i = 0;\nconst q = i++ / 2; const rows = await prisma.evidence.findMany();\n');
+    expect(a(r)).toEqual(['evidence.findMany']);
+    expect(ofCheck(r, 'A')[0]?.line).toBe(2);
+    expect(blind(r)).toEqual([]);
+  });
+
+  test('probe P6: `i++ / arr[` then the call on the next line → CHECK A', () => {
+    const r = scanOne(
+      'let i = 0;\nconst arr = [1];\nconst n = i++ / arr[\n0] + (await prisma.evidence.findMany()).length;\n'
+    );
+    expect(a(r)).toEqual(['evidence.findMany']);
+    expect(ofCheck(r, 'A')[0]?.line).toBe(4);
+    expect(blind(r)).toEqual([]);
+  });
+
+  test('postfix `i-- / 2` divides too', () => {
+    const r = scanOne('const q = i-- / 2; const rows = await prisma.evidence.findMany();\n');
+    expect(a(r)).toEqual(['evidence.findMany']);
+  });
+
+  test('a misread that never closes on its line is rewound: the rest of the line is code again', () => {
+    // `of` is a legal variable name, so `of / 2` divides; the keyword heuristic reads a regex.
+    const r = scanOne('let of = 10;\nconst half = of / 2; const rows = await prisma.evidence.findMany();\n');
+    expect(a(r)).toEqual(['evidence.findMany']);
+    expect(blankNonCode('x = of / 2; y();\n')).toBe('x = of / 2; y();\n');
+  });
+
+  test('a misread inside a regex class `[` is rewound as well (both states left)', () => {
+    const r = scanOne('let of = 10;\nconst v = of / arr[0]; await prisma.evidence.findMany();\n');
+    expect(a(r)).toEqual(['evidence.findMany']);
+  });
+
+  test('a `\\` at the line end does not carry the misread into the next line', () => {
+    const r = scanOne('let of = 1;\nconst s = of / 2 \\\nawait prisma.evidence.findMany(); const z = c / 3;\n');
+    expect(a(r)).toEqual(['evidence.findMany']);
+  });
+
+  test('`obj.in / 2 … / 3` on one line: a property is not the keyword, the call between is seen', () => {
+    const r = scanOne(
+      'const h = range.in / 2; const rows = await prisma.evidence.findMany(); const z = c / 3;\n'
+    );
+    expect(a(r)).toEqual(['evidence.findMany']);
+  });
+
+  test('`} / 2 … / 3`: a `/` after `}` divides, the call between is seen', () => {
+    const r = scanOne(
+      'const v = f(() => { return 1 }) + {} / 2; await prisma.evidence.findMany(); const z = c / 3;\n'
+    );
+    expect(a(r)).toEqual(['evidence.findMany']);
+  });
+
+  test('probe P4 stays red: `const re = /\'/;` then a call → CHECK A, no blind spot', () => {
+    const r = scanOne("const re = /'/;\nconst rows = await prisma.evidence.findMany();\n");
+    expect(a(r)).toEqual(['evidence.findMany']);
+    expect(blind(r)).toEqual([]);
+  });
+
+  test('probe P5 stays red: `if (x) /\'/.test(s);` then a call → BLIND (fail-closed)', () => {
+    const r = scanOne("if (x) /'/.test(s);\nconst rows = await prisma.evidence.findMany();\n");
+    expect(blind(r).map((f) => f.subject)).toEqual(["blind:'"]);
+  });
+
+  test('a real regex still reads as a unit: the quote inside does not blind the file', () => {
+    const r = scanOne("const ok = /['\"]/.test(s); const rows = await prisma.evidence.findMany();\n");
+    expect(a(r)).toEqual(['evidence.findMany']);
+    expect(blind(r)).toEqual([]);
+  });
+
+  // NG-601 B-4 (PR #658 delta review): `s!` is the non-null assertion, so `s! / n` divides. Read
+  // as a regex, `/ n) * (await prisma…) /` closed on the same line and the call was blanked.
+  test('probe P9: `(s! / n) * (await prisma…) / 100` on one line → CHECK A', () => {
+    const r = scanOne(
+      'export async function g(s?: number, n = 1) { const share = (s! / n) * (await prisma.evidence.count()) / 100; return share; }\n'
+    );
+    expect(a(r)).toEqual(['evidence.count']);
+    expect(blind(r)).toEqual([]);
+    expect(blankNonCode('x = (s! / n) * c / 100;\n')).toBe('x = (s! / n) * c / 100;\n');
+  });
+
+  test('non-null after `)` and `]` divides too: `f()! / 2 … / 3`, `a[0]! / 2 … / 3`', () => {
+    for (const lhs of ['f()!', 'a[0]!', '$x!']) {
+      const r = scanOne(`const v = ${lhs} / 2; await prisma.evidence.findMany(); const z = c / 3;\n`);
+      expect(a(r)).toEqual(['evidence.findMany']);
+    }
+  });
+
+  test.each([
+    ["return !/'/.test(s)", "function f(s) { return !/'/.test(s); }\n"],
+    ["if (!/'/.test(s))", "if (!/'/.test(s)) x();\n"],
+    ["a && !/x'/.test(b)", "const ok = a && !/x'/.test(b);\n"],
+    ["typeof !/'/", "const t = typeof !/'/.test(s);\n"],
+  ])('prefix `!` keeps the regex: %s → no blind spot, the call after it is CHECK A', (_name, line) => {
+    const r = scanOne(`${line}const rows = await prisma.evidence.findMany();\n`);
+    expect(a(r)).toEqual(['evidence.findMany']);
+    expect(blind(r)).toEqual([]);
+  });
+});
+
+/**
+ * NG-601 B-2 (probe P7): a baseline entry `{check: "BLIND"}` muted the blind spot and the gate
+ * went green with the rest of the file unread. BLIND is never baselined: the entry is refused
+ * and the finding stays introduced.
+ */
+describe('NG-601 — the baseline cannot cover a BLIND finding (P7)', () => {
+  const P5 = "if (x) /'/.test(s);\nconst rows = await prisma.evidence.findMany();\n";
+
+  test('BLIND is in NEVER_BASELINED, no other check is', () => {
+    expect([...NEVER_BASELINED]).toEqual(['BLIND']);
+  });
+
+  test('probe P7: a matching BLIND entry is refused and the finding stays introduced', () => {
+    const r = scanOne(P5, 'src/lib/zz-probe.ts');
+    const entry = { check: 'BLIND' as const, file: 'src/lib/zz-probe.ts', subject: "blind:'", count: 1 };
+    const cmp = compareToBaseline(r.findings, [entry]);
+    expect(cmp.unbaselinable).toEqual([entry]);
+    expect(cmp.introduced.map((f) => f.check)).toEqual(['BLIND']);
+    expect(cmp.shrunk).toEqual([]);
+    expect(cmp.grown).toEqual([]);
+  });
+
+  test('a BLIND entry is refused even when no BLIND finding exists (no stale mute left behind)', () => {
+    const entry = { check: 'BLIND' as const, file: 'src/a.ts', subject: "blind:'", count: 1 };
+    const cmp = compareToBaseline([], [entry]);
+    expect(cmp.unbaselinable).toEqual([entry]);
+    expect(cmp.shrunk).toEqual([]);
+  });
+
+  test('other checks still ratchet as before: covered, grown, shrunk', () => {
+    const f = (line: number): Finding => ({
+      check: 'A',
+      file: 'src/a.ts',
+      line,
+      subject: 'evidence.findMany',
+      text: '',
+    });
+    const entry = { check: 'A' as const, file: 'src/a.ts', subject: 'evidence.findMany', count: 1 };
+    expect(compareToBaseline([f(1)], [entry])).toEqual({
+      introduced: [],
+      grown: [],
+      shrunk: [],
+      unbaselinable: [],
+    });
+    expect(compareToBaseline([f(1), f(2)], [entry]).grown).toHaveLength(1);
+    expect(compareToBaseline([], [entry]).shrunk).toEqual([{ entry, found: 0 }]);
+    expect(compareToBaseline([f(1)], []).introduced).toHaveLength(1);
   });
 });
 
