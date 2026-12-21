@@ -659,6 +659,18 @@
       "issuingAuthorityLabel": "Issuing Authority:",
       "linkedClaims": "Linked Corporate Claims",
       "missingCoreDocs": "⚠️ Missing Core Docs:",
+      "coreDocs": {
+        "CORPORATE_IDENTITY": "Trade Registry / Activity Cert",
+        "SME_DECLARATION": "SME Declaration",
+        "FINANCIAL": "Audit Balance Sheet",
+        "ETHICS_GEP": "Gender Equality Plan (GEP)"
+      },
+      "recommendation": {
+        "empty": "No evidence documents uploaded yet. Upload Trade Registry and SME Declaration to get started.",
+        "expired": "You have {count} expired document(s). Update them to prevent evaluator penalty points.",
+        "missingCore": "Missing core documents: {docs}. Complete them for G1 gate passage.",
+        "ready": "Your Evidence Pack is highly ready for EU call eligibility checks."
+      },
       "openOrDownload": "Open Document",
       "openR2Original": "Open R2 Original File",
       "r2UploadTitle": "Upload Evidence to R2",

@@ -14,7 +14,7 @@ import { signInAs } from './fixtures/session';
  */
 
 const SHOTS = shotsDir('TASK-MVC67YYIUXGAH-evidence');
-const SEAT = { id: 'demo-user-superadmin', email: 'admin@yasinaslan.com.tr', tenantId: 'demo-tenant', role: 'SUPER_ADMIN' };
+const SEAT = { id: 'demo-user-superadmin', email: 'admin@example.com', tenantId: 'demo-tenant', role: 'SUPER_ADMIN' };
 const CALLS_URL = '/en/main/calls';
 
 type CallsBody = { success: boolean; totalResults: number; pageNumber: number; topics: Array<{ identifier: string }> };

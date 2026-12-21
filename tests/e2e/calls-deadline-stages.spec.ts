@@ -14,7 +14,7 @@ import tr from '../../messages/tr.json';
  */
 
 const SHOTS = shotsDir('NG-463-fix');
-const SEAT = { id: 'demo-user-superadmin', email: 'admin@yasinaslan.com.tr', tenantId: 'demo-tenant', role: 'SUPER_ADMIN' };
+const SEAT = { id: 'demo-user-superadmin', email: 'admin@example.com', tenantId: 'demo-tenant', role: 'SUPER_ADMIN' };
 const TITLE = 'E2E NG-463: Heritage topic with repeated deadline';
 const DEADLINE = '2027-09-23T17:00:00.000Z';
 

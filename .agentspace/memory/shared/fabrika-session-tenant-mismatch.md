@@ -24,7 +24,7 @@ const u = await prisma.user.findUnique({
 // memberships boşsa → oturumdaki tenantId sahte
 ```
 
-Demo süperadmin (`admin@yasinaslan.com.tr`) tam olarak bu duruma düşüyordu; koltuğu artık
+Demo süperadmin (`admin@example.com`) tam olarak bu duruma düşüyordu; koltuğu artık
 `prisma/seed-tenant-workspace.ts` seed ediyor (`DEMO_ADMIN_SEAT`, demo kiracıda `TENANT_OWNER`).
 `pnpm db:seed` koşmamış taze bir veritabanında aynı tuzak tekrar eder.
 

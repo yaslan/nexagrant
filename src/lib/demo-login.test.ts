@@ -10,6 +10,22 @@ import {
   isPlatformAdminDemoEmail,
 } from './demo-login';
 
+describe('demo platform-admin seat (NG-599)', () => {
+  it('is a reserved example.com address, never a real company mailbox', () => {
+    // RFC 2606 domain: it cannot receive mail, so the seat names nobody.
+    expect(PLATFORM_ADMIN_DEMO_EMAIL).toBe('admin@example.com');
+  });
+
+  it('grants platform admin only while demo sign-in is on', () => {
+    const on = { NODE_ENV: 'development', DEMO_LOGIN_ENABLED: 'true' };
+    const off = { NODE_ENV: 'development' };
+    // Live (production build, flag off) — nothing is granted by e-mail, the DB flag alone decides.
+    expect(isPlatformAdminDemoEmail(PLATFORM_ADMIN_DEMO_EMAIL, off, false)).toBe(false);
+    expect(isPlatformAdminDemoEmail(PLATFORM_ADMIN_DEMO_EMAIL, { NODE_ENV: 'production' }, true)).toBe(false);
+    expect(isPlatformAdminDemoEmail(PLATFORM_ADMIN_DEMO_EMAIL, on, false)).toBe(true);
+  });
+});
+
 describe('demo sign-in flag (TASK-MULSCEK4JHK8X)', () => {
   it('is off unless the flag says exactly true', () => {
     expect(isDemoLoginEnabled({ NODE_ENV: 'development' })).toBe(false);

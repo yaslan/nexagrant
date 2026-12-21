@@ -273,7 +273,9 @@ describe('blog — a byline names a real author or there is none', () => {
   test('prisma/seed-tenant-workspace.ts names the platform admin without a role label', () => {
     const source = readCode('prisma/seed-tenant-workspace.ts');
     expect(source).not.toContain('(Süperadmin)');
-    expect(source).toContain("'Yasin Aslan'");
+    // Ö-1 (NG-601 review): the demo admin carries a neutral name, not a real person's.
+    expect(source).not.toContain('Yasin Aslan');
+    expect(source).toContain("name: 'Demo Admin'");
     expect(source).toContain('isPlatformAdmin: true');
   });
 

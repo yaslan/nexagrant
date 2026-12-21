@@ -69,7 +69,7 @@ export const E2E_IDENTITIES = {
   /** Platform admin with super-admin role */
   platformAdmin: {
     userId: 'e2e-platform-admin',
-    // Not the seed's admin@yasinaslan.com.tr: that address already belongs to
+    // Not the seed's admin@example.com: that address already belongs to
     // `demo-user-superadmin`, and User.email is unique, so seeding it under this id fails.
     email: 'platform.admin@e2e.fabrika.test',
     name: 'Platform Admin',

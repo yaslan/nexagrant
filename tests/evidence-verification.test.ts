@@ -81,7 +81,7 @@ describe('core document list (NG-588)', () => {
     const legacy = full.map((i) => ({ ...i, verifiedAt: null }));
     expect(calculateEvidenceHealthScore(legacy).missingCoreDocs).toHaveLength(4);
     const oneLegacy = full.map((i) => (i.id === 'c' ? { ...i, verifiedAt: null } : i));
-    expect(calculateEvidenceHealthScore(oneLegacy).missingCoreDocs).toEqual(['Son Yıl Bilanço / Bağımsız Denetim']);
+    expect(calculateEvidenceHealthScore(oneLegacy).missingCoreDocs).toEqual(['FINANCIAL']);
   });
 
   it('is complete when each core category holds a verified document', () => {
@@ -97,14 +97,31 @@ describe('core document list (NG-588)', () => {
 
   it('does not count an expired document', () => {
     const expired = full.map((i) => (i.id === 'c' ? { ...i, validUntil: '2020-01-01' } : i));
-    expect(calculateEvidenceHealthScore(expired).missingCoreDocs).toEqual(['Son Yıl Bilanço / Bağımsız Denetim']);
+    expect(calculateEvidenceHealthScore(expired).missingCoreDocs).toEqual(['FINANCIAL']);
   });
 
   it('tells the SME declaration from the trade registry by title', () => {
     const noSme = full.filter((i) => i.id !== 'b');
-    expect(calculateEvidenceHealthScore(noSme).missingCoreDocs).toEqual(['KOBİ Beyannamesi (SME Declaration)']);
+    expect(calculateEvidenceHealthScore(noSme).missingCoreDocs).toEqual(['SME_DECLARATION']);
     const onlySme = full.filter((i) => i.id !== 'a');
-    expect(calculateEvidenceHealthScore(onlySme).missingCoreDocs).toEqual(['Ticaret Sicil / Faaliyet Belgesi']);
+    expect(calculateEvidenceHealthScore(onlySme).missingCoreDocs).toEqual(['CORPORATE_IDENTITY']);
+  });
+
+  it('returns keys, never display text, so the UI can translate them (NG-596)', () => {
+    const none = calculateEvidenceHealthScore([]);
+    expect(none.missingCoreDocs).toEqual(['CORPORATE_IDENTITY', 'SME_DECLARATION', 'FINANCIAL', 'ETHICS_GEP']);
+    for (const key of none.missingCoreDocs) {
+      expect(key).toMatch(/^[A-Z_]+$/);
+    }
+  });
+
+  it('picks one recommendation code: empty, expired, missing core, or ready', () => {
+    expect(calculateEvidenceHealthScore([]).recommendation).toEqual({ code: 'EMPTY', expiredCount: 0 });
+    const expired = full.map((i) => (i.id === 'c' ? { ...i, validUntil: '2020-01-01' } : i));
+    expect(calculateEvidenceHealthScore(expired).recommendation).toEqual({ code: 'EXPIRED', expiredCount: 1 });
+    const noSme = full.filter((i) => i.id !== 'b');
+    expect(calculateEvidenceHealthScore(noSme).recommendation).toEqual({ code: 'MISSING_CORE', expiredCount: 0 });
+    expect(calculateEvidenceHealthScore(full).recommendation).toEqual({ code: 'READY', expiredCount: 0 });
   });
 
   it('verifying the documents raises the score', () => {

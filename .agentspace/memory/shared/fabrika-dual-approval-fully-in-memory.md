@@ -25,7 +25,7 @@ metadata:
    göründü, server action 200 döndü) → `withTenant('demo-tenant', tx => tx.approvalRequest
    .findMany(...))` ile DB'de sıfır satır bulundu → `page.reload()` sonrası UI'da da talep
    kayboldu (SSR yeniden prisma'dan okuyor, hiçbir şey yok) → farklı gerçek kullanıcıyla
-   (admin@yasinaslan.com.tr) girişte "Onayımı Bekleyenler" sekmesi hep boş.
+   (admin@example.com) girişte "Onayımı Bekleyenler" sekmesi hep boş.
 
 **Why:** Bu, iki farklı ajanın birbirinden bağımsız aynı kök nedene çarpmasıydı — dosyanın
 tamamı, her iki API yüzeyiyle, tasarım gereği (ya da eksik bırakıldığı için) stateless bir

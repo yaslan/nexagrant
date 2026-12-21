@@ -659,6 +659,18 @@
       "issuingAuthorityLabel": "Veren Kurum:",
       "linkedClaims": "Bağlı Kurumsal İddialar (Claim Links)",
       "missingCoreDocs": "⚠️ Eksik Zorunlu Belgeler:",
+      "coreDocs": {
+        "CORPORATE_IDENTITY": "Ticaret Sicil / Faaliyet Belgesi",
+        "SME_DECLARATION": "KOBİ Beyannamesi (SME Declaration)",
+        "FINANCIAL": "Son Yıl Bilanço / Bağımsız Denetim",
+        "ETHICS_GEP": "Gender Equality Plan (GEP) / Etik Uyum"
+      },
+      "recommendation": {
+        "empty": "Henüz hiçbir kurumsal kanıt belgesi yüklenmedi. Başlamak için Ticaret Sicil ve KOBİ beyannamesini yükleyin.",
+        "expired": "{count} adet süresi dolmuş belgeniz bulunmaktadır. AB hakem puan kaygısını önlemek için belgeleri güncelleyin.",
+        "missingCore": "Eksik zorunlu belgeleriniz var: {docs}. G1 kapısı geçişi için tamamlayın.",
+        "ready": "Evidence Pack verileriniz AB çağrı uygunluk kontrolleri için yüksek düzeyde hazır."
+      },
       "openOrDownload": "Belgeyi Aç / İndir",
       "openR2Original": "R2 Üzerinden Orijinal Belgeyi Aç",
       "r2UploadTitle": "Cloudflare R2 Kanıt Yükleme",

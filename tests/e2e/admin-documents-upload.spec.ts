@@ -27,7 +27,7 @@ async function signIn(page: Page, baseURL: string, admin: boolean): Promise<void
           sub: 'demo-user-superadmin',
           id: 'demo-user-superadmin',
           name: 'Platform Admin',
-          email: 'admin@yasinaslan.com.tr',
+          email: 'admin@example.com',
           tenantId: 'demo-tenant',
           role: 'SUPER_ADMIN',
           isPlatformAdmin: true,

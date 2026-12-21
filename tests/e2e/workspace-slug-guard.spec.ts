@@ -82,7 +82,7 @@ test.describe('Workspace slug guard — seeded identity', () => {
     test.setTimeout(120_000);
     await signInAs(page, {
       id: 'demo-user-superadmin',
-      email: 'admin@yasinaslan.com.tr',
+      email: 'admin@example.com',
       tenantId: 'demo-tenant',
       role: 'TENANT_OWNER',
     });

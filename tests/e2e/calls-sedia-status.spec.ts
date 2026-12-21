@@ -18,7 +18,7 @@ import tr from '../../messages/tr.json';
  */
 
 const SHOTS = shotsDir('TASK-MUSBZX8ROL52A-screenshots');
-const EMAIL = 'admin@yasinaslan.com.tr';
+const EMAIL = 'admin@example.com';
 // The seeded platform-admin seat behind EMAIL (prisma/seed-tenant-workspace.ts). The demo
 // sign-in form that used to resolve the address to it does not exist in a production build
 // (start mode: `locator.fill` on the email field timed out, CI run 37134974386), so the session

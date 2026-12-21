@@ -34,7 +34,7 @@ import { safeCallbackUrl } from '@/lib/safe-callback-url';
  * hand — one list per side, not one per button.
  */
 const DEMO_SEATS = {
-  platformAdmin: 'admin@yasinaslan.com.tr',
+  platformAdmin: 'admin@example.com',
   sme: 'demo@usfinbridge.com',
   tto: 'ayse@tto.edu.tr',
 } as const;

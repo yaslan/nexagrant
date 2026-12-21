@@ -17,7 +17,7 @@ import en from '../../messages/en.json';
  */
 
 const SHOTS = shotsDir('TASK-MVC67YYIUXGAH');
-const SEAT = { id: 'demo-user-superadmin', email: 'admin@yasinaslan.com.tr', tenantId: 'demo-tenant', role: 'SUPER_ADMIN' };
+const SEAT = { id: 'demo-user-superadmin', email: 'admin@example.com', tenantId: 'demo-tenant', role: 'SUPER_ADMIN' };
 const CLOSED_TOTAL = 16_651; // live SEDIA, type=1, status=CLOSED (crw-fb-2 report)
 
 const CALLS_FIXTURE = JSON.parse(

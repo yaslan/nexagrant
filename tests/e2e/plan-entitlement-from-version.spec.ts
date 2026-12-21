@@ -57,7 +57,7 @@ const PLATFORM_ADMIN = {
   sub: 'demo-user-superadmin',
   id: 'demo-user-superadmin',
   name: 'Platform Admin',
-  email: 'admin@yasinaslan.com.tr',
+  email: 'admin@example.com',
   tenantId: TENANT_ID,
   role: 'SUPER_ADMIN',
   isPlatformAdmin: true,
@@ -68,7 +68,7 @@ const TENANT_OWNER = {
   sub: 'demo-user-superadmin',
   id: 'demo-user-superadmin',
   name: 'Demo Owner',
-  email: 'admin@yasinaslan.com.tr',
+  email: 'admin@example.com',
   tenantId: TENANT_ID,
   role: 'TENANT_OWNER',
 };

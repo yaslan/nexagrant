@@ -16,7 +16,7 @@ Doğrulanan davranış (`src/lib/modules/state-machine.ts` `canAccessStatus()`):
   ```js
   await prisma.moduleState.findMany({ where: { tenantId: 'demo-tenant' } })
   ```
-  Boşsa `/tr/admin/modules` (platform admin girişiyle, örn. `admin@yasinaslan.com.tr`) üzerinden açman
+  Boşsa `/tr/admin/modules` (platform admin girişiyle, örn. `admin@example.com`) üzerinden açman
   gerekir — sayfada kapatılmış olsa bile.
 
 **Bağımlılık zincirini AÇARKEN dikkat — `/admin/modules` istemci bug'ı (`client.tsx`):**

@@ -64,8 +64,8 @@ export const BETA_SEATS: BetaSeat[] = [
  */
 export const DEMO_ADMIN_SEAT = {
   id: 'demo-user-superadmin',
-  email: 'admin@yasinaslan.com.tr',
-  name: 'Yasin Aslan',
+  email: 'admin@example.com',
+  name: 'Demo Admin',
   role: 'TENANT_OWNER' as SeatRole,
 };
 
@@ -113,11 +113,20 @@ export default async function seedTenantWorkspace() {
     });
   }
 
-  // 4. Demo superadmin seat — same upsert shape, plus the platform-admin flag.
+  // 4. Demo superadmin seat — plus the platform-admin flag.
+  // Upsert on the fixed id, not the email: when DEMO_ADMIN_SEAT.email changes, a database seeded
+  // by an older run still holds this id under the old address. An upsert keyed on the new email
+  // finds nothing and then re-inserts the same id, which fails with P2002 (User_pkey). The update
+  // branch therefore also rewrites the email.
   const adminUser = await withSystemScope('platform-admin', 'seed-tenant-workspace.adminUser', (tx) =>
     tx.user.upsert({
-      where: { email: DEMO_ADMIN_SEAT.email },
-      update: { name: DEMO_ADMIN_SEAT.name, locale: 'tr', isPlatformAdmin: true },
+      where: { id: DEMO_ADMIN_SEAT.id },
+      update: {
+        email: DEMO_ADMIN_SEAT.email,
+        name: DEMO_ADMIN_SEAT.name,
+        locale: 'tr',
+        isPlatformAdmin: true,
+      },
       create: {
         id: DEMO_ADMIN_SEAT.id,
         email: DEMO_ADMIN_SEAT.email,

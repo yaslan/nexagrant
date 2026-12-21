@@ -61,7 +61,7 @@ async function sessionToken(): Promise<string> {
       sub: 'demo-user-superadmin',
       id: 'demo-user-superadmin',
       name: 'Platform Admin',
-      email: 'admin@yasinaslan.com.tr',
+      email: 'admin@example.com',
       tenantId: TENANT_ID,
       role: 'SUPER_ADMIN',
       isPlatformAdmin: true,

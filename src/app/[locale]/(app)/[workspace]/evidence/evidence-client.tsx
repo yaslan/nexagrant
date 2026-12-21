@@ -204,6 +204,18 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
   const t = useTranslations('Evidence');
   const errorText = useActionErrorText();
 
+  // The health score carries keys, not text; the words come from the catalog in the active locale.
+  const healthRecommendationText = (() => {
+    const { code, expiredCount } = healthResult.recommendation;
+    if (code === 'EMPTY') return t('ui.recommendation.empty');
+    if (code === 'EXPIRED') return t('ui.recommendation.expired', { count: expiredCount });
+    if (code === 'MISSING_CORE') {
+      const docs = healthResult.missingCoreDocs.slice(0, 2).map((key) => t(`ui.coreDocs.${key}`)).join(', ');
+      return t('ui.recommendation.missingCore', { docs });
+    }
+    return t('ui.recommendation.ready');
+  })();
+
   // NG-264 (b): while a row waits for its scan, re-read the scan state of the list so the
   // badge moves on its own. Only scanStatus is taken from the answer; the rest of the row,
   // the filters and the open drawer are left as they are. Polling stops when no row waits,
@@ -588,7 +600,7 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
             </h2>
 
             <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-              {isTr ? healthResult.recommendationTr : healthResult.recommendationEn}
+              {healthRecommendationText}
             </p>
 
             {healthResult.missingCoreDocs.length > 0 && (
@@ -598,7 +610,7 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
                 </span>
                 {healthResult.missingCoreDocs.map((doc, idx) => (
                   <span key={idx} data-testid="evidence-missing-core-doc" className="text-[11px] bg-amber-500/15 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded font-medium">
-                    {doc}
+                    {t(`ui.coreDocs.${doc}`)}
                   </span>
                 ))}
               </div>
