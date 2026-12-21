@@ -105,18 +105,18 @@ describe('getPresignedUploadUrl without an object store', () => {
 describe('getPresignedUploadUrlAction without an object store', () => {
   test('production: refuses early with object_store_unconfigured, and no URL', async () => {
     asProduction();
-    const result = await getPresignedUploadUrlAction('certificate', 'a.pdf', 'application/pdf', 10);
+    const result = await getPresignedUploadUrlAction('CAT-03', 'a.pdf', 'application/pdf', 10);
     expect(result).toStrictEqual({ success: false, error: 'object_store_unconfigured' });
   });
 
   test('production: an unsupported file is still told it is unsupported, not that storage is missing', async () => {
     asProduction();
-    const result = await getPresignedUploadUrlAction('certificate', 'a.exe', 'application/octet-stream', 10);
+    const result = await getPresignedUploadUrlAction('CAT-03', 'a.exe', 'application/octet-stream', 10);
     expect(result).toStrictEqual({ success: false, error: 'unsupported_type' });
   });
 
   test('outside production: the dev stand-in URL is still handed out', async () => {
-    const result = await getPresignedUploadUrlAction('certificate', 'a.pdf', 'application/pdf', 10);
+    const result = await getPresignedUploadUrlAction('CAT-03', 'a.pdf', 'application/pdf', 10);
     expect(result).toMatchObject({ success: true, uploadUrl: expect.stringContaining('/api/evidence/mock-upload?key=') });
   });
 });
@@ -148,6 +148,7 @@ describe('Evidence.upload.error.object_store_unconfigured', () => {
     fireEvent.click(view.getByRole('button', { name: locale === 'tr' ? 'Yeni Belge Yükle (R2)' : 'Upload Evidence (R2)' }));
     const input = view.container.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File(['%PDF-1.4'], 'belge.pdf', { type: 'application/pdf' })] } });
+    fireEvent.change(view.getByTestId('evidence-upload-category'), { target: { value: 'CAT-03' } });
     fireEvent.submit(input.closest('form')!);
 
     const banner = await view.findByTestId('evidence-upload-error');

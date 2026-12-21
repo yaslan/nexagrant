@@ -115,6 +115,7 @@ test('an upload takes the CORDIS type of the tenant PIC, and a member can correc
 
   await page.getByRole('button', { name: /Yeni Belge Yükle/ }).first().click();
   await page.locator('input[type="file"]').setInputFiles(UPLOAD_FILE);
+  await page.getByTestId('evidence-upload-category').selectOption('CAT-03');
   await page.getByRole('button', { name: /Cloudflare R2/ }).click();
   await expect(page.getByText(UPLOAD_TITLE).first()).toBeVisible({ timeout: 30_000 });
 

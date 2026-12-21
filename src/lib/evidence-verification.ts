@@ -64,6 +64,20 @@ export const EvidenceCategoryInputSchema = z
   })
   .strict();
 
+/**
+ * The category an upload names (NG-589). Every upload path — presign, confirm and the FormData
+ * fallback — parses it with this; a missing or unknown category is refused as
+ * `category_required`, never filled in. The modal used to open on CAT-03 and the server wrote
+ * CAT-03 for an empty one, so a CV uploaded without a choice landed in "Certifications".
+ */
+export const EvidenceUploadCategorySchema = z.enum(EVIDENCE_CATEGORY_CODES);
+
+/** The parsed upload category, or null when it is missing or not one of the eight. */
+export function uploadCategoryOf(value: unknown): EvidenceCategoryCode | null {
+  const parsed = EvidenceUploadCategorySchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
 /** The status a decision writes. Expiry stays a date fact: the badge derives EXPIRING_SOON/EXPIRED. */
 export function statusForDecision(decision: EvidenceDecision): 'VALID' | 'REJECTED' | 'UNVERIFIED' {
   if (decision === 'VERIFY') return 'VALID';

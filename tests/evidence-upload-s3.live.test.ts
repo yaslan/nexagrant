@@ -97,7 +97,7 @@ const stagingOf = (finalKey: string) => finalKey.replace(/^([^/]+)\//, '$1/incom
 const PDF = (text: string) => Buffer.from(`%PDF-1.4\n% ${text}\n%%EOF\n`);
 
 async function presign(name: string, mime: string, size: number) {
-  const res = await evidence.getPresignedUploadUrlAction('certificate', name, mime, size);
+  const res = await evidence.getPresignedUploadUrlAction('CAT-03', name, mime, size);
   if (!res.success) throw new Error(`presign refused: ${res.error}`);
   keys.push(res.objectKey, finalOf(res.objectKey));
   return res;
@@ -191,13 +191,13 @@ describe('B-1: only an allowed type of a bounded size gets a signed upload', () 
       ['belge.html', 'application/pdf'],
       ['belge', 'application/pdf'],
     ] as const) {
-      const res = await evidence.getPresignedUploadUrlAction('certificate', name, mime, 10);
+      const res = await evidence.getPresignedUploadUrlAction('CAT-03', name, mime, 10);
       expect(res, `${name} ${mime}`).toEqual({ success: false, error: 'unsupported_type' });
     }
-    expect(await evidence.getPresignedUploadUrlAction('certificate', 'a.pdf', 'application/pdf', storage.EVIDENCE_MAX_BYTES + 1))
+    expect(await evidence.getPresignedUploadUrlAction('CAT-03', 'a.pdf', 'application/pdf', storage.EVIDENCE_MAX_BYTES + 1))
       .toEqual({ success: false, error: 'file_too_large' });
     for (const size of [0, -1, 1.5, Number.NaN]) {
-      expect(await evidence.getPresignedUploadUrlAction('certificate', 'a.pdf', 'application/pdf', size), String(size))
+      expect(await evidence.getPresignedUploadUrlAction('CAT-03', 'a.pdf', 'application/pdf', size), String(size))
         .toEqual({ success: false, error: 'empty_file' });
     }
   });

@@ -52,6 +52,7 @@ async function openEvidence(page: Page) {
 async function uploadThroughScreen(page: Page, name: string, buffer: Buffer) {
   await page.getByRole('button', { name: /Yeni Belge Yükle/ }).first().click();
   await page.locator('input[type="file"]').setInputFiles({ name, mimeType: DOCX_MIME, buffer });
+  await page.getByTestId('evidence-upload-category').selectOption('CAT-03');
   await page.getByRole('button', { name: /Cloudflare R2/ }).click();
   await expect(page.getByText(name.replace(/\.[^/.]+$/, '')).first()).toBeVisible({ timeout: 30_000 });
   return prisma.evidence.findFirstOrThrow({

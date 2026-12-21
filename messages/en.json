@@ -611,7 +611,8 @@
       "rejected": "Rejected",
       "unverified": "Unverified",
       "valid": "Valid",
-      "daysLeft": "{days} Days Left"
+      "daysLeft": "{days} Days Left",
+      "lastDay": "Last day today"
     },
     "upload": {
       "fileLabel": "Evidence File (PDF, DOCX, XLSX, PNG, JPG, WEBP — max 25 MB)",
@@ -626,7 +627,8 @@
         "save_failed": "The document could not be saved. Try again.",
         "service_busy": "The system is very busy right now, so the document was not saved. Upload it again in a few seconds.",
         "put_failed": "The file could not be uploaded to storage (HTTP {status}).",
-        "object_store_unconfigured": "Document upload is not available on this installation yet: no file storage is configured. Your file was not sent; please tell your administrator."
+        "object_store_unconfigured": "Document upload is not available on this installation yet: no file storage is configured. Your file was not sent; please tell your administrator.",
+        "category_required": "Choose a category. A document is not uploaded until its category is chosen."
       }
     },
     "healthEngineBadge": "M3 EVIDENCE PACK HEALTH ENGINE",
@@ -698,7 +700,9 @@
     },
     "category": {
       "label": "Category",
-      "saveFailed": "The category could not be saved. Nothing changed; try again."
+      "saveFailed": "The category could not be saved. Nothing changed; try again.",
+      "placeholder": "Choose a category",
+      "none": "Uncategorised"
     }
   },
   "ConceptNote": {

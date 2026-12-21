@@ -210,7 +210,7 @@ describe('evidence object keys stay inside their tenant (Y-4)', () => {
   });
 
   test('positive control: A records and deletes its own presigned upload, the file goes', async () => {
-    const presign = await evidence.getPresignedUploadUrlAction('certificate', 'Kalite Belgesi.pdf', 'application/pdf', 10);
+    const presign = await evidence.getPresignedUploadUrlAction('CAT-03', 'Kalite Belgesi.pdf', 'application/pdf', 10);
     if (!presign.success) throw new Error(`presign refused: ${presign.error}`);
     const { objectKey } = presign;
     expect(objectKey.startsWith(`${t.a}/`)).toBe(true);
@@ -233,10 +233,20 @@ describe('evidence object keys stay inside their tenant (Y-4)', () => {
     expect(existsSync(fileOf(finalKey))).toBe(false);
   });
 
+  test('FormData upload: a path in the category is refused as category_required, nothing is stored (NG-589)', async () => {
+    const form = new FormData();
+    form.set('title', `${RUN} traversal category`);
+    form.set('category', `../../${t.b}`);
+    form.set('file', new File(['%PDF-1.4 A'], 'x.pdf', { type: 'application/pdf' }));
+
+    expect(await evidence.createEvidence(form)).toStrictEqual({ success: false, error: 'category_required' });
+    expect(await admin!.evidence.count({ where: { title: `${RUN} traversal category` } })).toBe(0);
+  });
+
   test('FormData upload: the file name cannot steer the key, and the bytes are really stored', async () => {
     const form = new FormData();
     form.set('title', `${RUN} form`);
-    form.set('category', `../../${t.b}`);
+    form.set('category', 'CAT-03');
     form.set('file', new File(['%PDF-1.4 A'], `../../${t.b}/org-default/x.pdf`, { type: 'application/pdf' }));
 
     const created = (await evidence.createEvidence(form)) as { id: string };
