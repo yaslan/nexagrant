@@ -646,6 +646,35 @@ describe('NG-601 — a division misread as a regex must not hide a call (P6, P8)
     expect(a(r)).toEqual(['evidence.findMany']);
     expect(blind(r)).toEqual([]);
   });
+
+  // NG-601 B-4 (PR #658 delta review): `s!` is the non-null assertion, so `s! / n` divides. Read
+  // as a regex, `/ n) * (await prisma…) /` closed on the same line and the call was blanked.
+  test('probe P9: `(s! / n) * (await prisma…) / 100` on one line → CHECK A', () => {
+    const r = scanOne(
+      'export async function g(s?: number, n = 1) { const share = (s! / n) * (await prisma.evidence.count()) / 100; return share; }\n'
+    );
+    expect(a(r)).toEqual(['evidence.count']);
+    expect(blind(r)).toEqual([]);
+    expect(blankNonCode('x = (s! / n) * c / 100;\n')).toBe('x = (s! / n) * c / 100;\n');
+  });
+
+  test('non-null after `)` and `]` divides too: `f()! / 2 … / 3`, `a[0]! / 2 … / 3`', () => {
+    for (const lhs of ['f()!', 'a[0]!', '$x!']) {
+      const r = scanOne(`const v = ${lhs} / 2; await prisma.evidence.findMany(); const z = c / 3;\n`);
+      expect(a(r)).toEqual(['evidence.findMany']);
+    }
+  });
+
+  test.each([
+    ["return !/'/.test(s)", "function f(s) { return !/'/.test(s); }\n"],
+    ["if (!/'/.test(s))", "if (!/'/.test(s)) x();\n"],
+    ["a && !/x'/.test(b)", "const ok = a && !/x'/.test(b);\n"],
+    ["typeof !/'/", "const t = typeof !/'/.test(s);\n"],
+  ])('prefix `!` keeps the regex: %s → no blind spot, the call after it is CHECK A', (_name, line) => {
+    const r = scanOne(`${line}const rows = await prisma.evidence.findMany();\n`);
+    expect(a(r)).toEqual(['evidence.findMany']);
+    expect(blind(r)).toEqual([]);
+  });
 });
 
 /**

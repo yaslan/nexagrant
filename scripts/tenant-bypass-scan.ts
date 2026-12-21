@@ -391,10 +391,18 @@ function regexAllowedAt(src: string, i: number): boolean {
   const p = src[j] as string;
   // NG-601 B-1: postfix `i++ / 2` and `i-- / 2` end an operand, so the `/` divides.
   if ((p === '+' || p === '-') && src[j - 1] === p) return false;
+  const kw = /(^|[^.$\w])(?:return|typeof|case|in|of|void|yield|await|throw|else|do)$/;
+  // NG-601 B-4: a `!` right after an operand (`s! / n`) is the TypeScript non-null assertion, so
+  // the `/` divides. Prefix `!/re/` (after an operator, a bracket or a keyword) stays a regex.
+  if (p === '!') {
+    let k = j - 1;
+    while (k >= 0 && /\s/.test(src[k] as string)) k -= 1;
+    const q = src[k] ?? '';
+    if (/[\w$)\]]/.test(q) && !kw.test(src.slice(Math.max(0, k - 11), k + 1))) return false;
+  }
   // `}` is not in the list: after a block or an object literal a `/` is read as division. A
   // regex that opens a statement after `}` and holds a quote is then the BLIND finding.
   if ('(,=:[!&|?{;+-*%~^'.includes(p)) return true;
-  const kw = /(^|[^.$\w])(?:return|typeof|case|in|of|void|yield|await|throw|else|do)$/;
   // `obj.in / 2` is a property, not the keyword.
   return kw.test(src.slice(Math.max(0, j - 11), j + 1));
 }
