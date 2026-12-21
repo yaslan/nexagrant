@@ -20,7 +20,7 @@ import { isLocalDbUrl, isThrowawayDbName, skipOrFailInCi } from './helpers/live-
  */
 const SUITE = 'seed demo admin rerun test';
 const SEAT_ID = 'demo-user-superadmin';
-const LEGACY_EMAIL = 'admin@yasinaslan.com.tr';
+const LEGACY_EMAIL = 'legacy-admin@example.org';
 const CURRENT_EMAIL = 'admin@example.com';
 
 const url = process.env.DATABASE_URL;
