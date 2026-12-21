@@ -161,6 +161,24 @@ afterAll(async () => {
 
 describe('B-1: nothing starts out verified', () => {
   test('the column default is UNVERIFIED', async () => {
+    // NG-603 N-1: read the default off the database itself. A Prisma create would pass even with no
+    // DB default (the client fills in schema.prisma's @default), so it does not prove the column.
+    const rows = await admin!.$queryRaw<{ column_default: string | null }[]>`
+      SELECT column_default FROM information_schema.columns
+      WHERE table_schema = current_schema() AND table_name = 'Evidence' AND column_name = 'status'`;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.column_default).toContain("'UNVERIFIED'");
+
+    // And a raw INSERT that names no status lands on it.
+    const t = requireId(tenantId, 'tenantId');
+    const inserted = await admin!.$queryRaw<{ status: string; verifiedBy: string | null; verifiedAt: Date | null }[]>`
+      INSERT INTO "Evidence" (id, "tenantId", kind, title, body, "updatedAt")
+      VALUES (gen_random_uuid()::text, ${t}, 'financial', ${`${RUN} raw default`}, '', now())
+      RETURNING status, "verifiedBy", "verifiedAt"`;
+    expect(inserted).toEqual([{ status: 'UNVERIFIED', verifiedBy: null, verifiedAt: null }]);
+  });
+
+  test('a Prisma create with no status reads UNVERIFIED', async () => {
     const id = await seed({ withFile: false });
     expect(await read(id)).toMatchObject({ status: 'UNVERIFIED', verifiedBy: null, verifiedAt: null });
   });
@@ -239,6 +257,28 @@ describe('M-2: a category change undoes the decision', () => {
     expect(await read(id)).toMatchObject({ category: 'CAT-01', status: 'UNVERIFIED', verifiedBy: null, verifiedAt: null });
   });
 
+  test('NG-603 N-2: a rejected document moved to another category is UNVERIFIED, refusal and refuser cleared', async () => {
+    // Decision A of NG-603: a category change re-opens any decision, a refusal included.
+    const id = await seed({ scanStatus: 'CLEAN' });
+    expect(await evidence.verifyEvidenceAction({ evidenceId: id, decision: 'REJECT', expectedStatus: 'UNVERIFIED' })).toMatchObject({
+      success: true,
+    });
+    expect(await read(id)).toMatchObject({ status: 'REJECTED', verifiedBy: state.scope.userId });
+
+    expect(await evidence.setEvidenceCategoryAction({ evidenceId: id, category: 'CAT-05' })).toMatchObject({
+      success: true,
+      category: 'CAT-05',
+      status: 'UNVERIFIED',
+      verifiedBy: null,
+      verifiedAt: null,
+    });
+    const row = await admin!.evidence.findFirstOrThrow({
+      where: { id: requireId(id, 'id'), tenantId: requireId(tenantId, 'tenantId') },
+      select: { ...select, kind: true },
+    });
+    expect(row).toMatchObject({ category: 'CAT-05', kind: 'performance', status: 'UNVERIFIED', verifiedBy: null, verifiedAt: null });
+  });
+
   test('picking the category it already has keeps the decision', async () => {
     const id = await seed({ scanStatus: 'CLEAN' });
     await evidence.verifyEvidenceAction({ evidenceId: id, decision: 'VERIFY', expectedStatus: 'UNVERIFIED' });
@@ -248,5 +288,63 @@ describe('M-2: a category change undoes the decision', () => {
       verifiedBy: state.scope.userId,
     });
     expect(await read(id)).toMatchObject({ category: 'CAT-02', status: 'VALID', verifiedBy: state.scope.userId });
+  });
+});
+
+describe('NG-589: an upload has to name one of the eight categories', () => {
+  const countTitled = (title: string) =>
+    admin!.evidence.count({ where: { tenantId: requireId(tenantId, 'tenantId'), title } });
+
+  test.each([
+    ['missing', undefined],
+    ['empty', ''],
+    ['unknown code', 'CAT-09'],
+    ['legacy kind spelling', 'cat-03'],
+    ['kind instead of code', 'certificate'],
+  ])('createEvidence refuses a %s category with category_required and writes nothing', async (_name, value) => {
+    const title = `${RUN} no category ${_name}`;
+    const form = new FormData();
+    form.set('title', title);
+    if (value !== undefined) form.set('category', value);
+    expect(await evidence.createEvidence(form)).toStrictEqual({ success: false, error: 'category_required' });
+    expect(await countTitled(title)).toBe(0);
+  });
+
+  test('createEvidence stores the chosen category and derives kind from it, whatever kind the form sent', async () => {
+    const title = `${RUN} chosen category`;
+    const form = new FormData();
+    form.set('title', title);
+    form.set('category', 'CAT-05');
+    form.set('kind', 'cat-05');
+    await evidence.createEvidence(form);
+    const row = await admin!.evidence.findFirstOrThrow({
+      where: { tenantId: requireId(tenantId, 'tenantId'), title },
+      select: { category: true, kind: true },
+    });
+    expect(row).toEqual({ category: 'CAT-05', kind: 'performance' });
+  });
+
+  test.each([['', 'empty'], ['CAT-00', 'unknown']])(
+    'getPresignedUploadUrlAction refuses category %j (%s) before handing out a URL',
+    async (value) => {
+      expect(await evidence.getPresignedUploadUrlAction(value, 'a.pdf', 'application/pdf', 10)).toStrictEqual({
+        success: false,
+        error: 'category_required',
+      });
+    },
+  );
+
+  test('confirmEvidenceUploadAction refuses a missing category and records no row', async () => {
+    const title = `${RUN} confirm no category`;
+    const result = await evidence.confirmEvidenceUploadAction({
+      title,
+      category: '',
+      objectKey: `${requireId(tenantId, 'tenantId')}/incoming/00000001_x.pdf`,
+      fileName: 'x.pdf',
+      fileSizeBytes: 10,
+      mimeType: 'application/pdf',
+    });
+    expect(result).toStrictEqual({ success: false, error: 'category_required' });
+    expect(await countTitled(title)).toBe(0);
   });
 });

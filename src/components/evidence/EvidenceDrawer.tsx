@@ -5,6 +5,7 @@ import { getEvidenceItemsAction } from '@/app/[locale]/(app)/[workspace]/evidenc
 import { useTranslations } from 'next-intl';
 import { Sparkles, Check, Copy, FileText, Search, ShieldCheck } from 'lucide-react';
 import type { EvidenceItemData } from '@/app/[locale]/(app)/[workspace]/evidence/evidence-client';
+import { evidenceCategoryOf } from '@/lib/evidence-verification';
 
 /**
  * This drawer used to ship three hard-coded "evidence" items and render them whenever
@@ -122,7 +123,7 @@ export function EvidenceDrawer({ isOpen, onClose, onSelect }: Props) {
             <div key={e.id} className="border border-border rounded-2xl p-3.5 hover:border-accent transition group relative bg-surface shadow-2xs space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[9px] font-mono font-bold bg-accent/10 text-accent border border-accent/20 px-1.5 py-0.5 rounded">
-                  {e.category || e.kind || 'CAT-03'}
+                  {evidenceCategoryOf(e) ?? t('category.none')}
                 </span>
                 {e.validUntil && (
                   <span className="text-[9px] font-mono text-muted">
