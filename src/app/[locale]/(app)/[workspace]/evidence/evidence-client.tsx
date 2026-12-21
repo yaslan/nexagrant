@@ -16,7 +16,8 @@ import {
 import type { EvidenceDecision } from '@/lib/evidence-verification';
 import { ORG_TYPES, type OrgTypeSourceValue, type OrgTypeValue } from '@/lib/org-type';
 import { calculateEvidenceHealthScore, HealthScoreResult } from '@/lib/evidence-health';
-import { evidenceBadge, isVerifiedStatus } from '@/lib/evidence-status';
+import { evidenceDisplayBadge, isVerifiedStatus } from '@/lib/evidence-status';
+import { evidenceCategoryOf } from '@/lib/evidence-verification';
 import { evidenceCsv } from '@/lib/evidence/evidence-csv';
 import {
   ShieldCheck,
@@ -164,9 +165,8 @@ const TAXONOMY_CATEGORIES = [
   { code: 'CAT-07', key: 'PARTNER_DOCS', labelTr: 'Ortak Belgeleri', labelEn: 'Partner Documents', descTr: 'Letter of Intent (LOI), NDA, Ortaklık Yazıları', icon: '🤝' },
   { code: 'CAT-08', key: 'PERSONNEL', labelTr: 'Personel & CV', labelEn: 'Personnel & CVs', descTr: 'Kilit Personel Europass CV, Yetki Belgeleri', icon: '👤' },
 ] as const;
-// `as const` rather than a non-null assertion at the CAT-03 fallback below: it
-// makes this a fixed 8-element tuple, so the compiler itself proves index 2
-// exists instead of being told to trust it. The list is read-only everywhere.
+// `as const`: a fixed, read-only 8-element list. There is no fallback entry any more
+// (NG-589): a row whose category is not one of these is shown as uncategorised.
 
 export default function EvidenceClient({ initialData, locale = 'tr', canEdit = false }: EvidenceClientProps) {
   const [items, setItems] = useState<EvidenceItemData[]>(initialData || []);
@@ -177,7 +177,8 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
   // Upload Modal State
   const [showUploadModal, setShowUploadModal] = useState<boolean>(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
-  const [uploadCategory, setUploadCategory] = useState<string>('CAT-03');
+  // NG-589: empty until the user picks one; the form cannot be sent without it.
+  const [uploadCategory, setUploadCategory] = useState<string>('');
   const [uploadTitle, setUploadTitle] = useState<string>('');
   const [uploadValidUntil, setUploadValidUntil] = useState<string>('');
   const [uploadAuthority, setUploadAuthority] = useState<string>('');
@@ -335,8 +336,10 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
   // there; this only paints the answer. The green badge is reachable only for a record
   // whose status column says verification passed — an unchecked document is labelled
   // as unchecked rather than shown with a tick.
-  const getStatusBadge = (status?: string, validUntil?: Date | string | null) => {
-    const badge = evidenceBadge({ status, validUntil });
+  // NG-603 R-1: a VALID row nobody is on record as verifying (no verifiedAt) is painted
+  // "Unverified", matching the drawer's "nobody has verified this yet" (evidenceDisplayBadge).
+  const getStatusBadge = (doc: Pick<EvidenceItemData, 'status' | 'validUntil' | 'verifiedAt'>) => {
+    const badge = evidenceDisplayBadge(doc);
 
     switch (badge.kind) {
       case 'EXPIRED':
@@ -367,7 +370,8 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
         return (
           <span data-testid="evidence-badge" data-badge-kind={badge.kind} className="inline-flex items-center gap-1 text-[10px] font-bold bg-amber/15 text-amber border border-amber/30 px-2 py-0.5 rounded-full">
             <Clock className="w-3 h-3" />
-            <span>{t('badge.daysLeft', { days: badge.daysLeft ?? 0 })}</span>
+            {/* NG-602: daysLeft 0 is the last valid day, not "0 days left". */}
+            <span>{badge.daysLeft === 0 ? t('badge.lastDay') : t('badge.daysLeft', { days: badge.daysLeft ?? 0 })}</span>
           </span>
         );
 
@@ -384,6 +388,10 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
   const handlePresignedUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!uploadFile) return;
+    if (!uploadCategory) {
+      setUploadError(t('upload.error.category_required'));
+      return;
+    }
 
     setUploadError(null);
     setIsUploading(true);
@@ -417,8 +425,8 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
       // 3. Confirm: the server checks the stored object itself, not these fields.
       const res = await confirmEvidenceUploadAction({
         title: uploadTitle || uploadFile.name.replace(/\.[^/.]+$/, ''),
+        // The server derives the legacy `kind` from the category (NG-589).
         category: uploadCategory,
-        kind: uploadCategory.toLowerCase(),
         objectKey: presign.objectKey,
         fileName: uploadFile.name,
         fileSizeBytes: uploadFile.size,
@@ -442,6 +450,7 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
 
       setShowUploadModal(false);
       setUploadFile(null);
+      setUploadCategory('');
       setUploadTitle('');
       setUploadValidUntil('');
       setUploadAuthority('');
@@ -721,6 +730,7 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
           <button
             onClick={() => {
               setUploadError(null);
+              setUploadCategory('');
               setShowUploadModal(true);
             }}
             className="bg-accent hover:opacity-90 text-white font-bold text-xs py-2.5 px-4 rounded-xl shadow-md transition flex items-center gap-2 cursor-pointer"
@@ -745,6 +755,7 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
             <button
               onClick={() => {
                 setUploadError(null);
+                setUploadCategory('');
                 setShowUploadModal(true);
               }}
               className="bg-accent text-white text-xs font-bold px-4 py-2 rounded-xl shadow-sm hover:opacity-90 transition"
@@ -755,7 +766,9 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredItems.map((doc) => {
-              const catObj = TAXONOMY_CATEGORIES.find(c => c.code === doc.category || c.key === doc.category) || TAXONOMY_CATEGORIES[2];
+              // NG-589: a row with no recognisable category is shown as uncategorised, not as CAT-03.
+              const docCategory = evidenceCategoryOf(doc);
+              const catObj = TAXONOMY_CATEGORIES.find(c => c.code === docCategory) ?? null;
 
               return (
                 <div
@@ -765,9 +778,16 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
                   <div className="space-y-2.5">
                     {/* Card Header Top */}
                     <div className="flex items-start justify-between gap-2">
-                      <span className="text-2xl">{catObj.icon}</span>
+                      <span
+                        className="text-2xl"
+                        data-testid="evidence-card-category"
+                        data-category={catObj?.code ?? ''}
+                        title={catObj ? `${catObj.code} · ${isTr ? catObj.labelTr : catObj.labelEn}` : t('category.none')}
+                      >
+                        {catObj?.icon ?? '📄'}
+                      </span>
                       <div className="flex items-center gap-1.5">
-                        {getStatusBadge(doc.status, doc.validUntil)}
+                        {getStatusBadge(doc)}
                         <span className="text-[10px] font-mono text-muted bg-ground border border-border px-1.5 py-0.5 rounded">
                           v{doc.version || 1}
                         </span>
@@ -901,10 +921,15 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
                   {t('ui.categoryTaxonomy')}
                 </label>
                 <select
+                  data-testid="evidence-upload-category"
+                  required
                   value={uploadCategory}
                   onChange={(e) => setUploadCategory(e.target.value)}
                   className="w-full bg-ground border border-border rounded-xl p-2.5 text-xs font-semibold text-ink focus:outline-none focus:ring-2 focus:ring-accent"
                 >
+                  <option value="" disabled>
+                    {t('category.placeholder')}
+                  </option>
                   {TAXONOMY_CATEGORIES.map(c => (
                     <option key={c.code} value={c.code}>
                       {c.icon} {c.code} - {isTr ? c.labelTr : c.labelEn}
@@ -988,7 +1013,8 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
 
                 <button
                   type="submit"
-                  disabled={isUploading || !uploadFile}
+                  data-testid="evidence-upload-submit"
+                  disabled={isUploading || !uploadFile || !uploadCategory}
                   className="px-5 py-2.5 rounded-xl bg-accent text-white text-xs font-bold shadow-md hover:opacity-90 transition disabled:opacity-60 cursor-pointer flex items-center gap-2"
                 >
                   {isUploading ? (
@@ -1018,11 +1044,17 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
                     <select
                       id="evidence-category-select"
                       data-testid="evidence-category-select"
-                      value={selectedDoc.category || 'CAT-03'}
+                      value={evidenceCategoryOf(selectedDoc) ?? ''}
                       disabled={docSaving}
                       onChange={(e) => void handleCategoryChange(selectedDoc.id, e.target.value)}
                       className="text-[11px] font-bold bg-accent/15 text-accent-ink border border-accent/20 px-2 py-0.5 rounded disabled:opacity-60"
                     >
+                      {/* NG-589: an uncategorised row says so instead of pretending to be CAT-03. */}
+                      {!evidenceCategoryOf(selectedDoc) && (
+                        <option value="" disabled>
+                          {t('category.none')}
+                        </option>
+                      )}
                       {TAXONOMY_CATEGORIES.map((cat) => (
                         <option key={cat.code} value={cat.code}>
                           {cat.code} · {isTr ? cat.labelTr : cat.labelEn}
@@ -1032,7 +1064,7 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
                   </span>
                 ) : (
                   <span data-testid="evidence-category" className="text-[10px] font-mono font-bold bg-accent/15 text-accent-ink border border-accent/20 px-2 py-0.5 rounded">
-                    {selectedDoc.category || 'CAT-03'}
+                    {evidenceCategoryOf(selectedDoc) ?? t('category.none')}
                   </span>
                 )}
                 <h3 className="font-bold font-heading text-ink text-base mt-1 leading-snug">
@@ -1112,7 +1144,7 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
               <div data-testid="evidence-verification" className="bg-ground border border-border rounded-2xl p-4 space-y-3 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-ink">{t('verify.title')}</span>
-                  {getStatusBadge(selectedDoc.status, selectedDoc.validUntil)}
+                  {getStatusBadge(selectedDoc)}
                 </div>
                 <p data-testid="evidence-verified-at" className="text-muted">
                   {selectedDoc.verifiedAt

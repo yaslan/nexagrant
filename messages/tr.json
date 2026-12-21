@@ -611,7 +611,8 @@
       "rejected": "Reddedildi",
       "unverified": "Doğrulanmamış",
       "valid": "Geçerli",
-      "daysLeft": "{days} Gün Kaldı"
+      "daysLeft": "{days} Gün Kaldı",
+      "lastDay": "Bugün son gün"
     },
     "upload": {
       "fileLabel": "Belge Dosyası (PDF, DOCX, XLSX, PNG, JPG, WEBP — en fazla 25 MB)",
@@ -626,7 +627,8 @@
         "save_failed": "Belge kaydedilemedi. Tekrar deneyin.",
         "service_busy": "Sistem şu an çok yoğun; belge kaydedilmedi. Birkaç saniye sonra yeniden yükleyin.",
         "put_failed": "Dosya depoya yüklenemedi (HTTP {status}).",
-        "object_store_unconfigured": "Belge yükleme bu kurulumda henüz açık değil: dosya deposu yapılandırılmamış. Dosyanız gönderilmedi; lütfen yöneticinize bildirin."
+        "object_store_unconfigured": "Belge yükleme bu kurulumda henüz açık değil: dosya deposu yapılandırılmamış. Dosyanız gönderilmedi; lütfen yöneticinize bildirin.",
+        "category_required": "Bir kategori seçin. Belge, kategorisi seçilmeden yüklenmez."
       }
     },
     "healthEngineBadge": "M3 KANIT PAKETİ SAĞLIK MOTORU",
@@ -710,7 +712,9 @@
     },
     "category": {
       "label": "Kategori",
-      "saveFailed": "Kategori kaydedilemedi. Değişiklik yapılmadı; yeniden deneyin."
+      "saveFailed": "Kategori kaydedilemedi. Değişiklik yapılmadı; yeniden deneyin.",
+      "placeholder": "Kategori seç",
+      "none": "Kategorisiz"
     }
   },
   "ConceptNote": {

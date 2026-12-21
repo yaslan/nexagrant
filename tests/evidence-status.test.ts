@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   EXPIRING_SOON_DAYS,
   evidenceBadge,
+  evidenceDisplayBadge,
   expiringSoonWindow,
   isVerifiedStatus,
+  validUntilFromInput,
 } from '../src/lib/evidence-status';
 import { calculateEvidenceHealthScore } from '../src/lib/evidence-health';
 
@@ -218,5 +220,65 @@ describe('calculateEvidenceHealthScore — verification', () => {
     );
 
     expect(unverified.score).toBeLessThan(verified.score);
+  });
+});
+
+/**
+ * NG-603 R-1 (decision A): the screen paints a verified status nobody is on record for as
+ * unverified. Only the display changes: evidenceBadge, the health score and the bell keep
+ * reading the status column.
+ */
+describe('evidenceDisplayBadge — NG-603 R-1', () => {
+  it('a VALID row with no verifiedAt is shown as unverified', () => {
+    expect(evidenceDisplayBadge({ status: 'VALID', validUntil: IN_A_YEAR, verifiedAt: null }, NOW)).toEqual({ kind: 'UNVERIFIED' });
+    expect(evidenceDisplayBadge({ status: 'VALID', validUntil: null }, NOW)).toEqual({ kind: 'UNVERIFIED' });
+  });
+
+  it('an EXPIRING_SOON-range row with no verifiedAt is shown as unverified too', () => {
+    expect(evidenceDisplayBadge({ status: 'VALID', validUntil: IN_TEN_DAYS, verifiedAt: null }, NOW)).toEqual({ kind: 'UNVERIFIED' });
+  });
+
+  it('a verified row keeps its badge', () => {
+    expect(evidenceDisplayBadge({ status: 'VALID', validUntil: IN_A_YEAR, verifiedAt: NOW }, NOW)).toEqual({ kind: 'VALID' });
+    expect(evidenceDisplayBadge({ status: 'VALID', validUntil: IN_TEN_DAYS, verifiedAt: NOW.toISOString() }, NOW)).toEqual({
+      kind: 'EXPIRING_SOON',
+      daysLeft: 10,
+    });
+  });
+
+  it('expiry and refusal are shown as they are, verifiedAt or not', () => {
+    expect(evidenceDisplayBadge({ status: 'VALID', validUntil: LAST_YEAR, verifiedAt: null }, NOW).kind).toBe('EXPIRED');
+    expect(evidenceDisplayBadge({ status: 'REJECTED', validUntil: IN_A_YEAR, verifiedAt: null }, NOW)).toEqual({ kind: 'REJECTED' });
+  });
+
+  it('does not change evidenceBadge itself (health score and bell read that)', () => {
+    expect(evidenceBadge({ status: 'VALID', validUntil: IN_A_YEAR }, NOW)).toEqual({ kind: 'VALID' });
+  });
+});
+
+/** NG-602: the one helper every writer uses to turn a user's day into the stored value. */
+describe('validUntilFromInput — NG-602 validUntil contract', () => {
+  it('a YYYY-MM-DD day is stored as 00:00 UTC of that day', () => {
+    expect(validUntilFromInput('2027-01-19')?.toISOString()).toBe('2027-01-19T00:00:00.000Z');
+  });
+
+  it('a datetime keeps its written day, not the UTC shift of it', () => {
+    expect(validUntilFromInput('2027-01-19T23:30:00+03:00')?.toISOString()).toBe('2027-01-19T00:00:00.000Z');
+  });
+
+  it('nothing given means no expiry', () => {
+    expect(validUntilFromInput('')).toBeNull();
+    expect(validUntilFromInput('   ')).toBeNull();
+    expect(validUntilFromInput(null)).toBeNull();
+    expect(validUntilFromInput(undefined)).toBeNull();
+  });
+
+  it('an unreadable value stays an Invalid Date, so the write fails loudly as before', () => {
+    expect(Number.isNaN(validUntilFromInput('not a date')!.getTime())).toBe(true);
+  });
+
+  it('the stored day reads back as daysLeft 0 on that same day', () => {
+    const stored = validUntilFromInput('2026-09-07');
+    expect(evidenceBadge({ status: 'VALID', validUntil: stored }, NOW)).toEqual({ kind: 'EXPIRING_SOON', daysLeft: 0 });
   });
 });

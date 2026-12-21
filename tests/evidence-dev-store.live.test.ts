@@ -90,7 +90,7 @@ const PDF = (text: string) => Buffer.from(`%PDF-1.4\n% ${text}\n%%EOF\n`);
 const finalOf = (stagingKey: string) => stagingKey.replace(/^([^/]+)\/incoming\//, '$1/');
 
 async function presign(name: string, size: number) {
-  const res = await evidence.getPresignedUploadUrlAction('certificate', name, 'application/pdf', size);
+  const res = await evidence.getPresignedUploadUrlAction('CAT-03', name, 'application/pdf', size);
   if (!res.success) throw new Error(`presign refused: ${res.error}`);
   keys.push(res.objectKey, finalOf(res.objectKey));
   return res;
@@ -315,6 +315,7 @@ describe('the FormData path checks the bytes too (M18)', () => {
   test('HTML named .pdf and typed application/pdf is not stored, and the row gets no key', async () => {
     const form = new FormData();
     form.set('title', `${RUN} sahte form`);
+    form.set('category', 'CAT-03');
     form.set('file', new File(['<html><script>1</script></html>'], 'rapor.pdf', { type: 'application/pdf' }));
     const created = (await evidence.createEvidence(form)) as { id: string };
     evidenceIds.push(created.id);
@@ -326,6 +327,7 @@ describe('the FormData path checks the bytes too (M18)', () => {
   test('positive control: a real PDF through the same path is stored under the row’s key', async () => {
     const form = new FormData();
     form.set('title', `${RUN} gercek form`);
+    form.set('category', 'CAT-03');
     form.set('file', new File([new Uint8Array(PDF('form'))], 'rapor.pdf', { type: 'application/pdf' }));
     const created = (await evidence.createEvidence(form)) as { id: string };
     evidenceIds.push(created.id);

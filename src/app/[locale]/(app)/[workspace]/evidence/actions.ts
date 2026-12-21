@@ -32,10 +32,12 @@ import {
   EVIDENCE_CATEGORY_KINDS,
   EvidenceCategoryInputSchema,
   EvidenceVerifyInputSchema,
+  uploadCategoryOf,
   verificationFields,
   verificationRefusal,
   type VerificationRefusal,
 } from '@/lib/evidence-verification';
+import { validUntilFromInput } from '@/lib/evidence-status';
 import type { EvidenceItemData } from './evidence-client';
 import { scanRemovedIds } from './data';
 
@@ -145,6 +147,10 @@ export async function getPresignedUploadUrlAction(
 ) {
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
 
+  // NG-589: the category is the user's choice, checked against the eight; no silent default.
+  const uploadCategory = uploadCategoryOf(category);
+  if (!uploadCategory) return { success: false as const, error: 'category_required' as const };
+
   if (typeof fileName !== 'string' || typeof mimeType !== 'string') {
     return { success: false as const, error: 'unsupported_type' as const };
   }
@@ -165,7 +171,7 @@ export async function getPresignedUploadUrlAction(
     const { uploadUrl, objectKey } = await getPresignedUploadUrl(
       tenantId,
       'org-default',
-      category || 'certificate',
+      uploadCategory,
       fileName,
       allowed.contentType,
       fileSizeBytes
@@ -233,7 +239,6 @@ function confirmLockKey(finalKey: string): bigint {
 export async function confirmEvidenceUploadAction(data: {
   title: string;
   category: string;
-  kind?: string;
   objectKey: string;
   fileName: string;
   fileSizeBytes: number;
@@ -260,6 +265,12 @@ export async function confirmEvidenceUploadAction(data: {
   }
   const { tenantId, userId } = scope;
 
+  // NG-589: no silent CAT-03. The legacy `kind` follows the category (same map as the drawer's
+  // category change), so the browser cannot write a `kind` outside the documented list.
+  const category = uploadCategoryOf(data?.category);
+  if (!category) return { success: false as const, error: 'category_required' as const };
+  const kind = EVIDENCE_CATEGORY_KINDS[category];
+
   // The key comes back from the browser. Only one under this tenant's own prefix
   // may be recorded: the row's key is what deleteEvidence later removes from the
   // store, so accepting another tenant's key let a member delete that tenant's
@@ -276,7 +287,8 @@ export async function confirmEvidenceUploadAction(data: {
   const extracted = await extractEvidenceMetadata();
 
   // The user's date, or none. A document with no stated expiry does not get one.
-  const finalValidUntil = data.validUntil ? new Date(data.validUntil) : null;
+  // Stored as 00:00 UTC of that day (validUntil contract, src/lib/evidence-status.ts).
+  const finalValidUntil = validUntilFromInput(data.validUntil);
 
   // B-1 (TASK-MUO122UPRPJQH, İNCELEME-77): the staging object — the user's
   // only copy until the row exists — is removed last, after the row is
@@ -337,8 +349,8 @@ export async function confirmEvidenceUploadAction(data: {
           data: {
             tenantId,
             title: data.title || data.fileName.replace(/\.[^/.]+$/, ''),
-            category: data.category || 'CAT-03',
-            kind: data.kind || 'certificate',
+            category,
+            kind,
             body: extracted.ocrSummary ?? '',
             description: `Uploaded document: ${data.fileName}`,
             language: data.language || 'tr',
@@ -428,9 +440,13 @@ export async function confirmEvidenceUploadAction(data: {
 export async function createEvidence(formData: FormData) {
   const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
 
+  // NG-589: same rule as the presigned path — a category from the list, or a refusal; the
+  // legacy `kind` follows it, whatever the form sent.
+  const category = uploadCategoryOf(formData.get('category'));
+  if (!category) return { success: false as const, error: 'category_required' as const };
+  const kind = EVIDENCE_CATEGORY_KINDS[category];
+
   const title = formData.get('title') as string;
-  const kind = (formData.get('kind') as string) || 'certificate';
-  const category = (formData.get('category') as string) || 'CAT-03';
   const body = (formData.get('body') as string) || '';
   const validUntilRaw = formData.get('validUntil') as string;
   const file = formData.get('file') as File | null;
@@ -452,7 +468,7 @@ export async function createEvidence(formData: FormData) {
     mimeType = stored?.contentType ?? null;
   }
 
-  const validUntil = validUntilRaw ? new Date(validUntilRaw) : null;
+  const validUntil = validUntilFromInput(validUntilRaw);
   // Same as the presigned path: nothing is read off the file, so nothing is invented.
   const extracted = await extractEvidenceMetadata();
 

@@ -97,6 +97,17 @@ yüzden bir tasarım ortağının hattında ya da KPI panosunda **görünmez**. 
   geçen CAT-01 KOBİ beyanı, CAT-02 mali, CAT-06 etik/GEP) ve yalnız doğrulanmış (`verifiedAt` dolu), süresi
   geçmemiş belge sayılır; eski varsayılandan kalan, kimsenin karar vermediği `VALID` sayılmaz. Kategori detay
   panelinden değiştirilebilir; `kind` kategoriden türetilir; kategori değişince karar geri alınır (`UNVERIFIED`).
+  Reddedilmiş (`REJECTED`) belge de buna dahil (NG-603 N-2): kategori değişince `UNVERIFIED`, `verifiedBy`/`verifiedAt` boşalır.
+  Liste ve panel rozeti `verifiedAt` boş bir `VALID` satırı "Doğrulanmamış" gösterir (NG-603 R-1, yalnız görünüm:
+  `evidenceDisplayBadge`); zil ve sağlık skoru `status`'u okumaya devam eder.
+- `Evidence` kategori zorunlu (NG-589): yükleme yolları (`getPresignedUploadUrlAction`, `confirmEvidenceUploadAction`,
+  `createEvidence`) kategoriyi `CAT-01..CAT-08`'e karşı Zod ile doğrular; boş/geçersiz değer `category_required` ile
+  reddedilir, sessiz `CAT-03` varsayılanı yok. `kind` istemciden alınmaz, `EVIDENCE_CATEGORY_KINDS[category]` yazılır.
+  Eski yüklemelerden kalan `kind = 'cat-0x'` satırları için migration yok: okuyucu (`evidenceCategoryOf`) önce
+  `category`'ye bakar, kategorisi tanınmayan satır "Kategorisiz" görünür ve panelden kategori seçilince `kind` düzelir.
+- `Evidence.validUntil` kontratı (NG-602): saklanan değer belgenin son geçerli gününün 00:00 UTC'sidir; yazıcılar
+  günü `validUntilFromInput` ile çevirir (`src/lib/evidence-status.ts`). Gün hesabı `EVIDENCE_DAY_TZ`
+  (`Europe/Istanbul`) takvimiyle yapılır; son gün `daysLeft = 0` ("Bugün son gün") ve hâlâ geçerlidir.
 - `Evidence` kurum tipi (NG-468, K-590630 = C; migration `add-evidence-org-type.sql`, mevcut `tenant_isolation`
   politikası kapsar, yeni tablo yok): `orgType OrgType?` (`Tenant.orgType` ile aynı enum) + `orgTypeSource
   EvidenceOrgTypeSource?` (`CORDIS|USER`). CHECK `Evidence_orgType_source_pair`: ikisi birlikte NULL ya da birlikte

@@ -69,6 +69,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  compareToBaseline,
   kindMatchesCheck,
   scan,
   type BaselineKind,
@@ -103,9 +104,15 @@ const CHECK_TITLES: Record<CheckId, string> = {
   D: '`withSystemScope(…)` — a sanctioned cross-tenant escape, counted so it stays sanctioned',
   E1: '`prisma.$transaction((tx) => tx.<model>…)` — a tenant-scoped model on a transaction nothing bound (`prisma`, or a `client ?? prisma` fallback)',
   E2: 'a tenant-scoped relation joined through a model that is not tenant-scoped (include/select/_count/where)',
+  BLIND: 'scanner blind spot: the file ends inside a string, template or comment, so the rest was not checked (fail-closed)',
 };
 
 const HOW_TO_FIX: Record<CheckId, string> = {
+  BLIND:
+    'The scanner read a quote that it took for a string, so the code after it was\n' +
+    '  not checked. Usually a regex literal containing a quote (`/\'/`): write it as\n' +
+    '  `new RegExp("\'")` or escape the quote so the file reads as code again. Never add\n' +
+    '  this to the baseline: the gate must stay red until the scanner sees the whole file.',
   A:
     'Wrap it: `await withTenant(tenantId, (tx) => tx.<model>.<op>({ … }))`, keeping\n' +
     '  `tenantId` in the where/data clause. If the call genuinely cannot be scoped —\n' +
@@ -178,13 +185,6 @@ function main(): void {
     else actual.set(keyOf(f), [f]);
   }
 
-  const expected = new Map<string, BaselineEntry>();
-  for (const e of baseline.entries) expected.set(keyOf(e), e);
-
-  const introduced: Finding[] = [];
-  const grown: { entry: BaselineEntry; found: Finding[] }[] = [];
-  const shrunk: { entry: BaselineEntry; found: number }[] = [];
-
   /**
    * The kind and the check have to agree, or the sanctioned path becomes the
    * mute button it was built not to be: relabel a CHECK A bypass as
@@ -193,18 +193,14 @@ function main(): void {
    */
   const mislabelled = baseline.entries.filter((e) => !kindMatchesCheck(e.check, e.kind));
 
-  for (const [key, found] of actual) {
-    const entry = expected.get(key);
-    if (!entry) {
-      introduced.push(...found);
-      continue;
-    }
-    if (found.length > entry.count) grown.push({ entry, found });
-  }
-  for (const [key, entry] of expected) {
-    const found = actual.get(key)?.length ?? 0;
-    if (found < entry.count) shrunk.push({ entry, found });
-  }
+  /**
+   * BLIND entries are refused outright and never match a finding (NG-601 B-2): a file the
+   * scanner could not read past has no call site a reason could cover.
+   */
+  const { introduced, grown, shrunk, unbaselinable } = compareToBaseline(
+    result.findings,
+    baseline.entries
+  );
 
   if (asJson) {
     console.log(
@@ -265,6 +261,21 @@ function main(): void {
         '  transaction, a relation joined without a scope) — records a bypass and\n' +
         '  must not be. A bypass relabelled into the sanctioned list is the mute\n' +
         '  button this gate exists to prevent.'
+    );
+  }
+
+  if (unbaselinable.length > 0) {
+    failed = true;
+    console.error(
+      `\n❌ ${unbaselinable.length} baseline entr${unbaselinable.length === 1 ? 'y records' : 'ies record'} a check no baseline may cover:`
+    );
+    for (const e of unbaselinable) {
+      console.error(`  ${e.file} — ${e.subject} (check ${e.check})`);
+    }
+    console.error(
+      '  BLIND means the scanner could not read the rest of the file, so every check\n' +
+        '  after that point is silent there. No reason can cover call sites nobody saw:\n' +
+        '  remove the entry and fix the file (see CHECK BLIND below).'
     );
   }
 

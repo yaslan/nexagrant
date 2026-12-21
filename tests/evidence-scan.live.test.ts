@@ -100,7 +100,7 @@ const callDownload = (id: string) =>
 
 /** U1 + U4 + U2: the browser's path, end to end, as the upload screen drives it. */
 async function uploadPresigned(name: string, body: Buffer) {
-  const p = await evidence.getPresignedUploadUrlAction('certificate', name, DOCX_MIME, body.length);
+  const p = await evidence.getPresignedUploadUrlAction('CAT-03', name, DOCX_MIME, body.length);
   if (!p.success) throw new Error(`presign refused: ${p.error}`);
   keys.push(p.objectKey, finalOf(p.objectKey));
   const put = await mock.PUT(

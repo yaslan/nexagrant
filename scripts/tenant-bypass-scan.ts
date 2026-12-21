@@ -180,7 +180,11 @@ import { resolve } from 'node:path';
 import { Prisma } from '@prisma/client';
 import { NULLABLE_TENANT, SYSTEM_WIDE, tenantScopedModels } from './rls-models';
 
-export type CheckId = 'A' | 'B1' | 'B2' | 'C' | 'D' | 'E1' | 'E2';
+/**
+ * BLIND (NG-598): the state machine ended inside a string, template or block comment, so the rest
+ * of the file was read as text and no check saw it. Always a finding (fail-closed), never baselined.
+ */
+export type CheckId = 'A' | 'B1' | 'B2' | 'C' | 'D' | 'E1' | 'E2' | 'BLIND';
 
 /**
  * Which checks record under kind "system-scope". Exactly one: CHECK D is the
@@ -196,6 +200,70 @@ export type BaselineKind = 'allowed' | 'debt' | 'system-scope';
 /** True when a baseline entry's kind is legal for its check. */
 export function kindMatchesCheck(check: CheckId, kind: BaselineKind): boolean {
   return SYSTEM_SCOPE_CHECKS.has(check) ? kind === 'system-scope' : kind !== 'system-scope';
+}
+
+/**
+ * Checks no baseline entry may cover (NG-601 B-2). BLIND says "the rest of this file was not
+ * read", so there is no call site a reason could describe: an entry for it would mute every
+ * check after the blind point. Structural, like kindMatchesCheck: an entry is refused, and a
+ * BLIND finding never matches one.
+ */
+export const NEVER_BASELINED: ReadonlySet<CheckId> = new Set<CheckId>(['BLIND']);
+
+/** What the comparison needs from a baseline entry. */
+export interface BaselineKey {
+  check: CheckId;
+  file: string;
+  subject: string;
+  count: number;
+}
+
+export interface BaselineComparison<E extends BaselineKey> {
+  /** Findings no entry covers (every BLIND finding lands here). */
+  introduced: Finding[];
+  grown: { entry: E; found: Finding[] }[];
+  shrunk: { entry: E; found: number }[];
+  /** Entries for a check in NEVER_BASELINED: the gate fails on each. */
+  unbaselinable: E[];
+}
+
+function baselineKeyOf(f: { check: string; file: string; subject: string }): string {
+  return `${f.check}|${f.file}|${f.subject}`;
+}
+
+/** The gate's ratchet, as a pure function: findings against the recorded entries. */
+export function compareToBaseline<E extends BaselineKey>(
+  findings: Finding[],
+  entries: E[]
+): BaselineComparison<E> {
+  const actual = new Map<string, Finding[]>();
+  for (const f of findings) {
+    const list = actual.get(baselineKeyOf(f));
+    if (list) list.push(f);
+    else actual.set(baselineKeyOf(f), [f]);
+  }
+  const unbaselinable = entries.filter((e) => NEVER_BASELINED.has(e.check));
+  const expected = new Map<string, E>();
+  for (const e of entries) {
+    if (!NEVER_BASELINED.has(e.check)) expected.set(baselineKeyOf(e), e);
+  }
+
+  const introduced: Finding[] = [];
+  const grown: { entry: E; found: Finding[] }[] = [];
+  const shrunk: { entry: E; found: number }[] = [];
+  for (const [key, found] of actual) {
+    const entry = expected.get(key);
+    if (!entry) {
+      introduced.push(...found);
+      continue;
+    }
+    if (found.length > entry.count) grown.push({ entry, found });
+  }
+  for (const [key, entry] of expected) {
+    const found = actual.get(key)?.length ?? 0;
+    if (found < entry.count) shrunk.push({ entry, found });
+  }
+  return { introduced, grown, shrunk, unbaselinable };
 }
 
 export interface Finding {
@@ -234,7 +302,22 @@ export function isTestFile(file: string): boolean {
  * comment, which covers the `/\/\//` shape.
  */
 export function blankNonCode(src: string): string {
-  return blankWith(src, false);
+  return blankScan(src, false).text;
+}
+
+/** The blanked text and the state the scan ended in (`open`: a quote, backtick or `/*`, else null). */
+export interface BlankScan {
+  text: string;
+  open: string | null;
+}
+
+/**
+ * NG-598: the quote state the file ends in, or null when the file ends in code. A regex literal
+ * such as `/'/` opens a string this scanner does not know is a regex, and the rest of the file is then
+ * read as text: that is a blind spot, reported as a BLIND finding instead of passing silently.
+ */
+export function blindSpot(src: string): string | null {
+  return blankScan(src, false).open;
 }
 
 /**
@@ -244,7 +327,7 @@ export function blankNonCode(src: string): string {
  * still be dropped by position, not by the line it starts on (NG-565 B-2 / B-3).
  */
 export function blankComments(src: string): string {
-  return blankWith(src, true);
+  return blankScan(src, true).text;
 }
 
 /** `\uXXXX`, `\u{…}` and `\xXX` escapes, with `\\` consumed first so `\\u0063` stays text. */
@@ -295,7 +378,36 @@ export function decodeStringEscapes(src: string): DecodedScan {
   return { text: text.join(''), rawAt };
 }
 
-function blankWith(src: string, keepStrings: boolean): string {
+/**
+ * NG-598: does a `/` at `i` start a regex literal rather than divide? True when the previous
+ * significant character cannot end an operand (an operator, an opening bracket, a statement
+ * boundary, or a keyword such as `return`). `)`, `]`, identifiers and numbers end an operand, so
+ * they divide. `<` and `>` are left out on purpose: they are how JSX closing tags (`</p>`) begin.
+ */
+function regexAllowedAt(src: string, i: number): boolean {
+  let j = i - 1;
+  while (j >= 0 && /\s/.test(src[j] as string)) j -= 1;
+  if (j < 0) return true;
+  const p = src[j] as string;
+  // NG-601 B-1: postfix `i++ / 2` and `i-- / 2` end an operand, so the `/` divides.
+  if ((p === '+' || p === '-') && src[j - 1] === p) return false;
+  const kw = /(^|[^.$\w])(?:return|typeof|case|in|of|void|yield|await|throw|else|do)$/;
+  // NG-601 B-4: a `!` right after an operand (`s! / n`) is the TypeScript non-null assertion, so
+  // the `/` divides. Prefix `!/re/` (after an operator, a bracket or a keyword) stays a regex.
+  if (p === '!') {
+    let k = j - 1;
+    while (k >= 0 && /\s/.test(src[k] as string)) k -= 1;
+    const q = src[k] ?? '';
+    if (/[\w$)\]]/.test(q) && !kw.test(src.slice(Math.max(0, k - 11), k + 1))) return false;
+  }
+  // `}` is not in the list: after a block or an object literal a `/` is read as division. A
+  // regex that opens a statement after `}` and holds a quote is then the BLIND finding.
+  if ('(,=:[!&|?{;+-*%~^'.includes(p)) return true;
+  // `obj.in / 2` is a property, not the keyword.
+  return kw.test(src.slice(Math.max(0, j - 11), j + 1));
+}
+
+function blankScan(src: string, keepStrings: boolean): BlankScan {
   const out: string[] = [];
   // 'code' | 'line' | 'block' | "'" | '"' | '`'
   const stack: string[] = ['code'];
@@ -307,8 +419,27 @@ function blankWith(src: string, keepStrings: boolean): string {
     if (stack.length > 1) stack.pop();
   };
   const emit = (c: string) => out.push(c === '\n' ? '\n' : ' ');
+  /**
+   * NG-601 B-1: where the open regex began, so a misread can be undone. `/` indexes already
+   * rewound are divisions for good, which also bounds the rescan (each `/` rewinds at most once).
+   */
+  let regexAt = -1;
+  let regexOut = 0;
+  const division = new Set<number>();
 
-  while (i < src.length) {
+  for (;;) {
+    const inRegex = top() === 'regex' || top() === 'regexclass';
+    if (inRegex && (i >= src.length || src[i] === '\n')) {
+      // A regex literal cannot span a line, so this `/` divided. Rewind to just after it and
+      // rescan the rest of the line as code: what the misread hid (a call, a quote) is seen.
+      while (top() === 'regex' || top() === 'regexclass') pop();
+      out.length = regexOut;
+      out.push('/');
+      division.add(regexAt);
+      i = regexAt + 1;
+      continue;
+    }
+    if (i >= src.length) break;
     const c = src[i] as string;
     const d = src[i + 1];
     const state = top();
@@ -339,7 +470,37 @@ function blankWith(src: string, keepStrings: boolean): string {
         i += 1;
         continue;
       }
+      if (c === '/' && !division.has(i) && regexAllowedAt(src, i)) {
+        // NG-598: a regex literal may hold a quote (`/"/g`, `/[",;]/`). Read it as a unit so
+        // that quote does not open a string and blind the rest of the file.
+        regexAt = i;
+        regexOut = out.length;
+        push('regex');
+        out.push(keepStrings ? c : ' ');
+        i += 1;
+        continue;
+      }
       out.push(c);
+      i += 1;
+      continue;
+    }
+
+    if (state === 'regex' || state === 'regexclass') {
+      // A line end (or the file end) here is handled at the top of the loop: rewind. A `\` right
+      // before the line end must not swallow it, or the regex would run on into the next line.
+      if (c === '\\' && d !== '\n') {
+        out.push(keepStrings ? src.slice(i, i + 2) : '  ');
+        i += 2;
+        continue;
+      }
+      if (state === 'regex' && c === '[') {
+        push('regexclass');
+      } else if (state === 'regexclass' && c === ']') {
+        pop();
+      } else if (state === 'regex' && c === '/') {
+        pop();
+      }
+      out.push(keepStrings ? c : ' ');
       i += 1;
       continue;
     }
@@ -390,7 +551,9 @@ function blankWith(src: string, keepStrings: boolean): string {
     i += 1;
   }
 
-  return out.join('');
+  // NG-598: ending inside a string, template or block comment is a blind spot (see blindSpot).
+  const end = top();
+  return { text: out.join(''), open: end === 'code' || end === 'line' ? null : end };
 }
 
 /** Prisma's client accessor for a model: `SavedSearch` -> `savedSearch`. */
@@ -829,8 +992,20 @@ export function scan(cwd = process.cwd()): ScanResult {
   for (const file of files) {
     const raw = readFileSync(resolve(cwd, file), 'utf8');
     const rawLines = raw.split('\n');
-    const codeLines = blankNonCode(raw).split('\n');
+    const fileScan = blankScan(raw, false);
+    const codeLines = fileScan.text.split('\n');
     const sink = isTestFile(file) ? testFindings : findings;
+    // NG-598: a file that ends inside a string/template/comment was not scanned past that point.
+    // Fail closed: a finding, never a silent pass (the baseline cannot excuse it).
+    if (fileScan.open !== null) {
+      sink.push({
+        check: 'BLIND',
+        file,
+        line: rawLines.length,
+        subject: `blind:${fileScan.open}`,
+        text: (rawLines[rawLines.length - 1] ?? '').trim(),
+      });
+    }
 
     codeLines.forEach((code, idx) => {
       const line = idx + 1;
