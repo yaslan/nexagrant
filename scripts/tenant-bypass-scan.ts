@@ -202,6 +202,70 @@ export function kindMatchesCheck(check: CheckId, kind: BaselineKind): boolean {
   return SYSTEM_SCOPE_CHECKS.has(check) ? kind === 'system-scope' : kind !== 'system-scope';
 }
 
+/**
+ * Checks no baseline entry may cover (NG-601 B-2). BLIND says "the rest of this file was not
+ * read", so there is no call site a reason could describe: an entry for it would mute every
+ * check after the blind point. Structural, like kindMatchesCheck: an entry is refused, and a
+ * BLIND finding never matches one.
+ */
+export const NEVER_BASELINED: ReadonlySet<CheckId> = new Set<CheckId>(['BLIND']);
+
+/** What the comparison needs from a baseline entry. */
+export interface BaselineKey {
+  check: CheckId;
+  file: string;
+  subject: string;
+  count: number;
+}
+
+export interface BaselineComparison<E extends BaselineKey> {
+  /** Findings no entry covers (every BLIND finding lands here). */
+  introduced: Finding[];
+  grown: { entry: E; found: Finding[] }[];
+  shrunk: { entry: E; found: number }[];
+  /** Entries for a check in NEVER_BASELINED: the gate fails on each. */
+  unbaselinable: E[];
+}
+
+function baselineKeyOf(f: { check: string; file: string; subject: string }): string {
+  return `${f.check}|${f.file}|${f.subject}`;
+}
+
+/** The gate's ratchet, as a pure function: findings against the recorded entries. */
+export function compareToBaseline<E extends BaselineKey>(
+  findings: Finding[],
+  entries: E[]
+): BaselineComparison<E> {
+  const actual = new Map<string, Finding[]>();
+  for (const f of findings) {
+    const list = actual.get(baselineKeyOf(f));
+    if (list) list.push(f);
+    else actual.set(baselineKeyOf(f), [f]);
+  }
+  const unbaselinable = entries.filter((e) => NEVER_BASELINED.has(e.check));
+  const expected = new Map<string, E>();
+  for (const e of entries) {
+    if (!NEVER_BASELINED.has(e.check)) expected.set(baselineKeyOf(e), e);
+  }
+
+  const introduced: Finding[] = [];
+  const grown: { entry: E; found: Finding[] }[] = [];
+  const shrunk: { entry: E; found: number }[] = [];
+  for (const [key, found] of actual) {
+    const entry = expected.get(key);
+    if (!entry) {
+      introduced.push(...found);
+      continue;
+    }
+    if (found.length > entry.count) grown.push({ entry, found });
+  }
+  for (const [key, entry] of expected) {
+    const found = actual.get(key)?.length ?? 0;
+    if (found < entry.count) shrunk.push({ entry, found });
+  }
+  return { introduced, grown, shrunk, unbaselinable };
+}
+
 export interface Finding {
   check: CheckId;
   /** Repo-relative path, as git reports it. */
@@ -325,8 +389,14 @@ function regexAllowedAt(src: string, i: number): boolean {
   while (j >= 0 && /\s/.test(src[j] as string)) j -= 1;
   if (j < 0) return true;
   const p = src[j] as string;
-  if ('(,=:[!&|?{};+-*%~^'.includes(p)) return true;
-  return /\b(?:return|typeof|case|in|of|void|yield|await|throw|else|do)$/.test(src.slice(Math.max(0, j - 10), j + 1));
+  // NG-601 B-1: postfix `i++ / 2` and `i-- / 2` end an operand, so the `/` divides.
+  if ((p === '+' || p === '-') && src[j - 1] === p) return false;
+  // `}` is not in the list: after a block or an object literal a `/` is read as division. A
+  // regex that opens a statement after `}` and holds a quote is then the BLIND finding.
+  if ('(,=:[!&|?{;+-*%~^'.includes(p)) return true;
+  const kw = /(^|[^.$\w])(?:return|typeof|case|in|of|void|yield|await|throw|else|do)$/;
+  // `obj.in / 2` is a property, not the keyword.
+  return kw.test(src.slice(Math.max(0, j - 11), j + 1));
 }
 
 function blankScan(src: string, keepStrings: boolean): BlankScan {
@@ -341,8 +411,27 @@ function blankScan(src: string, keepStrings: boolean): BlankScan {
     if (stack.length > 1) stack.pop();
   };
   const emit = (c: string) => out.push(c === '\n' ? '\n' : ' ');
+  /**
+   * NG-601 B-1: where the open regex began, so a misread can be undone. `/` indexes already
+   * rewound are divisions for good, which also bounds the rescan (each `/` rewinds at most once).
+   */
+  let regexAt = -1;
+  let regexOut = 0;
+  const division = new Set<number>();
 
-  while (i < src.length) {
+  for (;;) {
+    const inRegex = top() === 'regex' || top() === 'regexclass';
+    if (inRegex && (i >= src.length || src[i] === '\n')) {
+      // A regex literal cannot span a line, so this `/` divided. Rewind to just after it and
+      // rescan the rest of the line as code: what the misread hid (a call, a quote) is seen.
+      while (top() === 'regex' || top() === 'regexclass') pop();
+      out.length = regexOut;
+      out.push('/');
+      division.add(regexAt);
+      i = regexAt + 1;
+      continue;
+    }
+    if (i >= src.length) break;
     const c = src[i] as string;
     const d = src[i + 1];
     const state = top();
@@ -373,9 +462,11 @@ function blankScan(src: string, keepStrings: boolean): BlankScan {
         i += 1;
         continue;
       }
-      if (c === '/' && regexAllowedAt(src, i)) {
+      if (c === '/' && !division.has(i) && regexAllowedAt(src, i)) {
         // NG-598: a regex literal may hold a quote (`/"/g`, `/[",;]/`). Read it as a unit so
         // that quote does not open a string and blind the rest of the file.
+        regexAt = i;
+        regexOut = out.length;
         push('regex');
         out.push(keepStrings ? c : ' ');
         i += 1;
@@ -387,14 +478,9 @@ function blankScan(src: string, keepStrings: boolean): BlankScan {
     }
 
     if (state === 'regex' || state === 'regexclass') {
-      if (c === '\n') {
-        // Not a regex after all (a division the heuristic misread): stop here, the line ends.
-        pop();
-        out.push('\n');
-        i += 1;
-        continue;
-      }
-      if (c === '\\') {
+      // A line end (or the file end) here is handled at the top of the loop: rewind. A `\` right
+      // before the line end must not swallow it, or the regex would run on into the next line.
+      if (c === '\\' && d !== '\n') {
         out.push(keepStrings ? src.slice(i, i + 2) : '  ');
         i += 2;
         continue;
