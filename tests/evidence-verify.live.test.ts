@@ -5,7 +5,7 @@ vi.mock('@/lib/modules/access', async (importOriginal) => ({
 }));
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { requireId } from './helpers/teardown-guard';
@@ -23,6 +23,8 @@ import { requireId } from './helpers/teardown-guard';
  * - L-1: a decision taken on a status that is no longer the row's is refused as `stale`, both
  *   when the drawer was already out of date and when another decision lands between read and write.
  * - M-2: moving a verified document to another category returns it to UNVERIFIED.
+ *
+ * - NG-605: the category column has no default either; an INSERT that names none is refused.
  *
  * `.live`: needs the docker-compose Postgres and `pnpm db:rls-role`. Locally a missing database
  * skips the file; in CI it fails (tests/helpers/live-db-role.ts).
@@ -172,8 +174,8 @@ describe('B-1: nothing starts out verified', () => {
     // And a raw INSERT that names no status lands on it.
     const t = requireId(tenantId, 'tenantId');
     const inserted = await admin!.$queryRaw<{ status: string; verifiedBy: string | null; verifiedAt: Date | null }[]>`
-      INSERT INTO "Evidence" (id, "tenantId", kind, title, body, "updatedAt")
-      VALUES (gen_random_uuid()::text, ${t}, 'financial', ${`${RUN} raw default`}, '', now())
+      INSERT INTO "Evidence" (id, "tenantId", kind, category, title, body, "updatedAt")
+      VALUES (gen_random_uuid()::text, ${t}, 'financial', 'CAT-02', ${`${RUN} raw default`}, '', now())
       RETURNING status, "verifiedBy", "verifiedAt"`;
     expect(inserted).toEqual([{ status: 'UNVERIFIED', verifiedBy: null, verifiedAt: null }]);
   });
@@ -193,6 +195,29 @@ describe('B-1: nothing starts out verified', () => {
       select,
     });
     expect(row).toMatchObject({ status: 'UNVERIFIED', verifiedBy: null, verifiedAt: null });
+  });
+});
+
+/**
+ * Checked by `pnpm typecheck`: a default put back in schema.prisma makes `category` optional here,
+ * and the Prisma client would then fill it in before the database could refuse the row.
+ */
+type CategoryIsRequired = undefined extends Prisma.EvidenceUncheckedCreateInput['category'] ? false : true;
+const categoryIsRequired: CategoryIsRequired = true;
+
+describe('NG-605: a row without a category is refused by the database', () => {
+  test('a raw INSERT that names no category fails with not_null_violation and writes nothing', async () => {
+    const t = requireId(tenantId, 'tenantId');
+    const title = `${RUN} raw no category`;
+    expect(categoryIsRequired).toBe(true);
+    // Raw SQL on purpose: this is the path that bypasses the application's own check. The B-1 test
+    // above runs the same INSERT with a category and it succeeds.
+    await expect(
+      admin!.$executeRaw`
+        INSERT INTO "Evidence" (id, "tenantId", kind, title, body, "updatedAt")
+        VALUES (gen_random_uuid()::text, ${t}, 'financial', ${title}, '', now())`,
+    ).rejects.toThrow(/23502[\s\S]*"?category"?/);
+    expect(await admin!.evidence.count({ where: { tenantId: t, title } })).toBe(0);
   });
 });
 

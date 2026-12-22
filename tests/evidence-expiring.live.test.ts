@@ -112,7 +112,7 @@ describe.skipIf(!HAS_DB)('evidence-expiring producer (live, fabrika_app)', () =>
     ];
     for (const [name, tenantId, createdBy, status, validUntil] of docs) {
       const e = await admin.evidence.create({
-        data: { tenantId, kind: 'certificate', title: `${RUN} ${name}`, body: '', createdBy, status, validUntil },
+        data: { tenantId, kind: 'certificate', category: 'CAT-03', title: `${RUN} ${name}`, body: '', createdBy, status, validUntil },
       });
       fx.docs[name] = e.id;
     }
@@ -253,6 +253,7 @@ describe.skipIf(!HAS_DB)('evidence-expiring producer — a large tenant (live, f
       data: Array.from({ length: LOAD_DOCS }, (_, i) => ({
         tenantId: t.id,
         kind: 'certificate',
+        category: 'CAT-03',
         title: `${RUN} load ${i}`,
         body: '',
         createdBy: 'system',

@@ -197,7 +197,7 @@ beforeAll(async () => {
     const doc = await admin.followupDoc.create({ data: { tenantId, opportunityId: opp1, kind: 'ESR_DEBRIEF' } });
     ids.doc.push(doc.id);
     const ev = await admin.evidence.create({
-      data: { tenantId, kind: 'corporate', title: `${RUN} ev-${i}`, body: `body-${i}` },
+      data: { tenantId, kind: 'corporate', category: 'CAT-01', title: `${RUN} ev-${i}`, body: `body-${i}` },
     });
     ids.evidence.push(ev.id);
     const seat = await admin.consortiumSeat.create({ data: { tenantId, opportunityId: opp1, roleKey: `role-${i}` } });

@@ -175,13 +175,14 @@ describe('evidence object keys stay inside their tenant (Y-4)', () => {
     const bKey = `${t.b}/org-default/certificate/2026/bbbbbbbb_b_contract.pdf`;
     await putFile(bKey, 'B');
     const legacy = await admin!.evidence.create({
-      data: { tenantId: t.a, kind: 'certificate', title: `${RUN} legacy`, body: '', r2ObjectKey: bKey },
+      data: { tenantId: t.a, kind: 'certificate', category: 'CAT-03', title: `${RUN} legacy`, body: '', r2ObjectKey: bKey },
     });
     evidenceIds.push(legacy.id);
     const legacyUrl = await admin!.evidence.create({
       data: {
         tenantId: t.a,
         kind: 'certificate',
+        category: 'CAT-03',
         title: `${RUN} legacy-url`,
         body: '',
         fileUrl: `https://files.example.com/${bKey}`,
@@ -200,7 +201,7 @@ describe('evidence object keys stay inside their tenant (Y-4)', () => {
     const bKey = `${t.b}/org-default/certificate/2026/cccccccc_b_own.pdf`;
     await putFile(bKey, 'B');
     const bRow = await admin!.evidence.create({
-      data: { tenantId: t.b, kind: 'certificate', title: `${RUN} b`, body: '', r2ObjectKey: bKey },
+      data: { tenantId: t.b, kind: 'certificate', category: 'CAT-03', title: `${RUN} b`, body: '', r2ObjectKey: bKey },
     });
     evidenceIds.push(bRow.id);
 

@@ -72,7 +72,7 @@ async function outcome(p: Promise<unknown>): Promise<string> {
 
 async function evidenceRow(label: string): Promise<string> {
   const row = await admin!.evidence.create({
-    data: { tenantId: ids.tenantA, kind: 'corporate', title: `${RUN} ${label}`, body: 'x' },
+    data: { tenantId: ids.tenantA, kind: 'corporate', category: 'CAT-01', title: `${RUN} ${label}`, body: 'x' },
   });
   return row.id;
 }
