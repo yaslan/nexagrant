@@ -3,12 +3,15 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import pg from 'pg';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { publicExecutableFunctions } from '../scripts/public-execute';
 import { withDdlRestoreGuard } from './helpers/ddl-restore-guard';
 import { envValue } from './helpers/dotenv';
 import { isLocalDbUrl, skipOrFailInCi } from './helpers/live-db-role';
-import { INTAKE_DDL_LOCKS, PUBLIC_LEAD_TABLE_LOCK, withTestDbLocks } from './helpers/test-db-lock';
+import { holdTestDbLocks, INTAKE_DDL_LOCKS, PUBLIC_LEAD_TABLE_LOCK } from './helpers/test-db-lock';
+
+/** NG-607: the budget for waiting on the intake locks (the cookie and expert-prereg files hold them for their whole run). */
+const LOCK_WAIT_MS = 240_000;
 
 /**
  * NG-571 — PUBLIC may EXECUTE none of our functions, on a database without `anon`/`authenticated` too.
@@ -52,7 +55,16 @@ async function rolledBack(fn: () => Promise<void>): Promise<void> {
 const probes = async () => (await publicExecutableFunctions(admin)).filter((f) => f.fn.includes(FN));
 
 describe.skipIf(!HAS_DB)('NG-571: PUBLIC EXECUTE on our functions', () => {
-  afterAll(() => admin.end());
+  // NG-607: the intake locks are held for the whole file, taken before the first test. Their wait
+  // has its own hook budget (LOCK_WAIT_MS), so it no longer eats into the 180 s rls:verify test.
+  let releaseIntakeLocks: (() => Promise<void>) | undefined;
+  beforeAll(async () => {
+    releaseIntakeLocks = await holdTestDbLocks(OWNER_URL!, INTAKE_DDL_LOCKS);
+  }, LOCK_WAIT_MS);
+  afterAll(async () => {
+    await admin.end();
+    await releaseIntakeLocks?.();
+  });
 
   it('reports a function that forgot its REVOKE, for any owner and both schemas; the rls.sql block closes it', async () => {
     await rolledBack(async () => {
@@ -90,30 +102,29 @@ describe.skipIf(!HAS_DB)('NG-571: PUBLIC EXECUTE on our functions', () => {
 
   it('rls:verify --require-db exits 1 and names the function', async () => {
     const drop = `drop function if exists public.${FN}()`;
-    // NG-600: rls:verify measures every table the intake DDL block rewrites, so it holds all of
-    // INTAKE_DDL_LOCKS (in lock order), not only PUBLIC_LEAD, like every other rls:verify runner.
-    await withTestDbLocks(OWNER_URL!, INTAKE_DDL_LOCKS, () =>
-      withDdlRestoreGuard(
-        OWNER_URL!,
-        drop,
-        async () => {
-          try {
-            await admin.query(`create function public.${FN}() returns int language sql security definer set search_path = pg_catalog as 'select 1'`);
-            const run = spawnSync(join(REPO, 'node_modules/.bin/tsx'), ['scripts/check-rls-live.ts', '--require-db'], {
-              cwd: REPO,
-              env: { ...process.env, DATABASE_URL: OWNER_URL, DATABASE_URL_RLS_TEST: RLS_URL },
-              encoding: 'utf8',
-              timeout: 170_000,
-            });
-            const out = `${run.stdout}${run.stderr}`;
-            expect(run.status, out.slice(-2000)).toBe(1);
-            expect(out).toContain(`${FN}() (SECURITY DEFINER, sahip `);
-          } finally {
-            await admin.query(drop);
-          }
-        },
-        [PUBLIC_LEAD_TABLE_LOCK]
-      )
+    // NG-607: the INTAKE_DDL_LOCKS are held from beforeAll (below), not taken here. Taken inside
+    // this `it`, their wait counted against the 180 s test budget (B-1, PR #661): a long queue behind
+    // cookie-consent-record / expert-prereg-app-role then failed the test before rls:verify ran.
+    await withDdlRestoreGuard(
+      OWNER_URL!,
+      drop,
+      async () => {
+        try {
+          await admin.query(`create function public.${FN}() returns int language sql security definer set search_path = pg_catalog as 'select 1'`);
+          const run = spawnSync(join(REPO, 'node_modules/.bin/tsx'), ['scripts/check-rls-live.ts', '--require-db'], {
+            cwd: REPO,
+            env: { ...process.env, DATABASE_URL: OWNER_URL, DATABASE_URL_RLS_TEST: RLS_URL },
+            encoding: 'utf8',
+            timeout: 170_000,
+          });
+          const out = `${run.stdout}${run.stderr}`;
+          expect(run.status, out.slice(-2000)).toBe(1);
+          expect(out).toContain(`${FN}() (SECURITY DEFINER, sahip `);
+        } finally {
+          await admin.query(drop);
+        }
+      },
+      [PUBLIC_LEAD_TABLE_LOCK]
     );
   }, 180_000);
 });
