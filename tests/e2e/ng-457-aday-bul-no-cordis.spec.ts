@@ -6,7 +6,7 @@ import { cleanupIdentity, seedIdentity, signInAs } from './fixtures/session';
 import { presentIds, requireId } from '../helpers/teardown-guard';
 
 /**
- * NG-457 (P0 #4), end to end, with the CORDIS partner graph empty (as on a fresh install):
+ * NG-457 (P0 #4), end to end, with no CORDIS data under the spec's own topic (as on a fresh install):
  *
  * - "Aday Bul" on a consortium seat used to answer 200 and change nothing on screen. Now the seat
  *   says the partner data is not imported; a platform admin gets a link to /admin/cordis, a
@@ -20,9 +20,14 @@ import { presentIds, requireId } from '../helpers/teardown-guard';
 const SHOTS = shotsDir('NG-457-evidence');
 const TENANT = 'demo-tenant';
 const WS = { id: 'ng457-e2e-ws', slug: 'ng457-e2e', name: 'NG-457 e2e' };
-// NG-473: the opportunity has a topic code (so the CORDIS question is asked) that the seeded
-// topic row carries; no CORDIS rows exist for it, so the answer is NO_CORDIS_DATA.
-const TOPIC = 'HORIZON-CL5-2026-D4-01';
+// NG-473: the opportunity has a topic code (so the CORDIS question is asked). NG-610: the topic is
+// this spec's own row with its own prefix. The matcher counts CORDIS participations under the
+// first three dash parts of the code, so a seeded HORIZON-CL5-2026 code would also see rows that
+// other specs (or an aborted run) left in the shared database. This prefix nothing else uses.
+const PROGRAMME = 'ng457-e2e-programme';
+const CALL = 'NG457-E2E-CALL';
+const TOPIC = 'NG457-E2E-TOPIC-01';
+const TOPIC_PREFIX = 'NG457-E2E-TOPIC';
 const OPP = 'ng457-e2e-opp';
 const SEAT = 'ng457-e2e-seat-research';
 const SEAT_ROLE = 'research';
@@ -56,6 +61,9 @@ async function rollback() {
   await prisma.seatCandidate.deleteMany({ where: { seatId: { in: presentIds([SEAT, SEAT_NO_TOPIC]) } } });
   await prisma.consortiumSeat.deleteMany({ where: { opportunityId: { in: presentIds([OPP, OPP_NO_TOPIC]) } } });
   await prisma.opportunity.deleteMany({ where: { id: { in: presentIds([OPP, OPP_NO_TOPIC]) } } });
+  await prisma.topic.deleteMany({ where: { identifier: TOPIC } });
+  await prisma.call.deleteMany({ where: { callIdentifier: CALL } });
+  await prisma.programme.deleteMany({ where: { id: PROGRAMME } });
 }
 
 async function openSeat(page: Page, who: typeof ADMIN | typeof MEMBER, url = URL) {
@@ -78,8 +86,10 @@ test.describe('NG-457 Aday Bul with no CORDIS data', () => {
     });
     const ws = await prisma.workspace.findFirstOrThrow({ where: { tenantId: TENANT, slug: WS.slug }, select: { id: true } });
     // Opportunity.topicId is a plain identifier (no FK); the matcher resolves it through the Topic
-    // row, which `pnpm db:seed` creates. Without that row the topic would count as unresolved.
-    await prisma.topic.findFirstOrThrow({ where: { identifier: TOPIC }, select: { id: true } });
+    // row. Own programme > call > topic chain, so the topic exists whatever the seed holds (NG-610).
+    await prisma.programme.create({ data: { id: PROGRAMME, name: 'NG-457 e2e programme', sourceKey: 'fixture' } });
+    const call = await prisma.call.create({ data: { programmeId: PROGRAMME, callIdentifier: CALL, title: 'NG-457 e2e call' } });
+    await prisma.topic.create({ data: { callId: call.id, identifier: TOPIC, title: 'NG-457 e2e topic', deadlines: [] } });
     await prisma.opportunity.create({
       data: { id: OPP, tenantId: TENANT, workspaceId: ws.id, topicId: TOPIC, title: 'NG-457 e2e — empty CORDIS', stage: 'G0', status: 'ACTIVE' },
     });
@@ -101,9 +111,13 @@ test.describe('NG-457 Aday Bul with no CORDIS data', () => {
   });
 
   test.beforeEach(async () => {
-    // The precondition of this spec, not something it may change: other specs seed and remove
-    // their own CORDIS rows (workers: 1), and this one must not delete theirs.
-    expect(await prisma.cordisParticipation.count(), 'CordisParticipation must be empty for this spec').toBe(0);
+    // The precondition this spec depends on: no CORDIS participation under its own topic prefix.
+    // Rows other specs (or an aborted run) left under other topics are not this spec's business,
+    // and it must not delete them (workers: 1, shared database).
+    const underOwnPrefix = await prisma.cordisParticipation.count({
+      where: { project: { topics: { some: { topicCode: { startsWith: TOPIC_PREFIX } } } } },
+    });
+    expect(underOwnPrefix, 'no CORDIS participation under the NG457-E2E-TOPIC prefix').toBe(0);
   });
 
   test('platform admin: the seat says CORDIS is not imported and links to /admin/cordis', async ({ page }) => {
