@@ -142,7 +142,7 @@ export async function broken(tenantId: string, userId: string) {
     const r = scanOne(fixed);
     expect(ofFamilyE(r)).toEqual([]);
     // The escape itself is CHECK D's, counted so it stays sanctioned — unchanged.
-    expect(ofCheck(r, 'D').map((f) => f.subject)).toEqual(['system-scope:platform-admin/withSystemScope@broken']);
+    expect(ofCheck(r, 'D').map((f) => f.subject)).toEqual(['system-scope:platform-admin/withSystemScope@broken#fixture']);
   });
 
   test('the callback parameter is read from the block, not assumed to be `tx`', () => {
@@ -1017,7 +1017,7 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
     expect(d).toEqual([
       'scripts/nested/deep.ts|D|identity-create:helper@d',
       'scripts/op.ts|D|identity-create:helper@op',
-      'scripts/op.ts|D|system-scope:platform-admin/withSystemScope@op',
+      'scripts/op.ts|D|system-scope:platform-admin/withSystemScope@op#op.x',
     ]);
   });
 });
@@ -1039,33 +1039,33 @@ describe('NG-593 — CHECK D keys a sanctioned call by enclosing function, not b
     const base = WRAP('t.user.findMany()');
     const shifted = `// unrelated header comment\nimport x from 'y';\n\n${base}`;
     expect(dKeys('prisma/fixture.ts', shifted)).toEqual(dKeys('prisma/fixture.ts', base));
-    expect(dKeys('prisma/fixture.ts', base)).toEqual(['system-scope:platform-admin/withSystemScope@seedUser']);
+    expect(dKeys('prisma/fixture.ts', base)).toEqual(['system-scope:platform-admin/withSystemScope@seedUser#fixture']);
   });
 
   test('moving the call into another named function changes the key (red as introduced)', () => {
     const inSeed = WRAP('t.user.findMany()');
     const inOther = inSeed.replace('export async function seedUser', 'export async function otherFn');
-    expect(dKeys('prisma/fixture.ts', inOther)).toEqual(['system-scope:platform-admin/withSystemScope@otherFn']);
+    expect(dKeys('prisma/fixture.ts', inOther)).toEqual(['system-scope:platform-admin/withSystemScope@otherFn#fixture']);
     expect(dKeys('prisma/fixture.ts', inOther)).not.toEqual(dKeys('prisma/fixture.ts', inSeed));
   });
 
   test('a changed purpose on the same call is a new key', () => {
     const base = WRAP('t.user.findMany()');
     const other = base.replace("'platform-admin'", "'platform-aggregate'");
-    expect(dKeys('prisma/fixture.ts', other)).toEqual(['system-scope:platform-aggregate/withSystemScope@seedUser']);
+    expect(dKeys('prisma/fixture.ts', other)).toEqual(['system-scope:platform-aggregate/withSystemScope@seedUser#fixture']);
   });
 
   test('a call in an arrow bound to a const is keyed by that const name', () => {
     const src = "export const seedRoles = async (tx) => withSystemScope('platform-admin', 'f', (t) => t.user.findMany());\n";
-    expect(dKeys('prisma/fixture.ts', src)).toEqual(['system-scope:platform-admin/withSystemScope@seedRoles']);
+    expect(dKeys('prisma/fixture.ts', src)).toEqual(['system-scope:platform-admin/withSystemScope@seedRoles#f']);
   });
 
   test('a top-level call is keyed <module>, and the helper name is part of the key', () => {
     const src = "withSystemScopeOn(prisma, 'platform-admin', 'f', (t) => t.user.findMany());\n";
-    expect(dKeys('prisma/fixture.ts', src)).toEqual(['system-scope:platform-admin/withSystemScopeOn@<module>']);
+    expect(dKeys('prisma/fixture.ts', src)).toEqual(['system-scope:platform-admin/withSystemScopeOn@<module>#f']);
   });
 
-  test('two calls in one function with the same purpose share a key (count, not key, carries them)', () => {
+  test('two calls in one function with different contexts get different keys (NG-592 B-1)', () => {
     const src = [
       'export async function seedBoth(tx) {',
       "  await withSystemScope('platform-admin', 'a', (t) => t.user.findMany());",
@@ -1074,8 +1074,15 @@ describe('NG-593 — CHECK D keys a sanctioned call by enclosing function, not b
       '',
     ].join('\n');
     expect(dKeys('prisma/fixture.ts', src)).toEqual([
-      'system-scope:platform-admin/withSystemScope@seedBoth',
-      'system-scope:platform-admin/withSystemScope@seedBoth',
+      'system-scope:platform-admin/withSystemScope@seedBoth#a',
+      'system-scope:platform-admin/withSystemScope@seedBoth#b',
+    ]);
+  });
+
+  test('a dynamic context (variable or template) is keyed <dynamic>, never guessed', () => {
+    const src = "export async function seedDyn(tx, ctx) {\n  return withSystemScope('platform-admin', ctx, (t) => t.user.findMany());\n}\n";
+    expect(dKeys('prisma/fixture.ts', src)).toEqual([
+      'system-scope:platform-admin/withSystemScope@seedDyn#<dynamic>',
     ]);
   });
 
@@ -1086,7 +1093,7 @@ describe('NG-593 — CHECK D keys a sanctioned call by enclosing function, not b
       '}',
       '',
     ].join('\n');
-    expect(dKeys('prisma/fixture.ts', src)).toEqual(['system-scope:platform-admin/withSystemScope@run']);
+    expect(dKeys('prisma/fixture.ts', src)).toEqual(['system-scope:platform-admin/withSystemScope@run#f']);
   });
 });
 
@@ -1095,6 +1102,34 @@ describe('NG-593 — CHECK D keys a sanctioned call by enclosing function, not b
  * the operator role, so a bare singleton read there is not judged (A/B/C/E stay
  * src/**), but a sanctioned cross-tenant escape there is counted.
  */
+describe('NG-592 B-1/O-4 — a call swap inside one function changes its key', () => {
+  const dKeys = (file: string, source: string) =>
+    sanctionedEscapeFindings(file, source, blankNonCode(source).split('\n')).map((f) => f.subject);
+
+  test('delete one call and add a same-purpose, same-helper call in the same function: the key set changes', () => {
+    const before = [
+      'export async function seedUsers(tx) {',
+      "  await withSystemScope('platform-admin', 'seed.reviewer1', (t) => t.user.upsert({ where: { id: '1' }, update: {}, create: { id: '1' } }));",
+      "  await withSystemScope('platform-admin', 'seed.reviewer2', (t) => t.user.upsert({ where: { id: '2' }, update: {}, create: { id: '2' } }));",
+      '}',
+      '',
+    ].join('\n');
+    const after = before.replace('seed.reviewer2', 'seed.probe');
+    const kBefore = dKeys('prisma/fixture.ts', before);
+    const kAfter = dKeys('prisma/fixture.ts', after);
+    expect(kBefore).toEqual([
+      'system-scope:platform-admin/withSystemScope@seedUsers#seed.reviewer1',
+      'system-scope:platform-admin/withSystemScope@seedUsers#seed.reviewer2',
+    ]);
+    expect(kAfter).toEqual([
+      'system-scope:platform-admin/withSystemScope@seedUsers#seed.reviewer1',
+      'system-scope:platform-admin/withSystemScope@seedUsers#seed.probe',
+    ]);
+    // The removed key is absent from the new set: a baseline entry for reviewer2 is no longer covered.
+    expect(kAfter).not.toContain('system-scope:platform-admin/withSystemScope@seedUsers#seed.reviewer2');
+  });
+});
+
 describe('NG-592 — prisma/*.ts is read for CHECK D', () => {
   test('a withSystemScope call in a seeder is a CHECK D finding', () => {
     const r = scan(
@@ -1104,7 +1139,7 @@ describe('NG-592 — prisma/*.ts is read for CHECK D', () => {
     );
     expect(r.scriptFilesScanned).toBe(1);
     expect(r.findings.map((f) => `${f.file}|${f.check}|${f.subject}`)).toEqual([
-      'prisma/seed-fixture.ts|D|system-scope:platform-admin/withSystemScope@seedX',
+      'prisma/seed-fixture.ts|D|system-scope:platform-admin/withSystemScope@seedX#seed-fixture.x',
     ]);
   });
 

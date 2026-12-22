@@ -812,6 +812,22 @@ function namedFunctionOf(node: ts.Node): string | undefined {
 }
 
 /**
+ * NG-592 B-1: the call's `context` argument, read as the string literal that follows
+ * the purpose — `withSystemScope(purpose, 'context', cb)` — and nothing else. A
+ * template with `${…}`, a variable, or any other expression is `<dynamic>`: the
+ * context is then not a name the key can hold, so it is marked as such rather than
+ * guessed from text further on. The literal's characters are restricted to names
+ * (letters, digits, `.`, `_`, `-`) so a `|` or `#` cannot leak into the key.
+ */
+const CONTEXT_LITERAL_AFTER_PURPOSE = /^\s*,\s*'([\w.\-]+)'\s*,|^\s*,\s*"([\w.\-]+)"\s*,/;
+function contextAfterPurpose(window: string, purposeMatch: RegExpExecArray | null): string {
+  if (!purposeMatch) return '<dynamic>';
+  const after = window.slice((purposeMatch.index ?? 0) + purposeMatch[0].length);
+  const literal = CONTEXT_LITERAL_AFTER_PURPOSE.exec(after);
+  return literal ? (literal[1] ?? literal[2] ?? '<dynamic>') : '<dynamic>';
+}
+
+/**
  * CHECK D for one file: every sanctioned cross-tenant write or read, counted.
  * Whole-file, because the purpose can sit on the next line. Pure over the text
  * it is given, so the fixture tests can drive it without a repository.
@@ -838,14 +854,16 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
     // The window starts at the same offset in the raw text: blankNonCode
     // preserves length byte for byte, which is what makes this sound.
     const window = raw.slice(at, at + 200);
-    const found = SYSTEM_SCOPE_PURPOSE.exec(window)?.[1];
+    const purposeMatch = SYSTEM_SCOPE_PURPOSE.exec(window);
+    const found = purposeMatch?.[1];
     const purpose = found && KNOWN_PURPOSES.has(found) ? found : 'unreadable-purpose';
     const helper = (m[0] ?? '').replace(/\s*\($/, '');
+    const context = contextAfterPurpose(window, purposeMatch);
     out.push({
       check: 'D',
       file,
       line,
-      subject: `system-scope:${purpose}/${helper}@${fnAt(at)}`,
+      subject: `system-scope:${purpose}/${helper}@${fnAt(at)}#${context}`,
       text: textAt(line),
     });
   }
