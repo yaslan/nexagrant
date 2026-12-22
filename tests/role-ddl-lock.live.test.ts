@@ -72,6 +72,36 @@ async function anotherSessionCanTakeLock(url: string): Promise<boolean> {
   }
 }
 
+/**
+ * How long the release check waits for a holder that is still in its critical section. A concurrent
+ * setup run (setup-rls-role-owner, check-rls-live) holds the lock for a few seconds at most. This is a
+ * single bounded wait, not a retry: a lock this process really failed to release never frees, so the
+ * wait ends and the check returns false.
+ */
+const RELEASE_WAIT_MS = 20_000;
+
+/**
+ * True when a session other than the caller's can take the role-DDL lock within RELEASE_WAIT_MS.
+ * NG-606: a one-shot try (`anotherSessionCanTakeLock`) right after fn returns reads a concurrent
+ * worker's acquisition as "not released" and fails the test although the lock was released. Waiting
+ * on the lock with a lock_timeout asks the question the test means: is it free, or taken by something
+ * that never lets go?
+ */
+async function lockBecomesFree(url: string): Promise<boolean> {
+  const probe = await connect(url);
+  try {
+    await probe.query(`SET lock_timeout = '${RELEASE_WAIT_MS}ms'`);
+    await probe.query('SELECT pg_advisory_lock(hashtext($1))', [ROLE_DDL_LOCK]);
+    await probe.query('SELECT pg_advisory_unlock(hashtext($1))', [ROLE_DDL_LOCK]);
+    return true;
+  } catch (error) {
+    if ((error as { code?: string } | null)?.code === '55P03') return false;
+    throw error;
+  } finally {
+    await probe.end().catch(() => undefined);
+  }
+}
+
 describe.skipIf(!ready)(SUITE, () => {
   const url = ready ? postgresUrl(ADMIN_URL as string) : '';
   let holder: pg.Client | undefined;
@@ -115,8 +145,8 @@ describe.skipIf(!ready)(SUITE, () => {
 
   it('releases the role-DDL lock once fn has returned', async () => {
     await withRoleDdlLock(ADMIN_URL as string, async () => undefined);
-    expect(await anotherSessionCanTakeLock(url)).toBe(true);
-  }, 30_000);
+    expect(await lockBecomesFree(url), 'the role-DDL lock was still held after fn returned').toBe(true);
+  }, 60_000);
 
   it('releases the role-DDL lock when fn throws', async () => {
     await expect(
@@ -124,6 +154,6 @@ describe.skipIf(!ready)(SUITE, () => {
         throw new Error('NG-604 probe failure');
       })
     ).rejects.toThrow('NG-604 probe failure');
-    expect(await anotherSessionCanTakeLock(url)).toBe(true);
-  }, 30_000);
+    expect(await lockBecomesFree(url), 'the role-DDL lock was still held after fn threw').toBe(true);
+  }, 60_000);
 });
