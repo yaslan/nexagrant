@@ -884,12 +884,14 @@ export function callArgsDigest(raw: string, code: string, open: number): string 
   const kept = tokens.filter(
     (_, i) => !(kinds[i] === ts.SyntaxKind.CommaToken && closers.has(kinds[i + 1] ?? ts.SyntaxKind.EndOfFileToken))
   );
-  return createHash('sha256').update(kept.join(' ')).digest('hex').slice(0, 12);
+  // 16 hex (64 bits), NG-592 round 4 (Bulgu 2): 48 bits left a deliberate second
+  // preimage of a body under an old digest within reach. The 12-hex prefix is unchanged.
+  return createHash('sha256').update(kept.join(' ')).digest('hex').slice(0, 16);
 }
 
 /** The key without its body digest: the part that names WHAT is called and WHERE. */
 export function subjectBase(subject: string): string {
-  return subject.replace(/~[0-9a-f]{12}$/, '');
+  return subject.replace(/~[0-9a-f]{16}$/, '');
 }
 
 /**

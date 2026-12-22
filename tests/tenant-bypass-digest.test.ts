@@ -123,7 +123,7 @@ describe('NG-592 round 2 Bulgu 2 — <dynamic> context: a body swap in the same 
     const keys = keysOf(FILE, DYN('t.user.findMany()'));
     expect(keys).toHaveLength(1);
     expect(subjectBase(keys[0] ?? '')).toBe('system-scope:platform-admin/withSystemScope@seedDyn#<dynamic>');
-    expect(keys[0]).toMatch(/~[0-9a-f]{12}$/);
+    expect(keys[0]).toMatch(/~[0-9a-f]{16}$/);
   });
 });
 
