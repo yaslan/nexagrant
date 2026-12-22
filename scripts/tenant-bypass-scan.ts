@@ -55,7 +55,11 @@
  *
  *   Without this check that is a mute button — the escape hatch would be the
  *   one way to make a finding disappear. So every `withSystemScope(` in src/**
- *   is a finding in its own right, keyed by file and purpose, and has to be
+ *   is a finding in its own right, keyed by purpose, helper and the enclosing
+ *   named function (`system-scope:<purpose>/<helper>@<fn>`, NG-593) — never by
+ *   line, so an edit above the call does not move the key — plus a digest of
+ *   its argument list (`~<digest>`, NG-592 round 2), so a changed callback body
+ *   is a new key and the old reason goes stale — and has to be
  *   recorded in the baseline with `kind: "system-scope"` and a written reason.
  *   The gate refuses a check-D entry recorded under any other kind, and refuses
  *   a check-A/B/C entry recorded as "system-scope", so a bypass cannot be
@@ -163,10 +167,11 @@
  *    purpose, and scripts/ are operator tools that run as `fabrika`
  *    deliberately. Those counts are reported, not judged — see the gate's
  *    closing summary, so the exclusion is visible instead of silent.
- *    CHECK D is the one exception: it also reads scripts/*.ts (NG-565). An
- *    operator script that leaves a tenant scope, or that creates a User row
- *    through identity_create_user, is exactly the call the ratchet exists for
- *    (scripts/create-superadmin.ts is the live example).
+ *    CHECK D is the one exception: it also reads scripts/*.ts (NG-565) and
+ *    prisma/*.ts (NG-592). An operator script or seeder that leaves a tenant
+ *    scope, or that creates a User row through identity_create_user, is exactly
+ *    the call the ratchet exists for (scripts/create-superadmin.ts is the live
+ *    example; prisma/seed-m6-evaluations.ts is the seeder one).
  *
  * 3. CHECK E judges the call site it can see, not the helper it calls. A bare
  *    `$transaction` that hands `tx` to a function in another file
@@ -175,9 +180,11 @@
  *    sites, and only a `tx.<model>` written in the block is judged here.
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Prisma } from '@prisma/client';
+import * as ts from 'typescript';
 import { NULLABLE_TENANT, SYSTEM_WIDE, tenantScopedModels } from './rls-models';
 
 /**
@@ -223,6 +230,13 @@ export interface BaselineComparison<E extends BaselineKey> {
   introduced: Finding[];
   grown: { entry: E; found: Finding[] }[];
   shrunk: { entry: E; found: number }[];
+  /**
+   * NG-592 round 2: an entry whose call is still in the tree but whose body digest
+   * changed. The old entry no longer matches, and its reason was written for the old
+   * body. Every such finding is also in `introduced`; this list only says WHICH entry
+   * went stale, so the gate can say so. Never auto-renewed: a new entry needs a reason.
+   */
+  stale: { entry: E; replacedBy: Finding[] }[];
   /** Entries for a check in NEVER_BASELINED: the gate fails on each. */
   unbaselinable: E[];
 }
@@ -263,7 +277,23 @@ export function compareToBaseline<E extends BaselineKey>(
     const found = actual.get(key)?.length ?? 0;
     if (found < entry.count) shrunk.push({ entry, found });
   }
-  return { introduced, grown, shrunk, unbaselinable };
+
+  // Stale: an entry no finding matches any more, and an introduced finding that has its
+  // base (check|file|purpose|helper|function|context) but a different body digest.
+  // A still-matching entry is never stale: an unchanged call does not go bad because a
+  // sibling call changed.
+  const staleOf = new Map<string, { entry: E; replacedBy: Finding[] }>();
+  for (const f of introduced) {
+    const base = `${f.check}|${f.file}|${subjectBase(f.subject)}`;
+    for (const [key, entry] of expected) {
+      if (actual.has(key) || `${entry.check}|${entry.file}|${subjectBase(entry.subject)}` !== base) continue;
+      const slot = staleOf.get(key) ?? { entry, replacedBy: [] };
+      slot.replacedBy.push(f);
+      staleOf.set(key, slot);
+    }
+  }
+  const stale = [...staleOf.values()];
+  return { introduced, grown, shrunk, stale, unbaselinable };
 }
 
 export interface Finding {
@@ -768,6 +798,103 @@ const IDENTITY_SQL_CALL = /\bidentity_(?:create_)user\s*\(/g;
 const IDENTITY_SQL_PREFIX = /identity_(?:create_)/g;
 
 /**
+ * The name of the innermost NAMED function that contains the offset `at` of the
+ * raw source: a function or method declaration, a named function expression, or
+ * a `const name = () => …` / `const name = function () {…}`. A call in no named
+ * function is `<module>`. Anonymous callbacks do not name themselves: a
+ * `withSystemScope(…, (tx) => …)` inside `async function seedUser()` is keyed
+ * `seedUser`, which is the name a reviewer reads, and it stays put when the
+ * callback body grows or the file gains lines above it (NG-593).
+ */
+export function enclosingFunctionName(sf: ts.SourceFile, at: number): string {
+  let name = '<module>';
+  const visit = (node: ts.Node): void => {
+    if (at < node.getStart(sf) || at >= node.end) return;
+    const own = namedFunctionOf(node);
+    if (own) name = own;
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(sf, visit);
+  return name;
+}
+
+function namedFunctionOf(node: ts.Node): string | undefined {
+  if (
+    (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isFunctionExpression(node)) &&
+    node.name &&
+    ts.isIdentifier(node.name)
+  ) {
+    return node.name.text;
+  }
+  if (
+    ts.isVariableDeclaration(node) &&
+    ts.isIdentifier(node.name) &&
+    node.initializer &&
+    (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))
+  ) {
+    return node.name.text;
+  }
+  return undefined;
+}
+
+/**
+ * NG-592 B-1: the call's `context` argument, read as the string literal that follows
+ * the purpose — `withSystemScope(purpose, 'context', cb)` — and nothing else. A
+ * template with `${…}`, a variable, or any other expression is `<dynamic>`: the
+ * context is then not a name the key can hold, so it is marked as such rather than
+ * guessed from text further on. The literal's characters are restricted to names
+ * (letters, digits, `.`, `_`, `-`) so a `|` or `#` cannot leak into the key.
+ */
+const CONTEXT_LITERAL_AFTER_PURPOSE = /^\s*,\s*'([\w.\-]+)'\s*,|^\s*,\s*"([\w.\-]+)"\s*,/;
+function contextAfterPurpose(window: string, purposeMatch: RegExpExecArray | null): string {
+  if (!purposeMatch) return '<dynamic>';
+  const after = window.slice((purposeMatch.index ?? 0) + purposeMatch[0].length);
+  const literal = CONTEXT_LITERAL_AFTER_PURPOSE.exec(after);
+  return literal ? (literal[1] ?? literal[2] ?? '<dynamic>') : '<dynamic>';
+}
+
+/**
+ * NG-592 review round 2 (B-1 / B-4): a short digest of the call's whole argument
+ * list — the callback body included. The key used to hold only the purpose, helper,
+ * function and context literal, so a body change under the same literal stayed
+ * green. The digest closes that. It is taken over TOKENS, not characters: comments
+ * and whitespace are trivia and drop out, so a line shift, a reflowed argument list
+ * or a prettier-added trailing comma keeps the digest; a string literal is one token
+ * and keeps its exact text (`'a  b'` is not `'a b'`); a changed address, query or
+ * callee changes it, and the old entry goes stale. `raw` is the file as written,
+ * `code` has strings and comments blanked (length preserved) so a paren inside a
+ * literal cannot close the call early. `open` is the offset of the call's `(`.
+ */
+export function callArgsDigest(raw: string, code: string, open: number): string {
+  const close = closingParen(code, open);
+  const text = raw.slice(open, close < 0 ? raw.length : close + 1);
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, text);
+  const tokens: string[] = [];
+  const kinds: ts.SyntaxKind[] = [];
+  for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFileToken; kind = scanner.scan()) {
+    tokens.push(scanner.getTokenText());
+    kinds.push(kind);
+  }
+  const closers: ReadonlySet<ts.SyntaxKind> = new Set([
+    ts.SyntaxKind.CloseParenToken,
+    ts.SyntaxKind.CloseBracketToken,
+    ts.SyntaxKind.CloseBraceToken,
+  ]);
+  // A trailing comma before a closer is formatting (prettier adds it), not meaning.
+  const kept = tokens.filter(
+    (_, i) => !(kinds[i] === ts.SyntaxKind.CommaToken && closers.has(kinds[i + 1] ?? ts.SyntaxKind.EndOfFileToken))
+  );
+  // 16 hex (64 bits), NG-592 round 4 (Bulgu 2): 48 bits left a deliberate second
+  // preimage of a body under an old digest within reach. The 12-hex prefix is unchanged.
+  return createHash('sha256').update(kept.join(' ')).digest('hex').slice(0, 16);
+}
+
+/** The key without its body digest: the part that names WHAT is called and WHERE. */
+export function subjectBase(subject: string): string {
+  return subject.replace(/~[0-9a-f]{16}$/, '');
+}
+
+/**
  * CHECK D for one file: every sanctioned cross-tenant write or read, counted.
  * Whole-file, because the purpose can sit on the next line. Pure over the text
  * it is given, so the fixture tests can drive it without a repository.
@@ -778,6 +905,15 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
   const blanked = codeLines.join('\n');
   const textAt = (line: number) => (rawLines[line - 1] ?? '').trim();
   const isHome = file === SYSTEM_SCOPE_HOME;
+  const sourceFile = ts.createSourceFile(file, raw, ts.ScriptTarget.Latest, true);
+  // NG-593: a call is keyed by WHAT it is and WHERE it sits by name, never by
+  // line. The enclosing named function is read from the AST, so a line shift
+  // above the call is invisible to the key and moving the call into another
+  // function is a new key. Offsets from the blanked copy and from the decoded
+  // copy both map 1:1 onto `raw` (blanking and decoding both preserve length
+  // only up to the rawAt map, handled at each use below).
+  const fnAt = (rawAt: number) => enclosingFunctionName(sourceFile, rawAt);
+  const commentsRaw = blankComments(raw);
 
   // The home file's own withSystemScope delegation is not a call site (as before).
   for (const m of isHome ? [] : blanked.matchAll(SYSTEM_SCOPE_CALL)) {
@@ -786,9 +922,20 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
     // The window starts at the same offset in the raw text: blankNonCode
     // preserves length byte for byte, which is what makes this sound.
     const window = raw.slice(at, at + 200);
-    const found = SYSTEM_SCOPE_PURPOSE.exec(window)?.[1];
+    const purposeMatch = SYSTEM_SCOPE_PURPOSE.exec(window);
+    const found = purposeMatch?.[1];
     const purpose = found && KNOWN_PURPOSES.has(found) ? found : 'unreadable-purpose';
-    out.push({ check: 'D', file, line, subject: `system-scope:${purpose}`, text: textAt(line) });
+    const helper = (m[0] ?? '').replace(/\s*\($/, '');
+    const context = contextAfterPurpose(window, purposeMatch);
+    // The `(` closing the match is the call's own open paren (the pattern ends in `\(`).
+    const digest = callArgsDigest(raw, blanked, at + m[0].length - 1);
+    out.push({
+      check: 'D',
+      file,
+      line,
+      subject: `system-scope:${purpose}/${helper}@${fnAt(at)}#${context}~${digest}`,
+      text: textAt(line),
+    });
   }
 
   // The helper's name is read with string contents KEPT and only comments blanked
@@ -798,7 +945,6 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
   // N-5: escapes are decoded AFTER comment blanking, never before. Decoding first
   // would let `'\x2f\x2f'` manufacture a `//` that blankComments then reads as a
   // comment, blanking the code after it. Length is preserved, so lines still match.
-  const commentsRaw = blankComments(raw);
   const scan = decodeStringEscapes(commentsRaw);
   const commentsOnly = scan.text;
   // Line numbers come from the raw-length copy: decoding moved the offsets, the newlines did not move.
@@ -808,7 +954,8 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
   for (const m of commentsOnly.matchAll(IDENTITY_HELPER)) {
     const line = lineAt(m.index ?? 0);
     if (isHome && IDENTITY_DECLARATION.test(textAt(line))) continue;
-    out.push({ check: 'D', file, line, subject: 'identity-create:helper', text: textAt(line) });
+    const subject = `identity-create:helper@${fnAt(scan.rawAt[m.index ?? 0] ?? 0)}`;
+    out.push({ check: 'D', file, line, subject, text: textAt(line) });
   }
 
   // Non-call uses of the helper's name, outside import clauses (B-1 / reference).
@@ -838,7 +985,8 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
     const at = m.index ?? 0;
     directCalls.add(at);
     const line = lineAt(at);
-    out.push({ check: 'D', file, line, subject: 'identity-create:sql', text: textAt(line) });
+    const subject = `identity-create:sql@${fnAt(scan.rawAt[at] ?? 0)}`;
+    out.push({ check: 'D', file, line, subject, text: textAt(line) });
   }
   // Any other use of the prefix is a name built at run time (B-3).
   for (const m of sqlText.matchAll(IDENTITY_SQL_PREFIX)) {
@@ -971,9 +1119,11 @@ export function scan(cwd = process.cwd()): ScanResult {
   const relations = tenantScopedRelations(new Set(models));
 
   const files = gitTracked(cwd, ['src/*.ts', 'src/*.tsx']);
-  // CHECK D only (see the header, limit 2): operator scripts are read for the
-  // sanctioned escapes and nothing else.
-  const scriptFiles = gitTracked(cwd, ['scripts/*.ts']);
+  // CHECK D only (see the header, limit 2): operator scripts and the Prisma seed
+  // scripts are read for the sanctioned escapes and nothing else. prisma/*.ts was
+  // outside the gate until NG-592: its seeders call withSystemScope too, and a
+  // seeder is an operator path exactly like scripts/.
+  const scriptFiles = gitTracked(cwd, ['scripts/*.ts', 'prisma/*.ts']);
   const findings: Finding[] = [];
   const testFindings: Finding[] = [];
   const exemptions: Exemption[] = [];
