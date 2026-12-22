@@ -8,7 +8,7 @@ import { publicExecutableFunctions } from '../scripts/public-execute';
 import { withDdlRestoreGuard } from './helpers/ddl-restore-guard';
 import { envValue } from './helpers/dotenv';
 import { isLocalDbUrl, skipOrFailInCi } from './helpers/live-db-role';
-import { PUBLIC_LEAD_TABLE_LOCK, withTestDbLock } from './helpers/test-db-lock';
+import { INTAKE_DDL_LOCKS, PUBLIC_LEAD_TABLE_LOCK, withTestDbLocks } from './helpers/test-db-lock';
 
 /**
  * NG-571 — PUBLIC may EXECUTE none of our functions, on a database without `anon`/`authenticated` too.
@@ -90,7 +90,9 @@ describe.skipIf(!HAS_DB)('NG-571: PUBLIC EXECUTE on our functions', () => {
 
   it('rls:verify --require-db exits 1 and names the function', async () => {
     const drop = `drop function if exists public.${FN}()`;
-    await withTestDbLock(OWNER_URL!, PUBLIC_LEAD_TABLE_LOCK, () =>
+    // NG-600: rls:verify measures every table the intake DDL block rewrites, so it holds all of
+    // INTAKE_DDL_LOCKS (in lock order), not only PUBLIC_LEAD, like every other rls:verify runner.
+    await withTestDbLocks(OWNER_URL!, INTAKE_DDL_LOCKS, () =>
       withDdlRestoreGuard(
         OWNER_URL!,
         drop,
