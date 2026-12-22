@@ -313,6 +313,11 @@ export interface Finding {
   subject: string;
   /** The source line, trimmed, for the operator reading the failure. */
   text: string;
+  /**
+   * NG-609: callback names whose body could not be resolved in the file, so their body is
+   * NOT in `subject`. The gate reports them on every run; it does not fail on them.
+   */
+  unresolved?: string[];
 }
 
 /** Files whose tenant access is fixture work, reported but not judged. */
@@ -869,7 +874,14 @@ function contextAfterPurpose(window: string, purposeMatch: RegExpExecArray | nul
  */
 export function callArgsDigest(raw: string, code: string, open: number): string {
   const close = closingParen(code, open);
-  const text = raw.slice(open, close < 0 ? raw.length : close + 1);
+  return tokenDigest(raw.slice(open, close < 0 ? raw.length : close + 1));
+}
+
+/**
+ * NG-609: the digest of a token list (16 hex). Shared by the argument list and by a
+ * resolved callback body. Trivia (comments, whitespace) is dropped by the scanner.
+ */
+function tokenDigest(text: string): string {
   const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, text);
   const tokens: string[] = [];
   const kinds: ts.SyntaxKind[] = [];
@@ -891,9 +903,246 @@ export function callArgsDigest(raw: string, code: string, open: number): string 
   return createHash('sha256').update(kept.join(' ')).digest('hex').slice(0, 16);
 }
 
+/**
+ * NG-609: the callback of a `withSystemScope(purpose, context, fn)` call. When `fn` is a
+ * NAME (`withSystemScope(…, 'x', alertEnabledSearches)`, `withSystemScope(…, cb)` inside a
+ * wrapper), its body is not in the call's argument list, so the key could not see it. The
+ * name is resolved in the same file: a function declaration or a function-valued const is
+ * its own body; a parameter is resolved through the same-file calls of the function that
+ * owns it. Bodies named inside a resolved body are followed too (depth 4). A name that
+ * resolves to nothing (an import, a value, an export whose callers live in other files)
+ * is UNRESOLVED: it is reported, never silently digested as if it were inline.
+ * Calls whose callback is an inline function (the common case) add nothing and keep
+ * their digest unchanged.
+ */
+export interface CallbackRefs {
+  digests: string[];
+  unresolved: string[];
+}
+
+const MAX_REF_DEPTH = 4;
+
+export function callbackRefs(sf: ts.SourceFile, raw: string, open: number): CallbackRefs {
+  const out: CallbackRefs = { digests: [], unresolved: [] };
+  const call = callAt(sf, open);
+  // `withSystemScope(purpose, context, fn)` but `withSystemScopeOn(db, purpose, context, fn)`:
+  // the explicit client makes the callback the fourth argument.
+  const onForm = call !== undefined && /withSystemScope(?:On|In)$/.test(call.expression.getText(sf));
+  const cb = call?.arguments[onForm ? 3 : 2];
+  if (!cb) return out;
+  if (isFnLikeNode(cb)) return out;
+  if (ts.isIdentifier(cb)) {
+    resolveRef(sf, raw, cb, 0, new Set<string>(), out);
+  } else {
+    out.unresolved.push(cb.getText(sf).slice(0, 80));
+  }
+  return out;
+}
+
+/** The base digest with resolved bodies folded in; unchanged when there are none. */
+export function withRefDigests(base: string, digests: readonly string[]): string {
+  if (digests.length === 0) return base;
+  return createHash('sha256').update([base, ...digests].join('|')).digest('hex').slice(0, 16);
+}
+
+type FnLikeNode = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction;
+
+function isFnLikeNode(n: ts.Node): n is FnLikeNode {
+  return ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n);
+}
+
+/** The innermost call whose argument list opens at `open`. */
+function callAt(sf: ts.SourceFile, open: number): ts.CallExpression | undefined {
+  let found: ts.CallExpression | undefined;
+  const visit = (node: ts.Node): void => {
+    if (open < node.getStart(sf) || open >= node.end) return;
+    if (ts.isCallExpression(node) && node.expression.end <= open) found = node;
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(sf, visit);
+  return found;
+}
+
+/** The innermost tagged template (`tag\`…\``) that contains `pos`, or undefined. */
+function taggedTemplateAt(sf: ts.SourceFile, pos: number): ts.TaggedTemplateExpression | undefined {
+  let found: ts.TaggedTemplateExpression | undefined;
+  const visit = (node: ts.Node): void => {
+    if (pos < node.getStart(sf) || pos >= node.end) return;
+    if (ts.isTaggedTemplateExpression(node)) found = node;
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(sf, visit);
+  return found;
+}
+
+/** NG-609: a digest of SQL-like text with whitespace runs collapsed (a reflow keeps it). */
+function textDigest(text: string): string {
+  return createHash('sha256').update(text.replace(/\s+/g, ' ').trim()).digest('hex').slice(0, 16);
+}
+
+/** A same-file declaration of `name` whose value is a function: its node, or undefined. */
+function fnDeclarationNamed(sf: ts.SourceFile, name: string): ts.Node | undefined {
+  let found: ts.Node | undefined;
+  const visit = (node: ts.Node): void => {
+    if (found) return;
+    if (ts.isFunctionDeclaration(node) && node.name?.text === name) found = node;
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === name) {
+      const init = node.initializer;
+      if (init && isFnLikeNode(init)) found = init;
+    }
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(sf, visit);
+  return found;
+}
+
+/** The name a function-like node is known by in this file, if it has one. */
+function nameOfFn(fn: FnLikeNode): string | undefined {
+  if (ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) return fn.name?.text;
+  // `const f = () => …` and `const f = options.g ?? (() => …)` (the default of an injectable).
+  let child: ts.Node = fn;
+  let parent: ts.Node | undefined = fn.parent;
+  while (
+    parent &&
+    (ts.isParenthesizedExpression(parent) ||
+      (ts.isBinaryExpression(parent) &&
+        (parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+          parent.operatorToken.kind === ts.SyntaxKind.BarBarToken) &&
+        parent.right === child))
+  ) {
+    child = parent;
+    parent = parent.parent;
+  }
+  if (parent && ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name) && parent.initializer === child) {
+    return parent.name.text;
+  }
+  return undefined;
+}
+
+function resolveRef(
+  sf: ts.SourceFile,
+  raw: string,
+  id: ts.Identifier,
+  depth: number,
+  seen: Set<string>,
+  out: CallbackRefs
+): void {
+  const name = id.text;
+  if (depth > MAX_REF_DEPTH) {
+    out.unresolved.push(`${name} (depth)`);
+    return;
+  }
+  const decl = fnDeclarationNamed(sf, name);
+  if (decl) {
+    if (seen.has(name)) return;
+    seen.add(name);
+    out.digests.push(tokenDigest(raw.slice(decl.getStart(sf), decl.end)));
+    followBodyRefs(sf, raw, decl, depth, seen, out);
+    return;
+  }
+  // A parameter: resolve through the same-file calls of the function that owns it.
+  let owner: FnLikeNode | undefined;
+  let index = -1;
+  for (let n: ts.Node | undefined = id.parent; n && !owner; n = n.parent) {
+    if (!isFnLikeNode(n)) continue;
+    const at = n.parameters.findIndex((p) => ts.isIdentifier(p.name) && p.name.text === name);
+    if (at >= 0) {
+      owner = n;
+      index = at;
+    }
+  }
+  if (!owner) {
+    out.unresolved.push(name);
+    return;
+  }
+  const ownerName = nameOfFn(owner);
+  if (!ownerName || ts.getCombinedModifierFlags(owner as ts.Declaration) & ts.ModifierFlags.Export) {
+    out.unresolved.push(name);
+    return;
+  }
+  const callers: ts.Expression[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === ownerName) {
+      const arg = node.arguments[index];
+      if (arg) callers.push(arg);
+    }
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(sf, visit);
+  if (callers.length === 0) {
+    out.unresolved.push(name);
+    return;
+  }
+  for (const arg of callers) {
+    if (isFnLikeNode(arg)) {
+      out.digests.push(tokenDigest(raw.slice(arg.getStart(sf), arg.end)));
+      followBodyRefs(sf, raw, arg, depth, seen, out);
+    } else if (ts.isIdentifier(arg)) {
+      resolveRef(sf, raw, arg, depth + 1, seen, out);
+    } else {
+      out.digests.push(tokenDigest(raw.slice(arg.getStart(sf), arg.end)));
+    }
+  }
+}
+
+/** Same-file functions named inside a resolved body are part of it (one level per step). */
+function followBodyRefs(
+  sf: ts.SourceFile,
+  raw: string,
+  body: ts.Node,
+  depth: number,
+  seen: Set<string>,
+  out: CallbackRefs
+): void {
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) && node !== body && fnDeclarationNamed(sf, node.text)) {
+      resolveRef(sf, raw, node, depth + 1, seen, out);
+    }
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(body, visit);
+}
+
 /** The key without its body digest: the part that names WHAT is called and WHERE. */
 export function subjectBase(subject: string): string {
   return subject.replace(/~[0-9a-f]{16}$/, '');
+}
+
+/**
+ * NG-609: `--prune`, as a pure function. An entry measured above what the tree holds
+ * is lowered to that count; an entry that reaches zero is REMOVED and returned in
+ * `removed`, so the caller can say that a changed body needs a new reason. Pruning
+ * never creates an entry and never carries a reason over.
+ */
+export function pruneBaselineEntries<E extends BaselineKey & { count: number }>(
+  entries: readonly E[],
+  shrunk: ReadonlyArray<{ entry: BaselineKey; found: number }>
+): { entries: E[]; removed: E[] } {
+  const found = new Map(shrunk.map((s) => [baselineKeyOf(s.entry), s.found]));
+  const kept: E[] = [];
+  const removed: E[] = [];
+  for (const e of entries) {
+    const next = found.get(baselineKeyOf(e)) ?? e.count;
+    if (next > 0) kept.push({ ...e, count: next });
+    else removed.push(e);
+  }
+  return { entries: kept, removed };
+}
+
+/**
+ * NG-609: the lines `--prune` prints for entries it deleted. Empty when none were deleted.
+ * A deleted entry whose call was replaced by a changed body leaves a NEW key with no
+ * reason, so the operator is told to write one by hand.
+ */
+export function pruneRemovalNote(removed: readonly BaselineKey[]): string[] {
+  if (removed.length === 0) return [];
+  return [
+    `Removed ${removed.length} entr${removed.length === 1 ? 'y' : 'ies'} at count 0:`,
+    ...removed.map((r) => `  ${baselineKeyOf(r)}`),
+    '  note: yeni anahtar için gerekçe yazılmalı. If a removed call was replaced by a changed',
+    '  body, the new key needs a reason written by hand (kind "system-scope"). --prune never',
+    '  creates an entry and never carries a reason over.',
+  ];
 }
 
 /**
@@ -930,13 +1179,17 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
     const helper = (m[0] ?? '').replace(/\s*\($/, '');
     const context = contextAfterPurpose(window, purposeMatch);
     // The `(` closing the match is the call's own open paren (the pattern ends in `\(`).
-    const digest = callArgsDigest(raw, blanked, at + m[0].length - 1);
+    const open = at + m[0].length - 1;
+    // NG-609: a callback passed by NAME contributes its resolved body (see callbackRefs).
+    const refs = callbackRefs(sourceFile, raw, open);
+    const digest = withRefDigests(callArgsDigest(raw, blanked, open), refs.digests);
     out.push({
       check: 'D',
       file,
       line,
       subject: `system-scope:${purpose}/${helper}@${fnAt(at)}#${context}~${digest}`,
       text: textAt(line),
+      ...(refs.unresolved.length > 0 ? { unresolved: refs.unresolved } : {}),
     });
   }
 
@@ -996,7 +1249,13 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
     const line = lineAt(at);
     const rawAt = scan.rawAt[at] ?? 0;
     const open = scan.rawAt[at + m[0].length - 1] ?? 0;
-    const digest = callArgsDigest(raw, commentsRaw, open);
+    // NG-609 (N-2): the SQL text is the whole tagged template (`$queryRaw\`…\``), not only
+    // the call's parentheses: a change to the statement outside them changes the key.
+    // Whitespace runs collapse, so a reflow or a line shift does not.
+    const tpl = taggedTemplateAt(sourceFile, rawAt);
+    const digest = tpl
+      ? textDigest(commentsRaw.slice(tpl.template.getStart(sourceFile), tpl.template.end))
+      : callArgsDigest(raw, commentsRaw, open);
     const subject = `identity-create:sql@${fnAt(rawAt)}~${digest}`;
     out.push({ check: 'D', file, line, subject, text: textAt(line) });
   }
