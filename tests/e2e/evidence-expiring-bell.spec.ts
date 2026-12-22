@@ -37,7 +37,7 @@ test.beforeAll(async () => {
   await withSystemScope('platform-admin', 'e2e.evexp.evidence', (tx) =>
     tx.evidence.create({
       data: {
-        tenantId: U.tenantId, kind: 'certificate', title: `KOBİ beyannamesi ${RUN}`, body: '',
+        tenantId: U.tenantId, kind: 'certificate', category: 'CAT-03', title: `KOBİ beyannamesi ${RUN}`, body: '',
         status: 'VALID', validUntil: VALID_UNTIL, createdBy: U.userId,
       },
     })

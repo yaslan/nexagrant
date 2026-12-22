@@ -255,6 +255,7 @@ test.describe('the scan result is announced, and the refresh knows when to stop'
           data: {
             tenantId: waiting.tenantId,
             kind: 'certificate',
+            category: 'CAT-03',
             title: 'ng264-ikiz',
             body: '',
             r2ObjectKey: `${waiting.tenantId}/ng264/ikiz-${n}.docx`,

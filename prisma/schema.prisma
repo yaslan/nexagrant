@@ -1912,7 +1912,7 @@ model Evidence {
   id                 String               @id @default(cuid())
   tenantId           String
   kind               String               // corporate | financial | certificate | infrastructure | performance | ethics | partner | personnel
-  category           String               @default("certificate") // CAT-01 .. CAT-08
+  category           String               // CAT-01 .. CAT-08 — NG-605: no default, every writer names it
   title              String
   body               String               @db.Text
   description        String?              @db.Text

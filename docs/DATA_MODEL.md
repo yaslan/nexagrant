@@ -105,6 +105,9 @@ yüzden bir tasarım ortağının hattında ya da KPI panosunda **görünmez**. 
   reddedilir, sessiz `CAT-03` varsayılanı yok. `kind` istemciden alınmaz, `EVIDENCE_CATEGORY_KINDS[category]` yazılır.
   Eski yüklemelerden kalan `kind = 'cat-0x'` satırları için migration yok: okuyucu (`evidenceCategoryOf`) önce
   `category`'ye bakar, kategorisi tanınmayan satır "Kategorisiz" görünür ve panelden kategori seçilince `kind` düzelir.
+  Sütunun DB varsayılanı da yok (NG-605; migration `drop-evidence-category-default.sql`, eskiden `'certificate'`):
+  `category` NOT NULL'dır, kategori yazmayan bir INSERT (seed, betik, elle SQL) 23502 ile reddedilir. Mevcut satırlar
+  değişmez; eskiden kalan `category = 'certificate'` satırını okuyucu `kind` üzerinden eşler.
 - `Evidence.validUntil` kontratı (NG-602): saklanan değer belgenin son geçerli gününün 00:00 UTC'sidir; yazıcılar
   günü `validUntilFromInput` ile çevirir (`src/lib/evidence-status.ts`). Gün hesabı `EVIDENCE_DAY_TZ`
   (`Europe/Istanbul`) takvimiyle yapılır; son gün `daysLeft = 0` ("Bugün son gün") ve hâlâ geçerlidir.

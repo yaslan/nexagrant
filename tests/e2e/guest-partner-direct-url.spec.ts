@@ -130,7 +130,7 @@ test.describe.serial('NG-238 GUEST_PARTNER direct-URL measurement', () => {
     await setupRoleGateTenant();
     await prisma.evidence.upsert({
       where: { id: EXTRA_IDS.evidence },
-      create: { id: EXTRA_IDS.evidence, tenantId: RG_TENANT, kind: 'certificate', title: MARK_EVIDENCE, body: 'NG238 gövde', status: 'VALID' },
+      create: { id: EXTRA_IDS.evidence, tenantId: RG_TENANT, kind: 'certificate', category: 'CAT-03', title: MARK_EVIDENCE, body: 'NG238 gövde', status: 'VALID' },
       update: { title: MARK_EVIDENCE },
     });
     await prisma.apiKey.upsert({

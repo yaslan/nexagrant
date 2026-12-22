@@ -335,7 +335,7 @@ describe('B-2: evidence is read only by a signed-in member of its tenant', () =>
   test('a row of A that names B’s object does not open it', async () => {
     const bFile = await storedEvidence('b', 'INTERNAL');
     const planted = await admin!.evidence.create({
-      data: { tenantId: t.a, kind: 'certificate', title: `${RUN} planted`, body: '', r2ObjectKey: bFile.objectKey },
+      data: { tenantId: t.a, kind: 'certificate', category: 'CAT-03', title: `${RUN} planted`, body: '', r2ObjectKey: bFile.objectKey },
     });
     evidenceIds.push(planted.id);
     actAs('a');
@@ -440,7 +440,7 @@ describe('D-3 (TASK-MUNTTZ94LJWBC): one key is confirmed once', () => {
   test('the index itself refuses a second row with the same key', async () => {
     const up = await confirmedUpload('a2-indeks');
     await expect(
-      admin!.evidence.create({ data: { tenantId: t.a, kind: 'certificate', title: `${RUN} dup`, body: '', r2ObjectKey: up.finalKey } })
+      admin!.evidence.create({ data: { tenantId: t.a, kind: 'certificate', category: 'CAT-03', title: `${RUN} dup`, body: '', r2ObjectKey: up.finalKey } })
     ).rejects.toMatchObject({ code: 'P2002' });
   });
 });

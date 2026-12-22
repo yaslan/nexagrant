@@ -202,7 +202,7 @@ test.describe('Row Level Security (RLS) Isolation', () => {
       data: {
         tenantId: tenantA.id,
         kind: 'certificate',
-        category: 'certificate',
+        category: 'CAT-03',
         title: 'Evidence A',
         body: 'Tenant A evidence',
       },
@@ -212,7 +212,7 @@ test.describe('Row Level Security (RLS) Isolation', () => {
       data: {
         tenantId: tenantB.id,
         kind: 'certificate',
-        category: 'certificate',
+        category: 'CAT-03',
         title: 'Evidence B',
         body: 'Tenant B evidence',
       },
