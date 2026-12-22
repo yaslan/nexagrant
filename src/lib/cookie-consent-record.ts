@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { PrismaClient } from '@prisma/client';
-import { prisma, systemDbClient } from '@/lib/db';
+import { cookieConsentClient } from '@/lib/db';
 import { withSystemScopeOn } from '@/lib/system-scope';
 import { COOKIE_CHOICES, COOKIE_POLICY_VERSION, type CookieChoice } from '@/lib/cookie-consent';
 
@@ -50,35 +50,71 @@ export const cookieConsentInput = z
 
 export type CookieConsentInput = z.infer<typeof cookieConsentInput>;
 
-export type RecordResult = { kind: 'created' } | { kind: 'invalid' } | { kind: 'rate_limited' };
+/**
+ * NG-614: how long one save waits for its visitor's lock before it gives up. A save holds the lock
+ * for a count and an insert, a few milliseconds; a wait of a second means something is stuck.
+ */
+export const COOKIE_CONSENT_LOCK_WAIT_MS = 1_000;
+
+/**
+ * `busy`: the save gave up (lock wait over COOKIE_CONSENT_LOCK_WAIT_MS, or no connection of its
+ * pool free in COOKIE_CONSENT_QUEUE_MS). Nothing was written; the route answers 503.
+ */
+export type RecordResult = { kind: 'created' } | { kind: 'invalid' } | { kind: 'rate_limited' } | { kind: 'busy' };
 
 /** Advisory-lock key per visitor; the prefix keeps it apart from every other hashed key. */
-const visitorLockKey = (visitorId: string) => `cookie-consent:${visitorId}`;
+export const visitorLockKey = (visitorId: string) => `cookie-consent:${visitorId}`;
 
-export async function recordCookieConsent(body: unknown, db: PrismaClient = systemDbClient(), now: Date = new Date()): Promise<RecordResult> {
+/**
+ * NG-614: true when the error is "waited too long" and not a fault: Postgres' lock_timeout
+ * (55P03), the pool's connect timeout, or Prisma's transaction start timeout. Searches the
+ * message and its causes, because the driver adapter wraps the Postgres error.
+ */
+export function isBusyDbError(error: unknown, depth = 0): boolean {
+  if (depth > 3 || error === null || error === undefined) return false;
+  if (typeof error === 'object') {
+    const e = error as { message?: unknown; cause?: unknown };
+    if (typeof e.message === 'string' && /lock timeout|55P03|timeout exceeded when trying to connect|Unable to start a transaction/i.test(e.message)) {
+      return true;
+    }
+    return isBusyDbError(e.cause, depth + 1);
+  }
+  return false;
+}
+
+export async function recordCookieConsent(body: unknown, db: PrismaClient = cookieConsentClient(), now: Date = new Date()): Promise<RecordResult> {
   const parsed = cookieConsentInput.safeParse(body);
   if (!parsed.success) return { kind: 'invalid' };
   const data = parsed.data;
 
-  return withSystemScopeOn(db, 'cookie-consent', 'cookie-consent.record', async (tx) => {
-    // NG-367 Ö-4: count and insert under one per-visitor lock, so N parallel saves of one
-    // visitor cannot all read "29" and all insert. Transaction-scoped: COMMIT releases it.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${visitorLockKey(data.visitorId)}, 0))`;
-    const recent = await tx.cookieConsentRecord.count({
-      where: { visitorId: data.visitorId, createdAt: { gte: new Date(now.getTime() - HOUR_MS) } },
+  try {
+    return await withSystemScopeOn(db, 'cookie-consent', 'cookie-consent.record', async (tx) => {
+      // NG-614: the wait for the visitor lock is bounded. Transaction-local, so the pool connection
+      // comes back with the reset of the next transaction and nothing else sees the limit.
+      await tx.$executeRaw`SELECT set_config('lock_timeout', ${`${COOKIE_CONSENT_LOCK_WAIT_MS}ms`}, true)`;
+      // NG-367 Ö-4: count and insert under one per-visitor lock, so N parallel saves of one
+      // visitor cannot all read "29" and all insert. Transaction-scoped: COMMIT releases it.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${visitorLockKey(data.visitorId)}, 0))`;
+      const recent = await tx.cookieConsentRecord.count({
+        where: { visitorId: data.visitorId, createdAt: { gte: new Date(now.getTime() - HOUR_MS) } },
+      });
+      if (recent >= COOKIE_CONSENT_HOURLY_LIMIT) return { kind: 'rate_limited' as const };
+      await tx.cookieConsentRecord.create({
+        data: {
+          visitorId: data.visitorId,
+          choice: data.choice,
+          analytics: data.analytics,
+          marketing: data.marketing,
+          policyVersion: data.policyVersion,
+          locale: data.locale,
+          createdAt: now,
+        },
+      });
+      return { kind: 'created' as const };
     });
-    if (recent >= COOKIE_CONSENT_HOURLY_LIMIT) return { kind: 'rate_limited' as const };
-    await tx.cookieConsentRecord.create({
-      data: {
-        visitorId: data.visitorId,
-        choice: data.choice,
-        analytics: data.analytics,
-        marketing: data.marketing,
-        policyVersion: data.policyVersion,
-        locale: data.locale,
-        createdAt: now,
-      },
-    });
-    return { kind: 'created' as const };
-  });
+  } catch (error) {
+    // A transaction that gave up rolled back: no half-written record, and the next save starts clean.
+    if (isBusyDbError(error)) return { kind: 'busy' };
+    throw error;
+  }
 }
