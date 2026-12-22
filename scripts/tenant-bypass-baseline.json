@@ -126,7 +126,7 @@
     {
       "check": "D",
       "file": "scripts/create-superadmin.ts",
-      "subject": "identity-create:helper@main",
+      "subject": "identity-create:helper@main~7668530df552c2d2",
       "count": 1,
       "kind": "system-scope",
       "class": "identity-create",
@@ -378,7 +378,7 @@
     {
       "check": "D",
       "file": "src/lib/auth.ts",
-      "subject": "identity-create:helper@authorize",
+      "subject": "identity-create:helper@authorize~0f0339e234abccd0",
       "count": 1,
       "kind": "system-scope",
       "class": "identity-create",
@@ -702,7 +702,7 @@
     {
       "check": "D",
       "file": "src/lib/invitations/accept.ts",
-      "subject": "identity-create:helper@registerInvitedOAuthUser",
+      "subject": "identity-create:helper@registerInvitedOAuthUser~26a58a22482aecf4",
       "count": 1,
       "kind": "system-scope",
       "class": "identity-create",
@@ -936,7 +936,7 @@
     {
       "check": "D",
       "file": "src/lib/oauth-registration.ts",
-      "subject": "identity-create:helper@registerOAuthUserWithInvite",
+      "subject": "identity-create:helper@registerOAuthUserWithInvite~26a58a22482aecf4",
       "count": 1,
       "kind": "system-scope",
       "class": "identity-create",
@@ -963,7 +963,7 @@
     {
       "check": "D",
       "file": "src/lib/system-scope.ts",
-      "subject": "identity-create:sql@createIdentityUserIn",
+      "subject": "identity-create:sql@createIdentityUserIn~3c4171dbb1d87fe2",
       "count": 1,
       "kind": "system-scope",
       "class": "identity-create",

@@ -816,7 +816,7 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
   test('a helper call in src is a finding, keyed identity-create:helper@<enclosing fn>', () => {
     const src = `export async function f(tx) {\n  return createIdentityUserIn(tx, { email: 'a@b.c' });\n}\n`;
     const found = dScan('src/lib/fixture.ts', src);
-    expect(found.map((f) => [f.check, f.line, f.subject])).toEqual([['D', 2, 'identity-create:helper@f']]);
+    expect(found.map((f) => [f.check, f.line, subjectBase(f.subject)])).toEqual([['D', 2, 'identity-create:helper@f']]);
   });
 
   test('the helper named in a comment is not a call', () => {
@@ -837,7 +837,7 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
       '',
     ].join('\n');
     const found = dScan('scripts/fixture.ts', src);
-    expect(found.map((f) => [f.line, f.subject])).toEqual([
+    expect(found.map((f) => [f.line, subjectBase(f.subject)])).toEqual([
       [1, 'identity-create:reference'],
       [2, 'identity-create:reference'],
     ]);
@@ -845,14 +845,14 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
 
   test('N-1: a plain string holding the helper name is a reference (identity-create:reference)', () => {
     const src = "export const name = 'createIdentityUserIn';\n";
-    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, subjectBase(f.subject)])).toEqual([
       [1, 'identity-create:reference'],
     ]);
   });
 
   test('N-1: a string holding a call shape is a helper finding (fail-closed; a string is not a comment)', () => {
     const src = "export const doc = 'createIdentityUserIn(tx, x)';\n";
-    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, subjectBase(f.subject)])).toEqual([
       [1, 'identity-create:helper@<module>'],
     ]);
   });
@@ -866,7 +866,7 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
       '',
     ].join('\n');
     const found = dScan('scripts/fixture.ts', src);
-    expect(found.map((f) => [f.check, f.line, f.subject])).toEqual([['D', 3, 'identity-create:sql@f']]);
+    expect(found.map((f) => [f.check, f.line, subjectBase(f.subject)])).toEqual([['D', 3, 'identity-create:sql@f']]);
   });
 
   test('the SQL name in a comment line is not a call', () => {
@@ -892,7 +892,7 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
       '',
     ].join('\n');
     const found = dScan('src/lib/system-scope.ts', src);
-    expect(found.map((f) => [f.line, f.subject])).toEqual([
+    expect(found.map((f) => [f.line, subjectBase(f.subject)])).toEqual([
       [4, 'identity-create:helper@z'],
       [2, 'identity-create:sql@createIdentityUserIn'],
     ]);
@@ -905,7 +905,7 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
       '',
     ].join('\n');
     const found = dScan('src/lib/fixture.ts', src);
-    expect(found.map((f) => [f.line, f.subject])).toEqual([[1, 'identity-create:alias']]);
+    expect(found.map((f) => [f.line, subjectBase(f.subject)])).toEqual([[1, 'identity-create:alias']]);
   });
 
   test('a plain named import of the helper is not a finding (sanctioned callers import it)', () => {
@@ -920,7 +920,7 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
       '',
     ].join('\n');
     const found = dScan('src/lib/fixture.ts', src);
-    expect(found.map((f) => [f.line, f.subject])).toEqual([
+    expect(found.map((f) => [f.line, subjectBase(f.subject)])).toEqual([
       [1, 'identity-create:reference'],
       [2, 'identity-create:reference'],
     ]);
@@ -936,7 +936,7 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
       '',
     ].join('\n');
     const found = dScan('scripts/fixture.ts', src);
-    expect(found.map((f) => [f.line, f.subject])).toEqual([[3, 'identity-create:sql@f']]);
+    expect(found.map((f) => [f.line, subjectBase(f.subject)])).toEqual([[3, 'identity-create:sql@f']]);
   });
 
   test('B-3: a SQL name built at run time from a prefix is a finding (identity-create:sql-dynamic)', () => {
@@ -948,7 +948,7 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
       '',
     ].join('\n');
     const found = dScan('scripts/fixture.ts', src);
-    expect(found.map((f) => [f.line, f.subject])).toEqual([[2, 'identity-create:sql-dynamic']]);
+    expect(found.map((f) => [f.line, subjectBase(f.subject)])).toEqual([[2, 'identity-create:sql-dynamic']]);
   });
 
   test('a trailing // comment carrying the SQL name is not a call (comments are blanked by position)', () => {
@@ -958,7 +958,7 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
 
   test('N-5 (X2): a \\u escape in a string hides nothing — the helper name is a reference', () => {
     const src = "export const p = (m: any, tx: any) => m['\\u0063reateIdentityUserIn'](tx, {});\n";
-    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[1, 'identity-create:reference']]);
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, subjectBase(f.subject)])).toEqual([[1, 'identity-create:reference']]);
   });
 
   test('N-5: \\x and \\u{...} escapes in a string are decoded for the helper name too', () => {
@@ -967,7 +967,7 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
       "export const b = (m: any) => m['\\u{63}reateIdentityUserIn'];",
       '',
     ].join('\n');
-    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, subjectBase(f.subject)])).toEqual([
       [1, 'identity-create:reference'],
       [2, 'identity-create:reference'],
     ]);
@@ -980,7 +980,7 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
       '}',
       '',
     ].join('\n');
-    expect(dScan('scripts/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[2, 'identity-create:sql@f']]);
+    expect(dScan('scripts/fixture.ts', src).map((f) => [f.line, subjectBase(f.subject)])).toEqual([[2, 'identity-create:sql@f']]);
   });
 
   test('N-5: an escaped backslash is not an escape — "\\\\u0063reate…" is text, not the helper name', () => {
@@ -990,18 +990,18 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
 
   test('N-5: an escaped identifier in code (JS allows \\u in identifiers) is decoded too', () => {
     const src = 'export const p = (tx) => \\u0063reateIdentityUserIn(tx, {});\n';
-    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[1, 'identity-create:helper@p']]);
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, subjectBase(f.subject)])).toEqual([[1, 'identity-create:helper@p']]);
   });
 
   test('N-5: a decoded "//" in a string does not blank the code after it (decode runs after comment blanking)', () => {
     const src = "export const s = '\\x2f\\x2f'; export const p = (tx) => createIdentityUserIn(tx, {});\n";
-    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[1, 'identity-create:helper@p']]);
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, subjectBase(f.subject)])).toEqual([[1, 'identity-create:helper@p']]);
   });
 
   test('a new caller of the helper turns the gate red: scan() reports it as a fresh CHECK D finding', () => {
     const r = scanOne(`export const p = (tx) => createIdentityUserIn(tx, { email: 'a@b.c' });\n`, 'src/lib/new-caller.ts');
     const d = r.findings.filter((f) => f.check === 'D');
-    expect(d.map((f) => [f.file, f.subject])).toEqual([['src/lib/new-caller.ts', 'identity-create:helper@p']]);
+    expect(d.map((f) => [f.file, subjectBase(f.subject)])).toEqual([['src/lib/new-caller.ts', 'identity-create:helper@p']]);
   });
 
   test('scripts/*.ts is read for CHECK D (nested too), and only for CHECK D', () => {
@@ -1155,7 +1155,7 @@ describe('NG-592 — prisma/*.ts is read for CHECK D', () => {
         'prisma/seed-fixture.ts': `export async function seedUser(tx) {\n  return createIdentityUserIn(tx, { email: 'a@b.c' });\n}\n`,
       })
     );
-    expect(r.findings.map((f) => `${f.file}|${f.check}|${f.subject}`)).toEqual([
+    expect(r.findings.map((f) => `${f.file}|${f.check}|${subjectBase(f.subject)}`)).toEqual([
       'prisma/seed-fixture.ts|D|identity-create:helper@seedUser',
     ]);
   });
