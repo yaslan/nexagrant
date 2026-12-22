@@ -78,11 +78,13 @@
  *     - `identity_create_user(` — the SECURITY DEFINER function itself, written
  *       as SQL inside a template literal. Blanking would erase it, so it is read
  *       from the RAW lines, skipping lines that are comments (`//`, `*`, `/*`).
- *   Subjects: `identity-create:helper` (a call), `identity-create:alias` (an
- *   aliased import, always a finding), `identity-create:reference` (a non-call
- *   use of the helper's name, outside import clauses), `identity-create:sql`
- *   (a direct call of the SQL name, read from the comment-blanked text so a
- *   line break inside it still matches), `identity-create:sql-dynamic` (any other
+ *   Subjects: `identity-create:helper@<fn>~<digest>` (a call; NG-608: the digest
+ *   is the call's argument list, as CHECK D's system-scope key has it),
+ *   `identity-create:alias` (an aliased import, always a finding),
+ *   `identity-create:reference` (a non-call use of the helper's name, outside
+ *   import clauses), `identity-create:sql@<fn>~<digest>` (a direct call of the SQL
+ *   name, read from the comment-blanked text so a line break inside it still
+ *   matches; NG-608: digested the same way), `identity-create:sql-dynamic` (any other
  *   occurrence of the name prefix, including one built at run time). The home
  *   file (SYSTEM_SCOPE_HOME) exempts only the helper's declaration line.
  *
@@ -951,10 +953,15 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
   const lineAt = (at: number) => lineOf(commentsRaw, scan.rawAt[at] ?? 0);
 
   // Helper calls. The home file's declaration line is the one exempt line (B-4).
+  // NG-608: the key carries the argument-list digest, as CHECK D does for withSystemScope,
+  // so a changed address or body under an unchanged function is a new key (red).
   for (const m of commentsOnly.matchAll(IDENTITY_HELPER)) {
     const line = lineAt(m.index ?? 0);
     if (isHome && IDENTITY_DECLARATION.test(textAt(line))) continue;
-    const subject = `identity-create:helper@${fnAt(scan.rawAt[m.index ?? 0] ?? 0)}`;
+    const at = scan.rawAt[m.index ?? 0] ?? 0;
+    const open = scan.rawAt[(m.index ?? 0) + m[0].length - 1] ?? 0;
+    const digest = callArgsDigest(raw, blanked, open);
+    const subject = `identity-create:helper@${fnAt(at)}~${digest}`;
     out.push({ check: 'D', file, line, subject, text: textAt(line) });
   }
 
@@ -981,11 +988,16 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
   // over a line break still matches (B-2); a comment is blanked by position (B-2).
   const sqlText = commentsOnly;
   const directCalls = new Set<number>();
+  // NG-608: the SQL call's argument list is digested too. `code` keeps the string
+  // literal (the SQL text lives in one), comments blanked, so the parens are the SQL's.
   for (const m of sqlText.matchAll(IDENTITY_SQL_CALL)) {
     const at = m.index ?? 0;
     directCalls.add(at);
     const line = lineAt(at);
-    const subject = `identity-create:sql@${fnAt(scan.rawAt[at] ?? 0)}`;
+    const rawAt = scan.rawAt[at] ?? 0;
+    const open = scan.rawAt[at + m[0].length - 1] ?? 0;
+    const digest = callArgsDigest(raw, commentsRaw, open);
+    const subject = `identity-create:sql@${fnAt(rawAt)}~${digest}`;
     out.push({ check: 'D', file, line, subject, text: textAt(line) });
   }
   // Any other use of the prefix is a name built at run time (B-3).
