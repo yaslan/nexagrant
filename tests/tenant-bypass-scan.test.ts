@@ -15,6 +15,7 @@ import {
   qualifyingBindAt,
   sanctionedEscapeFindings,
   scan,
+  subjectBase,
   tenantScopedRelations,
   type Finding,
   type ScanResult,
@@ -142,7 +143,7 @@ export async function broken(tenantId: string, userId: string) {
     const r = scanOne(fixed);
     expect(ofFamilyE(r)).toEqual([]);
     // The escape itself is CHECK D's, counted so it stays sanctioned — unchanged.
-    expect(ofCheck(r, 'D').map((f) => f.subject)).toEqual(['system-scope:platform-admin/withSystemScope@broken#fixture']);
+    expect(ofCheck(r, 'D').map((f) => subjectBase(f.subject))).toEqual(['system-scope:platform-admin/withSystemScope@broken#fixture']);
   });
 
   test('the callback parameter is read from the block, not assumed to be `tx`', () => {
@@ -719,6 +720,7 @@ describe('NG-601 — the baseline cannot cover a BLIND finding (P7)', () => {
       introduced: [],
       grown: [],
       shrunk: [],
+      stale: [],
       unbaselinable: [],
     });
     expect(compareToBaseline([f(1), f(2)], [entry]).grown).toHaveLength(1);
@@ -1013,7 +1015,7 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
     );
     expect(r.scriptFilesScanned).toBe(3);
     expect(r.filesScanned).toBe(0);
-    const d = r.findings.map((f) => `${f.file}|${f.check}|${f.subject}`).sort();
+    const d = r.findings.map((f) => `${f.file}|${f.check}|${subjectBase(f.subject)}`).sort();
     expect(d).toEqual([
       'scripts/nested/deep.ts|D|identity-create:helper@d',
       'scripts/op.ts|D|identity-create:helper@op',
@@ -1029,8 +1031,10 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
  * function is a count rise (red, by the existing ratchet).
  */
 describe('NG-593 — CHECK D keys a sanctioned call by enclosing function, not by line', () => {
+  // The key without its body digest: these tests pin WHAT is called and WHERE. The digest
+  // has its own tests below (NG-592 round 2).
   const dKeys = (file: string, source: string) =>
-    sanctionedEscapeFindings(file, source, blankNonCode(source).split('\n')).map((f) => f.subject);
+    sanctionedEscapeFindings(file, source, blankNonCode(source).split('\n')).map((f) => subjectBase(f.subject));
 
   const WRAP = (body: string) =>
     `export async function seedUser(tx) {\n  return withSystemScope('platform-admin', 'fixture', (t) => ${body});\n}\n`;
@@ -1103,8 +1107,10 @@ describe('NG-593 — CHECK D keys a sanctioned call by enclosing function, not b
  * src/**), but a sanctioned cross-tenant escape there is counted.
  */
 describe('NG-592 B-1/O-4 — a call swap inside one function changes its key', () => {
+  // The key without its body digest: these tests pin WHAT is called and WHERE. The digest
+  // has its own tests below (NG-592 round 2).
   const dKeys = (file: string, source: string) =>
-    sanctionedEscapeFindings(file, source, blankNonCode(source).split('\n')).map((f) => f.subject);
+    sanctionedEscapeFindings(file, source, blankNonCode(source).split('\n')).map((f) => subjectBase(f.subject));
 
   test('delete one call and add a same-purpose, same-helper call in the same function: the key set changes', () => {
     const before = [
@@ -1138,7 +1144,7 @@ describe('NG-592 — prisma/*.ts is read for CHECK D', () => {
       })
     );
     expect(r.scriptFilesScanned).toBe(1);
-    expect(r.findings.map((f) => `${f.file}|${f.check}|${f.subject}`)).toEqual([
+    expect(r.findings.map((f) => `${f.file}|${f.check}|${subjectBase(f.subject)}`)).toEqual([
       'prisma/seed-fixture.ts|D|system-scope:platform-admin/withSystemScope@seedX#seed-fixture.x',
     ]);
   });

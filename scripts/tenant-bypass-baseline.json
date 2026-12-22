@@ -38,10 +38,15 @@
     "  TASK-MTVTMZXYT84RZ  the two scopable billing calls, now withTenant (K1)",
     "  TASK-MTVSBEO7VX6Y4  the subscription-sync fallback, removed by that card",
     "",
-    "CHECK D key (NG-592): system-scope:<purpose>/<helper>@<function>#<context>.",
+    "CHECK D key (NG-592): system-scope:<purpose>/<helper>@<function>#<context>~<digest>.",
     "<context> is the string literal passed as the second argument of withSystemScope,",
-    "or <dynamic> when that argument is a variable or a template. A moved call, a",
-    "changed literal, or a second call in the same function is a new key and fails the gate."
+    "or <dynamic> when that argument is a variable or a template. <digest> is a 12-hex",
+    "SHA-256 of the whole argument list, callback body included, with comments removed",
+    "and whitespace collapsed (NG-592 round 2). A moved call, a changed literal, a second",
+    "call in the same function, or a changed body is a new key and fails the gate.",
+    "A changed body makes the old entry STALE: its reason was written for the old body and",
+    "is NOT carried to the new key. Re-record by hand (see docs/DATA_MODEL.md §46). Line",
+    "shifts, edited comments and whitespace keep the key."
   ],
   "measuredAt": "2026-12-22",
   "measuredAgainst": "dev @ bf16a77f",
@@ -49,7 +54,7 @@
     {
       "check": "D",
       "file": "prisma/seed-m6-evaluations.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@seedM6Evaluations#seed-m6-evaluations.reviewer1",
+      "subject": "system-scope:platform-admin/withSystemScope@seedM6Evaluations#seed-m6-evaluations.reviewer1~9adb94200366",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -58,7 +63,7 @@
     {
       "check": "D",
       "file": "prisma/seed-m6-evaluations.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@seedM6Evaluations#seed-m6-evaluations.reviewer2",
+      "subject": "system-scope:platform-admin/withSystemScope@seedM6Evaluations#seed-m6-evaluations.reviewer2~6b3f341adc3c",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -67,7 +72,7 @@
     {
       "check": "D",
       "file": "prisma/seed-m6-evaluations.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@seedM6Evaluations#seed-m6-evaluations.reviewer3",
+      "subject": "system-scope:platform-admin/withSystemScope@seedM6Evaluations#seed-m6-evaluations.reviewer3~790dcf5bce1c",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -76,7 +81,7 @@
     {
       "check": "D",
       "file": "prisma/seed-tenant-workspace.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@seedTenantWorkspace#seed-tenant-workspace.seatUser",
+      "subject": "system-scope:platform-admin/withSystemScope@seedTenantWorkspace#seed-tenant-workspace.seatUser~143c825bcdea",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -85,7 +90,7 @@
     {
       "check": "D",
       "file": "prisma/seed-tenant-workspace.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@seedTenantWorkspace#seed-tenant-workspace.adminUser",
+      "subject": "system-scope:platform-admin/withSystemScope@seedTenantWorkspace#seed-tenant-workspace.adminUser~a791f621d6ee",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -94,7 +99,7 @@
     {
       "check": "D",
       "file": "prisma/seed-tenant-workspace.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@rollbackTenantWorkspace#seed-tenant-workspace.rollbackUsers",
+      "subject": "system-scope:platform-admin/withSystemScope@rollbackTenantWorkspace#seed-tenant-workspace.rollbackUsers~e5f91224814e",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -103,7 +108,7 @@
     {
       "check": "D",
       "file": "scripts/beta-onboarding.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@applyPartner#beta-onboarding.upsertUser",
+      "subject": "system-scope:platform-admin/withSystemScope@applyPartner#beta-onboarding.upsertUser~f9a1ab3e4d1b",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -112,7 +117,7 @@
     {
       "check": "D",
       "file": "scripts/beta-onboarding.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@rollback#beta-onboarding.rollbackUser",
+      "subject": "system-scope:platform-admin/withSystemScope@rollback#beta-onboarding.rollbackUser~2e3712669172",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -130,7 +135,7 @@
     {
       "check": "D",
       "file": "scripts/create-superadmin.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@main#create-superadmin.grant",
+      "subject": "system-scope:platform-admin/withSystemScope@main#create-superadmin.grant~0a1480e70608",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -139,7 +144,7 @@
     {
       "check": "D",
       "file": "scripts/create-superadmin.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@main#create-superadmin.promote",
+      "subject": "system-scope:platform-admin/withSystemScope@main#create-superadmin.promote~39216a233f7b",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -148,7 +153,7 @@
     {
       "check": "D",
       "file": "scripts/m17-calibrate.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@main#m17-calibrate.testUser",
+      "subject": "system-scope:platform-admin/withSystemScope@main#m17-calibrate.testUser~4a0aaa7b47b1",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -157,7 +162,7 @@
     {
       "check": "D",
       "file": "src/actions/user/export-data.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@exportUserData#gdpr-export.subjectRows",
+      "subject": "system-scope:subject-scoped/withSystemScope@exportUserData#gdpr-export.subjectRows~e2ddd3c13ed7",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -166,7 +171,7 @@
     {
       "check": "D",
       "file": "src/actions/user/export-data.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@recordAccessAudit#gdpr-export.accessAudit",
+      "subject": "system-scope:subject-scoped/withSystemScope@recordAccessAudit#gdpr-export.accessAudit~8a3f7e812cb5",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -175,7 +180,7 @@
     {
       "check": "D",
       "file": "src/actions/user/request-deletion.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@requestAccountDeletion#request-deletion.subjectAndMemberships",
+      "subject": "system-scope:subject-scoped/withSystemScope@requestAccountDeletion#request-deletion.subjectAndMemberships~5e07b74d7723",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -184,7 +189,7 @@
     {
       "check": "D",
       "file": "src/actions/user/request-deletion.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@requestAccountDeletion#request-deletion.soleOwnerCheck",
+      "subject": "system-scope:subject-scoped/withSystemScope@requestAccountDeletion#request-deletion.soleOwnerCheck~f57721a64b2d",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -193,7 +198,7 @@
     {
       "check": "D",
       "file": "src/actions/user/request-deletion.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@requestAccountDeletion#request-deletion.markUser",
+      "subject": "system-scope:subject-scoped/withSystemScope@requestAccountDeletion#request-deletion.markUser~7b00b2e38a67",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -202,7 +207,7 @@
     {
       "check": "D",
       "file": "src/actions/user/request-deletion.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@cancelAccountDeletion#cancel-deletion.subjectTenants",
+      "subject": "system-scope:subject-scoped/withSystemScope@cancelAccountDeletion#cancel-deletion.subjectTenants~d2c1b7d17de2",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -211,7 +216,7 @@
     {
       "check": "D",
       "file": "src/actions/user/request-deletion.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@cancelAccountDeletion#cancel-deletion.unmarkUser",
+      "subject": "system-scope:subject-scoped/withSystemScope@cancelAccountDeletion#cancel-deletion.unmarkUser~9bac3cdb6aca",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -220,7 +225,7 @@
     {
       "check": "D",
       "file": "src/actions/user/request-deletion.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@recordErasureAudit#request-deletion.erasureAudit",
+      "subject": "system-scope:subject-scoped/withSystemScope@recordErasureAudit#request-deletion.erasureAudit~f763b3ea1fe5",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -229,7 +234,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/(public)/portal/partner/[token]/page.tsx",
-      "subject": "system-scope:tenant-discovery/withSystemScope@generateMetadata#partner-portal.partByToken",
+      "subject": "system-scope:tenant-discovery/withSystemScope@generateMetadata#partner-portal.partByToken~cf3929e526bb",
       "count": 1,
       "kind": "system-scope",
       "class": "tenant-discovery",
@@ -238,7 +243,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/(public)/portal/partner/[token]/page.tsx",
-      "subject": "system-scope:tenant-discovery/withSystemScope@PartnerPortalPage#partner-portal.partByToken",
+      "subject": "system-scope:tenant-discovery/withSystemScope@PartnerPortalPage#partner-portal.partByToken~cf3929e526bb",
       "count": 1,
       "kind": "system-scope",
       "class": "tenant-discovery",
@@ -247,7 +252,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/audit/page.tsx",
-      "subject": "system-scope:platform-admin/withSystemScope@AdminAuditPage#admin-audit.list",
+      "subject": "system-scope:platform-admin/withSystemScope@AdminAuditPage#admin-audit.list~0b8547f7eb59",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -256,7 +261,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/cordis/actions.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@handleQueueK2Import#admin-cordis.k2_import.queued",
+      "subject": "system-scope:platform-admin/withSystemScope@handleQueueK2Import#admin-cordis.k2_import.queued~ff513180a8d6",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -265,7 +270,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/feedback/actions.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@triageFeedbackEntry#admin-feedback.triageWrite",
+      "subject": "system-scope:platform-admin/withSystemScope@triageFeedbackEntry#admin-feedback.triageWrite~97d82f11c9fc",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -274,7 +279,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/feedback/page.tsx",
-      "subject": "system-scope:platform-admin/withSystemScope@AdminFeedbackPage#admin-feedback.triageList",
+      "subject": "system-scope:platform-admin/withSystemScope@AdminFeedbackPage#admin-feedback.triageList~eb6d726e926b",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -283,7 +288,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/modules/actions.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@updateTenantModuleStatus#admin-modules.close-m18",
+      "subject": "system-scope:platform-admin/withSystemScope@updateTenantModuleStatus#admin-modules.close-m18~5efa1a006af7",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -292,7 +297,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/modules/page.tsx",
-      "subject": "system-scope:platform-admin/withSystemScope@AdminModulesPage#admin-modules.stateGrid",
+      "subject": "system-scope:platform-admin/withSystemScope@AdminModulesPage#admin-modules.stateGrid~740665423a42",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -301,7 +306,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/partner-search/actions.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@audit#<dynamic>",
+      "subject": "system-scope:platform-admin/withSystemScope@audit#<dynamic>~18d4fd05cf0e",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -310,7 +315,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/partner-search/actions.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@resolveUnmatchedOrganization#admin-partner-search.resolve",
+      "subject": "system-scope:platform-admin/withSystemScope@resolveUnmatchedOrganization#admin-partner-search.resolve~d7f73f1056c4",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -319,7 +324,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/tenants/page.tsx",
-      "subject": "system-scope:platform-admin/withSystemScope@AdminTenantsPage#admin-tenants.list",
+      "subject": "system-scope:platform-admin/withSystemScope@AdminTenantsPage#admin-tenants.list~87c46124c007",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -328,7 +333,7 @@
     {
       "check": "D",
       "file": "src/app/[locale]/admin/users/page.tsx",
-      "subject": "system-scope:platform-admin/withSystemScope@AdminUsersPage#admin-users.list",
+      "subject": "system-scope:platform-admin/withSystemScope@AdminUsersPage#admin-users.list~9d8a45999399",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -337,7 +342,7 @@
     {
       "check": "D",
       "file": "src/app/api/billing/portal/route.ts",
-      "subject": "system-scope:tenant-discovery/withSystemScope@POST#billing-portal.ownedTenantForUser",
+      "subject": "system-scope:tenant-discovery/withSystemScope@POST#billing-portal.ownedTenantForUser~5557b2212f07",
       "count": 1,
       "kind": "system-scope",
       "class": "tenant-discovery",
@@ -346,7 +351,7 @@
     {
       "check": "D",
       "file": "src/lib/ai/reservation-orphans.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScope@releaseOrphanReservations#ai-reservation-orphans.release",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@releaseOrphanReservations#ai-reservation-orphans.release~29eecbbc39a9",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -355,7 +360,7 @@
     {
       "check": "D",
       "file": "src/lib/api-auth.ts",
-      "subject": "system-scope:tenant-discovery/withSystemScope@authenticateApiKey#api-auth.keyByHash",
+      "subject": "system-scope:tenant-discovery/withSystemScope@authenticateApiKey#api-auth.keyByHash~57added3694a",
       "count": 1,
       "kind": "system-scope",
       "class": "tenant-discovery",
@@ -364,7 +369,7 @@
     {
       "check": "D",
       "file": "src/lib/auth.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@inIdentityScope#<dynamic>",
+      "subject": "system-scope:subject-scoped/withSystemScope@inIdentityScope#<dynamic>~ed98a5b87e64",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -382,7 +387,7 @@
     {
       "check": "D",
       "file": "src/lib/auth.ts",
-      "subject": "system-scope:tenant-discovery/withSystemScope@jwt#auth.jwt.membership",
+      "subject": "system-scope:tenant-discovery/withSystemScope@jwt#auth.jwt.membership~812dc8c4a8cc",
       "count": 1,
       "kind": "system-scope",
       "class": "tenant-discovery",
@@ -391,7 +396,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/internal-plan.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@listInternalPlans#internal-plan.listInternalPlans",
+      "subject": "system-scope:platform-admin/withSystemScope@listInternalPlans#internal-plan.listInternalPlans~01ab726ed92d",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -400,7 +405,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/lifetime-licence.ts",
-      "subject": "system-scope:platform-aggregate/withSystemScope@recordLifetimeLicence#lifetime-licence.highestSeq",
+      "subject": "system-scope:platform-aggregate/withSystemScope@recordLifetimeLicence#lifetime-licence.highestSeq~79ea72181666",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-aggregate",
@@ -409,7 +414,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/lifetime-licence.ts",
-      "subject": "system-scope:tenant-discovery/withSystemScope@findRecorded#lifetime-licence.findRecorded",
+      "subject": "system-scope:tenant-discovery/withSystemScope@findRecorded#lifetime-licence.findRecorded~de856f8636a3",
       "count": 1,
       "kind": "system-scope",
       "class": "tenant-discovery",
@@ -418,7 +423,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/pilot.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@listPilots#pilot.listPilots",
+      "subject": "system-scope:platform-admin/withSystemScope@listPilots#pilot.listPilots~a90d58bd1198",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -427,7 +432,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/plan-repository.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@listPlansForAdmin#plan-admin.listPlans",
+      "subject": "system-scope:platform-admin/withSystemScope@listPlansForAdmin#plan-admin.listPlans~9eeccb4505ef",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -436,7 +441,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/plan-repository.ts",
-      "subject": "system-scope:platform-aggregate/withSystemScope@listPlansForAdmin#plan-admin.liveCountByPlan",
+      "subject": "system-scope:platform-aggregate/withSystemScope@listPlansForAdmin#plan-admin.liveCountByPlan~c6722a2056b3",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-aggregate",
@@ -445,7 +450,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/plan-repository.ts",
-      "subject": "system-scope:platform-aggregate/withSystemScope@computePublishImpact#plan-admin.publishImpactCount",
+      "subject": "system-scope:platform-aggregate/withSystemScope@computePublishImpact#plan-admin.publishImpactCount~e0133accce5e",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-aggregate",
@@ -454,7 +459,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/plan-repository.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@publishVersion#plan-admin.publishVersion",
+      "subject": "system-scope:platform-admin/withSystemScope@publishVersion#plan-admin.publishVersion~3a020ae9f3f8",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -463,7 +468,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/plan-repository.ts",
-      "subject": "system-scope:platform-aggregate/withSystemScope@countLiveSubscriptions#plan-admin.countLiveSubscriptions",
+      "subject": "system-scope:platform-aggregate/withSystemScope@countLiveSubscriptions#plan-admin.countLiveSubscriptions~1a18d6a07271",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-aggregate",
@@ -472,7 +477,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/plan-repository.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@archivePlan#plan-admin.archivePlan",
+      "subject": "system-scope:platform-admin/withSystemScope@archivePlan#plan-admin.archivePlan~9ad3380353fb",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -481,7 +486,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/plan-repository.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@deletePlan#plan-admin.deletePlan",
+      "subject": "system-scope:platform-admin/withSystemScope@deletePlan#plan-admin.deletePlan~cc23ee0a2c5d",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -490,7 +495,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/plan-repository.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@setPlanVisibility#plan-admin.setPlanVisibility",
+      "subject": "system-scope:platform-admin/withSystemScope@setPlanVisibility#plan-admin.setPlanVisibility~591be1735156",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -499,7 +504,7 @@
     {
       "check": "D",
       "file": "src/lib/billing/stripe-event-retention.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScope@pruneOldStripeEvents#stripe-event-retention.prune",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@pruneOldStripeEvents#stripe-event-retention.prune~24b2b23bf570",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -508,7 +513,7 @@
     {
       "check": "D",
       "file": "src/lib/blog.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@adminWrite#<dynamic>",
+      "subject": "system-scope:platform-admin/withSystemScope@adminWrite#<dynamic>~701dbb23db13",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -517,7 +522,7 @@
     {
       "check": "D",
       "file": "src/lib/cookie-consent-record.ts",
-      "subject": "system-scope:cookie-consent/withSystemScopeOn@recordCookieConsent#cookie-consent.record",
+      "subject": "system-scope:cookie-consent/withSystemScopeOn@recordCookieConsent#cookie-consent.record~73c90155f00d",
       "count": 1,
       "kind": "system-scope",
       "class": "cookie-consent",
@@ -526,7 +531,7 @@
     {
       "check": "D",
       "file": "src/lib/cookie-consent-retention.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeOldCookieConsents#cookie-consent-retention.purge",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeOldCookieConsents#cookie-consent-retention.purge~5a7e96f03414",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -535,7 +540,7 @@
     {
       "check": "D",
       "file": "src/lib/email/first-contact-retention.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeOldFirstContacts#first-contact.purge",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeOldFirstContacts#first-contact.purge~fa54930e0cc2",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -544,7 +549,7 @@
     {
       "check": "D",
       "file": "src/lib/email/first-contact-store.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@decide#<dynamic>",
+      "subject": "system-scope:subject-scoped/withSystemScope@decide#<dynamic>~9e09f31a0b38",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -553,7 +558,7 @@
     {
       "check": "D",
       "file": "src/lib/email/first-contact-store.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@blockContact#first-contact.block",
+      "subject": "system-scope:subject-scoped/withSystemScope@blockContact#first-contact.block~c6205194c79a",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -562,7 +567,7 @@
     {
       "check": "D",
       "file": "src/lib/email/first-contact-store.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@unblockContactBySubject#first-contact.unblock",
+      "subject": "system-scope:subject-scoped/withSystemScope@unblockContactBySubject#first-contact.unblock~5a84e91df993",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -571,7 +576,7 @@
     {
       "check": "D",
       "file": "src/lib/email/opt-out-store.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@recordOptOut#email.opt-out.record",
+      "subject": "system-scope:subject-scoped/withSystemScope@recordOptOut#email.opt-out.record~5b48db42555b",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -580,7 +585,7 @@
     {
       "check": "D",
       "file": "src/lib/email/opt-out-store.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@resubscribeBlocked#email.opt-out.request",
+      "subject": "system-scope:subject-scoped/withSystemScope@resubscribeBlocked#email.opt-out.request~4a3584bc0050",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -589,7 +594,7 @@
     {
       "check": "D",
       "file": "src/lib/email/opt-out-store.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@liftOptOut#email.opt-out.resubscribe",
+      "subject": "system-scope:subject-scoped/withSystemScope@liftOptOut#email.opt-out.resubscribe~415c9b589e4b",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -598,7 +603,7 @@
     {
       "check": "D",
       "file": "src/lib/email/opt-out-store.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@isEmailOptedOut#email.opt-out.check",
+      "subject": "system-scope:subject-scoped/withSystemScope@isEmailOptedOut#email.opt-out.check~4d7b86867054",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -607,7 +612,7 @@
     {
       "check": "D",
       "file": "src/lib/expert-prereg/server/admin.ts",
-      "subject": "system-scope:platform-admin/withSystemScopeOn@listExpertPreRegistrations#expert-prereg.admin-list",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@listExpertPreRegistrations#expert-prereg.admin-list~f1652a2797ec",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -616,7 +621,7 @@
     {
       "check": "D",
       "file": "src/lib/expert-prereg/server/directory.ts",
-      "subject": "system-scope:expert-directory/withSystemScopeOn@listDirectoryExperts#expert-prereg.directory",
+      "subject": "system-scope:expert-directory/withSystemScopeOn@listDirectoryExperts#expert-prereg.directory~d6a37ff38558",
       "count": 1,
       "kind": "system-scope",
       "class": "expert-directory",
@@ -625,7 +630,7 @@
     {
       "check": "D",
       "file": "src/lib/expert-prereg/server/register.ts",
-      "subject": "system-scope:public-intake/withSystemScopeOn@registerExpertPreRegistration#expert-prereg.register",
+      "subject": "system-scope:public-intake/withSystemScopeOn@registerExpertPreRegistration#expert-prereg.register~30430ad2c4be",
       "count": 1,
       "kind": "system-scope",
       "class": "public-intake",
@@ -634,7 +639,7 @@
     {
       "check": "D",
       "file": "src/lib/expert-prereg/server/register.ts",
-      "subject": "system-scope:public-intake/withSystemScopeOn@registerExpertPreRegistration#expert-prereg.rollback",
+      "subject": "system-scope:public-intake/withSystemScopeOn@registerExpertPreRegistration#expert-prereg.rollback~e0e5598a2766",
       "count": 1,
       "kind": "system-scope",
       "class": "public-intake",
@@ -643,7 +648,7 @@
     {
       "check": "D",
       "file": "src/lib/expert-prereg/server/register.ts",
-      "subject": "system-scope:public-intake/withSystemScopeOn@registerExpertPreRegistration#expert-prereg.settle",
+      "subject": "system-scope:public-intake/withSystemScopeOn@registerExpertPreRegistration#expert-prereg.settle~524357a47046",
       "count": 1,
       "kind": "system-scope",
       "class": "public-intake",
@@ -652,7 +657,7 @@
     {
       "check": "D",
       "file": "src/lib/expert-prereg/server/retention.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeOldExpertPreRegistrations#expert-prereg-retention.purge",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeOldExpertPreRegistrations#expert-prereg-retention.purge~cc4697bb6e52",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -661,7 +666,7 @@
     {
       "check": "D",
       "file": "src/lib/expert-prereg/server/seats.ts",
-      "subject": "system-scope:platform-aggregate/withSystemScopeOn@getRemainingFounderSeats#expert-prereg.seats",
+      "subject": "system-scope:platform-aggregate/withSystemScopeOn@getRemainingFounderSeats#expert-prereg.seats~23809be03ca8",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-aggregate",
@@ -670,7 +675,7 @@
     {
       "check": "D",
       "file": "src/lib/expert-prereg/server/verify.ts",
-      "subject": "system-scope:public-intake/withSystemScopeOn@verifyExpertPreRegistration#expert-prereg.verify",
+      "subject": "system-scope:public-intake/withSystemScopeOn@verifyExpertPreRegistration#expert-prereg.verify~9c416b556cde",
       "count": 1,
       "kind": "system-scope",
       "class": "public-intake",
@@ -679,7 +684,7 @@
     {
       "check": "D",
       "file": "src/lib/feedback/digest-run.ts",
-      "subject": "system-scope:platform-aggregate/withSystemScope@collectDigestRows#feedback-digest.windowAndOpen",
+      "subject": "system-scope:platform-aggregate/withSystemScope@collectDigestRows#feedback-digest.windowAndOpen~babf45b6e381",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-aggregate",
@@ -688,7 +693,7 @@
     {
       "check": "D",
       "file": "src/lib/invitations/accept.ts",
-      "subject": "system-scope:tenant-discovery/withSystemScope@lookupInvitation#invitation-accept.byTokenHash",
+      "subject": "system-scope:tenant-discovery/withSystemScope@lookupInvitation#invitation-accept.byTokenHash~fd4fc46fbf30",
       "count": 1,
       "kind": "system-scope",
       "class": "tenant-discovery",
@@ -706,7 +711,7 @@
     {
       "check": "D",
       "file": "src/lib/invitations/retention.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeOldInvitations#invitation-retention.purge",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeOldInvitations#invitation-retention.purge~9d60090851ea",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -715,7 +720,7 @@
     {
       "check": "D",
       "file": "src/lib/jobs/tasks/alerts-daily.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScope@<module>#alerts-daily.enabledSearches",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@<module>#alerts-daily.enabledSearches~b9d117e9d3e1",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -724,7 +729,7 @@
     {
       "check": "D",
       "file": "src/lib/jobs/tasks/m4-weekly-summary.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScope@<module>#m4-weekly.dueActions",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@<module>#m4-weekly.dueActions~029887b5a0e9",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -733,7 +738,7 @@
     {
       "check": "D",
       "file": "src/lib/jobs/tasks/users-scheduled-deletion.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@purgeDueUsers#erasure-sweep.dueUsers",
+      "subject": "system-scope:subject-scoped/withSystemScope@purgeDueUsers#erasure-sweep.dueUsers~4deb72caaa91",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -742,7 +747,7 @@
     {
       "check": "D",
       "file": "src/lib/jobs/tasks/users-scheduled-deletion.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@purgeDueUsers#erasure-sweep.detachSubject",
+      "subject": "system-scope:subject-scoped/withSystemScope@purgeDueUsers#erasure-sweep.detachSubject~9c66857e61cc",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -751,7 +756,7 @@
     {
       "check": "D",
       "file": "src/lib/jobs/tasks/users-scheduled-deletion.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@purgeDueUsers#erasure-sweep.deleteUser",
+      "subject": "system-scope:subject-scoped/withSystemScope@purgeDueUsers#erasure-sweep.deleteUser~c5e0beb5c6ab",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -760,7 +765,7 @@
     {
       "check": "D",
       "file": "src/lib/jobs/tasks/users-scheduled-deletion.ts",
-      "subject": "system-scope:subject-scoped/withSystemScope@writeErasureAudit#erasure-sweep.erasureAudit",
+      "subject": "system-scope:subject-scoped/withSystemScope@writeErasureAudit#erasure-sweep.erasureAudit~a25f55da8af8",
       "count": 1,
       "kind": "system-scope",
       "class": "subject-scoped",
@@ -769,7 +774,7 @@
     {
       "check": "D",
       "file": "src/lib/k3-topic-stats/importer.ts",
-      "subject": "system-scope:platform-admin/withSystemScope@rescoreG0ForPrefixes#k3-topic-stats.rescoreG0ForPrefixes",
+      "subject": "system-scope:platform-admin/withSystemScope@rescoreG0ForPrefixes#k3-topic-stats.rescoreG0ForPrefixes~28d505b344fd",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -778,7 +783,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/province-route.ts",
-      "subject": "system-scope:platform-admin/withSystemScopeOn@listProvinceLeadRoutes#province-route.list",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@listProvinceLeadRoutes#province-route.list~e7ed7b9e853d",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -787,7 +792,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/province-route.ts",
-      "subject": "system-scope:platform-admin/withSystemScopeOn@listIntakeTenantOptions#province-route.tenant-options",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@listIntakeTenantOptions#province-route.tenant-options~78ea2a3088a8",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -796,7 +801,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/province-route.ts",
-      "subject": "system-scope:platform-admin/withSystemScopeOn@setProvinceLeadRoute#province-route.set",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@setProvinceLeadRoute#province-route.set~c3bbf5cce1c9",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -805,7 +810,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/province-route.ts",
-      "subject": "system-scope:platform-admin/withSystemScopeOn@deactivateProvinceLeadRoute#province-route.deactivate",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@deactivateProvinceLeadRoute#province-route.deactivate~1c1dbdf88169",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -814,7 +819,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/province-route.ts",
-      "subject": "system-scope:platform-admin/withSystemScopeOn@listUnmatchedLeads#province-route.unmatched",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@listUnmatchedLeads#province-route.unmatched~b1c8d42845f1",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -823,7 +828,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/public-lead-intake.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScopeOn@claimRoute#public-lead-intake.claim",
+      "subject": "system-scope:cross-tenant-job/withSystemScopeOn@claimRoute#public-lead-intake.claim~85baa503c2b5",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -832,7 +837,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/public-lead-intake.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScopeOn@markUnmatched#public-lead-intake.mark",
+      "subject": "system-scope:cross-tenant-job/withSystemScopeOn@markUnmatched#public-lead-intake.mark~a8cc72dfee14",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -841,7 +846,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/public-lead-intake.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScopeOn@releaseClaim#public-lead-intake.release",
+      "subject": "system-scope:cross-tenant-job/withSystemScopeOn@releaseClaim#public-lead-intake.release~464b29461e36",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -850,7 +855,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/public-lead-intake.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScopeOn@forwardPublicLead#public-lead-intake.read",
+      "subject": "system-scope:cross-tenant-job/withSystemScopeOn@forwardPublicLead#public-lead-intake.read~8a9d25c4c1ea",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -859,7 +864,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/public-lead-intake.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScopeOn@forwardPublicLead#public-lead-intake.reread",
+      "subject": "system-scope:cross-tenant-job/withSystemScopeOn@forwardPublicLead#public-lead-intake.reread~1a6c43ecf994",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -868,7 +873,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/public-lead.ts",
-      "subject": "system-scope:public-intake/withSystemScopeOn@submitPublicLead#public-lead.submit",
+      "subject": "system-scope:public-intake/withSystemScopeOn@submitPublicLead#public-lead.submit~9493f9385bb9",
       "count": 1,
       "kind": "system-scope",
       "class": "public-intake",
@@ -877,7 +882,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/public-lead.ts",
-      "subject": "system-scope:platform-admin/withSystemScopeOn@listPublicLeads#public-lead.admin-list",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@listPublicLeads#public-lead.admin-list~dea5ad8e0857",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -886,7 +891,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/public-lead.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeOldPublicLeads#public-lead-retention.purge",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeOldPublicLeads#public-lead-retention.purge~49e422ecb07a",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -895,7 +900,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/stuck-leads.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScopeOn@inStuckScope#stuck-leads.alert-scan",
+      "subject": "system-scope:cross-tenant-job/withSystemScopeOn@inStuckScope#stuck-leads.alert-scan~2fc5b2f22b5d",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -904,7 +909,7 @@
     {
       "check": "D",
       "file": "src/lib/leads/stuck-leads.ts",
-      "subject": "system-scope:platform-admin/withSystemScopeOn@inStuckScope#stuck-leads.list",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@inStuckScope#stuck-leads.list~53e7e403db37",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
@@ -913,7 +918,7 @@
     {
       "check": "D",
       "file": "src/lib/notifications/email-outbox.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScope@sendNotificationEmails#notification-email-outbox.pending",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@sendNotificationEmails#notification-email-outbox.pending~e47ec98c77b9",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -922,7 +927,7 @@
     {
       "check": "D",
       "file": "src/lib/notifications/retention.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScope@pruneNotificationStores#notifications-retention.prune",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@pruneNotificationStores#notifications-retention.prune~dc0914eeb76c",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -940,7 +945,7 @@
     {
       "check": "D",
       "file": "src/lib/relationships/stale-reminder.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScope@claimDigest#stale-reminder.claimDigest",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@claimDigest#stale-reminder.claimDigest~e67ed70ec2d8",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -949,7 +954,7 @@
     {
       "check": "D",
       "file": "src/lib/relationships/stale-reminder.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScope@releaseDigest#stale-reminder.releaseDigest",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@releaseDigest#stale-reminder.releaseDigest~916c568f2271",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -976,7 +981,7 @@
     {
       "check": "D",
       "file": "src/modules/m11/server/actions.ts",
-      "subject": "system-scope:tenant-discovery/withSystemScope@addBudgetLineByToken#m11.partByMagicToken",
+      "subject": "system-scope:tenant-discovery/withSystemScope@addBudgetLineByToken#m11.partByMagicToken~f468220791a5",
       "count": 1,
       "kind": "system-scope",
       "class": "tenant-discovery",
@@ -985,7 +990,7 @@
     {
       "check": "D",
       "file": "src/modules/m17/server/retention.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeExpiredInterregText#m17-text-retention.purge",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@purgeExpiredInterregText#m17-text-retention.purge~566115441b18",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",
@@ -994,7 +999,7 @@
     {
       "check": "D",
       "file": "src/modules/m17/server/stale-runs.ts",
-      "subject": "system-scope:cross-tenant-job/withSystemScope@releaseStaleRuns#m17-stale-runs.release",
+      "subject": "system-scope:cross-tenant-job/withSystemScope@releaseStaleRuns#m17-stale-runs.release~3dbacfc97621",
       "count": 1,
       "kind": "system-scope",
       "class": "cross-tenant-job",

@@ -57,7 +57,9 @@
  *   one way to make a finding disappear. So every `withSystemScope(` in src/**
  *   is a finding in its own right, keyed by purpose, helper and the enclosing
  *   named function (`system-scope:<purpose>/<helper>@<fn>`, NG-593) — never by
- *   line, so an edit above the call does not move the key — and has to be
+ *   line, so an edit above the call does not move the key — plus a digest of
+ *   its argument list (`~<digest>`, NG-592 round 2), so a changed callback body
+ *   is a new key and the old reason goes stale — and has to be
  *   recorded in the baseline with `kind: "system-scope"` and a written reason.
  *   The gate refuses a check-D entry recorded under any other kind, and refuses
  *   a check-A/B/C entry recorded as "system-scope", so a bypass cannot be
@@ -178,6 +180,7 @@
  *    sites, and only a `tx.<model>` written in the block is judged here.
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Prisma } from '@prisma/client';
@@ -227,6 +230,13 @@ export interface BaselineComparison<E extends BaselineKey> {
   introduced: Finding[];
   grown: { entry: E; found: Finding[] }[];
   shrunk: { entry: E; found: number }[];
+  /**
+   * NG-592 round 2: an entry whose call is still in the tree but whose body digest
+   * changed. The old entry no longer matches, and its reason was written for the old
+   * body. Every such finding is also in `introduced`; this list only says WHICH entry
+   * went stale, so the gate can say so. Never auto-renewed: a new entry needs a reason.
+   */
+  stale: { entry: E; replacedBy: Finding[] }[];
   /** Entries for a check in NEVER_BASELINED: the gate fails on each. */
   unbaselinable: E[];
 }
@@ -267,7 +277,23 @@ export function compareToBaseline<E extends BaselineKey>(
     const found = actual.get(key)?.length ?? 0;
     if (found < entry.count) shrunk.push({ entry, found });
   }
-  return { introduced, grown, shrunk, unbaselinable };
+
+  // Stale: an entry no finding matches any more, and an introduced finding that has its
+  // base (check|file|purpose|helper|function|context) but a different body digest.
+  // A still-matching entry is never stale: an unchanged call does not go bad because a
+  // sibling call changed.
+  const staleOf = new Map<string, { entry: E; replacedBy: Finding[] }>();
+  for (const f of introduced) {
+    const base = `${f.check}|${f.file}|${subjectBase(f.subject)}`;
+    for (const [key, entry] of expected) {
+      if (actual.has(key) || `${entry.check}|${entry.file}|${subjectBase(entry.subject)}` !== base) continue;
+      const slot = staleOf.get(key) ?? { entry, replacedBy: [] };
+      slot.replacedBy.push(f);
+      staleOf.set(key, slot);
+    }
+  }
+  const stale = [...staleOf.values()];
+  return { introduced, grown, shrunk, stale, unbaselinable };
 }
 
 export interface Finding {
@@ -828,6 +854,45 @@ function contextAfterPurpose(window: string, purposeMatch: RegExpExecArray | nul
 }
 
 /**
+ * NG-592 review round 2 (B-1 / B-4): a short digest of the call's whole argument
+ * list — the callback body included. The key used to hold only the purpose, helper,
+ * function and context literal, so a body change under the same literal stayed
+ * green. The digest closes that. It is taken over TOKENS, not characters: comments
+ * and whitespace are trivia and drop out, so a line shift, a reflowed argument list
+ * or a prettier-added trailing comma keeps the digest; a string literal is one token
+ * and keeps its exact text (`'a  b'` is not `'a b'`); a changed address, query or
+ * callee changes it, and the old entry goes stale. `raw` is the file as written,
+ * `code` has strings and comments blanked (length preserved) so a paren inside a
+ * literal cannot close the call early. `open` is the offset of the call's `(`.
+ */
+export function callArgsDigest(raw: string, code: string, open: number): string {
+  const close = closingParen(code, open);
+  const text = raw.slice(open, close < 0 ? raw.length : close + 1);
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, text);
+  const tokens: string[] = [];
+  const kinds: ts.SyntaxKind[] = [];
+  for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFileToken; kind = scanner.scan()) {
+    tokens.push(scanner.getTokenText());
+    kinds.push(kind);
+  }
+  const closers: ReadonlySet<ts.SyntaxKind> = new Set([
+    ts.SyntaxKind.CloseParenToken,
+    ts.SyntaxKind.CloseBracketToken,
+    ts.SyntaxKind.CloseBraceToken,
+  ]);
+  // A trailing comma before a closer is formatting (prettier adds it), not meaning.
+  const kept = tokens.filter(
+    (_, i) => !(kinds[i] === ts.SyntaxKind.CommaToken && closers.has(kinds[i + 1] ?? ts.SyntaxKind.EndOfFileToken))
+  );
+  return createHash('sha256').update(kept.join(' ')).digest('hex').slice(0, 12);
+}
+
+/** The key without its body digest: the part that names WHAT is called and WHERE. */
+export function subjectBase(subject: string): string {
+  return subject.replace(/~[0-9a-f]{12}$/, '');
+}
+
+/**
  * CHECK D for one file: every sanctioned cross-tenant write or read, counted.
  * Whole-file, because the purpose can sit on the next line. Pure over the text
  * it is given, so the fixture tests can drive it without a repository.
@@ -846,6 +911,7 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
   // copy both map 1:1 onto `raw` (blanking and decoding both preserve length
   // only up to the rawAt map, handled at each use below).
   const fnAt = (rawAt: number) => enclosingFunctionName(sourceFile, rawAt);
+  const commentsRaw = blankComments(raw);
 
   // The home file's own withSystemScope delegation is not a call site (as before).
   for (const m of isHome ? [] : blanked.matchAll(SYSTEM_SCOPE_CALL)) {
@@ -859,11 +925,13 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
     const purpose = found && KNOWN_PURPOSES.has(found) ? found : 'unreadable-purpose';
     const helper = (m[0] ?? '').replace(/\s*\($/, '');
     const context = contextAfterPurpose(window, purposeMatch);
+    // The `(` closing the match is the call's own open paren (the pattern ends in `\(`).
+    const digest = callArgsDigest(raw, blanked, at + m[0].length - 1);
     out.push({
       check: 'D',
       file,
       line,
-      subject: `system-scope:${purpose}/${helper}@${fnAt(at)}#${context}`,
+      subject: `system-scope:${purpose}/${helper}@${fnAt(at)}#${context}~${digest}`,
       text: textAt(line),
     });
   }
@@ -875,7 +943,6 @@ export function sanctionedEscapeFindings(file: string, raw: string, codeLines: r
   // N-5: escapes are decoded AFTER comment blanking, never before. Decoding first
   // would let `'\x2f\x2f'` manufacture a `//` that blankComments then reads as a
   // comment, blanking the code after it. Length is preserved, so lines still match.
-  const commentsRaw = blankComments(raw);
   const scan = decodeStringEscapes(commentsRaw);
   const commentsOnly = scan.text;
   // Line numbers come from the raw-length copy: decoding moved the offsets, the newlines did not move.
