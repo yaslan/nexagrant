@@ -197,7 +197,7 @@ function main(): void {
    * BLIND entries are refused outright and never match a finding (NG-601 B-2): a file the
    * scanner could not read past has no call site a reason could cover.
    */
-  const { introduced, grown, shrunk, unbaselinable } = compareToBaseline(
+  const { introduced, grown, shrunk, stale, unbaselinable } = compareToBaseline(
     result.findings,
     baseline.entries
   );
@@ -205,7 +205,7 @@ function main(): void {
   if (asJson) {
     console.log(
       JSON.stringify(
-        { filesScanned: result.filesScanned, findings: result.findings, introduced, grown, shrunk },
+        { filesScanned: result.filesScanned, findings: result.findings, introduced, grown, shrunk, stale },
         null,
         2
       )
@@ -236,7 +236,7 @@ function main(): void {
   console.log(
     `Scanned ${result.filesScanned} tracked source files in src/** against ` +
       `${result.models.length} tenant-scoped models, and ${result.scriptFilesScanned} ` +
-      'operator scripts in scripts/** for CHECK D.'
+      'operator scripts and seeders in scripts/** and prisma/** for CHECK D.'
   );
   console.log(
     `  ${result.findings.length} call site(s) outside a tenant scope; ` +
@@ -276,6 +276,29 @@ function main(): void {
       '  BLIND means the scanner could not read the rest of the file, so every check\n' +
         '  after that point is silent there. No reason can cover call sites nobody saw:\n' +
         '  remove the entry and fix the file (see CHECK BLIND below).'
+    );
+  }
+
+  // NG-592 round 2: a call whose body changed under an unchanged purpose/helper/function/
+  // context literal. Its old entry is STALE: the reason was written for the old body.
+  // The gate names the entry and asks for a new one; it does not carry the reason over.
+  if (stale.length > 0) {
+    failed = true;
+    console.error(`\n❌ ${stale.length} baseline entr${stale.length === 1 ? 'y is' : 'ies are'} stale (bayat): the call's body changed.`);
+    for (const s of stale) {
+      console.error(`\n  stale entry  ${s.entry.file} — ${s.entry.subject}`);
+      console.error(`  its reason was written for the old body; it is not copied to the new key:`);
+      console.error(`      ${s.entry.reason}`);
+      for (const f of s.replacedBy) console.error(`  new key      ${f.file}:${f.line} — ${f.subject}`);
+    }
+    console.error(
+      '\n  If the body change is legitimate, the reason has to be written again:\n' +
+        `    1. delete the stale entry from ${BASELINE_PATH}\n` +
+        '    2. add an entry for the new key with kind "system-scope" and a reason written\n' +
+        '       for the NEW body (what it does now and why it may cross the scope). The old\n' +
+        '       reason is not carried over, and `--prune` never creates an entry.\n' +
+        '    3. commit the baseline with the change. A body change that was not meant to\n' +
+        '       happen is a finding: revert it.'
     );
   }
 
@@ -379,7 +402,11 @@ function main(): void {
     );
     const byPurpose = new Map<string, { files: number; sites: number }>();
     for (const e of escapes) {
-      const purpose = e.entry.subject.replace(/^system-scope:/, '');
+      // Subject is `system-scope:<purpose>/<helper>@<fn>` or `identity-create:<kind>@<fn>` (NG-593):
+      // the summary groups by purpose / identity kind, so the function name stays in the baseline only.
+      const purpose = e.entry.subject.startsWith('system-scope:')
+        ? (e.entry.subject.slice('system-scope:'.length).split('/')[0] ?? '')
+        : e.entry.subject.replace(/@.*$/, '');
       const acc = byPurpose.get(purpose) ?? { files: 0, sites: 0 };
       acc.files += 1;
       acc.sites += e.live;

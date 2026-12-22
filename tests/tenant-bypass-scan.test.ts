@@ -15,6 +15,7 @@ import {
   qualifyingBindAt,
   sanctionedEscapeFindings,
   scan,
+  subjectBase,
   tenantScopedRelations,
   type Finding,
   type ScanResult,
@@ -142,7 +143,7 @@ export async function broken(tenantId: string, userId: string) {
     const r = scanOne(fixed);
     expect(ofFamilyE(r)).toEqual([]);
     // The escape itself is CHECK D's, counted so it stays sanctioned — unchanged.
-    expect(ofCheck(r, 'D').map((f) => f.subject)).toEqual(['system-scope:platform-admin']);
+    expect(ofCheck(r, 'D').map((f) => subjectBase(f.subject))).toEqual(['system-scope:platform-admin/withSystemScope@broken#fixture']);
   });
 
   test('the callback parameter is read from the block, not assumed to be `tx`', () => {
@@ -719,6 +720,7 @@ describe('NG-601 — the baseline cannot cover a BLIND finding (P7)', () => {
       introduced: [],
       grown: [],
       shrunk: [],
+      stale: [],
       unbaselinable: [],
     });
     expect(compareToBaseline([f(1), f(2)], [entry]).grown).toHaveLength(1);
@@ -811,10 +813,10 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
   const dScan = (file: string, source: string) =>
     sanctionedEscapeFindings(file, source, blankNonCode(source).split('\n'));
 
-  test('a helper call in src is a finding, keyed identity-create:helper', () => {
+  test('a helper call in src is a finding, keyed identity-create:helper@<enclosing fn>', () => {
     const src = `export async function f(tx) {\n  return createIdentityUserIn(tx, { email: 'a@b.c' });\n}\n`;
     const found = dScan('src/lib/fixture.ts', src);
-    expect(found.map((f) => [f.check, f.line, f.subject])).toEqual([['D', 2, 'identity-create:helper']]);
+    expect(found.map((f) => [f.check, f.line, f.subject])).toEqual([['D', 2, 'identity-create:helper@f']]);
   });
 
   test('the helper named in a comment is not a call', () => {
@@ -851,11 +853,11 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
   test('N-1: a string holding a call shape is a helper finding (fail-closed; a string is not a comment)', () => {
     const src = "export const doc = 'createIdentityUserIn(tx, x)';\n";
     expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([
-      [1, 'identity-create:helper'],
+      [1, 'identity-create:helper@<module>'],
     ]);
   });
 
-  test('raw SQL in a template literal is a finding, keyed identity-create:sql', () => {
+  test('raw SQL in a template literal is a finding, keyed identity-create:sql@<enclosing fn>', () => {
     const src = [
       'export async function f(tx) {',
       '  return tx.$queryRaw`',
@@ -864,7 +866,7 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
       '',
     ].join('\n');
     const found = dScan('scripts/fixture.ts', src);
-    expect(found.map((f) => [f.check, f.line, f.subject])).toEqual([['D', 3, 'identity-create:sql']]);
+    expect(found.map((f) => [f.check, f.line, f.subject])).toEqual([['D', 3, 'identity-create:sql@f']]);
   });
 
   test('the SQL name in a comment line is not a call', () => {
@@ -891,8 +893,8 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
     ].join('\n');
     const found = dScan('src/lib/system-scope.ts', src);
     expect(found.map((f) => [f.line, f.subject])).toEqual([
-      [4, 'identity-create:helper'],
-      [2, 'identity-create:sql'],
+      [4, 'identity-create:helper@z'],
+      [2, 'identity-create:sql@createIdentityUserIn'],
     ]);
   });
 
@@ -934,7 +936,7 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
       '',
     ].join('\n');
     const found = dScan('scripts/fixture.ts', src);
-    expect(found.map((f) => [f.line, f.subject])).toEqual([[3, 'identity-create:sql']]);
+    expect(found.map((f) => [f.line, f.subject])).toEqual([[3, 'identity-create:sql@f']]);
   });
 
   test('B-3: a SQL name built at run time from a prefix is a finding (identity-create:sql-dynamic)', () => {
@@ -978,7 +980,7 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
       '}',
       '',
     ].join('\n');
-    expect(dScan('scripts/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[2, 'identity-create:sql']]);
+    expect(dScan('scripts/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[2, 'identity-create:sql@f']]);
   });
 
   test('N-5: an escaped backslash is not an escape — "\\\\u0063reate…" is text, not the helper name', () => {
@@ -988,18 +990,18 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
 
   test('N-5: an escaped identifier in code (JS allows \\u in identifiers) is decoded too', () => {
     const src = 'export const p = (tx) => \\u0063reateIdentityUserIn(tx, {});\n';
-    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[1, 'identity-create:helper']]);
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[1, 'identity-create:helper@p']]);
   });
 
   test('N-5: a decoded "//" in a string does not blank the code after it (decode runs after comment blanking)', () => {
     const src = "export const s = '\\x2f\\x2f'; export const p = (tx) => createIdentityUserIn(tx, {});\n";
-    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[1, 'identity-create:helper']]);
+    expect(dScan('src/lib/fixture.ts', src).map((f) => [f.line, f.subject])).toEqual([[1, 'identity-create:helper@p']]);
   });
 
   test('a new caller of the helper turns the gate red: scan() reports it as a fresh CHECK D finding', () => {
     const r = scanOne(`export const p = (tx) => createIdentityUserIn(tx, { email: 'a@b.c' });\n`, 'src/lib/new-caller.ts');
     const d = r.findings.filter((f) => f.check === 'D');
-    expect(d.map((f) => [f.file, f.subject])).toEqual([['src/lib/new-caller.ts', 'identity-create:helper']]);
+    expect(d.map((f) => [f.file, f.subject])).toEqual([['src/lib/new-caller.ts', 'identity-create:helper@p']]);
   });
 
   test('scripts/*.ts is read for CHECK D (nested too), and only for CHECK D', () => {
@@ -1013,11 +1015,157 @@ describe('CHECK D — identity path (createIdentityUserIn / identity_create_user
     );
     expect(r.scriptFilesScanned).toBe(3);
     expect(r.filesScanned).toBe(0);
-    const d = r.findings.map((f) => `${f.file}|${f.check}|${f.subject}`).sort();
+    const d = r.findings.map((f) => `${f.file}|${f.check}|${subjectBase(f.subject)}`).sort();
     expect(d).toEqual([
-      'scripts/nested/deep.ts|D|identity-create:helper',
-      'scripts/op.ts|D|identity-create:helper',
-      'scripts/op.ts|D|system-scope:platform-admin',
+      'scripts/nested/deep.ts|D|identity-create:helper@d',
+      'scripts/op.ts|D|identity-create:helper@op',
+      'scripts/op.ts|D|system-scope:platform-admin/withSystemScope@op#op.x',
     ]);
+  });
+});
+
+/**
+ * NG-593: the CHECK D baseline key is the call's purpose, helper and enclosing
+ * named function, never its line. A line shift above the call is invisible; a
+ * move into another function is a new key (red); a new call in the same
+ * function is a count rise (red, by the existing ratchet).
+ */
+describe('NG-593 — CHECK D keys a sanctioned call by enclosing function, not by line', () => {
+  // The key without its body digest: these tests pin WHAT is called and WHERE. The digest
+  // has its own tests below (NG-592 round 2).
+  const dKeys = (file: string, source: string) =>
+    sanctionedEscapeFindings(file, source, blankNonCode(source).split('\n')).map((f) => subjectBase(f.subject));
+
+  const WRAP = (body: string) =>
+    `export async function seedUser(tx) {\n  return withSystemScope('platform-admin', 'fixture', (t) => ${body});\n}\n`;
+
+  test('a line shift above the call keeps the key (an unrelated edit does not red the gate)', () => {
+    const base = WRAP('t.user.findMany()');
+    const shifted = `// unrelated header comment\nimport x from 'y';\n\n${base}`;
+    expect(dKeys('prisma/fixture.ts', shifted)).toEqual(dKeys('prisma/fixture.ts', base));
+    expect(dKeys('prisma/fixture.ts', base)).toEqual(['system-scope:platform-admin/withSystemScope@seedUser#fixture']);
+  });
+
+  test('moving the call into another named function changes the key (red as introduced)', () => {
+    const inSeed = WRAP('t.user.findMany()');
+    const inOther = inSeed.replace('export async function seedUser', 'export async function otherFn');
+    expect(dKeys('prisma/fixture.ts', inOther)).toEqual(['system-scope:platform-admin/withSystemScope@otherFn#fixture']);
+    expect(dKeys('prisma/fixture.ts', inOther)).not.toEqual(dKeys('prisma/fixture.ts', inSeed));
+  });
+
+  test('a changed purpose on the same call is a new key', () => {
+    const base = WRAP('t.user.findMany()');
+    const other = base.replace("'platform-admin'", "'platform-aggregate'");
+    expect(dKeys('prisma/fixture.ts', other)).toEqual(['system-scope:platform-aggregate/withSystemScope@seedUser#fixture']);
+  });
+
+  test('a call in an arrow bound to a const is keyed by that const name', () => {
+    const src = "export const seedRoles = async (tx) => withSystemScope('platform-admin', 'f', (t) => t.user.findMany());\n";
+    expect(dKeys('prisma/fixture.ts', src)).toEqual(['system-scope:platform-admin/withSystemScope@seedRoles#f']);
+  });
+
+  test('a top-level call is keyed <module>, and the helper name is part of the key', () => {
+    const src = "withSystemScopeOn(prisma, 'platform-admin', 'f', (t) => t.user.findMany());\n";
+    expect(dKeys('prisma/fixture.ts', src)).toEqual(['system-scope:platform-admin/withSystemScopeOn@<module>#f']);
+  });
+
+  test('two calls in one function with different contexts get different keys (NG-592 B-1)', () => {
+    const src = [
+      'export async function seedBoth(tx) {',
+      "  await withSystemScope('platform-admin', 'a', (t) => t.user.findMany());",
+      "  await withSystemScope('platform-admin', 'b', (t) => t.user.findMany());",
+      '}',
+      '',
+    ].join('\n');
+    expect(dKeys('prisma/fixture.ts', src)).toEqual([
+      'system-scope:platform-admin/withSystemScope@seedBoth#a',
+      'system-scope:platform-admin/withSystemScope@seedBoth#b',
+    ]);
+  });
+
+  test('a dynamic context (variable or template) is keyed <dynamic>, never guessed', () => {
+    const src = "export async function seedDyn(tx, ctx) {\n  return withSystemScope('platform-admin', ctx, (t) => t.user.findMany());\n}\n";
+    expect(dKeys('prisma/fixture.ts', src)).toEqual([
+      'system-scope:platform-admin/withSystemScope@seedDyn#<dynamic>',
+    ]);
+  });
+
+  test('a call on the sanctioned path inside a class method is keyed by the method name', () => {
+    const src = [
+      'export class Seeder {',
+      "  async run(tx) { return withSystemScope('platform-admin', 'f', (t) => t.user.findMany()); }",
+      '}',
+      '',
+    ].join('\n');
+    expect(dKeys('prisma/fixture.ts', src)).toEqual(['system-scope:platform-admin/withSystemScope@run#f']);
+  });
+});
+
+/**
+ * NG-592: prisma/*.ts is read for CHECK D, as scripts/*.ts is. Its seeders run as
+ * the operator role, so a bare singleton read there is not judged (A/B/C/E stay
+ * src/**), but a sanctioned cross-tenant escape there is counted.
+ */
+describe('NG-592 B-1/O-4 — a call swap inside one function changes its key', () => {
+  // The key without its body digest: these tests pin WHAT is called and WHERE. The digest
+  // has its own tests below (NG-592 round 2).
+  const dKeys = (file: string, source: string) =>
+    sanctionedEscapeFindings(file, source, blankNonCode(source).split('\n')).map((f) => subjectBase(f.subject));
+
+  test('delete one call and add a same-purpose, same-helper call in the same function: the key set changes', () => {
+    const before = [
+      'export async function seedUsers(tx) {',
+      "  await withSystemScope('platform-admin', 'seed.reviewer1', (t) => t.user.upsert({ where: { id: '1' }, update: {}, create: { id: '1' } }));",
+      "  await withSystemScope('platform-admin', 'seed.reviewer2', (t) => t.user.upsert({ where: { id: '2' }, update: {}, create: { id: '2' } }));",
+      '}',
+      '',
+    ].join('\n');
+    const after = before.replace('seed.reviewer2', 'seed.probe');
+    const kBefore = dKeys('prisma/fixture.ts', before);
+    const kAfter = dKeys('prisma/fixture.ts', after);
+    expect(kBefore).toEqual([
+      'system-scope:platform-admin/withSystemScope@seedUsers#seed.reviewer1',
+      'system-scope:platform-admin/withSystemScope@seedUsers#seed.reviewer2',
+    ]);
+    expect(kAfter).toEqual([
+      'system-scope:platform-admin/withSystemScope@seedUsers#seed.reviewer1',
+      'system-scope:platform-admin/withSystemScope@seedUsers#seed.probe',
+    ]);
+    // The removed key is absent from the new set: a baseline entry for reviewer2 is no longer covered.
+    expect(kAfter).not.toContain('system-scope:platform-admin/withSystemScope@seedUsers#seed.reviewer2');
+  });
+});
+
+describe('NG-592 — prisma/*.ts is read for CHECK D', () => {
+  test('a withSystemScope call in a seeder is a CHECK D finding', () => {
+    const r = scan(
+      fixtureRepo({
+        'prisma/seed-fixture.ts': `export async function seedX(tx) {\n  return withSystemScope('platform-admin', 'seed-fixture.x', (t) => t.user.upsert({ where: { id: '1' }, update: {}, create: { id: '1' } }));\n}\n`,
+      })
+    );
+    expect(r.scriptFilesScanned).toBe(1);
+    expect(r.findings.map((f) => `${f.file}|${f.check}|${subjectBase(f.subject)}`)).toEqual([
+      'prisma/seed-fixture.ts|D|system-scope:platform-admin/withSystemScope@seedX#seed-fixture.x',
+    ]);
+  });
+
+  test('a new identity write in a seeder is a CHECK D finding (the identity path is read there too)', () => {
+    const r = scan(
+      fixtureRepo({
+        'prisma/seed-fixture.ts': `export async function seedUser(tx) {\n  return createIdentityUserIn(tx, { email: 'a@b.c' });\n}\n`,
+      })
+    );
+    expect(r.findings.map((f) => `${f.file}|${f.check}|${f.subject}`)).toEqual([
+      'prisma/seed-fixture.ts|D|identity-create:helper@seedUser',
+    ]);
+  });
+
+  test('a bare singleton read in a seeder is NOT judged (operator path, as scripts/)', () => {
+    const r = scan(
+      fixtureRepo({
+        'prisma/seed-bare.ts': `export const b = prisma.tenant.findMany({ include: { users: true } });\n`,
+      })
+    );
+    expect(r.findings).toEqual([]);
   });
 });
