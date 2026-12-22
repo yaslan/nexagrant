@@ -11,6 +11,8 @@ import { NextRequest } from 'next/server';
 
 const recordCookieConsent = vi.fn(async () => ({ kind: 'created' as const }));
 vi.mock('@/lib/cookie-consent-record', () => ({ recordCookieConsent }));
+const loggerError = vi.fn();
+vi.mock('@/lib/logger', () => ({ logger: { error: loggerError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
 
 const VALID = {
   choice: 'accept_all',
@@ -106,5 +108,7 @@ describe('POST /api/cookie-consent — endpoint limits (NG-9 B-1)', () => {
     expect(res.status).toBe(503);
     expect(await res.json()).toEqual({ error: 'busy' });
     expect(recordCookieConsent).toHaveBeenCalledTimes(1);
+    // The loss is logged at error level, the same level as the 500 path (NG-614 K-2).
+    expect(loggerError).toHaveBeenCalledWith('cookie consent not stored: database busy');
   });
 });

@@ -58,8 +58,9 @@ export async function POST(req: NextRequest) {
     if (result.kind === 'invalid') return NextResponse.json({ error: 'invalid' }, { status: 400 });
     if (result.kind === 'busy') {
       // NG-614: nothing was stored for this save. The browser does not retry it (its request is
-      // fire-and-forget); the choice stays in its local storage. The warning keeps the loss visible.
-      logger.warn('cookie consent not stored: database busy');
+      // fire-and-forget); the choice stays in its local storage. Logged at error level, as the 500 path
+      // is, so the loss is as visible as before (NG-614 K-2). No alert or metric is added here.
+      logger.error('cookie consent not stored: database busy');
       return internalError({ error: 'busy' }, { status: 503 });
     }
     return NextResponse.json({ error: 'rate_limited' }, { status: 429 });
