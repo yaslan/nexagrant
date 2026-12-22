@@ -68,13 +68,14 @@ import {
 } from './rls-models';
 import { publicExecutableFunctions } from './public-execute';
 import { withRoleDdlLock } from './role-ddl-lock';
+import { claimProbeRole, PROBE_ROLE_PREFIX, sweepOrphanProbeRoles } from './probe-role-sweep';
 
 /**
  * NG-547: the probe role is cluster-wide, so each run gets its own name. A fixed name let one run drop
  * the role another run on the same cluster was measuring with. The name is built from this process's
  * pid plus random bytes, so it is a plain identifier (safe to interpolate into the DDL below).
+ * NG-597: the owner lock and the sweep of killed runs' leftovers live in probe-role-sweep.ts.
  */
-const PROBE_ROLE_PREFIX = 'rls_verify_probe';
 
 /** Reserved tenant ids for the write probe. Every row written is rolled back. */
 const PROBE_TENANT_A = 'rls-verify-probe-a';
@@ -172,14 +173,8 @@ async function tryConnection(url: string, source: string): Promise<Measurer | nu
 async function createProbeRole(admin: pg.Client, adminUrl: string): Promise<Measurer | null> {
   const PROBE_ROLE = `${PROBE_ROLE_PREFIX}_${process.pid}_${randomBytes(4).toString('hex')}`;
   const password = randomBytes(24).toString('base64url');
-  // Roles left by crashed runs are reported, never dropped: one with this prefix may belong to a run in progress.
-  const { rows: stale } = await admin.query<{ rolname: string }>(
-    'select rolname from pg_roles where rolname like $1 and rolname <> $2',
-    [`${PROBE_ROLE_PREFIX}\\_%`, PROBE_ROLE]
-  );
-  if (stale.length > 0) {
-    console.log(`   ⚠ ${stale.length} geçici ölçüm rolü önceki koşudan kalmış (silinmedi): ${stale.map((r) => r.rolname).join(', ')}`);
-  }
+  // The owner lock is taken before CREATE ROLE, so the sweep above can never see this role unowned.
+  const releaseOwner = await claimProbeRole(adminUrl, PROBE_ROLE);
   // NG-575: CREATE ROLE, GRANT and DROP ROLE write cluster-wide catalog rows, so two runs at once
   // fail with "tuple concurrently updated". They take the same lock setup-rls-role.ts takes.
   const drop = () =>
@@ -192,6 +187,11 @@ async function createProbeRole(admin: pg.Client, adminUrl: string): Promise<Meas
           END IF;
         END $$;`);
     });
+  // Drop failures are reported (a silent leak is what NG-547 has to catch), then the owner lock is released.
+  const dropAndRelease = async () => {
+    await drop().catch((e) => console.log(`   ⚠ geçici ölçüm rolü düşürülemedi: ${PROBE_ROLE} — ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`));
+    await releaseOwner();
+  };
 
   try {
     await withRoleDdlLock(adminUrl, async () => {
@@ -220,7 +220,7 @@ async function createProbeRole(admin: pg.Client, adminUrl: string): Promise<Meas
     });
   } catch (e) {
     console.log(`   geçici ölçüm rolü kurulamadı: ${e instanceof Error ? e.message : String(e)}`);
-    await drop().catch(() => {});
+    await dropAndRelease();
     return null;
   }
 
@@ -230,14 +230,14 @@ async function createProbeRole(admin: pg.Client, adminUrl: string): Promise<Meas
 
   const measurer = await tryConnection(url.toString(), `geçici rol ${PROBE_ROLE}`);
   if (!measurer) {
-    await drop().catch(() => {});
+    await dropAndRelease();
     return null;
   }
   return {
     ...measurer,
     cleanup: async () => {
       await measurer.cleanup();
-      await drop().catch(() => {});
+      await dropAndRelease();
     },
   };
 }
@@ -249,6 +249,16 @@ async function acquireMeasurer(
   adminUrl: string,
   dotenv: Record<string, string>
 ): Promise<Measurer | null> {
+  // NG-597: leftovers of killed runs are swept on every run, whichever measurer is used (a configured
+  // DATABASE_URL_RLS_TEST creates no probe role, so the sweep cannot live only in createProbeRole).
+  // A role with a live session or a live owner lock is kept.
+  const swept = await sweepOrphanProbeRoles(adminUrl);
+  if (swept.dropped.length > 0) {
+    console.log(`   önceki koşudan kalan ${swept.dropped.length} geçici ölçüm rolü düşürüldü: ${swept.dropped.join(', ')}`);
+  }
+  for (const k of swept.kept) {
+    console.log(`   ⚠ geçici ölçüm rolü atlandı (${k.reason === 'session' ? 'oturumu açık' : k.reason === 'owner' ? 'sahibi çalışıyor' : 'düşürülemedi'}): ${k.role}${k.detail ? ` — ${k.detail}` : ''}`);
+  }
   if (!isExempt(adminCaps)) {
     return { client: admin, caps: adminCaps, source: 'DATABASE_URL', cleanup: async () => {} };
   }

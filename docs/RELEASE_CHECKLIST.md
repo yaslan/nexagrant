@@ -352,6 +352,7 @@ Yerel yedek ve geri yükleme provası repoda: `pnpm backup:db` (`scripts/backup/
 1. Boş bir Postgres 16 + pgvector (yerelde `docker compose up -d postgres-vector` ayrı bir veri hacmiyle ya da geçici VM).
 2. `pnpm backup:restore-drill <dump>` (aynı sunucuda `fabrika_restore_drill`'i silip yeniden kurar, satır sayılarını karşılaştırır) ya da gerçek hedefe `pnpm backup:restore <dump>` (§4.4).
 3. `pnpm db:rls-role && pnpm db:rls && pnpm rls:verify --require-db` → exit 0 (yedekte hiç kiracı satırı yoksa exit 1 beklenir, §3.1 adım 5).
+   - **Yarıda kalan ölçüm rolleri (NG-597):** `rls:verify` (ve NG-547 dosyası) her koşuda başta `rls_verify_probe*` rollerini süpürür: oturumu açık olmayan ve sahip kilidi (`scripts/probe-role-sweep.ts`) alınabilen rolü düşürür. Canlı bir koşunun rolüne dokunmaz. Elle `DROP ROLE` gerekmez. Süpürme bir rolü "düşürülemedi" diye bildirirse (ör. başka veritabanında yetkisi var) önce o rolün `pg_stat_activity` oturumlarının kapandığını doğrulayın, sonra rolün yetkilerini o veritabanında `REVOKE` edin; rolü ancak bundan sonra düşürün.
 4. Satır sayıları karşılaştır: `Tenant`, `User`, `CreditLedger`, `AuditEvent` (kaynak ile ± o günün yazımları).
 5. Uygulamayı bu DB'ye bağla, giriş + bir kiracı sayfası açılıyor.
 6. Süreyi yaz (RTO ölçümü). Hedef öneri: **RPO ≤ 24 saat, RTO ≤ 4 saat** (pilot için; patron onaylar).
