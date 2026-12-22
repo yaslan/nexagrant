@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { withRoleDdlLock } from '../scripts/role-ddl-lock';
+import { claimProbeRole, sweepOrphanProbeRoles } from '../scripts/probe-role-sweep';
 import { envValue } from './helpers/dotenv';
 import { skipOrFailInCi } from './helpers/live-db-role';
 import { probeRoleNamesIn, roleExists } from './helpers/probe-role';
@@ -50,13 +51,19 @@ describe.skipIf(!HAS_DB)(`NG-547: ${SUITE}`, () => {
   let standIn: pg.Client | undefined;
   let created = false;
   let releaseLocks: (() => Promise<void>) | undefined;
+  let releaseStandInOwner: (() => Promise<void>) | undefined;
 
   beforeAll(async () => {
     // NG-575: the run measures the policies on the tables the intake DDL rewrites (and the policy-set
     // file rewrites them under these same locks). Held for the whole file, in INTAKE_DDL_LOCKS order.
     releaseLocks = await holdTestDbLocks(ADMIN_URL!, INTAKE_DDL_LOCKS);
+    // NG-597: a leftover of a killed run under the old fixed name is dropped here (no live session, no live
+    // owner). A role that is in use is kept, and the refusal below still stops this file from touching it.
+    await sweepOrphanProbeRoles(ADMIN_URL!);
     const { rows } = await admin.query<{ n: number }>(`select count(*)::int as n from pg_roles where rolname = $1`, [STAND_IN]);
     if (rows[0]!.n > 0) throw new Error(`${STAND_IN} already exists on this cluster; refusing to touch a role this file did not create.`);
+    // NG-597: this file owns the stand-in from before its CREATE until afterAll drops it, so no sweep can take it in between.
+    releaseStandInOwner = await claimProbeRole(ADMIN_URL!, STAND_IN);
     // NG-575: CREATE ROLE and GRANT write the cluster-wide catalog. Unlocked, they raced setup-rls-role.ts
     // in another file ("tuple concurrently updated", gate red on rls-verify-snapshot-race), so take the same lock.
     await withRoleDdlLock(ADMIN_URL!, async () => {
@@ -91,6 +98,7 @@ describe.skipIf(!HAS_DB)(`NG-547: ${SUITE}`, () => {
       ).catch(() => {});
     }
     await admin.end().catch(() => {});
+    await releaseStandInOwner?.();
     await releaseLocks?.();
   }, 300_000);
 

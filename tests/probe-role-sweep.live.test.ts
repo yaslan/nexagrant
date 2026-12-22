@@ -1,0 +1,120 @@
+import { randomBytes } from 'node:crypto';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { withRoleDdlLock } from '../scripts/role-ddl-lock';
+import { claimProbeRole, sweepOrphanProbeRoles } from '../scripts/probe-role-sweep';
+import { envValue } from './helpers/dotenv';
+import { skipOrFailInCi } from './helpers/live-db-role';
+import { roleExists } from './helpers/probe-role';
+
+/**
+ * NG-597: the sweep of probe roles left by killed runs. Each role name here is unique to this file
+ * (`rls_verify_probe_<pid>_<hex>` with a random hex), so no other run can own it by accident.
+ *
+ * Rules under test: an orphan (no session, no owner lock) is dropped; a role whose owner lock is held
+ * is kept, even with no session; a role with an open session is kept; once the owner releases, the
+ * next sweep drops it. Two owners in parallel do not drop each other's role.
+ */
+const SUITE = 'probe role sweep';
+const ADMIN_URL = envValue('DATABASE_URL');
+const admin = new pg.Client({ connectionString: ADMIN_URL ?? 'postgresql://localhost:5432/unset', connectionTimeoutMillis: 3000 });
+const HAS_DB = Boolean(ADMIN_URL) && (await admin.connect().then(() => true).catch(() => false));
+if (!HAS_DB) skipOrFailInCi(SUITE, 'DATABASE_URL is not set, or Postgres is unreachable');
+
+function newRoleName(): string {
+  return `rls_verify_probe_${process.pid}_${randomBytes(4).toString('hex')}`;
+}
+
+describe.skipIf(!HAS_DB)(`NG-597: ${SUITE}`, () => {
+  const created: string[] = [];
+  const releases: (() => Promise<void>)[] = [];
+  const sessions: pg.Client[] = [];
+
+  async function createRole(name: string, password = 'x'): Promise<void> {
+    await withRoleDdlLock(ADMIN_URL!, () =>
+      admin.query(`CREATE ROLE ${name} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '${password}'`)
+    );
+    created.push(name);
+  }
+
+  async function openSession(name: string, password = 'x'): Promise<void> {
+    const url = new URL(ADMIN_URL!);
+    url.username = name;
+    url.password = password;
+    const c = new pg.Client({ connectionString: url.toString() });
+    await c.connect();
+    sessions.push(c);
+  }
+
+  beforeAll(async () => {
+    // Remove any leftovers of earlier runs of this file before the cases start.
+    await sweepOrphanProbeRoles(ADMIN_URL!);
+  }, 300_000);
+
+  afterAll(async () => {
+    for (const c of sessions) await c.end().catch(() => {});
+    for (const r of releases) await r().catch(() => {});
+    for (const name of created) {
+      await withRoleDdlLock(ADMIN_URL!, () =>
+        admin.query(`DO $$ BEGIN
+          IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${name}') THEN
+            EXECUTE 'DROP OWNED BY ${name}';
+            EXECUTE 'DROP ROLE ${name}';
+          END IF; END $$;`)
+      ).catch(() => {});
+    }
+    await admin.end().catch(() => {});
+  }, 300_000);
+
+  it('drops an orphan run role: no session, no live owner', async () => {
+    const name = newRoleName();
+    await createRole(name);
+    const report = await sweepOrphanProbeRoles(ADMIN_URL!);
+    expect(await roleExists(admin, name), `orphan ${name} survived the sweep`).toBe(false);
+    expect(report.kept.map((k) => k.role)).not.toContain(name);
+  }, 120_000);
+
+  it('keeps a role whose owner lock is held, and drops it after the owner releases', async () => {
+    const name = newRoleName();
+    await createRole(name);
+    const release = await claimProbeRole(ADMIN_URL!, name);
+    const held = await sweepOrphanProbeRoles(ADMIN_URL!);
+    expect(await roleExists(admin, name), `live owner's role ${name} was dropped`).toBe(true);
+    expect(held.kept).toContainEqual(expect.objectContaining({ role: name, reason: 'owner' }));
+
+    await release();
+    const after = await sweepOrphanProbeRoles(ADMIN_URL!);
+    expect(await roleExists(admin, name), `released role ${name} was not swept`).toBe(false);
+    expect(after.dropped).toContain(name);
+  }, 120_000);
+
+  it('keeps a role with an open session, even without an owner lock', async () => {
+    const name = newRoleName();
+    const password = randomBytes(12).toString('hex');
+    await createRole(name, password);
+    await openSession(name, password);
+    const report = await sweepOrphanProbeRoles(ADMIN_URL!);
+    expect(await roleExists(admin, name), `role ${name} with an open session was dropped`).toBe(true);
+    expect(report.kept).toContainEqual(expect.objectContaining({ role: name, reason: 'session' }));
+  }, 120_000);
+
+  it('two owners in parallel: a sweep from either side never drops the other role', async () => {
+    const a = newRoleName();
+    const b = newRoleName();
+    await createRole(a);
+    await createRole(b);
+    releases.push(await claimProbeRole(ADMIN_URL!, a));
+    releases.push(await claimProbeRole(ADMIN_URL!, b));
+    const [s1, s2] = await Promise.all([sweepOrphanProbeRoles(ADMIN_URL!), sweepOrphanProbeRoles(ADMIN_URL!)]);
+    for (const role of [a, b]) {
+      expect(await roleExists(admin, role), `${role} was dropped while its owner was alive`).toBe(true);
+      expect(s1.dropped).not.toContain(role);
+      expect(s2.dropped).not.toContain(role);
+    }
+  }, 120_000);
+
+  it('claimProbeRole refuses a name that is not a probe role', async () => {
+    await expect(claimProbeRole(ADMIN_URL!, 'rls_verify_probe_abc')).rejects.toThrow(/not a probe role name/);
+    await expect(claimProbeRole(ADMIN_URL!, 'fabrika_app')).rejects.toThrow(/not a probe role name/);
+  }, 30_000);
+});

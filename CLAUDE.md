@@ -30,6 +30,9 @@ pnpm gate                # db:generate + lint + typecheck + test + i18n:check + 
                          # NG-350: canlı testin beklediği DB nesnesi (migration, fonksiyon, kolon, seed satırı) yoksa gate KIRMIZIDIR:
                          # gate-lock FONBRIDGE_GATE_RUN=1 verir, tests/helpers/require-db-object.ts atar. Gate dışında tek dosya koşusu eskisi gibi uyarıp atlar.
 pnpm rls:verify          # DB gercekten kiraci izolasyonu uyguluyor mu (canli olcum)
+                         # NG-597: yarıda kalan koşuların `rls_verify_probe*` rolleri elle silinmez. Her koşu (ve NG-547 dosyası) başta
+                         # süpürür: oturumu açık olmayan VE sahip kilidi (scripts/probe-role-sweep.ts) alınabilen rolü düşürür; canlı koşunun rolüne dokunmaz.
+                         # Elle düşürme yalnız bu süpürme "düşürülemedi" dediğinde gerekir: önce `select pid, usename from pg_stat_activity where usename like 'rls_verify_probe%'` boş olmalı
 pnpm alerts:check        # acik SystemAlert satirlari silinmis kiracilari mi gosteriyor (oksuz alarm kapisi)
 pnpm hooks:install       # githooks/ dizinini etkinlestir (pre-commit + pre-push). Kurulu değilse push kapılanmaz (NG-331); kontrol: git config --get core.hooksPath → githooks. Kanca push edilen commit HEAD değilse durur (B1); DB adı tam `fabrika` ise kod push'unu kapıdan önce durdurur (K-585866); silme push'u muaf (docs/GATE.md)
 # Kapı çıkış kodu gerçek alt süreçten gelir (NG-331). Log için boru değil yönlendirme: pnpm gate > log 2>&1; echo $?  (`| tee` kodu maskeler; docs/GATE.md)
