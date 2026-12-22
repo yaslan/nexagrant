@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { withRoleDdlLock } from '../scripts/role-ddl-lock';
 import { claimProbeRole, sweepOrphanProbeRoles } from '../scripts/probe-role-sweep';
 import { envValue } from './helpers/dotenv';
@@ -83,9 +83,11 @@ describe.skipIf(!HAS_DB)(`NG-597: ${SUITE}`, () => {
     expect(held.kept).toContainEqual(expect.objectContaining({ role: name, reason: 'owner' }));
 
     await release();
-    const after = await sweepOrphanProbeRoles(ADMIN_URL!);
+    await sweepOrphanProbeRoles(ADMIN_URL!);
     expect(await roleExists(admin, name), `released role ${name} was not swept`).toBe(false);
-    expect(after.dropped).toContain(name);
+    // NG-611: `after.dropped` is not asserted. Other files run in parallel and sweep the same cluster, so a
+    // concurrent sweep can drop the released role first (seen once in a 4-file run; alone it passes). The
+    // property under test is that the role is gone, which the check above proves.
   }, 120_000);
 
   it('keeps a role with an open session, even without an owner lock', async () => {
@@ -110,6 +112,20 @@ describe.skipIf(!HAS_DB)(`NG-597: ${SUITE}`, () => {
       expect(await roleExists(admin, role), `${role} was dropped while its owner was alive`).toBe(true);
       expect(s1.dropped).not.toContain(role);
       expect(s2.dropped).not.toContain(role);
+    }
+  }, 120_000);
+
+  it('closes every connection it opened when the sweep fails to connect', async () => {
+    // The lock client and `c` reach the `postgres` database; the sweep's own client reaches the named one, which does not exist.
+    const missing = new URL(ADMIN_URL!);
+    missing.pathname = '/fabrika_missing_ng611';
+    const connect = vi.spyOn(pg.Client.prototype, 'connect');
+    const end = vi.spyOn(pg.Client.prototype, 'end');
+    try {
+      await expect(sweepOrphanProbeRoles(missing.toString())).rejects.toThrow(/does not exist/);
+      expect(end.mock.calls.length, 'a connection that was opened was never closed').toBe(connect.mock.calls.length);
+    } finally {
+      vi.restoreAllMocks();
     }
   }, 120_000);
 

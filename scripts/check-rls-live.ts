@@ -68,7 +68,7 @@ import {
 } from './rls-models';
 import { publicExecutableFunctions } from './public-execute';
 import { withRoleDdlLock } from './role-ddl-lock';
-import { claimProbeRole, PROBE_ROLE_PREFIX, sweepOrphanProbeRoles } from './probe-role-sweep';
+import { claimProbeRole, PROBE_ROLE_PREFIX, sweepOrphanProbeRolesOrSkip } from './probe-role-sweep';
 
 /**
  * NG-547: the probe role is cluster-wide, so each run gets its own name. A fixed name let one run drop
@@ -252,7 +252,11 @@ async function acquireMeasurer(
   // NG-597: leftovers of killed runs are swept on every run, whichever measurer is used (a configured
   // DATABASE_URL_RLS_TEST creates no probe role, so the sweep cannot live only in createProbeRole).
   // A role with a live session or a live owner lock is kept.
-  const swept = await sweepOrphanProbeRoles(adminUrl);
+  // NG-611: the sweep is best-effort. A failure in it is reported and the measurement goes on; only the sweep is wrapped.
+  const swept = await sweepOrphanProbeRolesOrSkip(adminUrl);
+  if (swept.skipped) {
+    console.log(`   ⚠ süpürme atlandı: ${swept.skipped}`);
+  }
   if (swept.dropped.length > 0) {
     console.log(`   önceki koşudan kalan ${swept.dropped.length} geçici ölçüm rolü düşürüldü: ${swept.dropped.join(', ')}`);
   }

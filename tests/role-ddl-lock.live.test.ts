@@ -73,12 +73,13 @@ async function anotherSessionCanTakeLock(url: string): Promise<boolean> {
 }
 
 /**
- * How long the release check waits for a holder that is still in its critical section. A concurrent
- * setup run (setup-rls-role-owner, check-rls-live) holds the lock for a few seconds at most. This is a
- * single bounded wait, not a retry: a lock this process really failed to release never frees, so the
- * wait ends and the check returns false.
+ * How long the release check waits for a holder that is still in its critical section. NG-611 (item 4):
+ * measured, not assumed. The role-DDL lock was traced (ROLE-LOCK-HOLD, time from acquire to fn return)
+ * over `db:rls-role`, `rls:verify` and the lock suites: 0–40 ms per hold, max 40 ms. 5 s is about 125 times
+ * that. A single bounded wait, not a retry: a lock this process really failed to release never frees, so
+ * the wait ends and the check reports it.
  */
-const RELEASE_WAIT_MS = 20_000;
+const RELEASE_WAIT_MS = 5_000;
 
 /**
  * True when a session other than the caller's can take the role-DDL lock within RELEASE_WAIT_MS.
@@ -87,16 +88,40 @@ const RELEASE_WAIT_MS = 20_000;
  * on the lock with a lock_timeout asks the question the test means: is it free, or taken by something
  * that never lets go?
  */
-async function lockBecomesFree(url: string): Promise<boolean> {
+type ReleaseVerdict = { free: true } | { free: false; message: string };
+
+/** Sessions that hold the role-DDL lock right now: pid and state. A bigint key splits into classid (high 32 bits) and objid (low 32 bits). */
+const HOLDERS_SQL = `SELECT a.pid, a.state FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+  WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
+    AND l.classid::bigint = ((hashtext($1)::bigint >> 32) & 4294967295)
+    AND l.objid::bigint = (hashtext($1)::bigint & 4294967295)`;
+
+/**
+ * NG-611 (R2): the two ways the lock can still be taken after fn returned, told apart.
+ *   - "kilit hiç bırakılmadı": the holder's session is idle, so no critical section is running. The lock
+ *     was not released by the code that took it.
+ *   - "bekleme doldu": the holder is still running (state other than idle), so the wait ran out on a
+ *     concurrent run that had not finished yet.
+ */
+async function releaseVerdict(url: string, waitMs = RELEASE_WAIT_MS): Promise<ReleaseVerdict> {
   const probe = await connect(url);
   try {
-    await probe.query(`SET lock_timeout = '${RELEASE_WAIT_MS}ms'`);
+    await probe.query(`SET lock_timeout = '${waitMs}ms'`);
     await probe.query('SELECT pg_advisory_lock(hashtext($1))', [ROLE_DDL_LOCK]);
     await probe.query('SELECT pg_advisory_unlock(hashtext($1))', [ROLE_DDL_LOCK]);
-    return true;
+    return { free: true };
   } catch (error) {
-    if ((error as { code?: string } | null)?.code === '55P03') return false;
-    throw error;
+    if ((error as { code?: string } | null)?.code !== '55P03') throw error;
+    const { rows } = await probe.query<{ pid: number; state: string | null }>(HOLDERS_SQL, [ROLE_DDL_LOCK]);
+    const holder = rows[0];
+    if (holder?.state === 'idle') {
+      return {
+        free: false,
+        message: `kilit hiç bırakılmadı: pid ${holder.pid} oturumu boşta (idle) ama kilidi hâlâ tutuyor`,
+      };
+    }
+    const who = holder ? `; tutan pid ${holder.pid}, durum ${holder.state ?? 'bilinmiyor'}` : '';
+    return { free: false, message: `bekleme doldu: kilit ${waitMs} ms içinde boşalmadı (SQLSTATE 55P03)${who}` };
   } finally {
     await probe.end().catch(() => undefined);
   }
@@ -145,8 +170,30 @@ describe.skipIf(!ready)(SUITE, () => {
 
   it('releases the role-DDL lock once fn has returned', async () => {
     await withRoleDdlLock(ADMIN_URL as string, async () => undefined);
-    expect(await lockBecomesFree(url), 'the role-DDL lock was still held after fn returned').toBe(true);
+    const verdict = await releaseVerdict(url);
+    expect(verdict.free, verdict.free ? '' : verdict.message).toBe(true);
   }, 60_000);
+
+  it('says "kilit hiç bırakılmadı" when a session holds the lock idle', async () => {
+    holder = await connect(url);
+    await holder.query('SELECT pg_advisory_lock(hashtext($1))', [ROLE_DDL_LOCK]);
+    const verdict = await releaseVerdict(url, 500);
+    expect(verdict.free).toBe(false);
+    expect(verdict.free ? '' : verdict.message).toMatch(/kilit hiç bırakılmadı/);
+    expect(verdict.free ? '' : verdict.message).not.toMatch(/bekleme doldu/);
+  }, 30_000);
+
+  it('says "bekleme doldu" when the holder is still inside its critical section', async () => {
+    holder = await connect(url);
+    // The lock is taken, then the holder keeps running: its session is active, not idle.
+    const busy = holder.query('SELECT pg_advisory_lock(hashtext($1)), pg_sleep(3)', [ROLE_DDL_LOCK]);
+    await sleep(200);
+    const verdict = await releaseVerdict(url, 500);
+    await busy;
+    expect(verdict.free).toBe(false);
+    expect(verdict.free ? '' : verdict.message).toMatch(/bekleme doldu/);
+    expect(verdict.free ? '' : verdict.message).not.toMatch(/hiç bırakılmadı/);
+  }, 30_000);
 
   it('releases the role-DDL lock when fn throws', async () => {
     await expect(
@@ -154,6 +201,7 @@ describe.skipIf(!ready)(SUITE, () => {
         throw new Error('NG-604 probe failure');
       })
     ).rejects.toThrow('NG-604 probe failure');
-    expect(await lockBecomesFree(url), 'the role-DDL lock was still held after fn threw').toBe(true);
+    const verdict = await releaseVerdict(url);
+    expect(verdict.free, verdict.free ? '' : verdict.message).toBe(true);
   }, 60_000);
 });
