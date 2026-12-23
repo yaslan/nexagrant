@@ -234,12 +234,15 @@ describe.skipIf(!ready)(SUITE, () => {
   }, 30_000);
 
   it('releases the role-DDL lock when fn throws', async () => {
+    let taker = 0;
     await expect(
       withRoleDdlLock(ADMIN_URL as string, async () => {
+        taker = (await holdersNow(url))[0]?.pid ?? 0;
         throw new Error('NG-604 probe failure');
       })
     ).rejects.toThrow('NG-604 probe failure');
-    const verdict = await releaseVerdict(url, 0);
+    expect(taker, 'fn could not see the lock session holding the role-DDL lock').toBeGreaterThan(0);
+    const verdict = await releaseVerdict(url, taker);
     expect(verdict.free, verdict.free ? '' : verdict.message).toBe(true);
   }, 60_000);
 });

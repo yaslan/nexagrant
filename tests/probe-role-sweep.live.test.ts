@@ -76,8 +76,9 @@ describe.skipIf(!HAS_DB)(`NG-597: ${SUITE}`, () => {
 
   it('keeps a role whose owner lock is held, and drops it after the owner releases', async () => {
     const name = newRoleName();
-    await createRole(name);
+    // Claimed before CREATE, as rls:verify does: a sweep in a parallel file must not drop it in between.
     const release = await claimProbeRole(ADMIN_URL!, name);
+    await createRole(name);
     const held = await sweepOrphanProbeRoles(ADMIN_URL!);
     expect(await roleExists(admin, name), `live owner's role ${name} was dropped`).toBe(true);
     expect(held.kept).toContainEqual(expect.objectContaining({ role: name, reason: 'owner' }));
@@ -117,10 +118,10 @@ describe.skipIf(!HAS_DB)(`NG-597: ${SUITE}`, () => {
   it('two owners in parallel: a sweep from either side never drops the other role', async () => {
     const a = newRoleName();
     const b = newRoleName();
-    await createRole(a);
-    await createRole(b);
     releases.push(await claimProbeRole(ADMIN_URL!, a));
     releases.push(await claimProbeRole(ADMIN_URL!, b));
+    await createRole(a);
+    await createRole(b);
     const [s1, s2] = await Promise.all([sweepOrphanProbeRoles(ADMIN_URL!), sweepOrphanProbeRoles(ADMIN_URL!)]);
     for (const role of [a, b]) {
       expect(await roleExists(admin, role), `${role} was dropped while its owner was alive`).toBe(true);
