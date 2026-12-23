@@ -57,13 +57,20 @@ const probes = async () => (await publicExecutableFunctions(admin)).filter((f) =
 describe.skipIf(!HAS_DB)('NG-571: PUBLIC EXECUTE on our functions', () => {
   // NG-607: the intake locks are held for the whole file, taken before the first test. Their wait
   // has its own hook budget (LOCK_WAIT_MS), so it no longer eats into the 180 s rls:verify test.
-  let releaseIntakeLocks: (() => Promise<void>) | undefined;
+  // NG-614: the request is kept, not only awaited. If beforeAll times out, the request stays queued
+  // in Postgres; afterAll waits for it and releases it, so no lock is left queued after the file.
+  let intakeLocks: Promise<(() => Promise<void>) | undefined> | undefined;
   beforeAll(async () => {
-    releaseIntakeLocks = await holdTestDbLocks(OWNER_URL!, INTAKE_DDL_LOCKS);
+    intakeLocks = holdTestDbLocks(OWNER_URL!, INTAKE_DDL_LOCKS);
+    await intakeLocks;
   }, LOCK_WAIT_MS);
   afterAll(async () => {
-    await admin.end();
-    await releaseIntakeLocks?.();
+    try {
+      const releaseIntakeLocks = await intakeLocks;
+      await releaseIntakeLocks?.();
+    } finally {
+      await admin.end();
+    }
   });
 
   it('reports a function that forgot its REVOKE, for any owner and both schemas; the rls.sql block closes it', async () => {

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
 /**
@@ -33,9 +34,9 @@ const { rlsUrl: RLS_URL, ownerUrl: OWNER_URL } = await vi.hoisted(async () => {
   return { rlsUrl, ownerUrl };
 });
 
-import { createDbClient, prisma } from '@/lib/db';
+import { createDbClient, prisma, systemDbClient } from '@/lib/db';
 import { COOKIE_POLICY_VERSION } from '@/lib/cookie-consent';
-import { COOKIE_CONSENT_HOURLY_LIMIT, recordCookieConsent } from '@/lib/cookie-consent-record';
+import { COOKIE_CONSENT_HOURLY_LIMIT, isBusyDbError, recordCookieConsent } from '@/lib/cookie-consent-record';
 import { SYSTEM_SCOPE_PURPOSES, withSystemScopeOn } from '@/lib/system-scope';
 import { systemRls } from './helpers/system-role';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
@@ -158,5 +159,79 @@ describe.skipIf(!HAS_DB)('cookie consent record (NG-367)', () => {
       expect({ created, limited }).toEqual({ created: COOKIE_CONSENT_HOURLY_LIMIT, limited: 15 });
       expect(await ownerCount(v)).toBe(COOKIE_CONSENT_HOURLY_LIMIT);
     }, 60_000);
+  });
+
+  describe('NG-614: a save waiting for the visitor lock does not starve the pool', () => {
+    const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+    /** Holds the visitor's advisory lock on its own connection, as a slow concurrent save would. */
+    const holdVisitorLock = async (visitorId: string) => {
+      const c = new pg.Client({ connectionString: OWNER_URL! });
+      await c.connect();
+      await c.query('begin');
+      await c.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`cookie-consent:${visitorId}`]);
+      return async () => {
+        await c.query('rollback');
+        await c.end();
+      };
+    };
+    /** Connections of this database that are queued on an advisory lock running a consent save. */
+    const lockWaiters = async () => {
+      const rows = await admin.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*)::bigint AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%pg_advisory_xact_lock%'`;
+      return Number(rows[0]?.n ?? 0);
+    };
+    const describeError = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+    test('20 saves queued behind one visitor lock leave the system pool free for another query', async () => {
+      const v = newVisitor();
+      const release = await holdVisitorLock(v);
+      let consents: Promise<unknown>[] = [];
+      let other: { ok: boolean; ms: number; error?: string } = { ok: false, ms: -1 };
+      try {
+        consents = Array.from({ length: 20 }, () => recordCookieConsent(save(v)));
+        for (let i = 0; i < 60 && (await lockWaiters()) < 10; i++) await sleep(50);
+        const t0 = Date.now();
+        const outcome = await Promise.race([
+          systemDbClient().$queryRaw`SELECT 1 AS ok`.then(
+            () => ({ ok: true, ms: Date.now() - t0 }),
+            (e: unknown) => ({ ok: false, ms: Date.now() - t0, error: describeError(e) })
+          ),
+          sleep(4000).then(() => ({ ok: false, ms: 4000, error: 'no answer within 4 s' })),
+        ]);
+        other = outcome;
+      } finally {
+        await release();
+      }
+      const settled = await Promise.all(consents.map((p) => p.then((r) => r, (e: unknown) => ({ kind: 'threw', error: describeError(e) }))));
+      console.log('NG-614 other query on the system pool:', JSON.stringify(other));
+      console.log('NG-614 consent outcomes:', JSON.stringify(settled.map((r) => (r as { kind?: string }).kind)));
+      expect(other.error).toBeUndefined();
+      expect(other.ok).toBe(true);
+      expect(other.ms).toBeLessThan(1000);
+      for (const r of settled) expect(['created', 'busy', 'rate_limited']).toContain((r as { kind?: string }).kind);
+    }, 30_000);
+
+    test('only a wait that ran out is busy; a real fault is not', () => {
+      expect(isBusyDbError(new Error('canceling statement due to lock timeout'))).toBe(true);
+      expect(isBusyDbError(Object.assign(new Error('wrapped'), { cause: new Error('ERROR: 55P03 lock_not_available') }))).toBe(true);
+      expect(isBusyDbError(new Error('timeout exceeded when trying to connect'))).toBe(true);
+      expect(isBusyDbError(new Error('Unable to start a transaction in the given time'))).toBe(true);
+      expect(isBusyDbError(new Error('relation "CookieConsentRecord" does not exist'))).toBe(false);
+      expect(isBusyDbError(null)).toBe(false);
+    });
+
+    test('a save that cannot get the visitor lock in time answers busy and writes no row', async () => {
+      const v = newVisitor();
+      const release = await holdVisitorLock(v);
+      let outcome: unknown;
+      try {
+        outcome = await Promise.race([recordCookieConsent(save(v)), sleep(5000).then(() => ({ kind: 'no answer within 5 s' }))]);
+      } finally {
+        await release();
+      }
+      expect(outcome).toEqual({ kind: 'busy' });
+      expect(await ownerCount(v)).toBe(0);
+    }, 30_000);
   });
 });

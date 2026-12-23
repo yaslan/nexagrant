@@ -60,12 +60,26 @@ function envFor(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
 /** Async on purpose: spawnSync would block the event loop and with it the concurrent writer. */
 function run(bin: string, args: string[], extra: Record<string, string> = {}): Promise<Run> {
   return new Promise((done) => {
-    const child = spawn(bin, args, { cwd: REPO, env: envFor(extra), timeout: 240_000 });
+    // NG-617: own process group, so the wall-clock kill takes the tsx child AND the node it starts
+    // (killing only the direct child left an rls:verify orphan holding its lock for 16 minutes).
+    const child = spawn(bin, args, { cwd: REPO, env: envFor(extra), detached: true });
+    const timer = setTimeout(() => {
+      if (child.pid !== undefined) {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          // already gone
+        }
+      }
+    }, 240_000);
     let out = '';
     child.stdout.on('data', (b: Buffer) => (out += b.toString()));
     child.stderr.on('data', (b: Buffer) => (out += b.toString()));
     child.on('error', (e) => (out += String(e)));
-    child.on('close', (status) => done({ status, out }));
+    child.on('close', (status) => {
+      clearTimeout(timer);
+      done({ status, out });
+    });
   });
 }
 
