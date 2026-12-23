@@ -41,8 +41,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Starts rls:verify with the pause seam (no forced sample: this is the production pick path). */
 function startProbe(pauseFile: string): Promise<{ status: number | null; out: string }> {
   return new Promise((resolveRun, reject) => {
+    // NG-617: own process group; the wall-clock kill below takes the node process under tsx too.
     const child = spawn(TSX, ['scripts/check-rls-live.ts', '--require-db'], {
       cwd: REPO,
+      detached: true,
       env: {
         ...process.env,
         DATABASE_URL: RLS_URL,
@@ -57,7 +59,15 @@ function startProbe(pauseFile: string): Promise<{ status: number | null; out: st
     child.stdout.on('data', (d: Buffer) => (out += d.toString()));
     child.stderr.on('data', (d: Buffer) => (out += d.toString()));
     child.on('error', reject);
-    const timer = setTimeout(() => child.kill('SIGKILL'), RUN_WALL_MS);
+    const timer = setTimeout(() => {
+      if (child.pid !== undefined) {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          // already gone
+        }
+      }
+    }, RUN_WALL_MS);
     child.on('close', (status) => {
       clearTimeout(timer);
       resolveRun({ status, out });

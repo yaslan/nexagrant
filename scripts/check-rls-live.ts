@@ -420,9 +420,17 @@ async function busiestTenant(
  *  - `pick`: after the tenant pick, before the positive read (the NG-575 race, positive-read test);
  *  - `snapshot`: after the owner count, before the shared snapshot (the tenant is gone at the read).
  * A `.go` that never comes is a FAILED measurement, not a silent continue. Never set in a gate run.
+ *
+ * NG-617: the LockStage names sit right after a shared snapshot is opened and before the owner's
+ * first read in it. They pause only when RLS_VERIFY_TEST_LOCK_STAGE names them, so the older race
+ * tests need no `.go` file for them.
  */
 const TEST_PAUSE_TIMEOUT_MS = 120_000;
-async function testPauseAt(stage: 'pick' | 'snapshot', payload: object): Promise<void> {
+type LockStage = 'null-rows' | 'scope-table' | 'purposes' | 'expert-directory';
+async function testLockPauseAt(stage: LockStage, table: string): Promise<void> {
+  if (process.env.RLS_VERIFY_TEST_LOCK_STAGE === stage) await testPauseAt(stage, { table });
+}
+async function testPauseAt(stage: 'pick' | 'snapshot' | LockStage, payload: object): Promise<void> {
   const base = process.env.RLS_VERIFY_TEST_PAUSE_FILE;
   if (!base) return;
   if (process.env.RLS_VERIFY_TEST_MODE !== 'ng584-pause') {
@@ -478,6 +486,79 @@ const isSerializationFailure = (e: unknown): boolean =>
   (e as { code?: string } | null)?.code === '40001' || (e instanceof Error && /could not serialize/i.test(e.message));
 
 /**
+ * NG-617 test seam, same two-flag guard as testPauseAt: a shorter lock wait, so a test that outlasts
+ * it takes about 2 s per case instead of 10. Unset = production.
+ */
+function testLockTimeout(): string | null {
+  const raw = process.env.RLS_VERIFY_TEST_LOCK_TIMEOUT_MS;
+  if (!raw) return null;
+  if (!process.env.RLS_VERIFY_TEST_PAUSE_FILE || process.env.RLS_VERIFY_TEST_MODE !== 'ng584-pause') {
+    throw new Error('RLS_VERIFY_TEST_LOCK_TIMEOUT_MS ayarlı ama test seam kapalı — reddedildi.');
+  }
+  // 0 would switch the bound off.
+  if (!/^[1-9]\d{0,4}$/.test(raw)) throw new Error(`RLS_VERIFY_TEST_LOCK_TIMEOUT_MS 1-99999 arası tam sayı olmalı: '${raw}'`);
+  return `${raw}ms`;
+}
+
+/**
+ * NG-617: how long one lock wait inside a shared-snapshot transaction may last. Past it the wait
+ * fails with 55P03 and the attempt is rolled back, which releases the snapshot's ACCESS SHARE locks
+ * and lets a queued DDL through. Bounded: a DDL collision can no longer hang rls:verify for good.
+ */
+const SNAPSHOT_LOCK_TIMEOUT = testLockTimeout() ?? '10s';
+const SET_SNAPSHOT_LOCK_TIMEOUT = `set local lock_timeout = '${SNAPSHOT_LOCK_TIMEOUT}'`;
+/** NG-617: measurement attempts before a persistent lock timeout is reported as a red failure. */
+const SNAPSHOT_LOCK_ATTEMPTS = 5;
+const LOCK_NOT_AVAILABLE = '55P03';
+const isLockTimeout = (e: unknown): boolean => (e as { code?: string } | null)?.code === LOCK_NOT_AVAILABLE;
+
+/**
+ * NG-617: runs one shared-snapshot measurement. Every query of the attempt, the owner's counts
+ * included, must sit inside the attempt's try, so that its finally rolls both connections back; a
+ * helper that turns errors into text must rethrow a lock timeout. Only a lock timeout (55P03) is
+ * retried: the attempt is rolled back by its own finally, the partial results it added are dropped,
+ * and the measurement starts again from a fresh snapshot. Every other error, and every isolation
+ * failure, is never retried; a failure found by an attempt that completes stays in the result. If
+ * every attempt times out the probe is red with that reason: no silent pass, no hidden violation.
+ */
+async function retryOnLockTimeout(
+  label: string,
+  out: { failures: string[]; checks: string[] },
+  attempt: () => Promise<void>
+): Promise<void> {
+  for (let n = 1; ; n += 1) {
+    const failuresBefore = out.failures.length;
+    const checksBefore = out.checks.length;
+    try {
+      await attempt();
+      return;
+    } catch (e) {
+      if (!isLockTimeout(e)) throw e;
+      out.failures.length = failuresBefore;
+      out.checks.length = checksBefore;
+      if (n >= SNAPSHOT_LOCK_ATTEMPTS) {
+        out.failures.push(
+          `${label}: ${SNAPSHOT_LOCK_ATTEMPTS} denemenin hepsinde kilit bekleme zaman aşımı (${SNAPSHOT_LOCK_TIMEOUT}, eşzamanlı DDL) — ölçüm tamamlanamadı, izolasyon KANITLANMADI.`
+        );
+        return;
+      }
+      console.log(`   ⚠ ${label}: kilit bekleme zaman aşımı (deneme ${n}/${SNAPSHOT_LOCK_ATTEMPTS}) — snapshot kapatıldı, ölçüm baştan alınıyor`);
+    }
+  }
+}
+
+/** NG-617: a reader-only measurement transaction (no shared snapshot), with the same lock bound. */
+async function beginReaderOnly(reader: pg.Client): Promise<void> {
+  try {
+    await reader.query('begin isolation level repeatable read');
+    await reader.query(SET_SNAPSHOT_LOCK_TIMEOUT);
+  } catch (e) {
+    await reader.query('ROLLBACK').catch(() => {});
+    throw e;
+  }
+}
+
+/**
  * NG-569: an expected row count and the measured one must come from ONE snapshot. Counted
  * on two connections at two moments, a concurrent commit in between (vitest writes AuditEvent
  * while rls:verify runs) made "system scope sees 160/159" — a red gate with no leak behind it.
@@ -488,10 +569,21 @@ const isSerializationFailure = (e: unknown): boolean =>
  */
 async function beginSharedSnapshot(owner: pg.Client, reader: pg.Client): Promise<void> {
   if (owner === reader) throw new Error('beginSharedSnapshot: sahip ve okuyucu aynı bağlantı olamaz');
-  await owner.query('begin isolation level repeatable read');
-  const snap = (await owner.query<{ s: string }>('select pg_export_snapshot() as s')).rows[0]!.s;
-  await reader.query('begin isolation level repeatable read');
-  await reader.query(`set transaction snapshot '${snap.replace(/'/g, "''")}'`);
+  try {
+    await owner.query('begin isolation level repeatable read');
+    const snap = (await owner.query<{ s: string }>('select pg_export_snapshot() as s')).rows[0]!.s;
+    await reader.query('begin isolation level repeatable read');
+    await reader.query(`set transaction snapshot '${snap.replace(/'/g, "''")}'`);
+    // NG-617: both sides bound their lock waits; the reader waiting behind a queued DDL is the cycle.
+    await owner.query(SET_SNAPSHOT_LOCK_TIMEOUT);
+    await reader.query(SET_SNAPSHOT_LOCK_TIMEOUT);
+  } catch (e) {
+    // A half-started snapshot must not outlive the failed attempt: the caller's cleanup (role drop,
+    // sealer rollback) runs on these same connections and would fail with "transaction is aborted".
+    await reader.query('ROLLBACK').catch(() => {});
+    await owner.query('ROLLBACK').catch(() => {});
+    throw e;
+  }
 }
 
 /**
@@ -561,49 +653,51 @@ async function probeIsolation(
     // read. Picked from a count taken before the snapshot, a commit in between could remove the
     // sampled rows and the gate went red with no leak behind it. The count re-runs in the snapshot.
     const sampleTable = forced ? forced.table : populated[0]!.table;
-    try {
-      // NG-584 (review 2): inside the try, so the finally below ends both transactions even when
-      // the snapshot cannot be opened half-way (truth must never be left in an open transaction).
-      await testPauseAt('snapshot', { table: sampleTable });
-      await beginSharedSnapshot(truth, m);
-      const live = await repick(truth);
-      const sample = forced ? live.find((p) => p.table === forced.table) : live[0];
-      const picked = !sample
-        ? null
-        : forced
-          ? await forcedTenantRows(truth, sample.table, forced.tenantId)
-          : await busiestTenant(truth, sample.table);
-      if (!sample || !picked) {
-        // NG-584 (review 1): the sample is not visible in the snapshot (the rows were committed
-        // away before it). That is an invalid measurement, not a pass: the positive control did not run.
-        failures.push(
-          `${sampleTable}: ölçüm anında (ortak snapshot) kiracıya ait satır yok — satırlar ölçümden önce silindi; ölçüm geçersiz, izolasyon kanıtlanmadı.`
-        );
-      } else {
-        await testPauseAt('pick', { table: sample.table, tenantId: picked.tenantId, rows: picked.rows });
-        await m.query(`select set_config('app.tenant_id', $1, true)`, [picked.tenantId]);
-        const { rows } = await m.query<{ n: string }>(
-          `select count(*)::int as n from ${quoteIdent(sample.table)}`
-        );
-        const seen = Number(rows[0]?.n ?? 0);
-        // NG-584 (review 4): this equality (`seen !== picked.rows`) assumes the sampled tables carry
-        // ONLY the `tenant_isolation` policy, so one tenant's count is exact under the policy. A
-        // future extra RLS predicate on these tables (a second policy, a row filter that also hides
-        // the tenant's own rows) would make the exact match wrong: revisit this check then.
-        if (seen !== picked.rows) {
+    await retryOnLockTimeout('okuma (pozitif)', { failures, checks }, async () => {
+      try {
+        // NG-584 (review 2): inside the try, so the finally below ends both transactions even when
+        // the snapshot cannot be opened half-way (truth must never be left in an open transaction).
+        await testPauseAt('snapshot', { table: sampleTable });
+        await beginSharedSnapshot(truth, m);
+        const live = await repick(truth);
+        const sample = forced ? live.find((p) => p.table === forced.table) : live[0];
+        const picked = !sample
+          ? null
+          : forced
+            ? await forcedTenantRows(truth, sample.table, forced.tenantId)
+            : await busiestTenant(truth, sample.table);
+        if (!sample || !picked) {
+          // NG-584 (review 1): the sample is not visible in the snapshot (the rows were committed
+          // away before it). That is an invalid measurement, not a pass: the positive control did not run.
           failures.push(
-            seen === 0
-              ? `${sample.table}: DOĞRU kiracı bağlamında da 0 satır okunuyor — ölçüm geçersiz (yetki/veri sorunu), izolasyon kanıtlanmadı.`
-              : `${sample.table}: DOĞRU kiracı bağlamında ${seen}/${picked.rows} satır okunuyor (tek snapshot) — görünürlük ${seen < picked.rows ? 'eksik' : 'fazla'}, ölçüm geçersiz.`
+            `${sampleTable}: ölçüm anında (ortak snapshot) kiracıya ait satır yok — satırlar ölçümden önce silindi; ölçüm geçersiz, izolasyon kanıtlanmadı.`
           );
         } else {
-          checks.push(`okuma (pozitif): ${sample.table} kendi kiracısı bağlamında ${seen} satır döndü (sahip sayımıyla tek snapshot)`);
+          await testPauseAt('pick', { table: sample.table, tenantId: picked.tenantId, rows: picked.rows });
+          await m.query(`select set_config('app.tenant_id', $1, true)`, [picked.tenantId]);
+          const { rows } = await m.query<{ n: string }>(
+            `select count(*)::int as n from ${quoteIdent(sample.table)}`
+          );
+          const seen = Number(rows[0]?.n ?? 0);
+          // NG-584 (review 4): this equality (`seen !== picked.rows`) assumes the sampled tables carry
+          // ONLY the `tenant_isolation` policy, so one tenant's count is exact under the policy. A
+          // future extra RLS predicate on these tables (a second policy, a row filter that also hides
+          // the tenant's own rows) would make the exact match wrong: revisit this check then.
+          if (seen !== picked.rows) {
+            failures.push(
+              seen === 0
+                ? `${sample.table}: DOĞRU kiracı bağlamında da 0 satır okunuyor — ölçüm geçersiz (yetki/veri sorunu), izolasyon kanıtlanmadı.`
+                : `${sample.table}: DOĞRU kiracı bağlamında ${seen}/${picked.rows} satır okunuyor (tek snapshot) — görünürlük ${seen < picked.rows ? 'eksik' : 'fazla'}, ölçüm geçersiz.`
+            );
+          } else {
+            checks.push(`okuma (pozitif): ${sample.table} kendi kiracısı bağlamında ${seen} satır döndü (sahip sayımıyla tek snapshot)`);
+          }
         }
+      } finally {
+        await m.query('ROLLBACK');
+        await truth.query('ROLLBACK');
       }
-    } finally {
-      await m.query('ROLLBACK');
-      await truth.query('ROLLBACK');
-    }
+    });
   }
 
   // 2b. Rows with a NULL tenantId belong to NO tenant (TASK-MULUJ8O4JH1PF).
@@ -629,36 +723,40 @@ async function probeIsolation(
       await m.query('ROLLBACK');
     }
 
-    try {
-      // NG-569: expected and seen from one snapshot — p.nullRows was counted earlier and a
-      // concurrent AuditEvent commit in between failed this control (160/159) with no leak.
-      await beginSharedSnapshot(truth, sealer);
-      const expected = Number(
-        (await truth.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(p.table)} where "tenantId" is null`)).rows[0]?.n ?? -1
-      );
-      await sealer.query(`select enter_system_scope('platform-admin')`);
-      const { rows } = await sealer.query<{ n: string }>(
-        `select count(*)::int as n from ${quoteIdent(p.table)} where "tenantId" is null`
-      );
-      const seen = Number(rows[0]?.n ?? 0);
-      if (seen !== expected) {
-        failures.push(
-          `${p.table}: system scope'ta ${seen}/${expected} kiracısız satır okunuyor (tek snapshot) — platform görünümü ${seen < expected ? 'eksik' : 'fazla'}, ölçüm geçersiz.`
+    await retryOnLockTimeout(`${p.table}: okuma (NULL, pozitif)`, { failures, checks }, async () => {
+      try {
+        // NG-569: expected and seen from one snapshot — p.nullRows was counted earlier and a
+        // concurrent AuditEvent commit in between failed this control (160/159) with no leak.
+        await beginSharedSnapshot(truth, sealer);
+        await testLockPauseAt('null-rows', p.table);
+        const expected = Number(
+          (await truth.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(p.table)} where "tenantId" is null`)).rows[0]?.n ?? -1
         );
-      } else {
-        checks.push(`okuma (NULL, pozitif): ${p.table} system scope'ta ${seen} kiracısız satırın hepsini gördü (sahip sayımıyla tek snapshot)`);
+        await sealer.query(`select enter_system_scope('platform-admin')`);
+        const { rows } = await sealer.query<{ n: string }>(
+          `select count(*)::int as n from ${quoteIdent(p.table)} where "tenantId" is null`
+        );
+        const seen = Number(rows[0]?.n ?? 0);
+        if (seen !== expected) {
+          failures.push(
+            `${p.table}: system scope'ta ${seen}/${expected} kiracısız satır okunuyor (tek snapshot) — platform görünümü ${seen < expected ? 'eksik' : 'fazla'}, ölçüm geçersiz.`
+          );
+        } else {
+          checks.push(`okuma (NULL, pozitif): ${p.table} system scope'ta ${seen} kiracısız satırın hepsini gördü (sahip sayımıyla tek snapshot)`);
+        }
+      } catch (e) {
+        if (isLockTimeout(e)) throw e;
+        // ADR-0013: the sealer is fabrika_system; a refusal here is a broken control, not a skip.
+        failures.push(
+          `${p.table}: enter_system_scope ya da ortak snapshot başarısız — NULL satırların pozitif kontrolü yapılamadı: ${
+            e instanceof Error ? e.message : String(e)
+          }`
+        );
+      } finally {
+        await sealer.query('ROLLBACK');
+        await truth.query('ROLLBACK');
       }
-    } catch (e) {
-      // ADR-0013: the sealer is fabrika_system; a refusal here is a broken control, not a skip.
-      failures.push(
-        `${p.table}: enter_system_scope ya da ortak snapshot başarısız — NULL satırların pozitif kontrolü yapılamadı: ${
-          e instanceof Error ? e.message : String(e)
-        }`
-      );
-    } finally {
-      await sealer.query('ROLLBACK');
-      await truth.query('ROLLBACK');
-    }
+    });
   }
 
   // 2c. A FORGED scope (TASK-MUOGMQK3JAH4Y, İNCELEME-115 Ö-1). `app.system_scope`
@@ -1107,6 +1205,7 @@ async function addProbeRows(
       await m.query('release savepoint probe_row');
     } catch (e) {
       await m.query('rollback to savepoint probe_row');
+      if (isLockTimeout(e)) throw e;
       failures.push(
         `${t}: okuma probu satırı ${PROBE_ROW_PURPOSE} kapsamında yazılamadı — ${isRlsViolation(e) ? 'RLS' : e instanceof Error ? e.message.split('\n')[0] : String(e)}`
       );
@@ -1185,51 +1284,55 @@ async function probeSystemScopeTable(
   // NG-569: the shared snapshot is REPEATABLE READ, so the counter's probe upsert can meet a
   // concurrent committed update (40001, could not serialize). That is a lost race, not a policy
   // finding: the attempt is rolled back and repeated, at most SNAPSHOT_ATTEMPTS times.
-  for (let attempt = 1; ; attempt += 1) {
-    const tryFailures: string[] = [];
-    const tryChecks: string[] = [];
-    try {
-      // NG-569: `expectedRows` was counted before this transaction; a public form committing a
-      // row in between would make inside !== n with no policy fault. Re-count in one snapshot.
-      await beginSharedSnapshot(truth, m);
-      const base = Number(
-        (await truth.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(table)}`)).rows[0]?.n ?? -1
-      );
-      // NG-580: this attempt's own tenant; it rolls back with the attempt (40001 retry included).
-      const tenantId = await insertProbeTenant(m);
-      const probe = await addProbeRows(m, [table], tenantId);
-      tryFailures.push(...probe.failures);
-      tryChecks.push(...probe.checks);
-      const n = base + (probe.added.get(table) ?? 0);
-      const leaked = await count();
-      if (leaked !== 0) {
-        tryFailures.push(
-          `${table}: sistem kapsamı DIŞINDA ${leaked}/${n} satır okunuyor (geri alınan prob satırıyla ölçüldü) — okuma sızıntısı; pg_policies'teki fazla politikaya bak.`
+  // NG-617: a lock timeout leaves this loop and starts it again; tryFailures/tryChecks are per attempt.
+  await retryOnLockTimeout(`${table}: sistem kapsamı okuma ölçümü`, { failures, checks }, async () => {
+    for (let attempt = 1; ; attempt += 1) {
+      const tryFailures: string[] = [];
+      const tryChecks: string[] = [];
+      try {
+        // NG-569: `expectedRows` was counted before this transaction; a public form committing a
+        // row in between would make inside !== n with no policy fault. Re-count in one snapshot.
+        await beginSharedSnapshot(truth, m);
+        await testLockPauseAt('scope-table', table);
+        const base = Number(
+          (await truth.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(table)}`)).rows[0]?.n ?? -1
         );
-      } else if (n > 0) {
-        tryChecks.push(`${table}: okuma probu — sistem kapsamı dışında 0/${n} satır (prob satırı dahil, geri alındı)`);
+        // NG-580: this attempt's own tenant; it rolls back with the attempt (40001 retry included).
+        const tenantId = await insertProbeTenant(m);
+        const probe = await addProbeRows(m, [table], tenantId);
+        tryFailures.push(...probe.failures);
+        tryChecks.push(...probe.checks);
+        const n = base + (probe.added.get(table) ?? 0);
+        const leaked = await count();
+        if (leaked !== 0) {
+          tryFailures.push(
+            `${table}: sistem kapsamı DIŞINDA ${leaked}/${n} satır okunuyor (geri alınan prob satırıyla ölçüldü) — okuma sızıntısı; pg_policies'teki fazla politikaya bak.`
+          );
+        } else if (n > 0) {
+          tryChecks.push(`${table}: okuma probu — sistem kapsamı dışında 0/${n} satır (prob satırı dahil, geri alındı)`);
+        }
+        await m.query('select enter_system_scope($1)', [purpose]);
+        const inside = await count();
+        if (inside !== n) {
+          tryFailures.push(`${table}: sistem kapsamı (${purpose}) İÇİNDE ${inside}/${n} satır görüldü — politika yanlış.`);
+        } else {
+          tryChecks.push(`${table}: sistem kapsamı (${purpose}) içinde ${inside}/${n} satır görüldü`);
+        }
+      } catch (e) {
+        if (!isSerializationFailure(e) || attempt >= SNAPSHOT_ATTEMPTS) throw e;
+        tryFailures.push(SERIALIZATION_RETRY);
+      } finally {
+        await m.query('rollback');
+        await truth.query('rollback');
       }
-      await m.query('select enter_system_scope($1)', [purpose]);
-      const inside = await count();
-      if (inside !== n) {
-        tryFailures.push(`${table}: sistem kapsamı (${purpose}) İÇİNDE ${inside}/${n} satır görüldü — politika yanlış.`);
-      } else {
-        tryChecks.push(`${table}: sistem kapsamı (${purpose}) içinde ${inside}/${n} satır görüldü`);
-      }
-    } catch (e) {
-      if (!isSerializationFailure(e) || attempt >= SNAPSHOT_ATTEMPTS) throw e;
-      tryFailures.push(SERIALIZATION_RETRY);
-    } finally {
-      await m.query('rollback');
-      await truth.query('rollback');
+      const raced = tryFailures.some((f) => f === SERIALIZATION_RETRY || /could not serialize/i.test(f));
+      if (raced && attempt < SNAPSHOT_ATTEMPTS) continue;
+      failures.push(...tryFailures.filter((f) => f !== SERIALIZATION_RETRY));
+      checks.push(...tryChecks);
+      if (attempt > 1) checks.push(`${table}: ortak snapshot ${attempt}. denemede ölçüldü (önceki denemeler eşzamanlı yazıyla serileştirme çakışmasına düştü)`);
+      break;
     }
-    const raced = tryFailures.some((f) => f === SERIALIZATION_RETRY || /could not serialize/i.test(f));
-    if (raced && attempt < SNAPSHOT_ATTEMPTS) continue;
-    failures.push(...tryFailures.filter((f) => f !== SERIALIZATION_RETRY));
-    checks.push(...tryChecks);
-    if (attempt > 1) checks.push(`${table}: ortak snapshot ${attempt}. denemede ölçüldü (önceki denemeler eşzamanlı yazıyla serileştirme çakışmasına düştü)`);
-    break;
-  }
+  });
   return { failures, checks };
 }
 
@@ -1484,6 +1587,7 @@ async function probePurposeTables(
       await m.query(sql, params);
       return 'ok';
     } catch (e) {
+      if (isLockTimeout(e)) throw e;
       return isRlsViolation(e) ? 'rls' : e instanceof Error ? e.message.split('\n')[0]! : String(e);
     } finally {
       await m.query('rollback to savepoint probe_purpose');
@@ -1495,164 +1599,164 @@ async function probePurposeTables(
       tenantId,
     ]);
 
-  let truth: Map<string, number> | null = null;
-  if (admin) {
-    await admin.query('begin isolation level repeatable read');
-    const snap = (await admin.query<{ s: string }>('select pg_export_snapshot() as s')).rows[0]!.s;
-    await m.query('begin isolation level repeatable read');
-    await m.query(`set transaction snapshot '${snap.replace(/'/g, "''")}'`);
-    truth = await countAll(admin);
-  } else {
-    await m.query('begin isolation level repeatable read');
-  }
-  try {
-    const tenantId = await insertProbeTenant(m);
-    // NG-183: one probe row per system_scope table first, so a closed purpose reads 0 of N
-    // real rows instead of 0 of 0. Visible to this transaction only; rolled back below.
-    const probe = await addProbeRows(
-      m,
-      SYSTEM_SCOPE_TABLES.map((s) => s.table).filter((t) => tables.includes(t)),
-      tenantId
-    );
-    failures.push(...probe.failures);
-    checks.push(...probe.checks);
-    if (truth) for (const [t, n] of probe.added) truth.set(t, (truth.get(t) ?? 0) + n);
-    const outside = await countAll(m);
-    const opened = (inside: Map<string, number>) =>
-      tables.filter((t) => (inside.get(t) ?? 0) > (outside.get(t) ?? 0));
-
-    const intakeProbes: [string, (id: string) => [string, unknown[]]][] = [];
-    for (const t of PUBLIC_INTAKE_TABLES) {
-      const probe = PUBLIC_INTAKE_PROBES.get(t);
-      if (!probe) failures.push(`public-intake: ${t} için yazma prob'u yok (PUBLIC_INTAKE_PROBES) — boş tabloda kapsam ölçülemez`);
-      else if (!tables.includes(t)) checks.push(`public-intake: ${t} bu veritabanında yok (system_scope politikası yok), yazma ölçülmedi`);
-      else intakeProbes.push([t, probe]);
-    }
-    for (const [t, probe] of intakeProbes) {
-      const r = await tryInsert(...probe(`rls-verify-${randomBytes(6).toString('hex')}`));
-      if (r === 'rls') checks.push(`public-intake: ${t} kapsam dışında INSERT reddedildi`);
-      else failures.push(`public-intake: ${t} kapsam dışında INSERT ${r === 'ok' ? 'KABUL EDİLDİ' : `beklenmeyen hatayla düştü — ${r}`}`);
-    }
-
-    await m.query(`select enter_system_scope('public-intake')`);
-    const intake = await countAll(m);
-    const leaked = opened(intake).filter((t) => !PUBLIC_INTAKE_TABLES.has(t));
-    if (leaked.length > 0) {
-      failures.push(
-        `public-intake: ${leaked.length} tablo kapsam dışından fazlasını gösteriyor (yalnız ${[...PUBLIC_INTAKE_TABLES].join(', ')} açılmalı): ${leaked
-          .map((t) => `${t}=${intake.get(t)}>${outside.get(t)}`)
-          .join(', ')}`
+  await retryOnLockTimeout('system scope (yazma ve okuma ölçümü)', { failures, checks }, async () => {
+    let truth: Map<string, number> | null = null;
+    try {
+      if (admin) {
+        await beginSharedSnapshot(admin, m);
+        await testLockPauseAt('purposes', 'AuditEvent');
+        truth = await countAll(admin);
+      } else {
+        await beginReaderOnly(m);
+      }
+      const tenantId = await insertProbeTenant(m);
+      // NG-183: one probe row per system_scope table first, so a closed purpose reads 0 of N
+      // real rows instead of 0 of 0. Visible to this transaction only; rolled back below.
+      const probe = await addProbeRows(
+        m,
+        SYSTEM_SCOPE_TABLES.map((s) => s.table).filter((t) => tables.includes(t)),
+        tenantId
       );
-    } else {
-      checks.push(`public-intake: ${tables.filter((t) => !PUBLIC_INTAKE_TABLES.has(t)).length} system_scope tablosunda kapsam dışıyla aynı satır sayısı (yalnız ${[...PUBLIC_INTAKE_TABLES].filter((t) => tables.includes(t)).join(', ')} açık)`);
-    }
-    if (truth) {
-      const short = [...PUBLIC_INTAKE_TABLES].filter((t) => tables.includes(t) && intake.get(t) !== truth!.get(t));
-      if (short.length > 0) failures.push(`public-intake: kendi tablosunu tam göremiyor: ${short.map((t) => `${t}=${intake.get(t)}/${truth!.get(t)}`).join(', ')}`);
-    }
-    const auditIntake = await auditInsert(tenantId);
-    if (auditIntake === 'rls') checks.push('public-intake: AuditEvent INSERT reddedildi');
-    else failures.push(`public-intake: AuditEvent INSERT ${auditIntake === 'ok' ? 'KABUL EDİLDİ' : `beklenmeyen hatayla düştü — ${auditIntake}`}`);
-    for (const [t, probe] of intakeProbes) {
-      const r = await tryInsert(...probe(`rls-verify-${randomBytes(6).toString('hex')}`));
-      if (r === 'ok') checks.push(`public-intake: ${t} INSERT kabul edildi (pozitif kontrol, geri alındı)`);
-      else failures.push(`public-intake: ${t} INSERT reddedildi — form yazamaz: ${r === 'rls' ? 'RLS' : r}`);
-    }
+      failures.push(...probe.failures);
+      checks.push(...probe.checks);
+      if (truth) for (const [t, n] of probe.added) truth.set(t, (truth.get(t) ?? 0) + n);
+      const outside = await countAll(m);
+      const opened = (inside: Map<string, number>) =>
+        tables.filter((t) => (inside.get(t) ?? 0) > (outside.get(t) ?? 0));
 
-    // NG-367 Ö-3: the consent record is shut to public-intake and open to cookie-consent only.
-    if (!tables.includes(COOKIE_CONSENT_TABLE)) {
-      checks.push(`${COOKIE_CONSENT_PURPOSE}: ${COOKIE_CONSENT_TABLE} bu veritabanında yok (system_scope politikası yok), ölçülmedi`);
-    } else {
-      const consentId = () => `rls-verify-${randomBytes(6).toString('hex')}`;
-      const outsideWrite = await tryInsert(COOKIE_CONSENT_INSERT, [consentId()]);
-      if (outsideWrite === 'rls') checks.push(`public-intake: ${COOKIE_CONSENT_TABLE} INSERT reddedildi (NG-367: ayrı amaç)`);
-      else failures.push(`public-intake: ${COOKIE_CONSENT_TABLE} INSERT ${outsideWrite === 'ok' ? 'KABUL EDİLDİ — çerez rızası hâlâ public-intake ile yazılabiliyor' : `beklenmeyen hatayla düştü — ${outsideWrite}`}`);
+      const intakeProbes: [string, (id: string) => [string, unknown[]]][] = [];
+      for (const t of PUBLIC_INTAKE_TABLES) {
+        const probe = PUBLIC_INTAKE_PROBES.get(t);
+        if (!probe) failures.push(`public-intake: ${t} için yazma prob'u yok (PUBLIC_INTAKE_PROBES) — boş tabloda kapsam ölçülemez`);
+        else if (!tables.includes(t)) checks.push(`public-intake: ${t} bu veritabanında yok (system_scope politikası yok), yazma ölçülmedi`);
+        else intakeProbes.push([t, probe]);
+      }
+      for (const [t, probe] of intakeProbes) {
+        const r = await tryInsert(...probe(`rls-verify-${randomBytes(6).toString('hex')}`));
+        if (r === 'rls') checks.push(`public-intake: ${t} kapsam dışında INSERT reddedildi`);
+        else failures.push(`public-intake: ${t} kapsam dışında INSERT ${r === 'ok' ? 'KABUL EDİLDİ' : `beklenmeyen hatayla düştü — ${r}`}`);
+      }
 
-      await m.query('select enter_system_scope($1)', [COOKIE_CONSENT_PURPOSE]);
-      const consent = await countAll(m);
-      const extra = opened(consent).filter((t) => t !== COOKIE_CONSENT_TABLE);
-      if (extra.length > 0) {
-        failures.push(`${COOKIE_CONSENT_PURPOSE}: ${extra.length} tablo kapsam dışından fazlasını gösteriyor (yalnız ${COOKIE_CONSENT_TABLE} açılmalı): ${extra.map((t) => `${t}=${consent.get(t)}>${outside.get(t)}`).join(', ')}`);
+      await m.query(`select enter_system_scope('public-intake')`);
+      const intake = await countAll(m);
+      const leaked = opened(intake).filter((t) => !PUBLIC_INTAKE_TABLES.has(t));
+      if (leaked.length > 0) {
+        failures.push(
+          `public-intake: ${leaked.length} tablo kapsam dışından fazlasını gösteriyor (yalnız ${[...PUBLIC_INTAKE_TABLES].join(', ')} açılmalı): ${leaked
+            .map((t) => `${t}=${intake.get(t)}>${outside.get(t)}`)
+            .join(', ')}`
+        );
       } else {
-        checks.push(`${COOKIE_CONSENT_PURPOSE}: ${tables.length - 1} system_scope tablosunda kapsam dışıyla aynı satır sayısı (yalnız ${COOKIE_CONSENT_TABLE} açık)`);
+        checks.push(`public-intake: ${tables.filter((t) => !PUBLIC_INTAKE_TABLES.has(t)).length} system_scope tablosunda kapsam dışıyla aynı satır sayısı (yalnız ${[...PUBLIC_INTAKE_TABLES].filter((t) => tables.includes(t)).join(', ')} açık)`);
       }
-      if (truth && consent.get(COOKIE_CONSENT_TABLE) !== truth.get(COOKIE_CONSENT_TABLE)) {
-        failures.push(`${COOKIE_CONSENT_PURPOSE}: kendi tablosunu tam göremiyor: ${COOKIE_CONSENT_TABLE}=${consent.get(COOKIE_CONSENT_TABLE)}/${truth.get(COOKIE_CONSENT_TABLE)}`);
+      if (truth) {
+        const short = [...PUBLIC_INTAKE_TABLES].filter((t) => tables.includes(t) && intake.get(t) !== truth!.get(t));
+        if (short.length > 0) failures.push(`public-intake: kendi tablosunu tam göremiyor: ${short.map((t) => `${t}=${intake.get(t)}/${truth!.get(t)}`).join(', ')}`);
       }
-      const shutWrites: [string, () => Promise<string>][] = [
-        ['AuditEvent', () => auditInsert(tenantId)],
-        ...(tables.includes('PublicLead') ? [['PublicLead', () => tryInsert(PUBLIC_LEAD_INSERT, [consentId()])] as [string, () => Promise<string>]] : []),
-      ];
-      for (const [t, write] of shutWrites) {
-        const r = await write();
-        if (r === 'rls') checks.push(`${COOKIE_CONSENT_PURPOSE}: ${t} INSERT reddedildi`);
-        else failures.push(`${COOKIE_CONSENT_PURPOSE}: ${t} INSERT ${r === 'ok' ? 'KABUL EDİLDİ' : `beklenmeyen hatayla düştü — ${r}`}`);
+      const auditIntake = await auditInsert(tenantId);
+      if (auditIntake === 'rls') checks.push('public-intake: AuditEvent INSERT reddedildi');
+      else failures.push(`public-intake: AuditEvent INSERT ${auditIntake === 'ok' ? 'KABUL EDİLDİ' : `beklenmeyen hatayla düştü — ${auditIntake}`}`);
+      for (const [t, probe] of intakeProbes) {
+        const r = await tryInsert(...probe(`rls-verify-${randomBytes(6).toString('hex')}`));
+        if (r === 'ok') checks.push(`public-intake: ${t} INSERT kabul edildi (pozitif kontrol, geri alındı)`);
+        else failures.push(`public-intake: ${t} INSERT reddedildi — form yazamaz: ${r === 'rls' ? 'RLS' : r}`);
       }
-      const own = await tryInsert(COOKIE_CONSENT_INSERT, [consentId()]);
-      if (own === 'ok') checks.push(`${COOKIE_CONSENT_PURPOSE}: ${COOKIE_CONSENT_TABLE} INSERT kabul edildi (pozitif kontrol, geri alındı)`);
-      else failures.push(`${COOKIE_CONSENT_PURPOSE}: ${COOKIE_CONSENT_TABLE} INSERT reddedildi — bant rızayı yazamaz: ${own === 'rls' ? 'RLS' : own}`);
-    }
 
-    // The other purposes are not narrowed by public-intake's list: each still
-    // opens every row, except the expert data the purpose does not handle (FO-92).
-    for (const purpose of ['tenant-discovery', 'subject-scoped', 'platform-admin', 'platform-aggregate', 'cross-tenant-job']) {
-      await m.query('select enter_system_scope($1)', [purpose]);
-      const inside = await countAll(m);
-      const shut = tables.filter((t) => PURPOSE_NARROWED.get(t)?.has(purpose) === false);
-      if (shut.length > 0) {
-        const seen = shut.filter((t) => (inside.get(t) ?? 0) > (outside.get(t) ?? 0));
-        if (seen.length > 0) {
-          failures.push(`${purpose}: amacına kapalı tabloyu görüyor (kapalı olmalı): ${seen.map((t) => `${t}=${inside.get(t)}>${outside.get(t)}`).join(', ')}`);
+      // NG-367 Ö-3: the consent record is shut to public-intake and open to cookie-consent only.
+      if (!tables.includes(COOKIE_CONSENT_TABLE)) {
+        checks.push(`${COOKIE_CONSENT_PURPOSE}: ${COOKIE_CONSENT_TABLE} bu veritabanında yok (system_scope politikası yok), ölçülmedi`);
+      } else {
+        const consentId = () => `rls-verify-${randomBytes(6).toString('hex')}`;
+        const outsideWrite = await tryInsert(COOKIE_CONSENT_INSERT, [consentId()]);
+        if (outsideWrite === 'rls') checks.push(`public-intake: ${COOKIE_CONSENT_TABLE} INSERT reddedildi (NG-367: ayrı amaç)`);
+        else failures.push(`public-intake: ${COOKIE_CONSENT_TABLE} INSERT ${outsideWrite === 'ok' ? 'KABUL EDİLDİ — çerez rızası hâlâ public-intake ile yazılabiliyor' : `beklenmeyen hatayla düştü — ${outsideWrite}`}`);
+
+        await m.query('select enter_system_scope($1)', [COOKIE_CONSENT_PURPOSE]);
+        const consent = await countAll(m);
+        const extra = opened(consent).filter((t) => t !== COOKIE_CONSENT_TABLE);
+        if (extra.length > 0) {
+          failures.push(`${COOKIE_CONSENT_PURPOSE}: ${extra.length} tablo kapsam dışından fazlasını gösteriyor (yalnız ${COOKIE_CONSENT_TABLE} açılmalı): ${extra.map((t) => `${t}=${consent.get(t)}>${outside.get(t)}`).join(', ')}`);
         } else {
-          checks.push(`${purpose}: ${shut.map((t) => `${t}=${inside.get(t)}${truth ? `/${truth.get(t)}` : ''}`).join(', ')} — amaca kapalı`);
+          checks.push(`${COOKIE_CONSENT_PURPOSE}: ${tables.length - 1} system_scope tablosunda kapsam dışıyla aynı satır sayısı (yalnız ${COOKIE_CONSENT_TABLE} açık)`);
         }
-        const writes: [string, [string, unknown[]]][] = [];
-        const probeId = () => `rls-verify-${randomBytes(6).toString('hex')}`;
-        if (shut.includes(EXPERT_TABLE)) {
-          writes.push([
-            EXPERT_TABLE,
-            [
-              `insert into ${quoteIdent(EXPERT_TABLE)} (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages, "kvkkAcceptedAt", "visibilityConsentAt", locale)
-           values ($1, 'probe', $1 || '@rls-verify.invalid', '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr')`,
-              [probeId()],
-            ],
-          ]);
+        if (truth && consent.get(COOKIE_CONSENT_TABLE) !== truth.get(COOKIE_CONSENT_TABLE)) {
+          failures.push(`${COOKIE_CONSENT_PURPOSE}: kendi tablosunu tam göremiyor: ${COOKIE_CONSENT_TABLE}=${consent.get(COOKIE_CONSENT_TABLE)}/${truth.get(COOKIE_CONSENT_TABLE)}`);
         }
-        if (shut.includes('PublicLead')) writes.push(['PublicLead', [PUBLIC_LEAD_INSERT, [probeId()]]]);
-        if (shut.includes('ContactBlock')) {
-          writes.push(['ContactBlock', [`insert into "ContactBlock" ("subjectHash", source) values ($1, 'manual')`, [probeId()]]]);
+        const shutWrites: [string, () => Promise<string>][] = [
+          ['AuditEvent', () => auditInsert(tenantId)],
+          ...(tables.includes('PublicLead') ? [['PublicLead', () => tryInsert(PUBLIC_LEAD_INSERT, [consentId()])] as [string, () => Promise<string>]] : []),
+        ];
+        for (const [t, write] of shutWrites) {
+          const r = await write();
+          if (r === 'rls') checks.push(`${COOKIE_CONSENT_PURPOSE}: ${t} INSERT reddedildi`);
+          else failures.push(`${COOKIE_CONSENT_PURPOSE}: ${t} INSERT ${r === 'ok' ? 'KABUL EDİLDİ' : `beklenmeyen hatayla düştü — ${r}`}`);
         }
-        if (shut.includes(COOKIE_CONSENT_TABLE)) writes.push([COOKIE_CONSENT_TABLE, [COOKIE_CONSENT_INSERT, [probeId()]]]);
-        if (shut.includes('ProvinceLeadRoute') && tenantId) {
-          writes.push([
-            'ProvinceLeadRoute',
-            [`insert into "ProvinceLeadRoute" (id, province, "targetTenantId", active, "updatedAt") values ($1, 'Bolu', $2, false, now())`, [probeId(), tenantId]],
-          ]);
+        const own = await tryInsert(COOKIE_CONSENT_INSERT, [consentId()]);
+        if (own === 'ok') checks.push(`${COOKIE_CONSENT_PURPOSE}: ${COOKIE_CONSENT_TABLE} INSERT kabul edildi (pozitif kontrol, geri alındı)`);
+        else failures.push(`${COOKIE_CONSENT_PURPOSE}: ${COOKIE_CONSENT_TABLE} INSERT reddedildi — bant rızayı yazamaz: ${own === 'rls' ? 'RLS' : own}`);
+      }
+
+      // The other purposes are not narrowed by public-intake's list: each still
+      // opens every row, except the expert data the purpose does not handle (FO-92).
+      for (const purpose of ['tenant-discovery', 'subject-scoped', 'platform-admin', 'platform-aggregate', 'cross-tenant-job']) {
+        await m.query('select enter_system_scope($1)', [purpose]);
+        const inside = await countAll(m);
+        const shut = tables.filter((t) => PURPOSE_NARROWED.get(t)?.has(purpose) === false);
+        if (shut.length > 0) {
+          const seen = shut.filter((t) => (inside.get(t) ?? 0) > (outside.get(t) ?? 0));
+          if (seen.length > 0) {
+            failures.push(`${purpose}: amacına kapalı tabloyu görüyor (kapalı olmalı): ${seen.map((t) => `${t}=${inside.get(t)}>${outside.get(t)}`).join(', ')}`);
+          } else {
+            checks.push(`${purpose}: ${shut.map((t) => `${t}=${inside.get(t)}${truth ? `/${truth.get(t)}` : ''}`).join(', ')} — amaca kapalı`);
+          }
+          const writes: [string, [string, unknown[]]][] = [];
+          const probeId = () => `rls-verify-${randomBytes(6).toString('hex')}`;
+          if (shut.includes(EXPERT_TABLE)) {
+            writes.push([
+              EXPERT_TABLE,
+              [
+                `insert into ${quoteIdent(EXPERT_TABLE)} (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages, "kvkkAcceptedAt", "visibilityConsentAt", locale)
+             values ($1, 'probe', $1 || '@rls-verify.invalid', '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr')`,
+                [probeId()],
+              ],
+            ]);
+          }
+          if (shut.includes('PublicLead')) writes.push(['PublicLead', [PUBLIC_LEAD_INSERT, [probeId()]]]);
+          if (shut.includes('ContactBlock')) {
+            writes.push(['ContactBlock', [`insert into "ContactBlock" ("subjectHash", source) values ($1, 'manual')`, [probeId()]]]);
+          }
+          if (shut.includes(COOKIE_CONSENT_TABLE)) writes.push([COOKIE_CONSENT_TABLE, [COOKIE_CONSENT_INSERT, [probeId()]]]);
+          if (shut.includes('ProvinceLeadRoute') && tenantId) {
+            writes.push([
+              'ProvinceLeadRoute',
+              [`insert into "ProvinceLeadRoute" (id, province, "targetTenantId", active, "updatedAt") values ($1, 'Bolu', $2, false, now())`, [probeId(), tenantId]],
+            ]);
+          }
+          for (const [t, [sql, params]] of writes) {
+            const r = await tryInsert(sql, params);
+            if (r === 'rls') checks.push(`${purpose}: ${t} INSERT reddedildi`);
+            else failures.push(`${purpose}: ${t} INSERT ${r === 'ok' ? 'KABUL EDİLDİ' : `beklenmeyen hatayla düştü — ${r}`}`);
+          }
         }
-        for (const [t, [sql, params]] of writes) {
-          const r = await tryInsert(sql, params);
-          if (r === 'rls') checks.push(`${purpose}: ${t} INSERT reddedildi`);
-          else failures.push(`${purpose}: ${t} INSERT ${r === 'ok' ? 'KABUL EDİLDİ' : `beklenmeyen hatayla düştü — ${r}`}`);
+        const short = (
+          truth
+            ? tables.filter((t) => inside.get(t) !== truth!.get(t))
+            : tables.filter((t) => (inside.get(t) ?? 0) < (outside.get(t) ?? 0))
+        ).filter((t) => !shut.includes(t));
+        if (short.length > 0) {
+          failures.push(`${purpose}: daraldı, tüm satırları görmüyor: ${short.map((t) => `${t}=${inside.get(t)}`).join(', ')}`);
+        } else {
+          checks.push(`${purpose}: ${opened(inside).length} tablo kapsamla açıldı${truth ? `, ${shut.length > 0 ? 'amaca kapalı tablolar dışında ' : ''}her system_scope tablosunda tüm satırlar` : ''}`);
         }
       }
-      const short = (
-        truth
-          ? tables.filter((t) => inside.get(t) !== truth!.get(t))
-          : tables.filter((t) => (inside.get(t) ?? 0) < (outside.get(t) ?? 0))
-      ).filter((t) => !shut.includes(t));
-      if (short.length > 0) {
-        failures.push(`${purpose}: daraldı, tüm satırları görmüyor: ${short.map((t) => `${t}=${inside.get(t)}`).join(', ')}`);
-      } else {
-        checks.push(`${purpose}: ${opened(inside).length} tablo kapsamla açıldı${truth ? `, ${shut.length > 0 ? 'amaca kapalı tablolar dışında ' : ''}her system_scope tablosunda tüm satırlar` : ''}`);
-      }
+      const auditAdmin = await auditInsert(tenantId);
+      if (auditAdmin === 'ok') checks.push('cross-tenant-job: AuditEvent INSERT kabul edildi (pozitif kontrol, geri alındı)');
+      else failures.push(`cross-tenant-job: AuditEvent INSERT reddedildi — ${auditAdmin === 'rls' ? 'RLS' : auditAdmin}`);
+    } finally {
+      await m.query('rollback');
+      if (admin) await admin.query('rollback');
     }
-    const auditAdmin = await auditInsert(tenantId);
-    if (auditAdmin === 'ok') checks.push('cross-tenant-job: AuditEvent INSERT kabul edildi (pozitif kontrol, geri alındı)');
-    else failures.push(`cross-tenant-job: AuditEvent INSERT reddedildi — ${auditAdmin === 'rls' ? 'RLS' : auditAdmin}`);
-  } finally {
-    await m.query('rollback');
-    if (admin) await admin.query('rollback');
-  }
+  });
   return { failures, checks };
 }
 
@@ -1745,135 +1849,136 @@ async function probeExpertDirectory(
   const count = async (rel: string): Promise<number> =>
     Number((await m.query<{ n: number }>(`select count(*)::int as n from ${rel}`)).rows[0]?.n ?? -1);
 
-  let expectedListed: number | null = null;
-  if (admin) {
-    await admin.query('begin isolation level repeatable read');
-    const snap = (await admin.query<{ s: string }>('select pg_export_snapshot() as s')).rows[0]!.s;
-    await m.query('begin isolation level repeatable read');
-    await m.query(`set transaction snapshot '${snap.replace(/'/g, "''")}'`);
-    expectedListed = Number(
-      (
-        await admin.query<{ n: number }>(
-          `select count(*)::int as n from ${quoteIdent(EXPERT_TABLE)} where status = 'verified' and "visibilityConsentAt" is not null`
-        )
-      ).rows[0]?.n ?? 0
-    );
-  } else {
-    await m.query('begin isolation level repeatable read');
-  }
-  try {
-    const outside = await countAll();
-    const viewOutside = await count(view);
-    if (viewOutside !== 0) failures.push(`${p}: kapsam dışında ${EXPERT_DIRECTORY_VIEW} ${viewOutside} satır gösteriyor`);
-    else checks.push(`${p}: kapsam dışında ${EXPERT_DIRECTORY_VIEW} 0 satır`);
-
-    const ids = { verified: '', pending: '', disabled: '' };
-    await m.query('select enter_system_scope($1)', [PROBE_ROW_PURPOSE]);
-    for (const status of ['verified', 'pending', 'disabled'] as const) {
-      const id = `rls-verify-${randomBytes(6).toString('hex')}`;
-      ids[status] = id;
-      await m.query(
-        `insert into ${quoteIdent(EXPERT_TABLE)} (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages, "kvkkAcceptedAt", "visibilityConsentAt", locale, status)
-         values ($1, 'probe', $1 || '@rls-verify.invalid', '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr', $2)`,
-        [id, status]
-      );
-    }
-    if (expectedListed !== null) expectedListed += 1;
-    // Another sealed purpose — one that does open the base table — opens nothing in the view.
-    const viewOther = await count(view);
-    if (viewOther !== 0) failures.push(`${p}: '${PROBE_ROW_PURPOSE}' kapsamında ${EXPERT_DIRECTORY_VIEW} ${viewOther} satır gösteriyor (yalnız ${p} açmalı)`);
-    else checks.push(`${p}: '${PROBE_ROW_PURPOSE}' kapsamında ${EXPERT_DIRECTORY_VIEW} 0 satır`);
-
-    // A plain SET of the purpose is not the seal: nothing opens.
-    await m.query(
-      `select set_config('app.system_scope', 'on', true), set_config('app.system_scope_purpose', $1, true), set_config('app.system_scope_token', '', true)`,
-      [p]
-    );
-    const forgedBase = await count(quoteIdent(EXPERT_TABLE));
-    const forgedView = await count(view);
-    if (forgedBase !== 0 || forgedView !== 0) {
-      failures.push(`${p}: mühürsüz (düz SET) amaçla ${EXPERT_TABLE} ${forgedBase}, ${EXPERT_DIRECTORY_VIEW} ${forgedView} satır — mühür uygulanmıyor`);
-    } else {
-      checks.push(`${p}: mühürsüz (düz SET) amaçla ${EXPERT_TABLE} ve ${EXPERT_DIRECTORY_VIEW} 0 satır`);
-    }
-
-    await m.query('select enter_system_scope($1)', [p]);
-    // NG-188: the base table — and with it every personal-data column — is shut to the purpose.
-    const base = await count(quoteIdent(EXPERT_TABLE));
-    const pii = (
-      await m.query(`select "fullName", email, orcid, "linkedinUrl", "ipHash", "verifyTokenHash" from ${quoteIdent(EXPERT_TABLE)} where id = any($1)`, [
-        Object.values(ids),
-      ])
-    ).rowCount;
-    if (base !== 0 || pii !== 0) {
-      failures.push(`${p}: ${EXPERT_TABLE} ${base} satır okunuyor (kişisel veri sütunlarıyla ${pii} prob satırı) — taban tablo bu amaca kapalı olmalı`);
-    } else {
-      checks.push(`${p}: ${EXPERT_TABLE} 0 satır — fullName/email/orcid/linkedinUrl/ipHash/verifyTokenHash okunamıyor`);
-    }
-
-    const listed = await count(view);
-    const probeSeen = (
-      await m.query<{ id: string }>(`select id from ${view} where id = any($1) order by id`, [Object.values(ids)])
-    ).rows.map((r) => r.id);
-    if (probeSeen.length !== 1 || probeSeen[0] !== ids.verified) {
-      const leaked = (['pending', 'disabled'] as const).filter((s) => probeSeen.includes(ids[s]));
-      failures.push(
-        `${p}: ${EXPERT_DIRECTORY_VIEW} prob satırlarından görünen ${probeSeen.length}/3 (yalnız verified görünmeli)${leaked.length ? ` — doğrulanmamış/rızasız görünüyor: ${leaked.join(', ')}` : ''}`
-      );
-    } else {
-      checks.push(`${p}: ${EXPERT_DIRECTORY_VIEW} pending/disabled prob satırı 0`);
-    }
-    if (expectedListed !== null && listed !== expectedListed) {
-      failures.push(`${p}: ${EXPERT_DIRECTORY_VIEW} verified + rızalı ${listed}/${expectedListed} satır görüldü — görünüm koşulu yanlış`);
-    } else if (probeSeen.length === 1 && probeSeen[0] === ids.verified) {
-      checks.push(`${p}: ${EXPERT_DIRECTORY_VIEW} verified + rızalı ${listed}${expectedListed !== null ? `/${expectedListed}` : ''} satır görüldü (prob satırı dahil, geri alındı)`);
-    }
-
-    const inside = await countAll();
-    const opened = tables.filter((t) => (inside.get(t) ?? 0) > (outside.get(t) ?? 0));
-    if (opened.length > 0) {
-      failures.push(`${p}: system_scope tablosu açıyor (hiçbiri açılmamalı): ${opened.map((t) => `${t}=${inside.get(t)}>${outside.get(t)}`).join(', ')}`);
-    } else {
-      checks.push(`${p}: ${tables.length} system_scope tablosunda kapsam dışıyla aynı satır sayısı`);
-    }
-
-    const write = async (sql: string, params: unknown[]): Promise<number | 'rls' | string> => {
-      await m.query('savepoint probe_directory');
-      try {
-        return (await m.query(sql, params)).rowCount ?? 0;
-      } catch (e) {
-        return isRlsViolation(e) ? 'rls' : e instanceof Error ? e.message.split('\n')[0]! : String(e);
-      } finally {
-        await m.query('rollback to savepoint probe_directory');
+  await retryOnLockTimeout('uzman dizini (system_scope)', { failures, checks }, async () => {
+    let expectedListed: number | null = null;
+    try {
+      if (admin) {
+        await beginSharedSnapshot(admin, m);
+        await testLockPauseAt('expert-directory', EXPERT_TABLE);
+        expectedListed = Number(
+          (
+            await admin.query<{ n: number }>(
+              `select count(*)::int as n from ${quoteIdent(EXPERT_TABLE)} where status = 'verified' and "visibilityConsentAt" is not null`
+            )
+          ).rows[0]?.n ?? 0
+        );
+      } else {
+        await beginReaderOnly(m);
       }
-    };
-    const upd = await write(`update ${quoteIdent(EXPERT_TABLE)} set "fullName" = 'rls-verify' where id = any($1)`, [Object.values(ids)]);
-    const del = await write(`delete from ${quoteIdent(EXPERT_TABLE)} where id = any($1)`, [Object.values(ids)]);
-    for (const [verb, r] of [['UPDATE', upd], ['DELETE', del]] as const) {
-      if (r === 0) checks.push(`${p}: ${EXPERT_TABLE} ${verb} 0 satır`);
-      else failures.push(`${p}: ${EXPERT_TABLE} ${verb} ${typeof r === 'number' ? `${r} satır değiştirdi` : `beklenmeyen sonuç — ${r}`} (yalnız okuma olmalı)`);
+      const outside = await countAll();
+      const viewOutside = await count(view);
+      if (viewOutside !== 0) failures.push(`${p}: kapsam dışında ${EXPERT_DIRECTORY_VIEW} ${viewOutside} satır gösteriyor`);
+      else checks.push(`${p}: kapsam dışında ${EXPERT_DIRECTORY_VIEW} 0 satır`);
+
+      const ids = { verified: '', pending: '', disabled: '' };
+      await m.query('select enter_system_scope($1)', [PROBE_ROW_PURPOSE]);
+      for (const status of ['verified', 'pending', 'disabled'] as const) {
+        const id = `rls-verify-${randomBytes(6).toString('hex')}`;
+        ids[status] = id;
+        await m.query(
+          `insert into ${quoteIdent(EXPERT_TABLE)} (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages, "kvkkAcceptedAt", "visibilityConsentAt", locale, status)
+           values ($1, 'probe', $1 || '@rls-verify.invalid', '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr', $2)`,
+          [id, status]
+        );
+      }
+      if (expectedListed !== null) expectedListed += 1;
+      // Another sealed purpose — one that does open the base table — opens nothing in the view.
+      const viewOther = await count(view);
+      if (viewOther !== 0) failures.push(`${p}: '${PROBE_ROW_PURPOSE}' kapsamında ${EXPERT_DIRECTORY_VIEW} ${viewOther} satır gösteriyor (yalnız ${p} açmalı)`);
+      else checks.push(`${p}: '${PROBE_ROW_PURPOSE}' kapsamında ${EXPERT_DIRECTORY_VIEW} 0 satır`);
+
+      // A plain SET of the purpose is not the seal: nothing opens.
+      await m.query(
+        `select set_config('app.system_scope', 'on', true), set_config('app.system_scope_purpose', $1, true), set_config('app.system_scope_token', '', true)`,
+        [p]
+      );
+      const forgedBase = await count(quoteIdent(EXPERT_TABLE));
+      const forgedView = await count(view);
+      if (forgedBase !== 0 || forgedView !== 0) {
+        failures.push(`${p}: mühürsüz (düz SET) amaçla ${EXPERT_TABLE} ${forgedBase}, ${EXPERT_DIRECTORY_VIEW} ${forgedView} satır — mühür uygulanmıyor`);
+      } else {
+        checks.push(`${p}: mühürsüz (düz SET) amaçla ${EXPERT_TABLE} ve ${EXPERT_DIRECTORY_VIEW} 0 satır`);
+      }
+
+      await m.query('select enter_system_scope($1)', [p]);
+      // NG-188: the base table — and with it every personal-data column — is shut to the purpose.
+      const base = await count(quoteIdent(EXPERT_TABLE));
+      const pii = (
+        await m.query(`select "fullName", email, orcid, "linkedinUrl", "ipHash", "verifyTokenHash" from ${quoteIdent(EXPERT_TABLE)} where id = any($1)`, [
+          Object.values(ids),
+        ])
+      ).rowCount;
+      if (base !== 0 || pii !== 0) {
+        failures.push(`${p}: ${EXPERT_TABLE} ${base} satır okunuyor (kişisel veri sütunlarıyla ${pii} prob satırı) — taban tablo bu amaca kapalı olmalı`);
+      } else {
+        checks.push(`${p}: ${EXPERT_TABLE} 0 satır — fullName/email/orcid/linkedinUrl/ipHash/verifyTokenHash okunamıyor`);
+      }
+
+      const listed = await count(view);
+      const probeSeen = (
+        await m.query<{ id: string }>(`select id from ${view} where id = any($1) order by id`, [Object.values(ids)])
+      ).rows.map((r) => r.id);
+      if (probeSeen.length !== 1 || probeSeen[0] !== ids.verified) {
+        const leaked = (['pending', 'disabled'] as const).filter((s) => probeSeen.includes(ids[s]));
+        failures.push(
+          `${p}: ${EXPERT_DIRECTORY_VIEW} prob satırlarından görünen ${probeSeen.length}/3 (yalnız verified görünmeli)${leaked.length ? ` — doğrulanmamış/rızasız görünüyor: ${leaked.join(', ')}` : ''}`
+        );
+      } else {
+        checks.push(`${p}: ${EXPERT_DIRECTORY_VIEW} pending/disabled prob satırı 0`);
+      }
+      if (expectedListed !== null && listed !== expectedListed) {
+        failures.push(`${p}: ${EXPERT_DIRECTORY_VIEW} verified + rızalı ${listed}/${expectedListed} satır görüldü — görünüm koşulu yanlış`);
+      } else if (probeSeen.length === 1 && probeSeen[0] === ids.verified) {
+        checks.push(`${p}: ${EXPERT_DIRECTORY_VIEW} verified + rızalı ${listed}${expectedListed !== null ? `/${expectedListed}` : ''} satır görüldü (prob satırı dahil, geri alındı)`);
+      }
+
+      const inside = await countAll();
+      const opened = tables.filter((t) => (inside.get(t) ?? 0) > (outside.get(t) ?? 0));
+      if (opened.length > 0) {
+        failures.push(`${p}: system_scope tablosu açıyor (hiçbiri açılmamalı): ${opened.map((t) => `${t}=${inside.get(t)}>${outside.get(t)}`).join(', ')}`);
+      } else {
+        checks.push(`${p}: ${tables.length} system_scope tablosunda kapsam dışıyla aynı satır sayısı`);
+      }
+
+      const write = async (sql: string, params: unknown[]): Promise<number | 'rls' | string> => {
+        await m.query('savepoint probe_directory');
+        try {
+          return (await m.query(sql, params)).rowCount ?? 0;
+        } catch (e) {
+          if (isLockTimeout(e)) throw e;
+          return isRlsViolation(e) ? 'rls' : e instanceof Error ? e.message.split('\n')[0]! : String(e);
+        } finally {
+          await m.query('rollback to savepoint probe_directory');
+        }
+      };
+      const upd = await write(`update ${quoteIdent(EXPERT_TABLE)} set "fullName" = 'rls-verify' where id = any($1)`, [Object.values(ids)]);
+      const del = await write(`delete from ${quoteIdent(EXPERT_TABLE)} where id = any($1)`, [Object.values(ids)]);
+      for (const [verb, r] of [['UPDATE', upd], ['DELETE', del]] as const) {
+        if (r === 0) checks.push(`${p}: ${EXPERT_TABLE} ${verb} 0 satır`);
+        else failures.push(`${p}: ${EXPERT_TABLE} ${verb} ${typeof r === 'number' ? `${r} satır değiştirdi` : `beklenmeyen sonuç — ${r}`} (yalnız okuma olmalı)`);
+      }
+      const ins = await write(
+        `insert into ${quoteIdent(EXPERT_TABLE)} (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages, "kvkkAcceptedAt", "visibilityConsentAt", locale, status)
+         values ($1, 'probe', $1 || '@rls-verify.invalid', '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr', 'verified')`,
+        [`rls-verify-${randomBytes(6).toString('hex')}`]
+      );
+      if (ins === 'rls') checks.push(`${p}: ${EXPERT_TABLE} INSERT reddedildi`);
+      else failures.push(`${p}: ${EXPERT_TABLE} INSERT ${typeof ins === 'number' ?'KABUL EDİLDİ' : `beklenmeyen hatayla düştü — ${ins}`}`);
+      // Through the view: refused outright (not updatable, and fabrika_app holds SELECT only).
+      for (const [verb, sql, params] of [
+        ['UPDATE', `update ${view} set province = '01' where id = any($1)`, [Object.values(ids)]],
+        ['DELETE', `delete from ${view} where id = any($1)`, [Object.values(ids)]],
+        ['INSERT', `insert into ${view} (id, province, "isFreelancer", roles, programmes, "expertiseAreas", languages) values ($1, '34', false, '{}', '{}', '{}', '{}')`, [`rls-verify-${randomBytes(6).toString('hex')}`]],
+      ] as const) {
+        const r = await write(sql, [...params]);
+        if (typeof r === 'string' && r !== 'rls') checks.push(`${p}: ${EXPERT_DIRECTORY_VIEW} ${verb} reddedildi (${r})`);
+        else failures.push(`${p}: ${EXPERT_DIRECTORY_VIEW} ${verb} ${typeof r === 'number' ? `${r} satır` : r} — görünümden yazma kapalı olmalı`);
+      }
+    } finally {
+      await m.query('rollback');
+      if (admin) await admin.query('rollback');
     }
-    const ins = await write(
-      `insert into ${quoteIdent(EXPERT_TABLE)} (id, "fullName", email, province, "isFreelancer", "expertiseAreas", roles, programmes, languages, "kvkkAcceptedAt", "visibilityConsentAt", locale, status)
-       values ($1, 'probe', $1 || '@rls-verify.invalid', '34', false, '{}', '{}', '{}', '{}', now(), now(), 'tr', 'verified')`,
-      [`rls-verify-${randomBytes(6).toString('hex')}`]
-    );
-    if (ins === 'rls') checks.push(`${p}: ${EXPERT_TABLE} INSERT reddedildi`);
-    else failures.push(`${p}: ${EXPERT_TABLE} INSERT ${typeof ins === 'number' ?'KABUL EDİLDİ' : `beklenmeyen hatayla düştü — ${ins}`}`);
-    // Through the view: refused outright (not updatable, and fabrika_app holds SELECT only).
-    for (const [verb, sql, params] of [
-      ['UPDATE', `update ${view} set province = '01' where id = any($1)`, [Object.values(ids)]],
-      ['DELETE', `delete from ${view} where id = any($1)`, [Object.values(ids)]],
-      ['INSERT', `insert into ${view} (id, province, "isFreelancer", roles, programmes, "expertiseAreas", languages) values ($1, '34', false, '{}', '{}', '{}', '{}')`, [`rls-verify-${randomBytes(6).toString('hex')}`]],
-    ] as const) {
-      const r = await write(sql, [...params]);
-      if (typeof r === 'string' && r !== 'rls') checks.push(`${p}: ${EXPERT_DIRECTORY_VIEW} ${verb} reddedildi (${r})`);
-      else failures.push(`${p}: ${EXPERT_DIRECTORY_VIEW} ${verb} ${typeof r === 'number' ? `${r} satır` : r} — görünümden yazma kapalı olmalı`);
-    }
-  } finally {
-    await m.query('rollback');
-    if (admin) await admin.query('rollback');
-  }
+  });
   return { failures, checks };
 }
 
