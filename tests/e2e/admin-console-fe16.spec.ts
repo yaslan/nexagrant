@@ -51,9 +51,11 @@ test.describe('NG-10 admin console (FE-1.6)', () => {
   test('a platform admin reads the user list (tr) and the sidebar links to it', async ({ page, baseURL }) => {
     await signIn(page, baseURL as string, ADMIN);
 
-    await page.goto('/tr/admin/users');
+    // Search by the admin's e-mail, not the first page: the list is newest-first, 50 rows a page,
+    // so on a reused database any 50 newer accounts push the seeded admin off page 1 (NG-610).
+    await page.goto(`/tr/admin/users?q=${encodeURIComponent(ADMIN.email)}`);
     await expect(page.getByRole('heading', { level: 1, name: 'Kullanıcılar' })).toBeVisible();
-    // Real rows from the database: the seeded superadmin is one of them.
+    // Real row from the database: the seeded superadmin is found by its e-mail.
     await expect(page.getByRole('cell', { name: ADMIN.email, exact: true })).toBeVisible();
     await page.screenshot({ path: `${SHOTS}/01-users-tr.png`, fullPage: true });
 
