@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -6,7 +7,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { envValue } from './helpers/dotenv';
 import { skipOrFailInCi } from './helpers/live-db-role';
-import { holdTestDbLocks, INTAKE_DDL_LOCKS } from './helpers/test-db-lock';
+import { MIGRATION_OWNER_CHAIN_LOCK, withTestDbLock } from './helpers/test-db-lock';
 
 /**
  * NG-617: rls:verify holds an exported snapshot open on the owner connection. Every table that
@@ -24,49 +25,61 @@ import { holdTestDbLocks, INTAKE_DDL_LOCKS } from './helpers/test-db-lock';
  * with a fresh snapshot once the DDL has been granted and released; the probe ends green.
  * Before the fix the probe never returns: the test detects the hang, prints pg_blocking_pids, kills
  * the whole probe process group (no orphan survives) and fails.
+ *
+ * Runs on a database this file creates (as RUNBOOK §4 does) and drops. These cases hold table locks
+ * for seconds; on the shared database that made another live test's AuditEvent insert wait
+ * (m8-outreach-send-outbox saw `lock_wait`).
  */
 const SUITE = 'rls:verify lock cycle: a DDL queued behind the open snapshot';
 const REPO = resolve(import.meta.dirname, '..');
 const TSX = join(REPO, 'node_modules/.bin/tsx');
 const OWNER_URL = envValue('DATABASE_URL');
 const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
+const SYSTEM_URL = envValue('DATABASE_URL_SYSTEM');
+const PRISMA = join(REPO, 'node_modules/.bin/prisma');
+const DB = `ng617lock_${Date.now()}_${randomUUID().slice(0, 8)}`;
+/** One setup step (push, roles, policies, migrations, seed) may not take longer than this. */
+const SETUP_STEP_MS = 240_000;
 const PAUSE_WAIT_MS = 120_000;
 /** A probe still running after this long is the hang. A bounded fixed probe finishes well before it. */
 const HANG_AFTER_MS = 120_000;
 const QUEUE_WAIT_MS = 30_000;
-const FIXTURE_TENANT = 'ng617-lock-t';
 
-const owner = new pg.Client({ connectionString: OWNER_URL ?? 'postgresql://localhost:5432/unset', connectionTimeoutMillis: 3000 });
-const HAS_DB = Boolean(OWNER_URL && RLS_URL) && (await owner.connect().then(() => true).catch(() => false));
-if (!HAS_DB) skipOrFailInCi(SUITE, 'DATABASE_URL / DATABASE_URL_RLS_TEST is not set, or Postgres is unreachable');
+function onDatabase(url: string, database: string): string {
+  const next = new URL(url);
+  next.pathname = `/${database}`;
+  return next.toString();
+}
+
+const admin = new pg.Client({ connectionString: OWNER_URL ?? 'postgresql://localhost:5432/unset', connectionTimeoutMillis: 3000 });
+const HAS_DB =
+  Boolean(OWNER_URL && RLS_URL && SYSTEM_URL) && (await admin.connect().then(() => true).catch(() => false));
+if (!HAS_DB) skipOrFailInCi(SUITE, 'DATABASE_URL / DATABASE_URL_RLS_TEST / DATABASE_URL_SYSTEM is not set, or Postgres is unreachable');
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const quoteIdent = (id: string): string => `"${id.replace(/"/g, '""')}"`;
 
 type ProbeRun = { status: number | null; out: string };
+type Started = { done: Promise<ProbeRun>; output: () => string; killGroup: () => void };
 
 /**
- * Starts rls:verify in its own process group, so that killing the group also ends the tsx child
- * and the node process it starts. Killing only the direct child is what left a probe running for
- * 16 minutes with its lock held (NG-617 evidence).
+ * Starts a command on this file's database, in its own process group, so that killing the group also
+ * ends the tsx child and the node process it starts. Killing only the direct child is what left a
+ * probe running for 16 minutes with its lock held (NG-617 evidence).
  */
-function startProbe(
-  pauseFile: string,
-  extraEnv: Record<string, string> = {}
-): { done: Promise<ProbeRun>; output: () => string; killGroup: () => void } {
+function start(bin: string, args: string[], extraEnv: Record<string, string> = {}): Started {
   let child: ChildProcess | undefined;
   let out = '';
   const done = new Promise<ProbeRun>((resolveRun, reject) => {
-    child = spawn(TSX, ['scripts/check-rls-live.ts', '--require-db'], {
+    child = spawn(bin, args, {
       cwd: REPO,
       detached: true,
       env: {
         ...process.env,
-        DATABASE_URL: RLS_URL,
-        DATABASE_URL_RLS_TEST: RLS_URL,
-        OWNER_DATABASE_URL: OWNER_URL,
-        RLS_VERIFY_TEST_PAUSE_FILE: pauseFile,
-        RLS_VERIFY_TEST_MODE: 'ng584-pause',
+        DATABASE_URL: onDatabase(OWNER_URL!, DB),
+        DATABASE_URL_RLS_TEST: onDatabase(RLS_URL!, DB),
+        OWNER_DATABASE_URL: onDatabase(OWNER_URL!, DB),
+        DATABASE_URL_SYSTEM: onDatabase(SYSTEM_URL!, DB),
         ...extraEnv,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -93,6 +106,22 @@ function startProbe(
   };
 }
 
+/** rls:verify as `ops.sh` runs it: DATABASE_URL is the app role, the row counts come from the owner. */
+const startProbe = (pauseFile: string, extraEnv: Record<string, string> = {}): Started =>
+  start(TSX, ['scripts/check-rls-live.ts', '--require-db'], {
+    DATABASE_URL: onDatabase(RLS_URL!, DB),
+    RLS_VERIFY_TEST_PAUSE_FILE: pauseFile,
+    RLS_VERIFY_TEST_MODE: 'ng584-pause',
+    ...extraEnv,
+  });
+
+async function must(bin: string, args: string[], extraEnv: Record<string, string> = {}): Promise<void> {
+  const step = start(bin, args, extraEnv);
+  const timer = setTimeout(step.killGroup, SETUP_STEP_MS);
+  const r = await step.done.finally(() => clearTimeout(timer));
+  if (r.status !== 0) throw new Error(`${args.join(' ')} exited ${r.status}: ${r.out.slice(-3000)}`);
+}
+
 async function waitForFile(path: string, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!existsSync(path)) {
@@ -105,7 +134,7 @@ async function waitForFile(path: string, timeoutMs: number): Promise<void> {
  * Runs on every way out of a test, a failed wait or expect included: no probe process, no exported
  * snapshot and no table lock outlives it. Killing a group that already ended is a no-op.
  */
-async function stopAll(probe: ReturnType<typeof startProbe>, ddl: pg.Client): Promise<void> {
+async function stopAll(probe: Started, ddl: pg.Client): Promise<void> {
   probe.killGroup();
   await probe.done.catch(() => {});
   await ddl.end().catch(() => {});
@@ -130,36 +159,42 @@ const LONG_LOCKS = [
 ] as const;
 
 describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
-  let releaseLocks: (() => Promise<void>) | undefined;
+  let created = false;
+  let owner: pg.Client | undefined;
   let workDir = '';
 
   beforeAll(async () => {
-    releaseLocks = await holdTestDbLocks(OWNER_URL!, INTAKE_DDL_LOCKS);
     workDir = mkdtempSync(join(tmpdir(), 'ng617-lock-cycle-'));
+    await admin.query(`CREATE DATABASE "${DB}"`);
+    created = true;
+    await must(PRISMA, ['db', 'push']);
+    await must(TSX, ['scripts/setup-rls-role.ts']);
+    await must(TSX, ['scripts/apply-rls.ts']);
+    // apply-migrations refuses while migration-owner-chain.live holds its role-wide setting.
+    await withTestDbLock(OWNER_URL!, MIGRATION_OWNER_CHAIN_LOCK, async () => must('scripts/apply-migrations.sh', []));
+    await must(TSX, ['scripts/apply-rls.ts']);
+    await must(TSX, ['prisma/seed.ts'], { SEED_DEMO: 'true' });
+    owner = new pg.Client({ connectionString: onDatabase(OWNER_URL!, DB) });
+    await owner.connect();
     // The NULL-row control runs only on a table with a tenant row AND a tenantless row.
     await owner.query(
-      `insert into "Tenant" (id, name, slug, country, "updatedAt") values ($1, 'ng617 lock', $1, 'TR', now()) on conflict (id) do nothing`,
-      [FIXTURE_TENANT]
+      `insert into "AuditEvent" (id, "tenantId", type)
+       (select 'ng617-own', id, 'ng617.lock' from "Tenant" order by id limit 1) union all select 'ng617-null', null, 'ng617.lock'`
     );
-    await owner.query(
-      `insert into "AuditEvent" (id, "tenantId", type) values ($1 || '-own', $1, 'ng617.lock'), ($1 || '-null', null, 'ng617.lock') on conflict (id) do nothing`,
-      [FIXTURE_TENANT]
-    );
-  }, 300_000);
+  }, 600_000);
 
   afterAll(async () => {
-    await owner.query(`delete from "AuditEvent" where type = 'ng617.lock'`).catch(() => {});
-    await owner.query(`delete from "Tenant" where id = $1`, [FIXTURE_TENANT]).catch(() => {});
-    await owner.end().catch(() => {});
+    await owner?.end().catch(() => {});
+    if (created) await admin.query(`DROP DATABASE IF EXISTS "${DB}" WITH (FORCE)`);
+    await admin.end();
     if (workDir) rmSync(workDir, { recursive: true, force: true });
-    await releaseLocks?.();
   });
 
   it('returns in bounded time when a DDL is queued behind the snapshot on the sampled table', async () => {
     const pauseFile = join(workDir, 'pause');
     // The snapshot stage is not part of this collision: release it up front.
     writeFileSync(`${pauseFile}.snapshot.go`, '');
-    const ddl = new pg.Client({ connectionString: OWNER_URL });
+    const ddl = new pg.Client({ connectionString: onDatabase(OWNER_URL!, DB) });
     const probe = startProbe(pauseFile);
     try {
       await waitForFile(`${pauseFile}.pick.ready`, PAUSE_WAIT_MS);
@@ -186,7 +221,7 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
       let queued = 0;
       while (queued === 0 && Date.now() < queueDeadline) {
         queued = (
-          await owner.query<{ n: number }>(
+          await owner!.query<{ n: number }>(
             `select count(*)::int as n from pg_stat_activity where pid = $1 and wait_event_type = 'Lock'`,
             [ddlPid]
           )
@@ -203,7 +238,7 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
       ]);
 
       if (!finished.done) {
-        const blockers = await owner.query(
+        const blockers = await owner!.query(
           `select pid, pg_blocking_pids(pid) as blocked_by, state, wait_event_type, left(query, 60) as q
              from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and state is not null
             order by pid`
@@ -232,7 +267,7 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
     const pauseFile = join(workDir, `long-${stage}-${mode.replace(' ', '-')}`);
     writeFileSync(`${pauseFile}.snapshot.go`, '');
     writeFileSync(`${pauseFile}.pick.go`, '');
-    const ddl = new pg.Client({ connectionString: OWNER_URL });
+    const ddl = new pg.Client({ connectionString: onDatabase(OWNER_URL!, DB) });
     const probe = startProbe(pauseFile, {
       RLS_VERIFY_TEST_LOCK_STAGE: stage,
       RLS_VERIFY_TEST_LOCK_TIMEOUT_MS: SHORT_LOCK_TIMEOUT_MS,

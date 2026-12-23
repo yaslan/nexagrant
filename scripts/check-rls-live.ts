@@ -487,7 +487,7 @@ const isSerializationFailure = (e: unknown): boolean =>
 
 /**
  * NG-617 test seam, same two-flag guard as testPauseAt: a shorter lock wait, so a test that outlasts
- * it holds its table lock (shared test database) for about 2 s instead of 10. Unset = production.
+ * it takes about 2 s per case instead of 10. Unset = production.
  */
 function testLockTimeout(): string | null {
   const raw = process.env.RLS_VERIFY_TEST_LOCK_TIMEOUT_MS;
