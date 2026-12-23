@@ -161,9 +161,56 @@ export function consentVisitorId(): string | null {
 }
 
 /**
+ * NG-618: how long the browser waits before it sends a save the server answered `503 busy`
+ * once more: this minimum plus a random part, so tabs refused together do not return together.
+ */
+export const CONSENT_RETRY_MIN_MS = 500;
+export const CONSENT_RETRY_JITTER_MS = 1_000;
+
+/** Counts the saves of this page, so a waiting retry can tell that a newer choice was made. */
+let saveSequence = 0;
+
+/** The stored answer as written, or `null` when there is none or storage is blocked. */
+function storedAnswerText(): string | null {
+  try {
+    return window.localStorage.getItem(CONSENT_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** Only our own `503 { error: 'busy' }` says that nothing was stored; a proxy's 503 does not. */
+async function isBusyAnswer(response: Response): Promise<boolean> {
+  if (response.status !== 503) return false;
+  const body: unknown = await response.json();
+  return typeof body === 'object' && body !== null && 'error' in body && body.error === 'busy';
+}
+
+/**
+ * NG-618: send the consent record, and once more only after `503 busy`. Any other answer and a
+ * network error are final: the row may exist already, and a second send could store it twice.
+ * `isLatest` is asked right before the second send, because the last row is the valid choice:
+ * an older choice must not be sent after a newer one.
+ */
+async function sendConsentRecord(body: string, isLatest: () => boolean): Promise<void> {
+  const send = () =>
+    fetch('/api/cookie-consent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      keepalive: true,
+      credentials: 'omit',
+    });
+  if (!(await isBusyAnswer(await send()))) return;
+  await new Promise((resolve) => setTimeout(resolve, CONSENT_RETRY_MIN_MS + Math.random() * CONSENT_RETRY_JITTER_MS));
+  if (isLatest()) await send();
+}
+
+/**
  * Save a choice: browser first (the gate reads it at once), then the consent record in
- * our own database (POST /api/cookie-consent, fire-and-forget: a failed write never
- * blocks the visitor, and the stored choice still governs what loads).
+ * our own database (POST /api/cookie-consent, in the background: a failed write never
+ * blocks the visitor, and the stored choice still governs what loads; a `503 busy` is
+ * sent once more, see sendConsentRecord).
  * `choice` is what the visitor pressed: the panel's "save" is `custom` even when its
  * switches happen to match "accept all".
  */
@@ -185,20 +232,19 @@ export function saveConsent(categories: ConsentCategories, choice: CookieChoice,
   } catch {
     // Storage blocked: nothing is stored, so the gate stays closed (hasAnalyticsConsent → false).
   }
+  // Taken before the event: a listener could save again.
+  const sequence = ++saveSequence;
+  const savedText = storedAnswerText();
   if (!categories.analytics) clearAnalyticsStorage();
   window.dispatchEvent(new Event(CONSENT_CHANGED_EVENT));
 
   const visitorId = consentVisitorId();
   if (!visitorId) return;
-  try {
-    void fetch('/api/cookie-consent', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ visitorId, choice, ...categories, policyVersion: COOKIE_POLICY_VERSION, locale }),
-      keepalive: true,
-      credentials: 'omit',
-    }).catch(() => undefined);
-  } catch {
-    // fetch unavailable: the browser-side choice stands.
-  }
+  // The sequence sees a newer choice in this page, the stored text one made in another tab.
+  const isLatest = () => sequence === saveSequence && storedAnswerText() === savedText;
+  // Rejected: network error, unreadable answer or no fetch. The browser-side choice stands.
+  void sendConsentRecord(
+    JSON.stringify({ visitorId, choice, ...categories, policyVersion: COOKIE_POLICY_VERSION, locale }),
+    isLatest,
+  ).catch(() => undefined);
 }
