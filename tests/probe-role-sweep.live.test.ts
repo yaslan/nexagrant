@@ -85,9 +85,23 @@ describe.skipIf(!HAS_DB)(`NG-597: ${SUITE}`, () => {
     await release();
     await sweepOrphanProbeRoles(ADMIN_URL!);
     expect(await roleExists(admin, name), `released role ${name} was not swept`).toBe(false);
-    // NG-611: `after.dropped` is not asserted. Other files run in parallel and sweep the same cluster, so a
-    // concurrent sweep can drop the released role first (seen once in a 4-file run; alone it passes). The
-    // property under test is that the role is gone, which the check above proves.
+    // NG-611: `after.dropped` is not asserted here. Other files run in parallel and sweep the same cluster, so a
+    // concurrent sweep can drop the released role first. The reporting is tested by the next case instead.
+  }, 120_000);
+
+  it('reports a role it drops in `dropped`', async () => {
+    // NG-611 (N-2): with `after.dropped` gone, a sweep that drops a role and reports nothing passed every case
+    // above. Fresh orphans, at most 3 attempts. A concurrent sweep can take one attempt, not all of them, so at
+    // least one attempt must list the role in `dropped`.
+    let reported = false;
+    for (let attempt = 0; attempt < 3 && !reported; attempt++) {
+      const name = newRoleName();
+      await createRole(name);
+      const report = await sweepOrphanProbeRoles(ADMIN_URL!);
+      expect(await roleExists(admin, name), `orphan ${name} survived the sweep`).toBe(false);
+      reported = report.dropped.includes(name);
+    }
+    expect(reported, 'no sweep listed the role it dropped in `dropped`').toBe(true);
   }, 120_000);
 
   it('keeps a role with an open session, even without an owner lock', async () => {
