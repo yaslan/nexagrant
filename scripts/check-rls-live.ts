@@ -420,9 +420,17 @@ async function busiestTenant(
  *  - `pick`: after the tenant pick, before the positive read (the NG-575 race, positive-read test);
  *  - `snapshot`: after the owner count, before the shared snapshot (the tenant is gone at the read).
  * A `.go` that never comes is a FAILED measurement, not a silent continue. Never set in a gate run.
+ *
+ * NG-617: the LockStage names sit right after a shared snapshot is opened and before the owner's
+ * first read in it. They pause only when RLS_VERIFY_TEST_LOCK_STAGE names them, so the older race
+ * tests need no `.go` file for them.
  */
 const TEST_PAUSE_TIMEOUT_MS = 120_000;
-async function testPauseAt(stage: 'pick' | 'snapshot', payload: object): Promise<void> {
+type LockStage = 'null-rows' | 'scope-table' | 'purposes' | 'expert-directory';
+async function testLockPauseAt(stage: LockStage, table: string): Promise<void> {
+  if (process.env.RLS_VERIFY_TEST_LOCK_STAGE === stage) await testPauseAt(stage, { table });
+}
+async function testPauseAt(stage: 'pick' | 'snapshot' | LockStage, payload: object): Promise<void> {
   const base = process.env.RLS_VERIFY_TEST_PAUSE_FILE;
   if (!base) return;
   if (process.env.RLS_VERIFY_TEST_MODE !== 'ng584-pause') {
@@ -478,11 +486,26 @@ const isSerializationFailure = (e: unknown): boolean =>
   (e as { code?: string } | null)?.code === '40001' || (e instanceof Error && /could not serialize/i.test(e.message));
 
 /**
+ * NG-617 test seam, same two-flag guard as testPauseAt: a shorter lock wait, so a test that outlasts
+ * it holds its table lock (shared test database) for about 2 s instead of 10. Unset = production.
+ */
+function testLockTimeout(): string | null {
+  const raw = process.env.RLS_VERIFY_TEST_LOCK_TIMEOUT_MS;
+  if (!raw) return null;
+  if (!process.env.RLS_VERIFY_TEST_PAUSE_FILE || process.env.RLS_VERIFY_TEST_MODE !== 'ng584-pause') {
+    throw new Error('RLS_VERIFY_TEST_LOCK_TIMEOUT_MS ayarlı ama test seam kapalı — reddedildi.');
+  }
+  // 0 would switch the bound off.
+  if (!/^[1-9]\d{0,4}$/.test(raw)) throw new Error(`RLS_VERIFY_TEST_LOCK_TIMEOUT_MS 1-99999 arası tam sayı olmalı: '${raw}'`);
+  return `${raw}ms`;
+}
+
+/**
  * NG-617: how long one lock wait inside a shared-snapshot transaction may last. Past it the wait
  * fails with 55P03 and the attempt is rolled back, which releases the snapshot's ACCESS SHARE locks
  * and lets a queued DDL through. Bounded: a DDL collision can no longer hang rls:verify for good.
  */
-const SNAPSHOT_LOCK_TIMEOUT = '10s';
+const SNAPSHOT_LOCK_TIMEOUT = testLockTimeout() ?? '10s';
 const SET_SNAPSHOT_LOCK_TIMEOUT = `set local lock_timeout = '${SNAPSHOT_LOCK_TIMEOUT}'`;
 /** NG-617: measurement attempts before a persistent lock timeout is reported as a red failure. */
 const SNAPSHOT_LOCK_ATTEMPTS = 5;
@@ -490,11 +513,13 @@ const LOCK_NOT_AVAILABLE = '55P03';
 const isLockTimeout = (e: unknown): boolean => (e as { code?: string } | null)?.code === LOCK_NOT_AVAILABLE;
 
 /**
- * NG-617: runs one shared-snapshot measurement. Only a lock timeout (55P03) is retried: the attempt
- * is rolled back by its own finally, the partial results it added are dropped, and the measurement
- * starts again from a fresh snapshot. Every other error, and every isolation failure, is never
- * retried; a failure found by an attempt that completes stays in the result. If every attempt times
- * out the probe is red with that reason: no silent pass, and no hidden violation.
+ * NG-617: runs one shared-snapshot measurement. Every query of the attempt, the owner's counts
+ * included, must sit inside the attempt's try, so that its finally rolls both connections back; a
+ * helper that turns errors into text must rethrow a lock timeout. Only a lock timeout (55P03) is
+ * retried: the attempt is rolled back by its own finally, the partial results it added are dropped,
+ * and the measurement starts again from a fresh snapshot. Every other error, and every isolation
+ * failure, is never retried; a failure found by an attempt that completes stays in the result. If
+ * every attempt times out the probe is red with that reason: no silent pass, no hidden violation.
  */
 async function retryOnLockTimeout(
   label: string,
@@ -698,36 +723,40 @@ async function probeIsolation(
       await m.query('ROLLBACK');
     }
 
-    try {
-      // NG-569: expected and seen from one snapshot — p.nullRows was counted earlier and a
-      // concurrent AuditEvent commit in between failed this control (160/159) with no leak.
-      await beginSharedSnapshot(truth, sealer);
-      const expected = Number(
-        (await truth.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(p.table)} where "tenantId" is null`)).rows[0]?.n ?? -1
-      );
-      await sealer.query(`select enter_system_scope('platform-admin')`);
-      const { rows } = await sealer.query<{ n: string }>(
-        `select count(*)::int as n from ${quoteIdent(p.table)} where "tenantId" is null`
-      );
-      const seen = Number(rows[0]?.n ?? 0);
-      if (seen !== expected) {
-        failures.push(
-          `${p.table}: system scope'ta ${seen}/${expected} kiracısız satır okunuyor (tek snapshot) — platform görünümü ${seen < expected ? 'eksik' : 'fazla'}, ölçüm geçersiz.`
+    await retryOnLockTimeout(`${p.table}: okuma (NULL, pozitif)`, { failures, checks }, async () => {
+      try {
+        // NG-569: expected and seen from one snapshot — p.nullRows was counted earlier and a
+        // concurrent AuditEvent commit in between failed this control (160/159) with no leak.
+        await beginSharedSnapshot(truth, sealer);
+        await testLockPauseAt('null-rows', p.table);
+        const expected = Number(
+          (await truth.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(p.table)} where "tenantId" is null`)).rows[0]?.n ?? -1
         );
-      } else {
-        checks.push(`okuma (NULL, pozitif): ${p.table} system scope'ta ${seen} kiracısız satırın hepsini gördü (sahip sayımıyla tek snapshot)`);
+        await sealer.query(`select enter_system_scope('platform-admin')`);
+        const { rows } = await sealer.query<{ n: string }>(
+          `select count(*)::int as n from ${quoteIdent(p.table)} where "tenantId" is null`
+        );
+        const seen = Number(rows[0]?.n ?? 0);
+        if (seen !== expected) {
+          failures.push(
+            `${p.table}: system scope'ta ${seen}/${expected} kiracısız satır okunuyor (tek snapshot) — platform görünümü ${seen < expected ? 'eksik' : 'fazla'}, ölçüm geçersiz.`
+          );
+        } else {
+          checks.push(`okuma (NULL, pozitif): ${p.table} system scope'ta ${seen} kiracısız satırın hepsini gördü (sahip sayımıyla tek snapshot)`);
+        }
+      } catch (e) {
+        if (isLockTimeout(e)) throw e;
+        // ADR-0013: the sealer is fabrika_system; a refusal here is a broken control, not a skip.
+        failures.push(
+          `${p.table}: enter_system_scope ya da ortak snapshot başarısız — NULL satırların pozitif kontrolü yapılamadı: ${
+            e instanceof Error ? e.message : String(e)
+          }`
+        );
+      } finally {
+        await sealer.query('ROLLBACK');
+        await truth.query('ROLLBACK');
       }
-    } catch (e) {
-      // ADR-0013: the sealer is fabrika_system; a refusal here is a broken control, not a skip.
-      failures.push(
-        `${p.table}: enter_system_scope ya da ortak snapshot başarısız — NULL satırların pozitif kontrolü yapılamadı: ${
-          e instanceof Error ? e.message : String(e)
-        }`
-      );
-    } finally {
-      await sealer.query('ROLLBACK');
-      await truth.query('ROLLBACK');
-    }
+    });
   }
 
   // 2c. A FORGED scope (TASK-MUOGMQK3JAH4Y, İNCELEME-115 Ö-1). `app.system_scope`
@@ -1176,6 +1205,7 @@ async function addProbeRows(
       await m.query('release savepoint probe_row');
     } catch (e) {
       await m.query('rollback to savepoint probe_row');
+      if (isLockTimeout(e)) throw e;
       failures.push(
         `${t}: okuma probu satırı ${PROBE_ROW_PURPOSE} kapsamında yazılamadı — ${isRlsViolation(e) ? 'RLS' : e instanceof Error ? e.message.split('\n')[0] : String(e)}`
       );
@@ -1254,51 +1284,55 @@ async function probeSystemScopeTable(
   // NG-569: the shared snapshot is REPEATABLE READ, so the counter's probe upsert can meet a
   // concurrent committed update (40001, could not serialize). That is a lost race, not a policy
   // finding: the attempt is rolled back and repeated, at most SNAPSHOT_ATTEMPTS times.
-  for (let attempt = 1; ; attempt += 1) {
-    const tryFailures: string[] = [];
-    const tryChecks: string[] = [];
-    try {
-      // NG-569: `expectedRows` was counted before this transaction; a public form committing a
-      // row in between would make inside !== n with no policy fault. Re-count in one snapshot.
-      await beginSharedSnapshot(truth, m);
-      const base = Number(
-        (await truth.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(table)}`)).rows[0]?.n ?? -1
-      );
-      // NG-580: this attempt's own tenant; it rolls back with the attempt (40001 retry included).
-      const tenantId = await insertProbeTenant(m);
-      const probe = await addProbeRows(m, [table], tenantId);
-      tryFailures.push(...probe.failures);
-      tryChecks.push(...probe.checks);
-      const n = base + (probe.added.get(table) ?? 0);
-      const leaked = await count();
-      if (leaked !== 0) {
-        tryFailures.push(
-          `${table}: sistem kapsamı DIŞINDA ${leaked}/${n} satır okunuyor (geri alınan prob satırıyla ölçüldü) — okuma sızıntısı; pg_policies'teki fazla politikaya bak.`
+  // NG-617: a lock timeout leaves this loop and starts it again; tryFailures/tryChecks are per attempt.
+  await retryOnLockTimeout(`${table}: sistem kapsamı okuma ölçümü`, { failures, checks }, async () => {
+    for (let attempt = 1; ; attempt += 1) {
+      const tryFailures: string[] = [];
+      const tryChecks: string[] = [];
+      try {
+        // NG-569: `expectedRows` was counted before this transaction; a public form committing a
+        // row in between would make inside !== n with no policy fault. Re-count in one snapshot.
+        await beginSharedSnapshot(truth, m);
+        await testLockPauseAt('scope-table', table);
+        const base = Number(
+          (await truth.query<{ n: number }>(`select count(*)::int as n from ${quoteIdent(table)}`)).rows[0]?.n ?? -1
         );
-      } else if (n > 0) {
-        tryChecks.push(`${table}: okuma probu — sistem kapsamı dışında 0/${n} satır (prob satırı dahil, geri alındı)`);
+        // NG-580: this attempt's own tenant; it rolls back with the attempt (40001 retry included).
+        const tenantId = await insertProbeTenant(m);
+        const probe = await addProbeRows(m, [table], tenantId);
+        tryFailures.push(...probe.failures);
+        tryChecks.push(...probe.checks);
+        const n = base + (probe.added.get(table) ?? 0);
+        const leaked = await count();
+        if (leaked !== 0) {
+          tryFailures.push(
+            `${table}: sistem kapsamı DIŞINDA ${leaked}/${n} satır okunuyor (geri alınan prob satırıyla ölçüldü) — okuma sızıntısı; pg_policies'teki fazla politikaya bak.`
+          );
+        } else if (n > 0) {
+          tryChecks.push(`${table}: okuma probu — sistem kapsamı dışında 0/${n} satır (prob satırı dahil, geri alındı)`);
+        }
+        await m.query('select enter_system_scope($1)', [purpose]);
+        const inside = await count();
+        if (inside !== n) {
+          tryFailures.push(`${table}: sistem kapsamı (${purpose}) İÇİNDE ${inside}/${n} satır görüldü — politika yanlış.`);
+        } else {
+          tryChecks.push(`${table}: sistem kapsamı (${purpose}) içinde ${inside}/${n} satır görüldü`);
+        }
+      } catch (e) {
+        if (!isSerializationFailure(e) || attempt >= SNAPSHOT_ATTEMPTS) throw e;
+        tryFailures.push(SERIALIZATION_RETRY);
+      } finally {
+        await m.query('rollback');
+        await truth.query('rollback');
       }
-      await m.query('select enter_system_scope($1)', [purpose]);
-      const inside = await count();
-      if (inside !== n) {
-        tryFailures.push(`${table}: sistem kapsamı (${purpose}) İÇİNDE ${inside}/${n} satır görüldü — politika yanlış.`);
-      } else {
-        tryChecks.push(`${table}: sistem kapsamı (${purpose}) içinde ${inside}/${n} satır görüldü`);
-      }
-    } catch (e) {
-      if (!isSerializationFailure(e) || attempt >= SNAPSHOT_ATTEMPTS) throw e;
-      tryFailures.push(SERIALIZATION_RETRY);
-    } finally {
-      await m.query('rollback');
-      await truth.query('rollback');
+      const raced = tryFailures.some((f) => f === SERIALIZATION_RETRY || /could not serialize/i.test(f));
+      if (raced && attempt < SNAPSHOT_ATTEMPTS) continue;
+      failures.push(...tryFailures.filter((f) => f !== SERIALIZATION_RETRY));
+      checks.push(...tryChecks);
+      if (attempt > 1) checks.push(`${table}: ortak snapshot ${attempt}. denemede ölçüldü (önceki denemeler eşzamanlı yazıyla serileştirme çakışmasına düştü)`);
+      break;
     }
-    const raced = tryFailures.some((f) => f === SERIALIZATION_RETRY || /could not serialize/i.test(f));
-    if (raced && attempt < SNAPSHOT_ATTEMPTS) continue;
-    failures.push(...tryFailures.filter((f) => f !== SERIALIZATION_RETRY));
-    checks.push(...tryChecks);
-    if (attempt > 1) checks.push(`${table}: ortak snapshot ${attempt}. denemede ölçüldü (önceki denemeler eşzamanlı yazıyla serileştirme çakışmasına düştü)`);
-    break;
-  }
+  });
   return { failures, checks };
 }
 
@@ -1553,6 +1587,7 @@ async function probePurposeTables(
       await m.query(sql, params);
       return 'ok';
     } catch (e) {
+      if (isLockTimeout(e)) throw e;
       return isRlsViolation(e) ? 'rls' : e instanceof Error ? e.message.split('\n')[0]! : String(e);
     } finally {
       await m.query('rollback to savepoint probe_purpose');
@@ -1566,13 +1601,14 @@ async function probePurposeTables(
 
   await retryOnLockTimeout('system scope (yazma ve okuma ölçümü)', { failures, checks }, async () => {
     let truth: Map<string, number> | null = null;
-    if (admin) {
-      await beginSharedSnapshot(admin, m);
-      truth = await countAll(admin);
-    } else {
-      await beginReaderOnly(m);
-    }
     try {
+      if (admin) {
+        await beginSharedSnapshot(admin, m);
+        await testLockPauseAt('purposes', 'AuditEvent');
+        truth = await countAll(admin);
+      } else {
+        await beginReaderOnly(m);
+      }
       const tenantId = await insertProbeTenant(m);
       // NG-183: one probe row per system_scope table first, so a closed purpose reads 0 of N
       // real rows instead of 0 of 0. Visible to this transaction only; rolled back below.
@@ -1815,19 +1851,20 @@ async function probeExpertDirectory(
 
   await retryOnLockTimeout('uzman dizini (system_scope)', { failures, checks }, async () => {
     let expectedListed: number | null = null;
-    if (admin) {
-      await beginSharedSnapshot(admin, m);
-      expectedListed = Number(
-        (
-          await admin.query<{ n: number }>(
-            `select count(*)::int as n from ${quoteIdent(EXPERT_TABLE)} where status = 'verified' and "visibilityConsentAt" is not null`
-          )
-        ).rows[0]?.n ?? 0
-      );
-    } else {
-      await beginReaderOnly(m);
-    }
     try {
+      if (admin) {
+        await beginSharedSnapshot(admin, m);
+        await testLockPauseAt('expert-directory', EXPERT_TABLE);
+        expectedListed = Number(
+          (
+            await admin.query<{ n: number }>(
+              `select count(*)::int as n from ${quoteIdent(EXPERT_TABLE)} where status = 'verified' and "visibilityConsentAt" is not null`
+            )
+          ).rows[0]?.n ?? 0
+        );
+      } else {
+        await beginReaderOnly(m);
+      }
       const outside = await countAll();
       const viewOutside = await count(view);
       if (viewOutside !== 0) failures.push(`${p}: kapsam dışında ${EXPERT_DIRECTORY_VIEW} ${viewOutside} satır gösteriyor`);
@@ -1908,6 +1945,7 @@ async function probeExpertDirectory(
         try {
           return (await m.query(sql, params)).rowCount ?? 0;
         } catch (e) {
+          if (isLockTimeout(e)) throw e;
           return isRlsViolation(e) ? 'rls' : e instanceof Error ? e.message.split('\n')[0]! : String(e);
         } finally {
           await m.query('rollback to savepoint probe_directory');
