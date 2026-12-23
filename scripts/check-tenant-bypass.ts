@@ -70,6 +70,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   compareToBaseline,
+  pruneBaselineEntries,
+  pruneRemovalNote,
   kindMatchesCheck,
   scan,
   type BaselineKind,
@@ -217,18 +219,17 @@ function main(): void {
       console.log('Nothing to prune: no baseline entry is above what the tree holds.');
       return;
     }
-    const stale = new Map(shrunk.map((s) => [keyOf(s.entry), s.found]));
-    baseline.entries = baseline.entries
-      .map((e) => {
-        const found = stale.get(keyOf(e));
-        return found === undefined ? e : { ...e, count: found };
-      })
-      .filter((e) => e.count > 0);
+    const pruned = pruneBaselineEntries(baseline.entries, shrunk);
+    baseline.entries = pruned.entries;
     writeFileSync(resolve(cwd, BASELINE_PATH), `${JSON.stringify(baseline, null, 2)}\n`);
     console.log(`Pruned ${shrunk.length} baseline entr${shrunk.length === 1 ? 'y' : 'ies'}:`);
     for (const s of shrunk) {
       console.log(`  ${keyOf(s.entry)}  ${s.entry.count} -> ${s.found}`);
     }
+    // NG-609: an entry that reached zero is deleted. If its call was deleted, nothing is
+    // owed. If its body changed, the NEW key is not in the baseline and needs its own reason.
+    const note = pruneRemovalNote(pruned.removed);
+    if (note.length > 0) console.log(`\n${note.join('\n')}`);
     console.log(`\n${BASELINE_PATH} rewritten. Commit it with the change that closed them.`);
     return;
   }
@@ -246,6 +247,17 @@ function main(): void {
     `  ${result.testFindings.length} more are in fixtures (*.test.ts, *.spec.ts, __tests__/): ` +
       `reported, not judged.`
   );
+  // NG-609: a callback passed by name whose body the scanner could not find in its file.
+  // Its body is not in the key, so a change there stays green. Reported on every run.
+  const blind = result.findings.filter((f) => f.unresolved && f.unresolved.length > 0);
+  if (blind.length > 0) {
+    console.log(
+      `  ⚠ ${blind.length} callback reference(s) could not be resolved; their bodies are NOT digested:`
+    );
+    for (const f of blind) {
+      console.log(`      ${f.file}:${f.line} — ${(f.unresolved ?? []).join(', ')}`);
+    }
+  }
 
   let failed = false;
 
