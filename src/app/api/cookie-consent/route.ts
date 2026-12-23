@@ -8,7 +8,8 @@ import { readCappedBytes } from '@/lib/read-capped';
 
 /**
  * NG-9 — POST /api/cookie-consent. Public, no session: the cookie banner records a saved
- * choice here (src/lib/cookie-consent.ts saveConsent). 201 `{ok:true}` · 400 · 413 · 429 · 500.
+ * choice here (src/lib/cookie-consent.ts saveConsent). 201 `{ok:true}` · 400 · 413 · 429 · 503 (busy: the
+ * visitor's lock or the pool did not come free in time, NG-614; nothing stored) · 500.
  * Reads the JSON body only; no IP, header or cookie is stored.
  *
  * The per-visitor count in recordCookieConsent does not stop a client that mints a new
@@ -55,6 +56,13 @@ export async function POST(req: NextRequest) {
     const result = await recordCookieConsent(body);
     if (result.kind === 'created') return NextResponse.json({ ok: true }, { status: 201 });
     if (result.kind === 'invalid') return NextResponse.json({ error: 'invalid' }, { status: 400 });
+    if (result.kind === 'busy') {
+      // NG-614: nothing was stored for this save. The browser does not retry it (its request is
+      // fire-and-forget); the choice stays in its local storage. Logged at error level, as the 500 path
+      // is, so the loss is as visible as before (NG-614 K-2). No alert or metric is added here.
+      logger.error('cookie consent not stored: database busy');
+      return internalError({ error: 'busy' }, { status: 503 });
+    }
     return NextResponse.json({ error: 'rate_limited' }, { status: 429 });
   } catch (error) {
     logger.error('cookie consent record failed', { error: error instanceof Error ? error.name : 'unknown' });

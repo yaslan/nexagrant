@@ -522,11 +522,11 @@
     {
       "check": "D",
       "file": "src/lib/cookie-consent-record.ts",
-      "subject": "system-scope:cookie-consent/withSystemScopeOn@recordCookieConsent#cookie-consent.record~73c90155f00d19a9",
+      "subject": "system-scope:cookie-consent/withSystemScopeOn@recordCookieConsent#cookie-consent.record~a99c5a11f1c6e59d",
       "count": 1,
       "kind": "system-scope",
       "class": "cookie-consent",
-      "reason": "recordCookieConsent() (NG-9, SEC NG-363#sec; own purpose since NG-367 Ö-3): the anonymous cookie banner's consent record behind the public POST /api/cookie-consent. CookieConsentRecord (platform data, no tenantId; anonymous browser-minted visitor UUID, choice, two booleans, policy version, locale; no IP, user agent or user id) is RLS system_scope only, so the per-visitor advisory lock, the hourly count and the one INSERT run in this cookie-consent scope on a zod-strict body whose policy version is on a server allowlist. system_scope_open() lets cookie-consent reach only CookieConsentRecord (not PublicLead or the expert form's tables, which public-intake opens); no tenant row is read or written. Volume is bounded in the route (per-address and per-process windows, 1 KB body cap)."
+      "reason": "recordCookieConsent() (NG-9, SEC NG-363#sec; own purpose since NG-367 Ö-3; NG-614 pool and wait bound): the anonymous cookie banner's consent record behind the public POST /api/cookie-consent. CookieConsentRecord (platform data, no tenantId; anonymous browser-minted visitor UUID, choice, two booleans, policy version, locale; no IP, user agent or user id) is RLS system_scope only. The save runs on cookieConsentClient(), its own pool of 3 connections that logs in as fabrika_system (the role systemDbClient checks), so a queue of saves cannot take the application pool. Inside the cookie-consent scope it sets a transaction-local lock_timeout of 1 s, takes the per-visitor advisory lock, counts the hourly saves and runs one INSERT on a zod-strict body whose policy version is on a server allowlist; a wait that runs out returns busy and writes nothing. system_scope_open() lets cookie-consent reach only CookieConsentRecord (not PublicLead or the expert form's tables, which public-intake opens); no tenant row is read or written. Volume is bounded in the route (per-address and per-process windows, 1 KB body cap)."
     },
     {
       "check": "D",

@@ -164,6 +164,7 @@ const globalForPrisma = globalThis as unknown as {
   lockPool: PrismaClient | undefined;
   picBudgetPool: PrismaClient | undefined;
   systemPool: PrismaClient | undefined;
+  cookieConsentPool: PrismaClient | undefined;
 };
 
 export const prisma: PrismaClient =
@@ -182,8 +183,8 @@ export class MissingSystemDatabaseUrlError extends Error {
   }
 }
 
-export function systemDbClient(): PrismaClient {
-  if (globalForPrisma.systemPool) return globalForPrisma.systemPool;
+/** The DATABASE_URL_SYSTEM value, checked to log in as fabrika_system (fail closed). */
+function systemDbUrl(): string {
   const url = env.DATABASE_URL_SYSTEM;
   if (!url) throw new MissingSystemDatabaseUrlError('is not set');
   let user: string;
@@ -193,9 +194,37 @@ export function systemDbClient(): PrismaClient {
     throw new MissingSystemDatabaseUrlError('is not a valid URL');
   }
   if (user !== 'fabrika_system') throw new MissingSystemDatabaseUrlError(`logs in as "${user}", not fabrika_system`);
-  const client = createDbClient(url, { application_name: 'fabrika-system' });
+  return url;
+}
+
+export function systemDbClient(): PrismaClient {
+  if (globalForPrisma.systemPool) return globalForPrisma.systemPool;
+  const client = createDbClient(systemDbUrl(), { application_name: 'fabrika-system' });
   if (process.env.NODE_ENV !== 'production') globalForPrisma.systemPool = client;
   return client;
+}
+
+/**
+ * NG-614: the pool of the cookie-consent save (`src/lib/cookie-consent-record.ts`). A save takes
+ * a per-visitor advisory lock inside its transaction, and a burst of saves from one visitor queues
+ * on that lock while holding a connection. On the system pool, ten such saves took every connection
+ * and every other system-scope query failed after the connect timeout. Here they take at most
+ * `COOKIE_CONSENT_POOL_MAX` connections of their own; the rest of the process never waits on them.
+ * It logs in as fabrika_system like {@link systemDbClient}, because the write needs that scope.
+ * Its connections show up in `pg_stat_activity` under `application_name = COOKIE_CONSENT_POOL_NAME`.
+ */
+export const COOKIE_CONSENT_POOL_MAX = 3;
+export const COOKIE_CONSENT_QUEUE_MS = 2_000;
+export const COOKIE_CONSENT_POOL_NAME = 'fabrika-cookie-consent';
+
+/** The client of the cookie-consent pool; created on first use, one per process. */
+export function cookieConsentClient(): PrismaClient {
+  globalForPrisma.cookieConsentPool ??= createDbClient(systemDbUrl(), {
+    max: COOKIE_CONSENT_POOL_MAX,
+    connectionTimeoutMillis: COOKIE_CONSENT_QUEUE_MS,
+    application_name: COOKIE_CONSENT_POOL_NAME,
+  });
+  return globalForPrisma.cookieConsentPool;
 }
 
 if (process.env.NODE_ENV !== 'production' && env.DATABASE_URL) globalForPrisma.prisma = prisma;
