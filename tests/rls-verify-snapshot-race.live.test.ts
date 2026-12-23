@@ -91,10 +91,16 @@ async function must(bin: string, args: string[], extra: Record<string, string> =
 /** As `ops.sh` runs it: DATABASE_URL is the app role, the row counts come from OWNER_DATABASE_URL. */
 const verify = () => run(TSX, ['scripts/check-rls-live.ts', '--require-db'], { DATABASE_URL: onDatabase(RLS_URL!, DB) });
 
-/** Commits one tenant-less AuditEvent row every ~2 ms until stopped; returns how many it wrote. */
-function startWriter(client: pg.Client): { stop: () => Promise<number> } {
+/**
+ * Commits one tenant-less AuditEvent row every ~2 ms until stopped; returns how many it wrote.
+ * Resolves once the first row is committed: rls:verify measures the NULL rows only on a table that
+ * holds one, so a run that counted before a slow first commit skipped the check (NG-611 full run).
+ */
+async function startWriter(client: pg.Client): Promise<{ stop: () => Promise<number> }> {
   let running = true;
   let written = 0;
+  let firstCommitted = () => {};
+  const first = new Promise<void>((done) => (firstCommitted = done));
   const loop = (async () => {
     while (running) {
       await client.query(`INSERT INTO "AuditEvent" (id, "tenantId", type) VALUES ($1, NULL, $2)`, [
@@ -102,9 +108,12 @@ function startWriter(client: pg.Client): { stop: () => Promise<number> } {
         RACE_TYPE,
       ]);
       written += 1;
+      firstCommitted();
       await sleep(2);
     }
   })();
+  // A failing insert rejects the loop, and with it the start.
+  await Promise.race([first, loop]);
   return {
     stop: async () => {
       running = false;
@@ -148,7 +157,7 @@ describe.skipIf(!HAS_DB)('NG-569: ' + SUITE, () => {
   });
 
   it('stays green over 10 consecutive runs while tenant-less AuditEvent rows are committed concurrently', async () => {
-    const writer = startWriter(writerConn);
+    const writer = await startWriter(writerConn);
     const runs: Run[] = [];
     try {
       for (let i = 0; i < 10; i += 1) runs.push(await verify());
@@ -169,7 +178,7 @@ describe.skipIf(!HAS_DB)('NG-569: ' + SUITE, () => {
     await owner.query(
       `CREATE POLICY ng569_leak ON "AuditEvent" FOR SELECT TO ${quoteRole(roleOf(RLS_URL))} USING ("tenantId" IS NULL)`
     );
-    const writer = startWriter(writerConn);
+    const writer = await startWriter(writerConn);
     try {
       const r = await verify();
       expect(r.out, r.out.slice(-3000)).toContain('KİRACI İZOLASYONU UYGULANMIYOR');
@@ -186,7 +195,7 @@ describe.skipIf(!HAS_DB)('NG-569: ' + SUITE, () => {
     await owner.query(
       `CREATE POLICY ng569_hide ON "AuditEvent" AS RESTRICTIVE FOR SELECT TO ${quoteRole(roleOf(SYSTEM_URL))} USING (type <> '${RACE_TYPE}')`
     );
-    const writer = startWriter(writerConn);
+    const writer = await startWriter(writerConn);
     try {
       const r = await verify();
       expect(r.out, r.out.slice(-3000)).toMatch(/AuditEvent: system scope'ta \d+\/\d+ kiracısız satır okunuyor \(tek snapshot\) — platform görünümü eksik/);
