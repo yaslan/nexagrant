@@ -1,5 +1,7 @@
 /** NG-617: measurement attempts before a persistent lock timeout is reported as a red failure. */
-export const LOCK_RETRY_ATTEMPTS = 5;
+export const LOCK_RETRY_ATTEMPTS = 10;
+/** NG-620: pause between attempts. No lock is held or waited for in it, so a DDL and its queue drain. */
+export const LOCK_RETRY_PAUSE_MS = 2_000;
 const LOCK_NOT_AVAILABLE = '55P03';
 
 export const isLockTimeout = (e: unknown): boolean => (e as { code?: string } | null)?.code === LOCK_NOT_AVAILABLE;
@@ -18,7 +20,8 @@ export async function retryLockTimeouts(
   label: string,
   out: { failures: string[]; checks: string[] },
   attempt: () => Promise<void>,
-  lockTimeout: string
+  lockTimeout: string,
+  pause: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms))
 ): Promise<void> {
   for (let n = 1; ; n += 1) {
     const failuresBefore = out.failures.length;
@@ -37,6 +40,7 @@ export async function retryLockTimeouts(
         return;
       }
       console.log(`   ⚠ ${label}: kilit bekleme zaman aşımı (deneme ${n}/${LOCK_RETRY_ATTEMPTS}) — snapshot kapatıldı, ölçüm baştan alınıyor`);
+      await pause(LOCK_RETRY_PAUSE_MS);
     }
   }
 }

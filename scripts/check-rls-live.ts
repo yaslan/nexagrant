@@ -498,7 +498,7 @@ const isSerializationFailure = (e: unknown): boolean =>
 
 /**
  * NG-617 test seam, same two-flag guard as testPauseAt: a shorter lock wait, so a test that outlasts
- * it takes about 2 s per case instead of 10. Unset = production.
+ * it stays short per case. Unset = production.
  */
 function testLockTimeout(): string | null {
   const raw = process.env.RLS_VERIFY_TEST_LOCK_TIMEOUT_MS;
@@ -515,8 +515,12 @@ function testLockTimeout(): string | null {
  * NG-617: how long one lock wait inside a shared-snapshot transaction may last. Past it the wait
  * fails with 55P03 and the attempt is rolled back, which releases the snapshot's ACCESS SHARE locks
  * and lets a queued DDL through. Bounded: a DDL collision can no longer hang rls:verify for good.
+ *
+ * NG-620: while it waits, every other session that touches the table queues behind the DDL. At 10 s the
+ * app's transactions (5 s, Prisma's default) expired: a gate went red on invitation and sign-in tests.
+ * It must stay well below 5 s; a longer DDL is covered by more attempts, not by a longer wait.
  */
-const SNAPSHOT_LOCK_TIMEOUT = testLockTimeout() ?? '10s';
+const SNAPSHOT_LOCK_TIMEOUT = testLockTimeout() ?? '2s';
 const SET_SNAPSHOT_LOCK_TIMEOUT = `set local lock_timeout = '${SNAPSHOT_LOCK_TIMEOUT}'`;
 /** The retry rule itself, and what it must never hide: scripts/lock-retry.ts. */
 const retryOnLockTimeout = (

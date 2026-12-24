@@ -141,7 +141,7 @@ async function stopAll(probe: Started, ddl: pg.Client): Promise<void> {
 }
 
 /** Shortened lock wait of the probe in the cases below (RLS_VERIFY_TEST_LOCK_TIMEOUT_MS). */
-const SHORT_LOCK_TIMEOUT_MS = '2000';
+const SHORT_LOCK_TIMEOUT_MS = '500';
 
 /**
  * PR #673 review (B-1, B-2, Ö-1): a DDL that holds its lock LONGER than the probe's lock wait. Each
@@ -230,6 +230,16 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
       }
       expect(queued, 'the DDL really queued behind the snapshot').toBe(1);
 
+      // NG-620: everyone else who reads the table now queues behind the DDL, for as long as the probe
+      // waits. The app's transactions end after 5 s (Prisma's default), so this wait must stay below it.
+      const bystander = new pg.Client({ connectionString: onDatabase(OWNER_URL!, DB) });
+      await bystander.connect();
+      const queuedAt = Date.now();
+      const bystanderWait = bystander
+        .query(`select 1 from ${quoteIdent(table)} limit 1`)
+        .then(() => Date.now() - queuedAt)
+        .finally(() => bystander.end().catch(() => {}));
+      bystanderWait.catch(() => {});
       writeFileSync(`${pauseFile}.pick.go`, '');
 
       const finished = await Promise.race([
@@ -257,6 +267,7 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
         expect(finished.r.out, finished.r.out.slice(-2000)).toMatch(/okuma \(pozitif\): \S+ kendi kiracısı bağlamında \d+ satır/);
         expect(finished.r.status, finished.r.out.slice(-2000)).toBe(0);
       }
+      expect(await bystanderWait, 'another session waited longer than an app transaction may last').toBeLessThan(5_000);
       expect(ddlResult, 'the queued DDL was granted once the probe let go').toBe('granted');
     } finally {
       await stopAll(probe, ddl);
@@ -335,14 +346,14 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
       go();
       // The later probes write the same table with no lock timeout: they wait for as long as the DDL
       // holds it. A wait longer than the retry's own bound is therefore one of them, and proves that all
-      // five attempts are over. Only then is the lock released.
+      // ten attempts are over. Only then is the lock released.
       const deadline = Date.now() + HANG_AFTER_MS;
       let pastRetries = false;
       while (!pastRetries && !ended && Date.now() < deadline) {
         const { rows } = await owner!.query<{ n: number }>(
           `select count(*)::int as n from pg_locks where relation = '"ExpertPreRegistration"'::regclass and not granted
               and clock_timestamp() - waitstart > $1::int * interval '1 millisecond'`,
-          [2 * Number(SHORT_LOCK_TIMEOUT_MS)]
+          [4 * Number(SHORT_LOCK_TIMEOUT_MS)]
         );
         pastRetries = (rows[0]?.n ?? 0) > 0;
         if (!pastRetries) await sleep(50);
@@ -350,7 +361,7 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
       expect(pastRetries, probe.output().slice(-2000)).toBe(true);
       await ddl.query('rollback');
       const { status, out } = await endOf(probe);
-      expect(out, out.slice(-2000)).toMatch(/uzman dizini \(system_scope\): 5 denemenin hepsinde .*izolasyon KANITLANMADI/);
+      expect(out, out.slice(-2000)).toMatch(/uzman dizini \(system_scope\): 10 denemenin hepsinde .*izolasyon KANITLANMADI/);
       expect(status, out.slice(-2000)).toBe(1);
     } finally {
       await stopAll(probe, ddl);
