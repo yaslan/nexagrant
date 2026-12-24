@@ -13,6 +13,7 @@ import { MIGRATION_OWNER_CHAIN_LOCK, withTestDbLock } from './helpers/test-db-lo
  * "⚠ not green" with exit 0 was still green to the operator.
  *   B: no tenant row (a first install), reads unmeasured: exit 1, unless --allow-empty says so.
  *   C: no AiUsageLog, writes unmeasured: exit 1 always.
+ * NG-619: a table with only tenantless rows is measured too, and unmeasured tables are named.
  * Runs against a database this file creates the way RUNBOOK §4 does (push, rls-role, rls, migrate,
  * rls, seed) and drops again; the shared database is never emptied or altered.
  */
@@ -105,6 +106,80 @@ describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
     expect(out).toContain('okuma ÖLÇÜLMEDİ');
     expect(out).not.toContain('✅');
     expect(status, out.slice(-3000)).toBe(0);
+  }, 180_000);
+
+  /** Runs `fn` on the owner connection of this file's database. */
+  const asOwner = async (fn: (client: pg.Client) => Promise<void>): Promise<void> => {
+    const client = new pg.Client({ connectionString: onDatabase(OWNER_URL!, DB) });
+    await client.connect();
+    try {
+      await fn(client);
+    } finally {
+      await client.end();
+    }
+  };
+
+  // NG-619: these cases run before any tenant row exists, so AuditEvent holds tenantless rows only.
+  it('NG-619: names what it did not read, and lists the tables shared on purpose', async () => {
+    await asOwner(async (client) => {
+      await client.query(`INSERT INTO "AuditEvent" (id, "tenantId", type, "createdAt") VALUES ('ng619-null', NULL, 'ng619.null', now())`);
+      expect((await client.query('SELECT 1 FROM "AuditEvent" WHERE "tenantId" IS NOT NULL')).rowCount).toBe(0);
+    });
+    const { status, out } = verify('--allow-empty');
+
+    expect(out, out.slice(-3000)).toMatch(/okuma \(NULL\): AuditEvent kiracı bağlamında [1-9]\d* kiracısız satırın hiçbirini görmedi/);
+    expect(out).toMatch(/yalnız kiracısız satır var, kendi kiracısıyla okuma ölçülmedi: AuditEvent/);
+    expect(out).toMatch(/satır yok, okuma ölçülmedi \(\d+ tablo\): .*Membership/);
+    for (const t of ['Chunk', 'ConceptTemplate', 'Document']) expect(out).toContain(`paylaşımlı tablo: ${t} —`);
+    // Tenantless rows alone are not a measured isolation: the verdict stays partial.
+    expect(out).toContain('okuma ÖLÇÜLMEDİ');
+    expect(status, out.slice(-3000)).toBe(0);
+    expect(verify().status).toBe(1);
+  }, 180_000);
+
+  it.each([
+    // The leak sec-gnd planted (NG-617 evidence): open to everyone.
+    { name: 'every session', using: 'true', finding: 'AuditEvent: kiracı bağlamı YOKKEN' },
+    // Open only inside a tenant context: the read without a context sees 0 rows.
+    {
+      name: 'any tenant context',
+      using: `"tenantId" IS NULL AND coalesce(current_setting('app.tenant_id', true), '') <> ''`,
+      finding: 'AuditEvent: kiracı bağlamında tenantId NULL olan',
+    },
+  ])('NG-619: a leak to $name on a table with only tenantless rows is red', async ({ using, finding }) => {
+    await asOwner(async (client) => {
+      await client.query(`CREATE POLICY ng619_leak ON "AuditEvent" FOR SELECT USING (${using})`);
+      try {
+        const { status, out } = verify('--allow-empty');
+        expect(out, out.slice(-3000)).toContain(finding);
+        expect(status, out.slice(-3000)).toBe(1);
+      } finally {
+        await client.query('DROP POLICY ng619_leak ON "AuditEvent"');
+      }
+    });
+  }, 180_000);
+
+  it('NG-619: a shared table that opens tenant-owned rows is red, by policy and by read', async () => {
+    await asOwner(async (client) => {
+      await client.query(
+        `INSERT INTO "ConceptTemplate" SELECT (jsonb_populate_record(c, '{"id":"ng619-owned","key":"ng619-owned","tenantId":"ng619-tenant"}')).* FROM "ConceptTemplate" c LIMIT 1`
+      );
+      try {
+        const clean = verify('--allow-empty');
+        expect(clean.out, clean.out.slice(-3000)).toContain('kiracıya ait 1 satır bağlamsız ve yabancı kiracıda 0 döndü');
+        expect(clean.status, clean.out.slice(-3000)).toBe(0);
+
+        await client.query('CREATE POLICY ng619_leak ON "ConceptTemplate" FOR SELECT USING (true)');
+        const leaked = verify('--allow-empty');
+        expect(leaked.out, leaked.out.slice(-3000)).toContain('ConceptTemplate: paylaşımlı tablo politikası beklenen tenant_or_shared değil');
+        expect(leaked.out).toContain('ConceptTemplate: kiracı bağlamı YOKKEN kiracıya ait 1 satır');
+        expect(leaked.out).toContain('ConceptTemplate: yabancı kiracı bağlamında kiracıya ait 1 satır');
+        expect(leaked.status).toBe(1);
+      } finally {
+        await client.query('DROP POLICY IF EXISTS ng619_leak ON "ConceptTemplate"');
+        await client.query(`DELETE FROM "ConceptTemplate" WHERE id = 'ng619-owned'`);
+      }
+    });
   }, 180_000);
 
   it('drops the probe role after a partial measurement and after a failed one', async () => {
