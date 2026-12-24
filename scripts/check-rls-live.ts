@@ -61,6 +61,7 @@ import { rlsVerdict } from './rls-verdict';
 import {
   INTAKE_APPEND_ONLY,
   INTAKE_APPEND_ONLY_POLICIES,
+  NULLABLE_TENANT,
   READ_ONLY_PURPOSE_POLICIES,
   READ_ONLY_PURPOSE_TABLES,
   READ_ONLY_PURPOSES,
@@ -369,13 +370,18 @@ async function acquireTruth(
 
 interface Populated {
   table: string;
-  tenantId: string;
+  /** The tenant with the most rows; null when every row is tenantless (NG-619). */
+  tenantId: string | null;
   rows: number;
   /** Rows whose tenantId is NULL — they belong to no tenant (AuditEvent). */
   nullRows: number;
 }
 
-/** Tenant-scoped tables that actually hold rows, with one real tenant id each. */
+/**
+ * Tenant-scoped tables that actually hold rows, with one real tenant id each where there is one.
+ * NG-619: a table whose rows are ALL tenantless (AuditEvent on a fresh install) is listed too, with
+ * tenantId null. Left out, a leak on it was never measured and the run stayed green.
+ */
 async function populatedTables(
   admin: pg.Client,
   models: string[],
@@ -394,7 +400,7 @@ async function populatedTables(
          from ${quoteIdent(t)}`
     );
     const first = rows[0];
-    if (first && first.tid) {
+    if (first && Number(first.total) > 0) {
       out.push({ table: t, tenantId: first.tid, rows: Number(first.total), nullRows: Number(first.nulls) });
     }
   }
@@ -590,6 +596,72 @@ async function beginSharedSnapshot(owner: pg.Client, reader: pg.Client): Promise
   }
 }
 
+/** The tenant_or_shared expression (prisma/rls.sql), as pg_policies prints it. */
+const SHARED_POLICY_EXPR = `(("tenantId" IS NULL) OR ("tenantId" = current_setting('app.tenant_id'::text, true)))`;
+
+/**
+ * NG-619: the tables whose tenantless rows are public to every tenant ON PURPOSE (NULLABLE_TENANT,
+ * scripts/rls-models.ts). They are not in the tenant-scoped list, so no probe read them and the output
+ * did not say so. Here the catalogue must show exactly that policy, a row that HAS a tenant must stay
+ * hidden without a context and from a foreign tenant, and each table is named in the output.
+ */
+async function probeSharedTables(
+  m: pg.Client,
+  truth: pg.Client,
+  existing: Set<string>,
+  rlsOn: Set<string>,
+  policiesOf: ReadonlyMap<string, ReadonlyArray<{ policyname: string; cmd: string; qual: string | null; with_check: string | null }>>
+): Promise<{ failures: string[]; checks: string[] }> {
+  const failures: string[] = [];
+  const checks: string[] = [];
+  for (const t of [...NULLABLE_TENANT].filter((x) => existing.has(x)).sort()) {
+    const own = (policiesOf.get(t) ?? []).filter((p) => p.policyname !== 'system_scope');
+    const only = own[0];
+    const asDeclared =
+      rlsOn.has(t) &&
+      own.length === 1 &&
+      only?.policyname === 'tenant_or_shared' &&
+      only.cmd === 'ALL' &&
+      only.qual === SHARED_POLICY_EXPR &&
+      only.with_check === SHARED_POLICY_EXPR;
+    if (!asDeclared) {
+      failures.push(
+        `${t}: paylaşımlı tablo politikası beklenen tenant_or_shared değil (RLS ${rlsOn.has(t) ? 'açık' : 'KAPALI'}; politikalar: ${
+          own.map((p) => p.policyname).join(', ') || 'yok'
+        }) — kiracıya ait satırların kapalı olduğu kanıtlanmadı.`
+      );
+    }
+    const { rows } = await truth.query<{ owned: number; nulls: number }>(
+      `select count("tenantId")::int as owned, count(*) filter (where "tenantId" is null)::int as nulls from ${quoteIdent(t)}`
+    );
+    const { owned, nulls } = rows[0]!;
+    let leaked = false;
+    if (owned > 0) {
+      for (const [name, tenant] of [['kiracı bağlamı YOKKEN', ''], ['yabancı kiracı bağlamında', `rlsverify_${randomBytes(8).toString('hex')}`]] as const) {
+        await m.query('BEGIN');
+        try {
+          if (tenant) await m.query(`select set_config('app.tenant_id', $1, true)`, [tenant]);
+          const seen = (await m.query<{ n: number }>(`select count("tenantId")::int as n from ${quoteIdent(t)}`)).rows[0]?.n ?? -1;
+          if (seen !== 0) {
+            leaked = true;
+            failures.push(`${t}: ${name} kiracıya ait ${seen} satır okunuyor (tabloda ${owned}) — izolasyon uygulanmıyor.`);
+          }
+        } finally {
+          await m.query('ROLLBACK');
+        }
+      }
+    }
+    if (asDeclared && !leaked) {
+      checks.push(
+        `paylaşımlı tablo: ${t} — kiracısız satırlar politika gereği (tenant_or_shared) her kiracıya açık (${nulls} satır); kiracıya ait ${
+          owned > 0 ? `${owned} satır bağlamsız ve yabancı kiracıda 0 döndü` : 'satır yok, okuması ölçülmedi'
+        }`
+      );
+    }
+  }
+  return { failures, checks };
+}
+
 /**
  * The behavioural measurement. Every check is paired with a positive control,
  * because "saw nothing / could not write" is also what a missing GRANT, a wrong
@@ -647,23 +719,25 @@ async function probeIsolation(
   //    one moment and read on another, a commit that removed the picked tenant's rows in between
   //    read 0 on the right tenant, a red gate with no leak behind it.
   const forced = testSampleOverride();
-  const populatedSeen = forced ? populated.find((p) => p.table === forced.table) : populated[0];
+  //    NG-619: a table with only tenantless rows has no "right tenant" to read as; it is not a sample.
+  const tenantful = populated.filter((p) => p.tenantId !== null);
+  const populatedSeen = forced ? tenantful.find((p) => p.table === forced.table) : tenantful[0];
   // A forced sample that the owner count does not see is an invalid measurement, never a silent skip.
   if (forced && !populatedSeen) {
     throw new Error(`test seam: ${forced.table} dolu tablolar arasında yok — ölçüm geçersiz.`);
   }
-  if (populated.length > 0) {
+  if (tenantful.length > 0) {
     // NG-601: the sample (table + tenant) is chosen INSIDE the shared snapshot, together with the
     // read. Picked from a count taken before the snapshot, a commit in between could remove the
     // sampled rows and the gate went red with no leak behind it. The count re-runs in the snapshot.
-    const sampleTable = forced ? forced.table : populated[0]!.table;
+    const sampleTable = forced ? forced.table : tenantful[0]!.table;
     await retryOnLockTimeout('okuma (pozitif)', { failures, checks }, async () => {
       try {
         // NG-584 (review 2): inside the try, so the finally below ends both transactions even when
         // the snapshot cannot be opened half-way (truth must never be left in an open transaction).
         await testPauseAt('snapshot', { table: sampleTable });
         await beginSharedSnapshot(truth, m);
-        const live = await repick(truth);
+        const live = (await repick(truth)).filter((p) => p.tenantId !== null);
         const sample = forced ? live.find((p) => p.table === forced.table) : live[0];
         const picked = !sample
           ? null
@@ -708,10 +782,12 @@ async function probeIsolation(
   //     A tenant session must not see them; system scope must (positive
   //     control — otherwise "0 visible" could just be a missing GRANT). Under
   //     the old AuditEvent `tenant_or_shared` policy tenant A read all 331.
+  //     NG-619: with no tenant row in the table, the context is a tenant that owns nothing anywhere.
+  const foreignTenant = `rlsverify_${randomBytes(8).toString('hex')}`;
   for (const p of populated.filter((x) => x.nullRows > 0)) {
     await m.query('BEGIN');
     try {
-      await m.query(`select set_config('app.tenant_id', $1, true)`, [p.tenantId]);
+      await m.query(`select set_config('app.tenant_id', $1, true)`, [p.tenantId ?? foreignTenant]);
       const { rows } = await m.query<{ n: string }>(
         `select count(*)::int as n from ${quoteIdent(p.table)} where "tenantId" is null`
       );
@@ -2725,6 +2801,11 @@ async function main() {
       (client) => populatedTables(client, models, existing)
     );
     {
+      const shared = await probeSharedTables(measurer.client, truth.client, existing, rlsOn, policiesOf);
+      failures.push(...shared.failures);
+      checks.push(...shared.checks);
+    }
+    {
       const seal = await probeAppRoleCannotSeal(measurer.client, measurer.caps);
       failures.push(...seal.failures);
       checks.push(...seal.checks);
@@ -2797,6 +2878,16 @@ async function main() {
     if (populated.length === 0) {
       console.log('   ℹ dolu kiracıya özel tablo yok — okuma sondası koşulmadı.');
     }
+    // NG-619: what the read probe did not measure is named, never silent.
+    const tenantless = populated.filter((p) => p.tenantId === null).map((p) => p.table);
+    if (tenantless.length > 0) {
+      console.log(`   ℹ yalnız kiracısız satır var, kendi kiracısıyla okuma ölçülmedi: ${tenantless.join(', ')}`);
+    }
+    const measured = new Set(populated.map((p) => p.table));
+    const empty = models.filter((t) => existing.has(t) && !measured.has(t));
+    if (empty.length > 0) {
+      console.log(`   ℹ satır yok, okuma ölçülmedi (${empty.length} tablo): ${empty.join(', ')}`);
+    }
 
     // exitCode + return, not exit(): the `finally` below still has to drop the probe role.
     if (checks.length === 0) {
@@ -2814,7 +2905,7 @@ async function main() {
     }
 
     const writeMeasured = existing.has('AiUsageLog');
-    const verdict = rlsVerdict({ models: models.length, role: measurer.caps.rolname, readTables: populated.length, writeMeasured });
+    const verdict = rlsVerdict({ models: models.length, role: measurer.caps.rolname, readTables: populated.filter((p) => p.tenantId !== null).length, writeMeasured });
     console.log(`\n${verdict.text}`);
     // A partial measurement is not a pass: `ops.sh verify` decides by the exit code (NG-528 F1).
     if (!verdict.green && !(ALLOW_EMPTY && writeMeasured)) {
