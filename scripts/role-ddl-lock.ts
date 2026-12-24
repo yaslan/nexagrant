@@ -27,11 +27,23 @@ export async function withRoleDdlLock<T>(adminUrl: string, fn: () => Promise<T>)
   const lockUrl = new URL(adminUrl);
   lockUrl.pathname = '/postgres';
   const lock = new pg.Client({ connectionString: lockUrl.toString() });
+  // NG-611 (N-1): the lock session sits idle while fn works on its own connection. If it drops meanwhile
+  // (network, server restart, pg_terminate_backend), pg emits 'error' on it. Without a listener that event
+  // is thrown as unhandled and kills the process. The error is kept instead, and the call rejects with it
+  // after fn returns: fn's work ran without the lock, so the caller must see a failure, not a silent success.
+  let lockFailed = false;
+  let lockError: unknown;
+  lock.on('error', (error) => {
+    if (!lockFailed) lockError = error;
+    lockFailed = true;
+  });
   try {
     // NG-606: connect inside the try, so a failed connect still reaches the finally and closes the client.
     await lock.connect();
     await lock.query('SELECT pg_advisory_lock(hashtext($1))', [ROLE_DDL_LOCK]);
-    return await fn();
+    const result = await fn();
+    if (lockFailed) throw lockError;
+    return result;
   } finally {
     await lock.end().catch(() => {});
   }

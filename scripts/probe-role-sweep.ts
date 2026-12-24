@@ -42,8 +42,9 @@ export async function claimProbeRole(adminUrl: string, role: string): Promise<()
   // The legacy name is claimable too: the NG-547 stand-in holds it, and must not be swept between its CREATE and its session.
   if (!RUN_PROBE_ROLE.test(role) && role !== LEGACY_PROBE_ROLE) throw new Error(`claimProbeRole: ${role} is not a probe role name`);
   const client = new pg.Client({ connectionString: postgresUrl(adminUrl) });
-  await client.connect();
   try {
+    // NG-611 (NG-606 pattern): connect inside the try, so a failed connect also closes the client.
+    await client.connect();
     await client.query('SELECT pg_advisory_lock(hashtext($1), hashtext($2))', [OWNER_LOCK_NAMESPACE, role]);
   } catch (e) {
     await client.end().catch(() => {});
@@ -61,12 +62,13 @@ export async function sweepOrphanProbeRoles(adminUrl: string): Promise<SweepRepo
   const report: SweepReport = { dropped: [], kept: [] };
   await withRoleDdlLock(adminUrl, async () => {
     const c = new pg.Client({ connectionString: postgresUrl(adminUrl) });
-    await c.connect();
     // DROP OWNED revokes the privileges a role holds in the database it runs in. The run granted them in the
     // database of adminUrl, so the drop must run there; on `postgres` DROP ROLE fails on those grants (NG-597 M1 run).
     const dbClient = new pg.Client({ connectionString: adminUrl });
-    await dbClient.connect();
     try {
+      // NG-611: both connects are inside the try, so a failed connect still closes whichever client was opened.
+      await c.connect();
+      await dbClient.connect();
       const { rows } = await c.query<{ rolname: string }>(
         `select rolname from pg_roles where rolname = $1 or rolname ~ '${SWEEP_ROLE_SQL}' order by rolname`,
         [LEGACY_PROBE_ROLE]
@@ -111,4 +113,22 @@ export async function sweepOrphanProbeRoles(adminUrl: string): Promise<SweepRepo
     }
   });
   return report;
+}
+
+export type SweepOutcome = SweepReport & { skipped?: string };
+
+/**
+ * NG-611: the sweep is cleanup, not part of the measurement. A failure in it (a connect or query error)
+ * is returned as `skipped` with its first line, and the caller measures anyway and says so. Only the
+ * sweep is wrapped: an error from the measurement itself is never passed through this function.
+ */
+export async function sweepOrphanProbeRolesOrSkip(
+  adminUrl: string,
+  sweep: (url: string) => Promise<SweepReport> = sweepOrphanProbeRoles
+): Promise<SweepOutcome> {
+  try {
+    return await sweep(adminUrl);
+  } catch (e) {
+    return { dropped: [], kept: [], skipped: e instanceof Error ? e.message.split('\n')[0] : String(e) };
+  }
 }

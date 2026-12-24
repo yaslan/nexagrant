@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { withRoleDdlLock } from '../scripts/role-ddl-lock';
 import { claimProbeRole, sweepOrphanProbeRoles } from '../scripts/probe-role-sweep';
 import { envValue } from './helpers/dotenv';
@@ -76,16 +76,33 @@ describe.skipIf(!HAS_DB)(`NG-597: ${SUITE}`, () => {
 
   it('keeps a role whose owner lock is held, and drops it after the owner releases', async () => {
     const name = newRoleName();
-    await createRole(name);
+    // Claimed before CREATE, as rls:verify does: a sweep in a parallel file must not drop it in between.
     const release = await claimProbeRole(ADMIN_URL!, name);
+    await createRole(name);
     const held = await sweepOrphanProbeRoles(ADMIN_URL!);
     expect(await roleExists(admin, name), `live owner's role ${name} was dropped`).toBe(true);
     expect(held.kept).toContainEqual(expect.objectContaining({ role: name, reason: 'owner' }));
 
     await release();
-    const after = await sweepOrphanProbeRoles(ADMIN_URL!);
+    await sweepOrphanProbeRoles(ADMIN_URL!);
     expect(await roleExists(admin, name), `released role ${name} was not swept`).toBe(false);
-    expect(after.dropped).toContain(name);
+    // NG-611: `after.dropped` is not asserted here. Other files run in parallel and sweep the same cluster, so a
+    // concurrent sweep can drop the released role first. The reporting is tested by the next case instead.
+  }, 120_000);
+
+  it('reports a role it drops in `dropped`', async () => {
+    // NG-611 (N-2): with `after.dropped` gone, a sweep that drops a role and reports nothing passed every case
+    // above. Fresh orphans, at most 3 attempts. A concurrent sweep can take one attempt, not all of them, so at
+    // least one attempt must list the role in `dropped`.
+    let reported = false;
+    for (let attempt = 0; attempt < 3 && !reported; attempt++) {
+      const name = newRoleName();
+      await createRole(name);
+      const report = await sweepOrphanProbeRoles(ADMIN_URL!);
+      expect(await roleExists(admin, name), `orphan ${name} survived the sweep`).toBe(false);
+      reported = report.dropped.includes(name);
+    }
+    expect(reported, 'no sweep listed the role it dropped in `dropped`').toBe(true);
   }, 120_000);
 
   it('keeps a role with an open session, even without an owner lock', async () => {
@@ -101,15 +118,29 @@ describe.skipIf(!HAS_DB)(`NG-597: ${SUITE}`, () => {
   it('two owners in parallel: a sweep from either side never drops the other role', async () => {
     const a = newRoleName();
     const b = newRoleName();
-    await createRole(a);
-    await createRole(b);
     releases.push(await claimProbeRole(ADMIN_URL!, a));
     releases.push(await claimProbeRole(ADMIN_URL!, b));
+    await createRole(a);
+    await createRole(b);
     const [s1, s2] = await Promise.all([sweepOrphanProbeRoles(ADMIN_URL!), sweepOrphanProbeRoles(ADMIN_URL!)]);
     for (const role of [a, b]) {
       expect(await roleExists(admin, role), `${role} was dropped while its owner was alive`).toBe(true);
       expect(s1.dropped).not.toContain(role);
       expect(s2.dropped).not.toContain(role);
+    }
+  }, 120_000);
+
+  it('closes every connection it opened when the sweep fails to connect', async () => {
+    // The lock client and `c` reach the `postgres` database; the sweep's own client reaches the named one, which does not exist.
+    const missing = new URL(ADMIN_URL!);
+    missing.pathname = '/fabrika_missing_ng611';
+    const connect = vi.spyOn(pg.Client.prototype, 'connect');
+    const end = vi.spyOn(pg.Client.prototype, 'end');
+    try {
+      await expect(sweepOrphanProbeRoles(missing.toString())).rejects.toThrow(/does not exist/);
+      expect(end.mock.calls.length, 'a connection that was opened was never closed').toBe(connect.mock.calls.length);
+    } finally {
+      vi.restoreAllMocks();
     }
   }, 120_000);
 
