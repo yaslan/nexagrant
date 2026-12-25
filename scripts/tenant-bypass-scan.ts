@@ -932,7 +932,7 @@ export function callbackRefs(sf: ts.SourceFile, raw: string, open: number): Call
   if (!cb) return out;
   if (isFnLikeNode(cb)) return out;
   if (ts.isIdentifier(cb)) {
-    resolveRef(sf, raw, cb, 0, new Set<string>(), out);
+    resolveRef(sf, raw, cb, 0, new Set<ts.Node>(), out);
   } else {
     out.unresolved.push(cb.getText(sf).slice(0, 80));
   }
@@ -975,30 +975,88 @@ function taggedTemplateAt(sf: ts.SourceFile, pos: number): ts.TaggedTemplateExpr
   return found;
 }
 
-/** NG-609: a digest of SQL-like text with whitespace runs collapsed (a reflow keeps it). */
+/** SQL comments, string literals and quoted names: the runs where whitespace is not layout. */
+const SQL_VERBATIM = /--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"/g;
+
+/**
+ * NG-609: a digest of SQL-like text with whitespace runs collapsed (a reflow keeps it).
+ * NG-616: whitespace inside a literal or a quoted name is part of the value and is kept.
+ * Comments are matched too, so an apostrophe in one cannot open a literal.
+ */
 function textDigest(text: string): string {
-  return createHash('sha256').update(text.replace(/\s+/g, ' ').trim()).digest('hex').slice(0, 16);
+  let out = '';
+  let last = 0;
+  for (const m of text.matchAll(SQL_VERBATIM)) {
+    out += text.slice(last, m.index).replace(/\s+/g, ' ') + m[0];
+    last = m.index + m[0].length;
+  }
+  out += text.slice(last).replace(/\s+/g, ' ');
+  return createHash('sha256').update(out.trim()).digest('hex').slice(0, 16);
 }
 
-/** A same-file declaration of `name` whose value is a function: its node, or undefined. */
-function fnDeclarationNamed(sf: ts.SourceFile, name: string): ts.Node | undefined {
-  let found: ts.Node | undefined;
-  const visit = (node: ts.Node): void => {
-    if (found) return;
-    if (ts.isFunctionDeclaration(node) && node.name?.text === name) found = node;
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === name) {
-      const init = node.initializer;
-      if (init && isFnLikeNode(init)) found = init;
-    }
-    ts.forEachChild(node, visit);
+/**
+ * NG-616: names are bound by TypeScript's own scope rules, over this one file (no lib, no
+ * imports). Matching by text took the first declaration with the name anywhere in the file,
+ * so a parameter or an inner function that shares a name was digested as the wrong body.
+ */
+const checkers = new WeakMap<ts.SourceFile, ts.TypeChecker>();
+
+function checkerOf(sf: ts.SourceFile): ts.TypeChecker {
+  const cached = checkers.get(sf);
+  if (cached) return cached;
+  const host: ts.CompilerHost = {
+    getSourceFile: (name) => (name === sf.fileName ? sf : undefined),
+    getDefaultLibFileName: () => 'lib.d.ts',
+    writeFile: () => undefined,
+    getCurrentDirectory: () => '',
+    getCanonicalFileName: (name) => name,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => '\n',
+    fileExists: (name) => name === sf.fileName,
+    readFile: () => undefined,
   };
-  ts.forEachChild(sf, visit);
-  return found;
+  const options: ts.CompilerOptions = {
+    noLib: true,
+    noResolve: true,
+    types: [],
+    allowJs: true,
+    target: ts.ScriptTarget.Latest,
+  };
+  const checker = ts.createProgram([sf.fileName], options, host).getTypeChecker();
+  checkers.set(sf, checker);
+  return checker;
 }
 
-/** The name a function-like node is known by in this file, if it has one. */
-function nameOfFn(fn: FnLikeNode): string | undefined {
-  if (ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) return fn.name?.text;
+/** The declarations the identifier refers to at its own position; none for a global or a typo. */
+function declarationsOf(sf: ts.SourceFile, id: ts.Identifier): readonly ts.Declaration[] {
+  const checker = checkerOf(sf);
+  const symbol = ts.isShorthandPropertyAssignment(id.parent)
+    ? checker.getShorthandAssignmentValueSymbol(id.parent)
+    : checker.getSymbolAtLocation(id);
+  return symbol?.declarations ?? [];
+}
+
+/** The function a declaration declares (`function f`, `const f = () => …`), if it does. */
+function fnOfDeclaration(decl: ts.Declaration): FnLikeNode | undefined {
+  if (ts.isFunctionDeclaration(decl)) return decl;
+  if (ts.isVariableDeclaration(decl) && decl.initializer && isFnLikeNode(decl.initializer)) return decl.initializer;
+  return undefined;
+}
+
+/** Can another file call what `name` declares: `export` on it, or a later `export { … }`. */
+function isExported(sf: ts.SourceFile, name: ts.Identifier): boolean {
+  const checker = checkerOf(sf);
+  const moduleSymbol = checker.getSymbolAtLocation(sf);
+  if (!moduleSymbol) return false;
+  return checker.getExportsOfModule(moduleSymbol).some((exported) => {
+    const target = exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
+    return target.declarations?.some((d) => ts.getNameOfDeclaration(d) === name) ?? false;
+  });
+}
+
+/** The name node a function-like node is known by in this file, if it has one. */
+function nameOfFn(fn: FnLikeNode): ts.Identifier | undefined {
+  if (ts.isFunctionDeclaration(fn)) return fn.name;
   // `const f = () => …` and `const f = options.g ?? (() => …)` (the default of an injectable).
   let child: ts.Node = fn;
   let parent: ts.Node | undefined = fn.parent;
@@ -1014,7 +1072,7 @@ function nameOfFn(fn: FnLikeNode): string | undefined {
     parent = parent.parent;
   }
   if (parent && ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name) && parent.initializer === child) {
-    return parent.name.text;
+    return parent.name;
   }
   return undefined;
 }
@@ -1024,7 +1082,7 @@ function resolveRef(
   raw: string,
   id: ts.Identifier,
   depth: number,
-  seen: Set<string>,
+  seen: Set<ts.Node>,
   out: CallbackRefs
 ): void {
   const name = id.text;
@@ -1032,37 +1090,36 @@ function resolveRef(
     out.unresolved.push(`${name} (depth)`);
     return;
   }
-  const decl = fnDeclarationNamed(sf, name);
-  if (decl) {
-    if (seen.has(name)) return;
-    seen.add(name);
-    out.digests.push(tokenDigest(raw.slice(decl.getStart(sf), decl.end)));
-    followBodyRefs(sf, raw, decl, depth, seen, out);
+  const decls = declarationsOf(sf, id);
+  const fns = decls.map(fnOfDeclaration).filter((fn) => fn !== undefined);
+  if (fns.length > 0) {
+    // Overload signatures and a redeclared `var` have several: each one counts.
+    for (const fn of fns) {
+      if (seen.has(fn)) continue;
+      seen.add(fn);
+      out.digests.push(tokenDigest(raw.slice(fn.getStart(sf), fn.end)));
+      followBodyRefs(sf, raw, fn, depth, seen, out);
+    }
+    if (fns.length < decls.length) out.unresolved.push(name);
     return;
   }
   // A parameter: resolve through the same-file calls of the function that owns it.
-  let owner: FnLikeNode | undefined;
-  let index = -1;
-  for (let n: ts.Node | undefined = id.parent; n && !owner; n = n.parent) {
-    if (!isFnLikeNode(n)) continue;
-    const at = n.parameters.findIndex((p) => ts.isIdentifier(p.name) && p.name.text === name);
-    if (at >= 0) {
-      owner = n;
-      index = at;
-    }
-  }
-  if (!owner) {
+  const param = decls.find((d) => ts.isParameter(d));
+  const owner = param?.parent;
+  const ownerName = owner && isFnLikeNode(owner) ? nameOfFn(owner) : undefined;
+  if (!param || !owner || !ownerName || isExported(sf, ownerName)) {
     out.unresolved.push(name);
     return;
   }
-  const ownerName = nameOfFn(owner);
-  if (!ownerName || ts.getCombinedModifierFlags(owner as ts.Declaration) & ts.ModifierFlags.Export) {
-    out.unresolved.push(name);
-    return;
-  }
+  const index = owner.parameters.indexOf(param);
   const callers: ts.Expression[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === ownerName) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === ownerName.text &&
+      declarationsOf(sf, node.expression).some((d) => ts.getNameOfDeclaration(d) === ownerName)
+    ) {
       const arg = node.arguments[index];
       if (arg) callers.push(arg);
     }
@@ -1080,7 +1137,9 @@ function resolveRef(
     } else if (ts.isIdentifier(arg)) {
       resolveRef(sf, raw, arg, depth + 1, seen, out);
     } else {
+      // `obj.method`, `a ? b : c`, `f.bind(…)`, `wrap(f)`: the text is in the key, the body is not.
       out.digests.push(tokenDigest(raw.slice(arg.getStart(sf), arg.end)));
+      out.unresolved.push(arg.getText(sf).slice(0, 80));
     }
   }
 }
@@ -1091,11 +1150,11 @@ function followBodyRefs(
   raw: string,
   body: ts.Node,
   depth: number,
-  seen: Set<string>,
+  seen: Set<ts.Node>,
   out: CallbackRefs
 ): void {
   const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && node !== body && fnDeclarationNamed(sf, node.text)) {
+    if (ts.isIdentifier(node) && declarationsOf(sf, node).some((d) => fnOfDeclaration(d))) {
       resolveRef(sf, raw, node, depth + 1, seen, out);
     }
     ts.forEachChild(node, visit);
