@@ -141,7 +141,7 @@ async function stopAll(probe: Started, ddl: pg.Client): Promise<void> {
 }
 
 /** Shortened lock wait of the probe in the cases below (RLS_VERIFY_TEST_LOCK_TIMEOUT_MS). */
-const SHORT_LOCK_TIMEOUT_MS = '2000';
+const SHORT_LOCK_TIMEOUT_MS = '500';
 
 /**
  * PR #673 review (B-1, B-2, Ö-1): a DDL that holds its lock LONGER than the probe's lock wait. Each
@@ -230,6 +230,16 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
       }
       expect(queued, 'the DDL really queued behind the snapshot').toBe(1);
 
+      // NG-620: everyone else who reads the table now queues behind the DDL, for as long as the probe
+      // waits. The app's transactions end after 5 s (Prisma's default), so this wait must stay below it.
+      const bystander = new pg.Client({ connectionString: onDatabase(OWNER_URL!, DB) });
+      await bystander.connect();
+      const queuedAt = Date.now();
+      const bystanderWait = bystander
+        .query(`select 1 from ${quoteIdent(table)} limit 1`)
+        .then(() => Date.now() - queuedAt)
+        .finally(() => bystander.end().catch(() => {}));
+      bystanderWait.catch(() => {});
       writeFileSync(`${pauseFile}.pick.go`, '');
 
       const finished = await Promise.race([
@@ -257,6 +267,7 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
         expect(finished.r.out, finished.r.out.slice(-2000)).toMatch(/okuma \(pozitif\): \S+ kendi kiracısı bağlamında \d+ satır/);
         expect(finished.r.status, finished.r.out.slice(-2000)).toBe(0);
       }
+      expect(await bystanderWait, 'another session waited longer than an app transaction may last').toBeLessThan(5_000);
       expect(ddlResult, 'the queued DDL was granted once the probe let go').toBe('granted');
     } finally {
       await stopAll(probe, ddl);
@@ -298,4 +309,110 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
       await stopAll(probe, ddl);
     }
   }, PAUSE_WAIT_MS + HANG_AFTER_MS + 120_000);
+
+  /** The probe paused at the `expert-directory` stage, with the short lock wait. */
+  const pausedAtDirectory = async (name: string): Promise<{ probe: Started; go: () => void }> => {
+    const pauseFile = join(workDir, name);
+    writeFileSync(`${pauseFile}.snapshot.go`, '');
+    writeFileSync(`${pauseFile}.pick.go`, '');
+    const probe = startProbe(pauseFile, {
+      RLS_VERIFY_TEST_LOCK_STAGE: 'expert-directory',
+      RLS_VERIFY_TEST_LOCK_TIMEOUT_MS: SHORT_LOCK_TIMEOUT_MS,
+    });
+    try {
+      await waitForFile(`${pauseFile}.expert-directory.ready`, PAUSE_WAIT_MS);
+    } catch (e) {
+      probe.killGroup();
+      throw e;
+    }
+    return { probe, go: () => writeFileSync(`${pauseFile}.expert-directory.go`, '') };
+  };
+  const endOf = async (probe: Started): Promise<ProbeRun> => {
+    const result = await Promise.race([probe.done, sleep(HANG_AFTER_MS).then(() => null)]);
+    expect(result, `rls:verify returns in bounded time\n${probe.output().slice(-2000)}`).not.toBeNull();
+    return result!;
+  };
+  const DIRECTORY = 'uzman dizini (system_scope)';
+
+  it('NG-620: is red when the lock outlasts every attempt', async () => {
+    const ddl = new pg.Client({ connectionString: onDatabase(OWNER_URL!, DB) });
+    const { probe, go } = await pausedAtDirectory('ng620-forever');
+    let ended = false;
+    void probe.done.finally(() => (ended = true)).catch(() => {});
+    try {
+      await ddl.connect();
+      await ddl.query('begin');
+      await ddl.query('lock table "ExpertPreRegistration" in share mode');
+      go();
+      // The later probes write the same table with no lock timeout: they wait for as long as the DDL
+      // holds it. A wait longer than the retry's own bound is therefore one of them, and proves that all
+      // ten attempts are over. Only then is the lock released.
+      const deadline = Date.now() + HANG_AFTER_MS;
+      let pastRetries = false;
+      while (!pastRetries && !ended && Date.now() < deadline) {
+        const { rows } = await owner!.query<{ n: number }>(
+          `select count(*)::int as n from pg_locks where relation = '"ExpertPreRegistration"'::regclass and not granted
+              and clock_timestamp() - waitstart > $1::int * interval '1 millisecond'`,
+          [4 * Number(SHORT_LOCK_TIMEOUT_MS)]
+        );
+        pastRetries = (rows[0]?.n ?? 0) > 0;
+        if (!pastRetries) await sleep(50);
+      }
+      expect(pastRetries, probe.output().slice(-2000)).toBe(true);
+      await ddl.query('rollback');
+      const { status, out } = await endOf(probe);
+      expect(out, out.slice(-2000)).toMatch(/uzman dizini \(system_scope\): 10 denemenin hepsinde .*izolasyon KANITLANMADI/);
+      expect(status, out.slice(-2000)).toBe(1);
+    } finally {
+      await stopAll(probe, ddl);
+    }
+  }, PAUSE_WAIT_MS + HANG_AFTER_MS + 60_000);
+
+  it('NG-620: a lock timeout on a write through the view is measured again, not counted as a refusal', async () => {
+    const ddl = new pg.Client({ connectionString: onDatabase(OWNER_URL!, DB) });
+    const { probe, go } = await pausedAtDirectory('ng620-view');
+    let ended = false;
+    void probe.done.finally(() => (ended = true)).catch(() => {});
+    try {
+      await ddl.connect();
+      // CREATE TRIGGER locks the view alone (SHARE ROW EXCLUSIVE): the probe's reads and its inserts
+      // into the base table pass, and only its write through the view waits.
+      await ddl.query('begin');
+      await ddl.query(`create function ng620_noop() returns trigger language plpgsql as 'begin return null; end'`);
+      await ddl.query('create trigger ng620_lock instead of update on "ExpertDirectoryEntry" for each row execute function ng620_noop()');
+      go();
+      const retried = `${DIRECTORY}: kilit bekleme zaman aşımı (deneme 1/`;
+      const deadline = Date.now() + QUEUE_WAIT_MS;
+      while (!ended && !probe.output().includes(retried) && Date.now() < deadline) await sleep(50);
+      await ddl.query('rollback');
+      const { status, out } = await endOf(probe);
+      expect(out, out.slice(-2000)).toContain(retried);
+      expect(out).not.toMatch(/reddedildi \(.*lock timeout/);
+      expect(status, out.slice(-2000)).toBe(0);
+    } finally {
+      await stopAll(probe, ddl);
+    }
+  }, PAUSE_WAIT_MS + HANG_AFTER_MS + 60_000);
+
+  it('NG-620: a write through the view that fails for another reason is red, not a refusal', async () => {
+    // The probe's write reaches the trigger and fails there with a deadlock code.
+    await owner!.query(`create function ng620_deadlock() returns trigger language plpgsql as $$begin raise exception 'ng620' using errcode = '40P01'; end$$`);
+    await owner!.query('create trigger ng620_fail instead of update on "ExpertDirectoryEntry" for each row execute function ng620_deadlock()');
+    await owner!.query('grant execute on function ng620_deadlock() to fabrika_system');
+    await owner!.query('revoke execute on function ng620_deadlock() from public');
+    await owner!.query('grant update on "ExpertDirectoryEntry" to fabrika_system');
+    try {
+      const probe = start(TSX, ['scripts/check-rls-live.ts', '--require-db'], { DATABASE_URL: onDatabase(RLS_URL!, DB) });
+      try {
+        const { status, out } = await endOf(probe);
+        expect(out, out.slice(-2000)).toContain('ExpertDirectoryEntry UPDATE beklenmeyen hatayla düştü (40P01: ng620)');
+        expect(status, out.slice(-2000)).toBe(1);
+      } finally {
+        probe.killGroup();
+      }
+    } finally {
+      await owner!.query('revoke update on "ExpertDirectoryEntry" from fabrika_system');
+      await owner!.query('drop function ng620_deadlock() cascade');
+    }
+  }, HANG_AFTER_MS + 60_000);
 });

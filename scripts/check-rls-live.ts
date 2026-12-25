@@ -69,6 +69,7 @@ import {
 } from './rls-models';
 import { publicExecutableFunctions } from './public-execute';
 import { withRoleDdlLock } from './role-ddl-lock';
+import { isLockTimeout, retryLockTimeouts } from './lock-retry';
 import { claimProbeRole, PROBE_ROLE_PREFIX, sweepOrphanProbeRolesOrSkip } from './probe-role-sweep';
 
 /**
@@ -497,7 +498,7 @@ const isSerializationFailure = (e: unknown): boolean =>
 
 /**
  * NG-617 test seam, same two-flag guard as testPauseAt: a shorter lock wait, so a test that outlasts
- * it takes about 2 s per case instead of 10. Unset = production.
+ * it stays short per case. Unset = production.
  */
 function testLockTimeout(): string | null {
   const raw = process.env.RLS_VERIFY_TEST_LOCK_TIMEOUT_MS;
@@ -514,48 +515,19 @@ function testLockTimeout(): string | null {
  * NG-617: how long one lock wait inside a shared-snapshot transaction may last. Past it the wait
  * fails with 55P03 and the attempt is rolled back, which releases the snapshot's ACCESS SHARE locks
  * and lets a queued DDL through. Bounded: a DDL collision can no longer hang rls:verify for good.
+ *
+ * NG-620: while it waits, every other session that touches the table queues behind the DDL. At 10 s the
+ * app's transactions (5 s, Prisma's default) expired: a gate went red on invitation and sign-in tests.
+ * It must stay well below 5 s; a longer DDL is covered by more attempts, not by a longer wait.
  */
-const SNAPSHOT_LOCK_TIMEOUT = testLockTimeout() ?? '10s';
+const SNAPSHOT_LOCK_TIMEOUT = testLockTimeout() ?? '2s';
 const SET_SNAPSHOT_LOCK_TIMEOUT = `set local lock_timeout = '${SNAPSHOT_LOCK_TIMEOUT}'`;
-/** NG-617: measurement attempts before a persistent lock timeout is reported as a red failure. */
-const SNAPSHOT_LOCK_ATTEMPTS = 5;
-const LOCK_NOT_AVAILABLE = '55P03';
-const isLockTimeout = (e: unknown): boolean => (e as { code?: string } | null)?.code === LOCK_NOT_AVAILABLE;
-
-/**
- * NG-617: runs one shared-snapshot measurement. Every query of the attempt, the owner's counts
- * included, must sit inside the attempt's try, so that its finally rolls both connections back; a
- * helper that turns errors into text must rethrow a lock timeout. Only a lock timeout (55P03) is
- * retried: the attempt is rolled back by its own finally, the partial results it added are dropped,
- * and the measurement starts again from a fresh snapshot. Every other error, and every isolation
- * failure, is never retried; a failure found by an attempt that completes stays in the result. If
- * every attempt times out the probe is red with that reason: no silent pass, no hidden violation.
- */
-async function retryOnLockTimeout(
+/** The retry rule itself, and what it must never hide: scripts/lock-retry.ts. */
+const retryOnLockTimeout = (
   label: string,
   out: { failures: string[]; checks: string[] },
   attempt: () => Promise<void>
-): Promise<void> {
-  for (let n = 1; ; n += 1) {
-    const failuresBefore = out.failures.length;
-    const checksBefore = out.checks.length;
-    try {
-      await attempt();
-      return;
-    } catch (e) {
-      if (!isLockTimeout(e)) throw e;
-      out.failures.length = failuresBefore;
-      out.checks.length = checksBefore;
-      if (n >= SNAPSHOT_LOCK_ATTEMPTS) {
-        out.failures.push(
-          `${label}: ${SNAPSHOT_LOCK_ATTEMPTS} denemenin hepsinde kilit bekleme zaman aşımı (${SNAPSHOT_LOCK_TIMEOUT}, eşzamanlı DDL) — ölçüm tamamlanamadı, izolasyon KANITLANMADI.`
-        );
-        return;
-      }
-      console.log(`   ⚠ ${label}: kilit bekleme zaman aşımı (deneme ${n}/${SNAPSHOT_LOCK_ATTEMPTS}) — snapshot kapatıldı, ölçüm baştan alınıyor`);
-    }
-  }
-}
+): Promise<void> => retryLockTimeouts(label, out, attempt, SNAPSHOT_LOCK_TIMEOUT);
 
 /** NG-617: a reader-only measurement transaction (no shared snapshot), with the same lock bound. */
 async function beginReaderOnly(reader: pg.Client): Promise<void> {
@@ -1858,6 +1830,9 @@ async function probePurposeTables(
  */
 const EXPERT_DIRECTORY_PURPOSE = 'expert-directory';
 const EXPERT_DIRECTORY_VIEW = 'ExpertDirectoryEntry';
+/** How Postgres refuses a write through the view: not updatable (55000), or no privilege on it (42501). */
+const VIEW_WRITE_REFUSED: ReadonlySet<string> = new Set(['55000', '42501']);
+
 /** The card M8 may see, plus the row number it is read in (prisma/rls.sql). */
 const EXPERT_DIRECTORY_COLUMNS = [
   'expertiseAreas',
@@ -2020,12 +1995,15 @@ async function probeExpertDirectory(
         checks.push(`${p}: ${tables.length} system_scope tablosunda kapsam dışıyla aynı satır sayısı`);
       }
 
+      let lastCode: string | undefined;
       const write = async (sql: string, params: unknown[]): Promise<number | 'rls' | string> => {
         await m.query('savepoint probe_directory');
+        lastCode = undefined;
         try {
           return (await m.query(sql, params)).rowCount ?? 0;
         } catch (e) {
           if (isLockTimeout(e)) throw e;
+          lastCode = (e as { code?: string } | null)?.code;
           return isRlsViolation(e) ? 'rls' : e instanceof Error ? e.message.split('\n')[0]! : String(e);
         } finally {
           await m.query('rollback to savepoint probe_directory');
@@ -2051,8 +2029,12 @@ async function probeExpertDirectory(
         ['INSERT', `insert into ${view} (id, province, "isFreelancer", roles, programmes, "expertiseAreas", languages) values ($1, '34', false, '{}', '{}', '{}', '{}')`, [`rls-verify-${randomBytes(6).toString('hex')}`]],
       ] as const) {
         const r = await write(sql, [...params]);
-        if (typeof r === 'string' && r !== 'rls') checks.push(`${p}: ${EXPERT_DIRECTORY_VIEW} ${verb} reddedildi (${r})`);
-        else failures.push(`${p}: ${EXPERT_DIRECTORY_VIEW} ${verb} ${typeof r === 'number' ? `${r} satır` : r} — görünümden yazma kapalı olmalı`);
+        // NG-620: only a refusal counts as one. Any error text used to, a deadlock (40P01) included.
+        const refused = typeof r === 'string' && r !== 'rls' && VIEW_WRITE_REFUSED.has(lastCode ?? '');
+        if (refused) checks.push(`${p}: ${EXPERT_DIRECTORY_VIEW} ${verb} reddedildi (${r})`);
+        else failures.push(`${p}: ${EXPERT_DIRECTORY_VIEW} ${verb} ${
+          typeof r === 'number' ? `${r} satır` : r === 'rls' ? r : `beklenmeyen hatayla düştü (${lastCode ?? 'kodsuz'}: ${r})`
+        } — görünümden yazma kapalı olmalı`);
       }
     } finally {
       await m.query('rollback');
