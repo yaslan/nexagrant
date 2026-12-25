@@ -30,6 +30,7 @@ import { createIdentityUserIn } from './system-scope';
 import { withNewTenantGateRules } from './gates/g1-rules';
 import { startNgTrialAtRegistration } from './billing/nexagrant/repository';
 import { normalizeSignupEmail } from './signup-email';
+import { assertProviderVerified } from './provider-verified-email';
 
 /** NG-536 F3 — the one sign-up normaliser lives in `./signup-email`; re-exported for existing importers. */
 export { normalizeSignupEmail };
@@ -87,26 +88,6 @@ export function providerVerifiedEmail(
     return profile.email_verified === true && claimed === address;
   }
   return false;
-}
-
-/**
- * NG-587 — the proof that the provider verified this address, carried from the `signIn` callback
- * to the adapter's `createUser`. Auth.js drops it on the way (`createUser({ ...user, emailVerified:
- * null })`), but it spreads the same user object the callback was given, so a symbol key survives.
- * A symbol, because no claim of the provider's profile can ever set one. The value is the address
- * itself: a user object whose address changed in between is not verified any more.
- */
-const PROVIDER_VERIFIED = Symbol('nexagrant.providerVerifiedEmail');
-type MaybeProviderVerified = { email?: string | null; [PROVIDER_VERIFIED]?: string };
-
-/** Only for the signIn callback, and only after {@link providerVerifiedEmail} said yes. */
-export function markProviderVerified(user: { email?: string | null }): void {
-  if (user.email) (user as MaybeProviderVerified)[PROVIDER_VERIFIED] = normalizeSignupEmail(user.email);
-}
-
-/** Did the signIn callback see this address verified? Anything else is "no" (fail closed). */
-export function isProviderVerified(user: { email?: string | null }): boolean {
-  return Boolean(user.email) && (user as MaybeProviderVerified)[PROVIDER_VERIFIED] === normalizeSignupEmail(user.email!);
 }
 
 export interface OAuthSignInInput {
@@ -456,6 +437,7 @@ export async function registerOAuthUserWithInvite(
   client: PrismaClient,
   input: OAuthInviteRegistration
 ): Promise<User> {
+  assertProviderVerified(input.user); // NG-587: before the transaction, so no code is used
   return client.$transaction(async (tx) => {
     // NG-529 (ADR-0013 C): "User" is written by identity_create_user, inside THIS
     // transaction, so the user stays atomic with the redemption and bootstrap that follow.
@@ -464,7 +446,7 @@ export async function registerOAuthUserWithInvite(
       email: normalizeSignupEmail(input.user.email),
       name: input.user.name ?? null,
       image: input.user.image ?? null,
-      // The adapter let this through only with Google's proof (auth.ts createUser, NG-587).
+      // Asserted above (NG-587).
       evidence: 'google-verified',
     });
     const agencyId = await redeemInviteCode(tx, input.code);

@@ -38,6 +38,7 @@ import { writeRegistrationConsent } from '@/lib/legal/registration-consent';
 import { hashSecretToken, secretTokenMatches } from '@/lib/secret-token';
 import { createIdentityUserIn, withSystemScope } from '@/lib/system-scope';
 import { normalizeSignupEmail } from '@/lib/signup-email';
+import { assertProviderVerified } from '@/lib/provider-verified-email';
 
 import { readParkedInvitation, type InvitationLocale } from './accept-cookie';
 
@@ -343,6 +344,7 @@ export async function registerInvitedOAuthUser(
     now?: Date;
   }
 ): Promise<User> {
+  assertProviderVerified(input.user); // NG-587
   const now = input.now ?? new Date();
   const state = await lookupInvitation(input.token, now);
   if (state.status !== 'pending') throw new InvitationNotAcceptableError(state.status);
@@ -358,7 +360,7 @@ export async function registerInvitedOAuthUser(
       email: normalizeSignupEmail(input.user.email),
       name: input.user.name ?? null,
       image: input.user.image ?? null,
-      // The adapter let this through only with Google's proof (auth.ts createUser, NG-587).
+      // Asserted above (NG-587).
       evidence: 'google-verified',
     });
     const result = await acceptInvitationIn(tx, {

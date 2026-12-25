@@ -49,7 +49,7 @@ vi.mock('@/lib/demo-login', async (importOriginal) => ({
 }));
 
 import { authConfig } from '@/lib/auth';
-import { markProviderVerified } from '@/lib/oauth-registration';
+import { markProviderVerified } from '@/lib/provider-verified-email';
 
 type CredentialsAuthorize = (credentials: Record<string, unknown>) => Promise<unknown>;
 

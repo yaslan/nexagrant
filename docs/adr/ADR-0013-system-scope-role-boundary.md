@@ -99,6 +99,8 @@ Kısıt: Veritabanı içi her mekanizma (fonksiyon, GUC, tablo, imza) aynı rold
 | Demo girişi | yok; üretimde açılamaz (`src/lib/demo-login.ts`) |
 | `create-superadmin.ts`, `beta-onboarding.ts` | yok; operatör istisnası (patron, 25.12.2026). Kişi satıra yalnız doğrulanmış Google girişiyle bağlanır |
 
-**İki kontrol:** `decideOAuthSignIn` reddeder (`/kayit?error=signup_email_unverified`, ajans kodu harcanmaz). Adaptörün `createUser`'ı yazmadan önce yeniden bakar; `signIn` kararının bıraktığı kanıt yoksa hata verir, satır yazmaz. `createIdentityUserIn` zorunlu `evidence` alanı alır.
+Seed betikleri (`prisma/seed*.ts`, `scripts/seed-*`) ve `scripts/m17-calibrate.ts` test verisi için kanıtsız satır yazar; kayıt yolu değildir.
+
+**İki kontrol:** `decideOAuthSignIn` reddeder (`/kayit?error=signup_email_unverified`, ajans kodu harcanmaz). Adaptörün `createUser`'ı yazmadan önce yeniden bakar; `signIn` kararının bıraktığı kanıt yoksa hata verir, satır yazmaz. Davetli ve kodlu kaydı yazan iki fonksiyon aynı kanıtı kendileri de ister (`assertProviderVerified`). `createIdentityUserIn` zorunlu `evidence` alanı alır.
 
 **Kapanmayan:** `fabrika_app` oturumuna SQL enjekte eden biri `identity_create_user`'ı doğrudan çağırıp geçerli biçimli bir adresle satır açabilir ve `now()` damgası atabilir. Fonksiyon kanıtı doğrulayamaz.

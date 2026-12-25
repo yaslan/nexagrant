@@ -38,13 +38,12 @@ import {
 import {
   bootstrapOAuthTenant,
   decideOAuthSignIn,
-  isProviderVerified,
-  markProviderVerified,
   normalizeSignupEmail,
   probeInviteCode,
   providerVerifiedEmail,
   registerOAuthUserWithInvite,
 } from './oauth-registration';
+import { assertProviderVerified, isProviderVerified, markProviderVerified } from './provider-verified-email';
 import { readParkedInvitation } from './invitations/accept-cookie';
 import { startNgTrialAtRegistration } from './billing/nexagrant/repository';
 import { readInvitationForSignIn, registerInvitedOAuthUser } from './invitations/accept';
@@ -175,7 +174,7 @@ const safeAdapter: Adapter = {
       await clearRegistrationInviteCookie();
       await clearRegistrationChoiceCookies();
       await clearRegistrationAcknowledgementCookie();
-      throw new Error('registration refused: the provider did not verify the e-mail address (NG-587)');
+      assertProviderVerified(user);
     }
     // TASK-MUN2793A57Z9I — a Google registration started from a tenant
     // invitation's accept screen joins the inviting tenant and opens none of

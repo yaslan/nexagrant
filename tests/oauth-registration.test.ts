@@ -15,10 +15,9 @@ import {
 import {
   type OAuthSignInDeps,
   decideOAuthSignIn,
-  isProviderVerified,
-  markProviderVerified,
   providerVerifiedEmail,
 } from '../src/lib/oauth-registration';
+import { isProviderVerified, markProviderVerified } from '../src/lib/provider-verified-email';
 
 /**
  * TASK-MUM676F010E9G (ADR-0006) — OAuth-only registration, no database. The

@@ -603,12 +603,36 @@ describe('OAuth registration with an agency invite code (fake provider, fabrika_
   });
 
   // The write's own check: signIn is bypassed here, as if its rule had been loosened.
-  test('NG-587: adapter createUser without the proof writes no row on the plain and the agency-code path', async () => {
+  test('NG-587: signIn marks the user only when Google verified the address, even when it lets the login in', async () => {
+    const { isProviderVerified } = await import('../src/lib/provider-verified-email');
+    const email = newEmail('ng587-mark');
+    const sub = `${RUN}-ng587-mark`;
+    await admin!.user.create({
+      data: { email, accounts: { create: { type: 'oauth', provider: 'google', providerAccountId: sub } } },
+    });
+    const signIn = authConfig!.callbacks!.signIn! as unknown as (p: object) => Promise<unknown>;
+    for (const email_verified of [false, true]) {
+      const user = { id: sub, email };
+      const account = { type: 'oauth', provider: 'google', providerAccountId: sub };
+      expect(await signIn({ user, account, profile: { sub, email, email_verified } })).toBe(true); // a returning login
+      expect(isProviderVerified(user)).toBe(email_verified);
+    }
+  });
+
+  test('NG-587: adapter createUser without the proof writes no row on the plain, agency-code and invitation path', async () => {
     const email = newEmail('ng587-adapter');
+    const { raw, hash } = lib.token.issueSecretToken();
+    const invitation = await admin!.invitation.create({
+      data: { email, tenantId: agencyId, tokenHash: hash, role: 'WRITER', expires: new Date(Date.now() + 86_400_000) },
+    });
     const { id: codeId, code } = await makeCode();
     for (const park of [
       () => jar.clear(),
       () => parkInvite(code, lib.consent.registrationAcknowledgementToken({ agency: true })),
+      () => {
+        jar.clear();
+        jar.set(lib.invitation.INVITATION_ACCEPT_COOKIE, lib.invitation.encodeParkedInvitation({ token: raw, locale: 'tr' }));
+      },
     ]) {
       park();
       await expect(
@@ -617,6 +641,7 @@ describe('OAuth registration with an agency invite code (fake provider, fabrika_
       expect(await userByEmail(email)).toBeNull();
       expect(jar.has(lib.cookie.REGISTRATION_INVITE_COOKIE)).toBe(false);
     }
+    expect((await admin!.invitation.findUniqueOrThrow({ where: { id: invitation.id } })).acceptedAt).toBeNull();
     const row = await admin!.agencyInviteCode.findUniqueOrThrow({ where: { id: codeId }, select: { usedCount: true } });
     expect(row.usedCount).toBe(0);
   });
@@ -1112,8 +1137,16 @@ describe('invite-only sign-up (SIGNUP_INVITE_ONLY)', () => {
         acceptedAt: null,
       },
     });
+    // NG-587: both refuse a user without Google's proof, and spend neither the link nor the code.
+    const { markProviderVerified } = await import('../src/lib/provider-verified-email');
+    const invitedUser = { email: `  ${invitedMixed}  ` };
+    await expect(
+      registerInvitedOAuthUser(lib.db.prisma, { user: invitedUser, token: raw, locale: 'tr' })
+    ).rejects.toThrow(/did not verify/);
+    expect(await userByEmail(invitedLower)).toBeNull();
+    markProviderVerified(invitedUser);
     const invited = await registerInvitedOAuthUser(lib.db.prisma, {
-      user: { email: `  ${invitedMixed}  ` },
+      user: invitedUser,
       token: raw,
       locale: 'tr',
     });
@@ -1123,8 +1156,14 @@ describe('invite-only sign-up (SIGNUP_INVITE_ONLY)', () => {
     const { code } = await makeCode();
     const codeLower = newEmail('direct-code');
     const codeMixed = codeLower.toUpperCase().replace(/@EXAMPLE\.COM$/, '@Example.COM');
+    const codedUser = { email: `  ${codeMixed}  ` };
+    await expect(
+      registerOAuthUserWithInvite(lib.db.prisma, { user: codedUser, code, locale: 'tr', province: null, readiness: null })
+    ).rejects.toThrow(/did not verify/);
+    expect(await userByEmail(codeLower)).toBeNull();
+    markProviderVerified(codedUser);
     const coded = await registerOAuthUserWithInvite(lib.db.prisma, {
-      user: { email: `  ${codeMixed}  ` },
+      user: codedUser,
       code,
       locale: 'tr',
       province: null,
@@ -1137,7 +1176,7 @@ describe('invite-only sign-up (SIGNUP_INVITE_ONLY)', () => {
   // NG-536 F2 — the adapter refuses the plain registration by itself, even if
   // signIn were ever loosened: no invitation, no code, flag on → throw, no row.
   test('adapter createUser with the flag on and nothing parked: refused, no user row', async () => {
-    const { markProviderVerified } = await import('../src/lib/oauth-registration');
+    const { markProviderVerified } = await import('../src/lib/provider-verified-email');
     const email = newEmail('adapter-closed');
     const user = { id: 'unused', email, emailVerified: null };
     markProviderVerified(user); // verified, so the flag alone refuses it (NG-587)
@@ -1153,7 +1192,7 @@ describe('invite-only sign-up (SIGNUP_INVITE_ONLY)', () => {
     appEnvNow.SIGNUP_INVITE_ONLY = 'false';
     try {
       const lower = newEmail('adapter-norm');
-      const { markProviderVerified } = await import('../src/lib/oauth-registration');
+      const { markProviderVerified } = await import('../src/lib/provider-verified-email');
       const user = { id: 'unused', email: `  ${lower.toUpperCase()} `, emailVerified: null };
       markProviderVerified(user);
       const created = await authConfig!.adapter!.createUser!(user);

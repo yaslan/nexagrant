@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { presentIds } from './helpers/teardown-guard';
 import { rolledBack } from './helpers/rolled-back-probe';
 import type { PrismaClient } from '@prisma/client';
+import { markProviderVerified } from '@/lib/provider-verified-email';
 
 /**
  * NG-126 (R-d) — "User" and "Account" are written only inside a sealed system scope.
@@ -163,6 +164,12 @@ afterAll(async () => {
   await app?.$disconnect();
 }, 60_000);
 
+/** A Google user as the signIn callback leaves it: address verified (NG-587). */
+const verified = <T extends { email: string }>(user: T): T => {
+  markProviderVerified(user);
+  return user;
+};
+
 describe('NG-126 identity_write_guard (as fabrika_app)', () => {
   test('INSERT "Account" outside a system scope is refused', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
@@ -253,7 +260,7 @@ describe('NG-126 identity_write_guard (as fabrika_app)', () => {
     if (!ready) return ctx.skip(skipReason);
     const adapter = lib!.auth.authConfig.adapter!;
     const incoming = { id: 'ignored', email: mail('adapter'), emailVerified: null, name: 'Adapter' };
-    lib!.oauthReg.markProviderVerified(incoming); // what the signIn callback does (NG-587)
+    markProviderVerified(incoming); // what the signIn callback does (NG-587)
     const user = await adapter.createUser!(incoming);
     expect(user.email).toBe(mail('adapter'));
     expect(await admin!.user.count({ where: { id: user.id } })).toBe(1);
@@ -306,7 +313,7 @@ describe('NG-126 identity_write_guard (as fabrika_app)', () => {
       },
     });
     const user = await lib!.accept.registerInvitedOAuthUser(app!, {
-      user: { email: mail('invited'), name: 'Invited' },
+      user: verified({ email: mail('invited'), name: 'Invited' }),
       token: raw,
       locale: 'tr',
     });
@@ -326,7 +333,7 @@ describe('NG-126 identity_write_guard (as fabrika_app)', () => {
       })
     );
     const user = await lib!.oauthReg.registerOAuthUserWithInvite(app!, {
-      user: { email: mail('coded'), name: 'Coded' },
+      user: verified({ email: mail('coded'), name: 'Coded' }),
       code: code.code,
       locale: 'tr',
       province: null,

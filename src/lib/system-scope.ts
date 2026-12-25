@@ -204,8 +204,8 @@ export async function withSystemScopeOn<T>(
 /**
  * NG-587 (owner decision 19.12, ADR-0013 §7): why this address may get a "User" row. Required, so a
  * new call site cannot compile without naming its proof.
- * - `google-verified`: Google reported `email_verified: true` for this very address; the adapter
- *   refuses a registration without it (src/lib/oauth-registration.ts, isProviderVerified).
+ * - `google-verified`: Google reported `email_verified: true` for this very address; every
+ *   Google registration asserts it before the write (src/lib/provider-verified-email.ts).
  * - `operator`: a script an operator runs by hand (create-superadmin). The person can only get in
  *   later through a verified Google login.
  * - `demo`: the password-less demo sign-in, which cannot run in production (src/lib/demo-login.ts).
