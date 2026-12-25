@@ -107,7 +107,7 @@ const BAD_INPUTS: Array<[string, string | null, string | null, string | null, st
 runSuite('NG-529 identity_create_user (ADR-0013 C, as fabrika_app)', () => {
   test('a valid registration creates exactly one user: locale tr, not a platform admin', async () => {
     const email = mail('valid');
-    const user = await app!.$transaction((tx) => lib!.createIdentityUserIn(tx, { email }));
+    const user = await app!.$transaction((tx) => lib!.createIdentityUserIn(tx, { email, evidence: 'operator' }));
     try {
       expect(user.email).toBe(email);
       expect(user.locale).toBe('tr');
@@ -143,17 +143,19 @@ runSuite('NG-529 identity_create_user (ADR-0013 C, as fabrika_app)', () => {
     expect(await admin!.user.count({ where: { email } }), label).toBe(0);
   });
 
-  test('emailVerified at sign-in time (now) and NULL are accepted', async () => {
-    const now = await admin!.$queryRaw<Array<{ t: Date }>>`SELECT now() AS t`;
+  // NG-587: the helper's caller names its proof; only Google's stamps the row, with the database clock.
+  test('evidence google-verified stamps emailVerified; operator and demo leave it NULL', async () => {
     const verified = mail('ev-now');
     const plain = mail('ev-null');
-    const userA = await app!.$transaction((tx) => lib!.createIdentityUserIn(tx, { email: verified, emailVerified: now[0]!.t }));
-    const userB = await app!.$transaction((tx) => lib!.createIdentityUserIn(tx, { email: plain, emailVerified: null }));
+    const userA = await app!.$transaction((tx) => lib!.createIdentityUserIn(tx, { email: verified, evidence: 'google-verified' }));
+    const userB = await app!.$transaction((tx) => lib!.createIdentityUserIn(tx, { email: plain, evidence: 'operator' }));
+    const userC = await app!.$transaction((tx) => lib!.createIdentityUserIn(tx, { email: mail('ev-demo'), evidence: 'demo' }));
     try {
-      expect(userA.emailVerified).not.toBeNull();
+      expect(Math.abs(userA.emailVerified!.getTime() - userA.createdAt.getTime())).toBeLessThan(60_000);
       expect(userB.emailVerified).toBeNull();
+      expect(userC.emailVerified).toBeNull();
     } finally {
-      await admin!.user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
+      await admin!.user.deleteMany({ where: { id: { in: [userA.id, userB.id, userC.id] } } });
     }
   });
 
@@ -161,7 +163,7 @@ runSuite('NG-529 identity_create_user (ADR-0013 C, as fabrika_app)', () => {
     const email = mail('sealed-after');
     const msg = await refusal(
       app!.$transaction(async (tx) => {
-        await lib!.createIdentityUserIn(tx, { email });
+        await lib!.createIdentityUserIn(tx, { email, evidence: 'operator' });
         await tx.$executeRaw`UPDATE "User" SET name = name WHERE false`;
       })
     );

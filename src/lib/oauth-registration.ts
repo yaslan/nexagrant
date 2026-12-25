@@ -30,6 +30,7 @@ import { createIdentityUserIn } from './system-scope';
 import { withNewTenantGateRules } from './gates/g1-rules';
 import { startNgTrialAtRegistration } from './billing/nexagrant/repository';
 import { normalizeSignupEmail } from './signup-email';
+import { assertProviderVerified } from './provider-verified-email';
 
 /** NG-536 F3 — the one sign-up normaliser lives in `./signup-email`; re-exported for existing importers. */
 export { normalizeSignupEmail };
@@ -40,6 +41,8 @@ export const OAUTH_SIGNIN_ERROR = {
   inviteInvalid: 'invite_invalid',
   disclosureRequired: 'disclosure_required',
   emailUnverified: 'email_unverified',
+  /** NG-587 — a NEW account with an address Google did not verify. Apart from the above: no account exists yet. */
+  signupEmailUnverified: 'signup_email_unverified',
   /** TASK-MUN2793A57Z9I — a registration from an invitation link, with a different Google address. */
   emailMismatch: 'email_mismatch',
   /** TASK-MUN2793A57Z9I — the inviting tenant's free pilot has ended; joining it is a write. */
@@ -173,8 +176,9 @@ export function invitationRefusalPath(locale: string, error?: OAuthSignInError):
  *   agency is not B1 (HUKUK-10), and a stale cookie must not do it silently.
  * - An address that already has an account links only if the provider verified
  *   it. The code is ignored here too.
- * - Anything else is a registration: it needs the acknowledgement, and with a
- *   code, the addendum-bearing acknowledgement and a code that would redeem.
+ * - Anything else is a registration: it needs an address the provider verified
+ *   (NG-587), the acknowledgement, and with a code, the addendum-bearing
+ *   acknowledgement and a code that would redeem.
  */
 export async function decideOAuthSignIn(
   input: OAuthSignInInput,
@@ -263,6 +267,15 @@ export async function decideOAuthSignIn(
   if (deps.signupInviteOnly?.()) {
     await deps.clearInvite();
     return refuse(locale, 'kayit', OAUTH_SIGNIN_ERROR.signupClosed);
+  }
+
+  // NG-587 (owner decision 19.12) — no user row before the address is verified. Without this,
+  // whoever first shows up with somebody else's address owns the account, and the real owner is
+  // later linked to that same user by the verified-address rule above. Before the code is probed:
+  // a refused registration neither uses nor counts it.
+  if (!providerVerifiedEmail(input.provider, input.profile, email)) {
+    await deps.clearInvite();
+    return refuse(locale, 'kayit', OAUTH_SIGNIN_ERROR.signupEmailUnverified);
   }
 
   if (invite.status === 'invalid') {
@@ -404,7 +417,6 @@ export interface OAuthInviteRegistration {
     email: string;
     name?: string | null;
     image?: string | null;
-    emailVerified?: Date | null;
   };
   code: string;
   /** The locale from the signed invite cookie — the language the addendum was read in. */
@@ -425,6 +437,7 @@ export async function registerOAuthUserWithInvite(
   client: PrismaClient,
   input: OAuthInviteRegistration
 ): Promise<User> {
+  assertProviderVerified(input.user); // NG-587: before the transaction, so no code is used
   return client.$transaction(async (tx) => {
     // NG-529 (ADR-0013 C): "User" is written by identity_create_user, inside THIS
     // transaction, so the user stays atomic with the redemption and bootstrap that follow.
@@ -433,7 +446,8 @@ export async function registerOAuthUserWithInvite(
       email: normalizeSignupEmail(input.user.email),
       name: input.user.name ?? null,
       image: input.user.image ?? null,
-      emailVerified: input.user.emailVerified ?? null,
+      // Asserted above (NG-587).
+      evidence: 'google-verified',
     });
     const agencyId = await redeemInviteCode(tx, input.code);
     if (!agencyId) throw new InviteCodeRejectedError();

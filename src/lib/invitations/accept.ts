@@ -38,6 +38,7 @@ import { writeRegistrationConsent } from '@/lib/legal/registration-consent';
 import { hashSecretToken, secretTokenMatches } from '@/lib/secret-token';
 import { createIdentityUserIn, withSystemScope } from '@/lib/system-scope';
 import { normalizeSignupEmail } from '@/lib/signup-email';
+import { assertProviderVerified } from '@/lib/provider-verified-email';
 
 import { readParkedInvitation, type InvitationLocale } from './accept-cookie';
 
@@ -337,12 +338,13 @@ export class InvitationNotAcceptableError extends Error {
 export async function registerInvitedOAuthUser(
   client: PrismaClient,
   input: {
-    user: { email: string; name?: string | null; image?: string | null; emailVerified?: Date | null };
+    user: { email: string; name?: string | null; image?: string | null };
     token: string;
     locale: InvitationLocale;
     now?: Date;
   }
 ): Promise<User> {
+  assertProviderVerified(input.user); // NG-587
   const now = input.now ?? new Date();
   const state = await lookupInvitation(input.token, now);
   if (state.status !== 'pending') throw new InvitationNotAcceptableError(state.status);
@@ -358,7 +360,8 @@ export async function registerInvitedOAuthUser(
       email: normalizeSignupEmail(input.user.email),
       name: input.user.name ?? null,
       image: input.user.image ?? null,
-      emailVerified: input.user.emailVerified ?? null,
+      // Asserted above (NG-587).
+      evidence: 'google-verified',
     });
     const result = await acceptInvitationIn(tx, {
       invitationId: invitation.id,

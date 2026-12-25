@@ -1064,8 +1064,8 @@ BEGIN
     RAISE EXCEPTION 'identity_create_user: locale % is not supported', p_locale
       USING ERRCODE = 'invalid_parameter_value';
   END IF;
-  -- NG-529 Ö-1: emailVerified is caller-supplied. Only NULL or a sign-in-time value is accepted (the callers pass
-  -- new Date() or null); a back-dated or far-future stamp is refused. An injected session can still stamp now():
+  -- NG-529 Ö-1: emailVerified is caller-supplied. Only NULL or a sign-in-time value is accepted (the one caller,
+  -- createIdentityUserIn, passes now() for a Google-verified address and NULL otherwise, NG-587); a back-dated or far-future stamp is refused. An injected session can still stamp now():
   -- closing that needs a trusted provider step (ADR-0013 §8).
   IF p_email_verified IS NOT NULL
      AND (p_email_verified < now() - interval '10 minutes' OR p_email_verified > now() + interval '1 minute') THEN

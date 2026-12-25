@@ -201,12 +201,24 @@ export async function withSystemScopeOn<T>(
   });
 }
 
+/**
+ * NG-587 (owner decision 19.12, ADR-0013 §7): why this address may get a "User" row. Required, so a
+ * new call site cannot compile without naming its proof.
+ * - `google-verified`: Google reported `email_verified: true` for this very address; every
+ *   Google registration asserts it before the write (src/lib/provider-verified-email.ts).
+ * - `operator`: a script an operator runs by hand (create-superadmin). The person can only get in
+ *   later through a verified Google login.
+ * - `demo`: the password-less demo sign-in, which cannot run in production (src/lib/demo-login.ts).
+ */
+export type IdentityEvidence = 'google-verified' | 'operator' | 'demo';
+
 /** The values a registration may give the new "User" row. Nothing else reaches the database. */
 export type IdentityUserInput = {
   email: string;
+  /** Only `google-verified` stamps `User.emailVerified` (with the database clock). */
+  evidence: IdentityEvidence;
   name?: string | null;
   image?: string | null;
-  emailVerified?: Date | null;
   locale?: 'tr' | 'en' | null;
 };
 
@@ -229,7 +241,7 @@ export type IdentityUserInput = {
 export async function createIdentityUserIn(tx: Prisma.TransactionClient, input: IdentityUserInput): Promise<User> {
   const [row] = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT public.identity_create_user(${input.email}::text, ${input.name ?? null}::text, ${input.image ?? null}::text,
-                                       ${input.emailVerified ?? null}::timestamptz, ${input.locale ?? null}::text) AS id`;
+                                       CASE WHEN ${input.evidence === 'google-verified'}::boolean THEN now() END, ${input.locale ?? null}::text) AS id`;
   if (!row) throw new Error('identity_create_user returned no id');
   return tx.user.findUniqueOrThrow({ where: { id: row.id } });
 }

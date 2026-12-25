@@ -40,8 +40,10 @@ import {
   decideOAuthSignIn,
   normalizeSignupEmail,
   probeInviteCode,
+  providerVerifiedEmail,
   registerOAuthUserWithInvite,
 } from './oauth-registration';
+import { assertProviderVerified, isProviderVerified, markProviderVerified } from './provider-verified-email';
 import { readParkedInvitation } from './invitations/accept-cookie';
 import { startNgTrialAtRegistration } from './billing/nexagrant/repository';
 import { readInvitationForSignIn, registerInvitedOAuthUser } from './invitations/accept';
@@ -164,6 +166,16 @@ async function clearRegistrationChoiceCookies(): Promise<void> {
 const safeAdapter: Adapter = {
   ...baseAdapter,
   async createUser(user: AdapterUser) {
+    // NG-587 (owner decision 19.12) — the second check, at the write itself: no row for an address
+    // Google did not verify, whichever of the three registrations below this is. decideOAuthSignIn
+    // refuses it first with a message; this holds if that rule is ever loosened. Outside every try:
+    // the plain path's catch turns a DB error into a fake user, and a refusal must never become one.
+    if (!isProviderVerified(user)) {
+      await clearRegistrationInviteCookie();
+      await clearRegistrationChoiceCookies();
+      await clearRegistrationAcknowledgementCookie();
+      assertProviderVerified(user);
+    }
     // TASK-MUN2793A57Z9I — a Google registration started from a tenant
     // invitation's accept screen joins the inviting tenant and opens none of
     // its own. The signIn callback let it through only with a verified,
@@ -247,7 +259,8 @@ const safeAdapter: Adapter = {
             email: normalizeSignupEmail(user.email),
             name: user.name ?? null,
             image: user.image ?? null,
-            emailVerified: user.emailVerified ?? null,
+            // NG-587: checked above. Auth.js always passes null here.
+            emailVerified: new Date(),
           },
         })
       );
@@ -602,7 +615,7 @@ export const authConfig = {
               // row it outlived the flag, and with `allowDangerousEmailAccountLinking` the
               // Google account on that address became a platform admin (TASK-MULU7GVFBTRXX K-2).
               // The function has no parameter for it, so it cannot be set from here either.
-              const newUser = await createIdentityUserIn(tx, { email, name: computedName, locale: "tr" });
+              const newUser = await createIdentityUserIn(tx, { email, name: computedName, locale: "tr", evidence: "demo" });
 
               // FB KAMU B1 — the code is used in THIS transaction, so a
               // registration that fails later gives the use back. Every kind
@@ -789,7 +802,12 @@ export const authConfig = {
       if (!(decision.allow && decision.plainRegistration)) {
         await clearRegistrationAcknowledgementCookie();
       }
-      if (decision.allow) return true;
+      if (decision.allow) {
+        // NG-587 — hand the proof to createUser, which writes no row without it.
+        const claims = profile as Record<string, unknown> | undefined;
+        if (providerVerifiedEmail(account.provider, claims, user?.email)) markProviderVerified(user);
+        return true;
+      }
       // A refused registration is over; the next one starts from
       // loginWithSocialAction again (İNCELEME-12 Ö-1).
       await clearRegistrationChoiceCookies();
