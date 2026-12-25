@@ -25,7 +25,7 @@ async function main() {
         // NG-529 (ADR-0013 C): the user row comes from identity_create_user, in this transaction.
         // That function has no isPlatformAdmin parameter (a parameter would let an injected app
         // session create admins), so the flag is set below in its own platform-admin scope.
-        const newUser = await createIdentityUserIn(tx, { email, name, locale: 'tr' });
+        const newUser = await createIdentityUserIn(tx, { email, name, locale: 'tr', evidence: 'operator' });
 
         const tenant = await tx.tenant.create({
           data: {

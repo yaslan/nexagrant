@@ -237,7 +237,7 @@ describe('NG-126 identity_write_guard (as fabrika_app)', () => {
     const tenant = await admin!.tenant.create({ data: { name: `ng126 restore ${RUN}`, slug: `restore-${RUN}`, country: 'TR' } });
     created.tenants.add(tenant.id);
     const seen = await lib!.db.withTenantOn(app!, tenant.id, async (tx) => {
-      const made = await lib!.scope.createIdentityUserIn(tx, { email: mail('restore') });
+      const made = await lib!.scope.createIdentityUserIn(tx, { email: mail('restore'), evidence: 'operator' });
       expect(made.email).toBe(mail('restore'));
       const [after] = await tx.$queryRaw<Array<{ flag: string; purpose: string; token: string; tenant: string }>>`
         SELECT coalesce(current_setting('app.system_scope', true), '') AS flag,
@@ -252,7 +252,9 @@ describe('NG-126 identity_write_guard (as fabrika_app)', () => {
   test('Auth.js adapter: createUser, linkAccount (tokens dropped), updateUser, unlinkAccount, deleteUser', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     const adapter = lib!.auth.authConfig.adapter!;
-    const user = await adapter.createUser!({ id: 'ignored', email: mail('adapter'), emailVerified: new Date(), name: 'Adapter' });
+    const incoming = { id: 'ignored', email: mail('adapter'), emailVerified: null, name: 'Adapter' };
+    lib!.oauthReg.markProviderVerified(incoming); // what the signIn callback does (NG-587)
+    const user = await adapter.createUser!(incoming);
     expect(user.email).toBe(mail('adapter'));
     expect(await admin!.user.count({ where: { id: user.id } })).toBe(1);
 
@@ -304,7 +306,7 @@ describe('NG-126 identity_write_guard (as fabrika_app)', () => {
       },
     });
     const user = await lib!.accept.registerInvitedOAuthUser(app!, {
-      user: { email: mail('invited'), name: 'Invited', emailVerified: new Date() },
+      user: { email: mail('invited'), name: 'Invited' },
       token: raw,
       locale: 'tr',
     });
@@ -324,7 +326,7 @@ describe('NG-126 identity_write_guard (as fabrika_app)', () => {
       })
     );
     const user = await lib!.oauthReg.registerOAuthUserWithInvite(app!, {
-      user: { email: mail('coded'), name: 'Coded', emailVerified: new Date() },
+      user: { email: mail('coded'), name: 'Coded' },
       code: code.code,
       locale: 'tr',
       province: null,

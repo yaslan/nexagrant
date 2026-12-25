@@ -49,6 +49,7 @@ vi.mock('@/lib/demo-login', async (importOriginal) => ({
 }));
 
 import { authConfig } from '@/lib/auth';
+import { markProviderVerified } from '@/lib/oauth-registration';
 
 type CredentialsAuthorize = (credentials: Record<string, unknown>) => Promise<unknown>;
 
@@ -94,15 +95,28 @@ describe('NG-554 N2 — credentials sign-in and sign-up with a spaced, mixed-cas
   });
 });
 
-describe('NG-554 N5 — adapter database-error fallback without an address', () => {
-  test('a user with no email passes through without throwing, unnormalised', async () => {
+describe('NG-554 N5 / NG-587 — adapter database-error fallback', () => {
+  // NG-587: no address means no verified address, so the registration is refused before the
+  // write. It used to come back as a fake user.
+  test('a user with no email is refused, not turned into a fake user', async () => {
     m.withSystemScope.mockRejectedValue(new Error('db down'));
     const adapter = authConfig.adapter as unknown as {
       createUser: (u: { id: string; email?: string; emailVerified: null; name?: string }) => Promise<{ email?: string }>;
     };
 
-    const created = await adapter.createUser({ id: 'x', emailVerified: null, name: 'No Mail' });
+    await expect(adapter.createUser({ id: 'x', emailVerified: null, name: 'No Mail' })).rejects.toThrow(/did not verify/);
+    expect(m.withSystemScope).not.toHaveBeenCalled();
+  });
 
-    expect(created.email).toBeUndefined();
+  test('a verified user still gets the fallback, under the normalised address', async () => {
+    m.withSystemScope.mockRejectedValue(new Error('db down'));
+    const adapter = authConfig.adapter as unknown as {
+      createUser: (u: { id: string; email?: string; emailVerified: null }) => Promise<{ email?: string }>;
+    };
+    const user = { id: 'x', email: MIXED, emailVerified: null };
+    markProviderVerified(user);
+
+    // Auth.js hands createUser a spread copy, not the object itself.
+    expect((await adapter.createUser({ ...user, emailVerified: null })).email).toBe(NORMAL);
   });
 });

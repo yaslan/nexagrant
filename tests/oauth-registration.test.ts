@@ -15,6 +15,8 @@ import {
 import {
   type OAuthSignInDeps,
   decideOAuthSignIn,
+  isProviderVerified,
+  markProviderVerified,
   providerVerifiedEmail,
 } from '../src/lib/oauth-registration';
 
@@ -222,6 +224,62 @@ describe('decideOAuthSignIn (fake provider)', () => {
     expect(await decideOAuthSignIn(googleNewUser, deps)).toEqual({ allow: true });
     // Linking never uses the code either.
     expect(deps.probeInviteCode).not.toHaveBeenCalled();
+  });
+});
+
+/** NG-587 (owner decision 19.12) — no "User" row before the address is verified. */
+describe('decideOAuthSignIn: a new account needs a verified address (NG-587)', () => {
+  const unverifiedProfiles: Array<[string, Record<string, unknown> | undefined]> = [
+    ['email_verified: false', { email: 'new@example.com', email_verified: false }],
+    ['the claim is missing', { email: 'new@example.com' }],
+    ['the claim is the string "true"', { email: 'new@example.com', email_verified: 'true' }],
+    ['the claim is about another address', { email: 'other@example.com', email_verified: true }],
+    ['no profile', undefined],
+  ];
+
+  test.each(unverifiedProfiles)('plain registration refused: %s', async (_label, profile) => {
+    const deps = fakeDeps({ readAcknowledged: vi.fn(async () => true) });
+    expect(await decideOAuthSignIn({ ...googleNewUser, profile }, deps)).toEqual({
+      allow: false,
+      redirect: '/tr/kayit?error=signup_email_unverified',
+    });
+  });
+
+  test.each(unverifiedProfiles)('agency-code registration refused, the code neither used nor counted: %s', async (_label, profile) => {
+    const deps = fakeDeps({ invite: okInvite(AGENCY_ACK, 'en') });
+    expect(await decideOAuthSignIn({ ...googleNewUser, profile }, deps)).toEqual({
+      allow: false,
+      redirect: '/en/kayit?error=signup_email_unverified',
+    });
+    expect(deps.probeInviteCode).not.toHaveBeenCalled();
+    expect(deps.noteRejection).not.toHaveBeenCalled();
+    expect(deps.clearInvite).toHaveBeenCalled();
+  });
+
+  test('a returning login is not asked again', async () => {
+    const deps = fakeDeps({ accountExists: vi.fn(async () => true) });
+    const unverified = { ...googleNewUser, profile: { email: 'new@example.com', email_verified: false } };
+    expect(await decideOAuthSignIn(unverified, deps)).toEqual({ allow: true });
+  });
+});
+
+describe('the proof carried to createUser (NG-587)', () => {
+  test('survives the spread copy Auth.js makes', () => {
+    const user = { email: ' New@Example.com ' };
+    markProviderVerified(user);
+    expect(isProviderVerified({ ...user, ...{ emailVerified: null } })).toBe(true);
+  });
+
+  test('fails closed: unmarked, no address, address changed after marking, look-alike string keys', () => {
+    expect(isProviderVerified({ email: 'new@example.com' })).toBe(false);
+    const none = { email: null };
+    markProviderVerified(none);
+    expect(isProviderVerified(none)).toBe(false);
+    const user = { email: 'new@example.com' };
+    markProviderVerified(user);
+    expect(isProviderVerified({ ...user, email: 'victim@example.com' })).toBe(false);
+    const forged = { email: 'new@example.com', PROVIDER_VERIFIED: 'new@example.com', emailVerified: new Date() };
+    expect(isProviderVerified(forged)).toBe(false);
   });
 });
 

@@ -337,7 +337,7 @@ export class InvitationNotAcceptableError extends Error {
 export async function registerInvitedOAuthUser(
   client: PrismaClient,
   input: {
-    user: { email: string; name?: string | null; image?: string | null; emailVerified?: Date | null };
+    user: { email: string; name?: string | null; image?: string | null };
     token: string;
     locale: InvitationLocale;
     now?: Date;
@@ -358,7 +358,8 @@ export async function registerInvitedOAuthUser(
       email: normalizeSignupEmail(input.user.email),
       name: input.user.name ?? null,
       image: input.user.image ?? null,
-      emailVerified: input.user.emailVerified ?? null,
+      // The adapter let this through only with Google's proof (auth.ts createUser, NG-587).
+      evidence: 'google-verified',
     });
     const result = await acceptInvitationIn(tx, {
       invitationId: invitation.id,

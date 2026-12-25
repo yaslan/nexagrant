@@ -14,6 +14,7 @@
 - **B1 davet koduyla kayıt:** S2-a ("kod varken OAuth gizli") geçersizdir. Davet kodu OAuth dönüşüne taşınır: kısa ömürlü, httpOnly, imzalı çerez ve B6'daki karne çerezi deseni. Kod kayıt anında tek sefer kullanılır.
 - **KVKK:** Kayıt ekranında (OAuth butonlarından önce) aydınlatma, ajans eki ve açık onay kutusu gösterilir. Onay, Consent kaydına belge sürümüyle yazılır (pilot kapısı TASK-MULWCFBTHDYZI).
 - **Hesap bağlama:** `allowDangerousEmailAccountLinking` yeniden değerlendirilir. Aynı e-postanın farklı sağlayıcılarla bağlanması yalnız doğrulanmış e-postayla olmalıdır.
+- **Yeni hesap (NG-587, 25.12.2026):** Kayıt da artık doğrulanmış e-posta ister; ayrıntı ADR-0013 §9.
 - **Anahtarlar:** Gerçek doğrulama için Google ve Entra istemci anahtarları gerekir (patron kartı TASK-MULQM3LFB4KRA).
 
 ## Güncelleme (29.09.2026, patron)

@@ -81,8 +81,24 @@ Kısıt: Veritabanı içi her mekanizma (fonksiyon, GUC, tablo, imza) aynı rold
 **Enjeksiyon modeli (fabrika_app'in bu fonksiyonla yapabildikleri):**
 - Yapabildiği: geçerli bir e-posta ile **yeni** bir kullanıcı satırı oluşturmak (e-posta sahiplenme / "squatting" riski). Bu, eski `authorize` / davet akışlarının zaten yaptığı işin dar bir alt kümesidir ve kiracı verisine dokunmaz.
 - Yapamadığı: mevcut bir kullanıcıyı güncellemek, hesap bağlamak (Account), yönetici yapmak, kiracı üyeliği/rolü yazmak; `enter_system_scope` ve `system_scope_seal` çağırmak (EXECUTE yok, canlı testle doğrulandı); `fabrika_private.system_scope_key` okumak (permission denied).
-- Kalan risk: squatting. **Kabul edilmiş risk DEĞİL** (patron kararı, 19.12.2026, NG-565 madde 4): kullanıcı satırı e-posta doğrulanmadan yaratılmaz. Uygulama ayrı kart NG-587; o kart birleşene kadar risk açık ve `rls:bypass-check` CHECK D ile izlenir (her `createIdentityUserIn` çağrısı, takma ad, çağrı dışı kullanım ve `identity_create_user` SQL'i baseline'da, NG-565; tarama sınırları DATA_MODEL §46'da).
+- Kalan risk: squatting. **Kabul edilmiş risk DEĞİL** (patron kararı, 19.12.2026, NG-565 madde 4): kullanıcı satırı e-posta doğrulanmadan yaratılmaz. **NG-587 ile uygulamanın kendi kayıt yollarında kapandı (§9); enjeksiyon yolu açık kalır** ve `rls:bypass-check` CHECK D ile izlenir (her `createIdentityUserIn` çağrısı, takma ad, çağrı dışı kullanım ve `identity_create_user` SQL'i baseline'da, NG-565; tarama sınırları DATA_MODEL §46'da).
 
 **Doğrulama:** `tests/identity-create-user.live.test.ts` (15 durum: geçerli kayıt, 10 geçersiz girdi reddi, mühür sızıntısı yok, sahip/SECURITY DEFINER/search_path/EXECUTE ACL, imza, seal ve anahtar erişimi reddi). Mutasyon: görsel kontrolü kaldırınca iki durum kırmızı, geri alınınca yeşil. Enjeksiyon testi 6/6 korundu (`tests/system-role-injection.live.test.ts`).
 
 **Açık konu:** `fabrika_system` sahipliği yalnız `db:rls` koşan rolün `ALTER FUNCTION … OWNER TO fabrika_system` yetkisi varsa geçer (RELEASE_CHECKLIST §3.1 adım 4'e not eklendi).
+
+## 9. Ek (NG-587, 25.12.2026): kullanıcı satırı ancak e-posta doğrulandıktan sonra
+
+**Karar (patron, 19.12.2026 ve 25.12.2026):** Kullanıcı satırı e-posta doğrulanmadan oluşmaz. Üretimde tek giriş Google olduğu için (ADR-0006) kanıt Google'ın `email_verified` beyanıdır. Bekleyen kayıt tablosu ve doğrulama e-postası **eklenmedi**; e-posta ya da şifreyle kayıt açılırsa bu karar yeniden ele alınır.
+
+| Yol | Kanıt |
+|---|---|
+| Davetle Google kaydı | Google doğrulaması + adres davetle aynı (önceden de vardı) |
+| Ajans koduyla Google kaydı | Google doğrulaması (**yeni**) |
+| Düz Google kaydı | Google doğrulaması (**yeni**) |
+| Demo girişi | yok; üretimde açılamaz (`src/lib/demo-login.ts`) |
+| `create-superadmin.ts`, `beta-onboarding.ts` | yok; operatör istisnası (patron, 25.12.2026). Kişi satıra yalnız doğrulanmış Google girişiyle bağlanır |
+
+**İki kontrol:** `decideOAuthSignIn` reddeder (`/kayit?error=signup_email_unverified`, ajans kodu harcanmaz). Adaptörün `createUser`'ı yazmadan önce yeniden bakar; `signIn` kararının bıraktığı kanıt yoksa hata verir, satır yazmaz. `createIdentityUserIn` zorunlu `evidence` alanı alır.
+
+**Kapanmayan:** `fabrika_app` oturumuna SQL enjekte eden biri `identity_create_user`'ı doğrudan çağırıp geçerli biçimli bir adresle satır açabilir ve `now()` damgası atabilir. Fonksiyon kanıtı doğrulayamaz.

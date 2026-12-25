@@ -74,6 +74,18 @@ describe('AuthCard ?error= messages', () => {
     expect(screen.getByRole('alert').textContent).toContain(message);
   });
 
+  // NG-587 — a refused NEW account: the message must not claim that an account already exists.
+  test.each([
+    ['tr', trMessages.Auth.signInError],
+    ['en', enMessages.Auth.signInError],
+  ] as const)('signup_email_unverified has its own message (%s)', (locale, messages) => {
+    renderCard(locale, 'error=signup_email_unverified');
+    const text = screen.getByRole('alert').textContent;
+    expect(text).toContain(messages.signup_email_unverified);
+    expect(text).not.toContain(messages.email_unverified);
+    expect(text).not.toContain(messages.generic);
+  });
+
   test('no or empty error parameter, no alert', () => {
     renderCard('tr', '');
     expect(screen.queryByRole('alert')).toBeNull();

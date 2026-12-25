@@ -40,6 +40,8 @@ export const OAUTH_SIGNIN_ERROR = {
   inviteInvalid: 'invite_invalid',
   disclosureRequired: 'disclosure_required',
   emailUnverified: 'email_unverified',
+  /** NG-587 — a NEW account with an address Google did not verify. Apart from the above: no account exists yet. */
+  signupEmailUnverified: 'signup_email_unverified',
   /** TASK-MUN2793A57Z9I — a registration from an invitation link, with a different Google address. */
   emailMismatch: 'email_mismatch',
   /** TASK-MUN2793A57Z9I — the inviting tenant's free pilot has ended; joining it is a write. */
@@ -85,6 +87,26 @@ export function providerVerifiedEmail(
     return profile.email_verified === true && claimed === address;
   }
   return false;
+}
+
+/**
+ * NG-587 — the proof that the provider verified this address, carried from the `signIn` callback
+ * to the adapter's `createUser`. Auth.js drops it on the way (`createUser({ ...user, emailVerified:
+ * null })`), but it spreads the same user object the callback was given, so a symbol key survives.
+ * A symbol, because no claim of the provider's profile can ever set one. The value is the address
+ * itself: a user object whose address changed in between is not verified any more.
+ */
+const PROVIDER_VERIFIED = Symbol('nexagrant.providerVerifiedEmail');
+type MaybeProviderVerified = { email?: string | null; [PROVIDER_VERIFIED]?: string };
+
+/** Only for the signIn callback, and only after {@link providerVerifiedEmail} said yes. */
+export function markProviderVerified(user: { email?: string | null }): void {
+  if (user.email) (user as MaybeProviderVerified)[PROVIDER_VERIFIED] = normalizeSignupEmail(user.email);
+}
+
+/** Did the signIn callback see this address verified? Anything else is "no" (fail closed). */
+export function isProviderVerified(user: { email?: string | null }): boolean {
+  return Boolean(user.email) && (user as MaybeProviderVerified)[PROVIDER_VERIFIED] === normalizeSignupEmail(user.email!);
 }
 
 export interface OAuthSignInInput {
@@ -173,8 +195,9 @@ export function invitationRefusalPath(locale: string, error?: OAuthSignInError):
  *   agency is not B1 (HUKUK-10), and a stale cookie must not do it silently.
  * - An address that already has an account links only if the provider verified
  *   it. The code is ignored here too.
- * - Anything else is a registration: it needs the acknowledgement, and with a
- *   code, the addendum-bearing acknowledgement and a code that would redeem.
+ * - Anything else is a registration: it needs an address the provider verified
+ *   (NG-587), the acknowledgement, and with a code, the addendum-bearing
+ *   acknowledgement and a code that would redeem.
  */
 export async function decideOAuthSignIn(
   input: OAuthSignInInput,
@@ -263,6 +286,15 @@ export async function decideOAuthSignIn(
   if (deps.signupInviteOnly?.()) {
     await deps.clearInvite();
     return refuse(locale, 'kayit', OAUTH_SIGNIN_ERROR.signupClosed);
+  }
+
+  // NG-587 (owner decision 19.12) — no user row before the address is verified. Without this,
+  // whoever first shows up with somebody else's address owns the account, and the real owner is
+  // later linked to that same user by the verified-address rule above. Before the code is probed:
+  // a refused registration neither uses nor counts it.
+  if (!providerVerifiedEmail(input.provider, input.profile, email)) {
+    await deps.clearInvite();
+    return refuse(locale, 'kayit', OAUTH_SIGNIN_ERROR.signupEmailUnverified);
   }
 
   if (invite.status === 'invalid') {
@@ -404,7 +436,6 @@ export interface OAuthInviteRegistration {
     email: string;
     name?: string | null;
     image?: string | null;
-    emailVerified?: Date | null;
   };
   code: string;
   /** The locale from the signed invite cookie — the language the addendum was read in. */
@@ -433,7 +464,8 @@ export async function registerOAuthUserWithInvite(
       email: normalizeSignupEmail(input.user.email),
       name: input.user.name ?? null,
       image: input.user.image ?? null,
-      emailVerified: input.user.emailVerified ?? null,
+      // The adapter let this through only with Google's proof (auth.ts createUser, NG-587).
+      evidence: 'google-verified',
     });
     const agencyId = await redeemInviteCode(tx, input.code);
     if (!agencyId) throw new InviteCodeRejectedError();
