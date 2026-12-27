@@ -1,0 +1,10 @@
+{
+  "profile": "P7-turizm-isletme",
+  "labelledBy": "coe-gnd, whole pool read by title + description head (5. tur), blind to scores and v2 code",
+  "pool": "474 active unique calls (fixtures/sedia-open-full-2026-12-27.json)",
+  "rule": "relevant = turizm ürün/destinasyon/konaklama; sürdürülebilir, kültürel veya kıyı/su turizmi. Turizmle yalnız dolaylı ilgisi olan çağrı = ilgisiz.",
+  "relevant": [
+    "HORIZON-CL2-2027-01-HERITAGE-06",
+    "HORIZON-MISS-2027-03-OCEAN-04"
+  ]
+}

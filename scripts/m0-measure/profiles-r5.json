@@ -1,0 +1,38 @@
+{
+  "note": "NG-628 5. tur: üç YENİ kurgu profil (P1-P6 dışı). Kişisel veri, gerçek kuruluş ya da proje bilgisi yok. Kelimeler sözlük genişletmesinden ÖNCE yazıldı; not: coe-gnd bu dosyayı yazmadan önce tr-en-terms.ts'i (4. tur sözlüğü) okumuştu, yani 'sözlüğe bakmadan' kuralı bu üç profil için tam sağlanmadı. TRL aralığı kurgusal, kullanıcı beyanı değil.",
+  "profiles": [
+    {
+      "id": "P7-turizm-isletme",
+      "label": "Turizm işletmesi (KOBİ)",
+      "country": "TR",
+      "orgType": "SME",
+      "trlRange": [4, 7],
+      "keywords": {
+        "tr": ["turizm", "sürdürülebilir turizm", "kültürel turizm", "kıyı turizmi", "konaklama", "destinasyon yönetimi"],
+        "en": ["tourism", "sustainable tourism", "cultural tourism", "coastal tourism", "accommodation", "destination management"]
+      }
+    },
+    {
+      "id": "P8-afet-yonetimi",
+      "label": "Afet ve kriz yönetimi (kamu)",
+      "country": "TR",
+      "orgType": "PUBLIC",
+      "trlRange": [5, 8],
+      "keywords": {
+        "tr": ["afet yönetimi", "afet hazırlığı", "acil durum", "afet direnci", "erken uyarı", "kriz yönetimi"],
+        "en": ["disaster management", "disaster preparedness", "emergency", "disaster resilience", "early warning", "crisis management"]
+      }
+    },
+    {
+      "id": "P9-engelli-haklari",
+      "label": "Engelli hakları derneği",
+      "country": "TR",
+      "orgType": "NGO",
+      "trlRange": [3, 6],
+      "keywords": {
+        "tr": ["engelli hakları", "erişilebilirlik", "engelli bireyler", "kapsayıcı eğitim", "zihinsel engel", "bağımsız yaşam"],
+        "en": ["disability rights", "accessibility", "persons with disabilities", "inclusive education", "intellectual disability", "independent living"]
+      }
+    }
+  ]
+}
