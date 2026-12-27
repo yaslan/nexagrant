@@ -3,7 +3,8 @@
  *
  *   - a tenant whose registration trial is over is refused; the admin's internal Ultra
  *     (`assignInternalPlan`, the real writer) opens call and partner search for it over the
- *     RLS-subject role, and taking the plan back closes them again;
+ *     RLS-subject role, and taking the plan back closes them again; the monthly AI writing
+ *     count follows the same plan;
  *   - a K1 source that failed leaves its alert open, and the next run in which it answers closes
  *     that alert and no other.
  */
@@ -11,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDbClient, prisma, withTenantOn } from '@/lib/db';
 import { assignInternalPlan } from '@/lib/billing/internal-plan';
 import { ngFeatureGate } from '@/lib/billing/nexagrant/gate';
+import { assertNgAiQuota, NgPlanLimitError, readNgUsage } from '@/lib/billing/nexagrant/usage';
 import { adapterError, adapterOk, type BaseTopic } from '@/lib/adapters/schemas/common';
 import { createAdapterAlert } from '@/lib/adapters/alerts';
 import { syncK1Topics } from '@/lib/jobs/tasks/k1-daily-calls';
@@ -75,6 +77,21 @@ describe.skipIf(!rls)('internal Ultra behind the NexaGrant gate (live)', () => {
     expect(await gates()).toEqual([true, false]);
     await assignInternalPlan(tenantId, 'free', null, 'ng639 live test');
     expect(await gates()).toEqual([false, false]);
+  });
+
+  it('AI writing: refused without a plan, not counted on internal Basic and Ultra, refused after it is taken back', async () => {
+    const quota = () => withTenantOn(rls!, tenantId, (tx) => assertNgAiQuota(tx, tenantId)).catch((e: unknown) => e);
+    const limit = async () =>
+      (await withTenantOn(rls!, tenantId, (tx) => readNgUsage(tx, tenantId)))?.aiWritingMonthly.limit;
+    expect(await quota()).toBeInstanceOf(NgPlanLimitError);
+    expect(await limit()).toBe(0);
+    for (const plan of ['basic', 'ultra'] as const) {
+      await assignInternalPlan(tenantId, plan, null, 'ng639 live test');
+      expect(await quota()).toBeUndefined();
+      expect(await limit()).toBeNull();
+    }
+    await assignInternalPlan(tenantId, 'free', null, 'ng639 live test');
+    expect(await quota()).toBeInstanceOf(NgPlanLimitError);
   });
 });
 

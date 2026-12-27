@@ -10,7 +10,9 @@
  * What the pricing page sells decides the rule, stated on entitlements and not on plan names:
  *   - call search: every live plan above Discover ("Açık çağrı arama (SEDIA Live)", Basic and up);
  *   - partner search and similar projects: M1 granted in full (Pro and up, or the M1 add-on).
- *     The limited M1 of Discover, Basic and TTO Edition (FO-41) does not open them here.
+ *     The limited M1 of Discover, Basic and TTO Edition (FO-41) does not open them here;
+ *   - AI writing: every live plan above Discover sells it by monthly credits, so the NexaGrant
+ *     count of writings does not apply on top (usage.ts).
  *
  * Pure: no database.
  */
@@ -32,6 +34,11 @@ export const PLATFORM_PLAN_FEATURES = [
 
 export function canPlatformPlanGrant(feature: NgFeatureKey): boolean {
   return (PLATFORM_PLAN_FEATURES as readonly NgFeatureKey[]).includes(feature);
+}
+
+/** A live platform plan above Discover meters AI by its credits (`CreditLedger`), not by a count. */
+export function platformPlanMetersAi(entitlement: Pick<PlatformEntitlement, 'planId'>): boolean {
+  return entitlement.planId !== FALLBACK_PLAN_ID;
 }
 
 export function platformPlanGrants(entitlement: PlatformEntitlement, feature: NgFeatureKey): boolean {
