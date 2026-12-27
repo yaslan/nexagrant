@@ -190,6 +190,13 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
+  // Topics are shared (no tenantId): remove this run's rows so other specs that
+  // read "the first OPEN topics" (e.g. ng582 pipeline suggestions) do not see them.
+  if (admin && ready) {
+    await admin.topic.deleteMany({ where: { identifier: { startsWith: RUN } } });
+    await admin.call.deleteMany({ where: { callIdentifier: `${RUN}-CALL` } });
+    await admin.programme.deleteMany({ where: { id: PROGRAMME } });
+  }
   await rls?.$disconnect();
   await admin?.$disconnect();
 });
