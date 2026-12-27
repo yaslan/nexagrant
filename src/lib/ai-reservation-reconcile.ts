@@ -65,21 +65,19 @@ export const RECONCILE_TAIL_MS = 5 * 60_000;
 export const MIN_IN_FLIGHT_MINUTES = Math.ceil((LLM_CALL_TOTAL_MS + LLM_RETRY_OVERSHOOT_MS + RECONCILE_TAIL_MS) / 60_000);
 
 /**
- * The settle-marker rollout for M17 and M18 (NG-498 Ö-4): the commit that introduced `settleAiReservation`
- * (fe3df18a, 2026-12-08 10:07:31 UTC). No settle row exists before it, so a `since` earlier than this would
- * refund delivered history. The real deploy time is later; use that when running the reconcile.
+ * The settle-marker rollout for M17 and M18 (NG-498 Ö-4): the LIVE deploy, not the dev commit that introduced
+ * `settleAiReservation` (fe3df18a, 2026-12-08). The first live release that writes a `settle:` row is efe80899;
+ * 370afb8a, live before it, has none. Its worker, the last process of that deploy, started 2026-12-16
+ * 21:09:56.955 UTC; the floor is rounded up past it. Never move it earlier: `--apply` would then refund
+ * results that were delivered before the marker existed.
  */
-export const SETTLE_MARKER_FLOOR = new Date('2026-12-08T10:07:31Z');
+export const SETTLE_MARKER_FLOOR = new Date('2026-12-16T21:15:00Z');
 
 /**
- * The settle-marker rollout for the generic `generateCompletion` modules (M2, M6, M7, M9, M10), NG-501: the
- * LIVE deploy, not a dev commit time (NG-510 B-1). The first live release whose llm.ts writes the generic
- * `settle:` row is efe80899 (370afb8a, live before it, has none). Its worker, the last process of that
- * deploy, started 2026-12-16 21:09:56.955 UTC; the floor is rounded up past it (NG-532). Never move it
- * earlier: `--apply` would then refund results that were delivered before the marker existed.
- * `null` would be fail-closed (every generic module refused).
+ * The settle-marker rollout for the generic `generateCompletion` modules (M2, M6, M7, M9, M10), NG-501 / NG-532.
+ * The same live release brought their marker. `null` would be fail-closed (every generic module refused).
  */
-export const GENERIC_SETTLE_FLOOR: Date | null = new Date('2026-12-16T21:15:00Z');
+export const GENERIC_SETTLE_FLOOR: Date | null = SETTLE_MARKER_FLOOR;
 
 const GENERIC_MODULES: ReadonlySet<string> = new Set(['M2', 'M6', 'M7', 'M9', 'M10']);
 

@@ -264,7 +264,7 @@ test.describe('invitation keeps the old copy', () => {
     // try/catch: the same script also runs on the about:blank page that setContent uses (no storage there).
     await mailPage.addInitScript((v: string) => { try { window.localStorage.setItem('fabrika_cookie_consent', v); } catch { /* opaque origin */ } }, JSON.stringify({
       necessary: true, analytics: false, marketing: false, accepted: true, level: 'necessary',
-      time: new Date().toISOString(), version: COOKIE_POLICY_VERSION,
+      time: new Date(Date.now() - 60_000).toISOString(), version: COOKIE_POLICY_VERSION,
     }));
     await clickDeclineFromMail(mailPage, mail.html, TR_DECLINE_INVITE, `${SHOTS}/07-davet-posta.png`);
     await expect(mailPage).toHaveURL(/\/tr\/email-opt-out\?t=/);

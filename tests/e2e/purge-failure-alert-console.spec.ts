@@ -110,7 +110,7 @@ test.describe('erasure failure reaches the alerts console', () => {
     await page.addInitScript(() => {
       window.localStorage.setItem(
         'fabrika_cookie_consent',
-        JSON.stringify({ necessary: true, analytics: true, marketing: true, time: new Date().toISOString(), version: 'draft-2026-11-18' }),
+        JSON.stringify({ necessary: true, analytics: true, marketing: true, time: new Date(Date.now() - 60_000).toISOString(), version: 'draft-2026-11-18' }),
       );
     });
 

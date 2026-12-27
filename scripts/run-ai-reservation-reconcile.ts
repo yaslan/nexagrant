@@ -1,8 +1,8 @@
 /**
  * Reconciles orphaned AI credit reservations (NG-498). Dry-run by default.
  *
- *   pnpm jobs:ai-reserve-reconcile -- --since 2026-12-01T00:00:00Z
- *   pnpm jobs:ai-reserve-reconcile -- --since 2026-12-01T00:00:00Z --apply
+ *   pnpm jobs:ai-reserve-reconcile -- --since 2026-12-16T21:15:00Z
+ *   pnpm jobs:ai-reserve-reconcile -- --since 2026-12-16T21:15:00Z --apply
  *
  * --since           REQUIRED. The rollout of the settle marker (settleAiReservation). Debits older than this
  *                   were never marked, so a delivered result from before it would look like an orphan.
