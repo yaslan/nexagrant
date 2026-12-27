@@ -18,6 +18,13 @@ export const CALL_FIT_TIMEZONE = 'Europe/Brussels';
 export const CALL_FIT_DEFAULT_PAGE_SIZE = 20;
 export const CALL_FIT_MAX_PAGE_SIZE = 50;
 
+/**
+ * NG-634: the only threshold for a recommendation. A call is recommended when its status is `scored`,
+ * a profile keyword hits it, and its score (0..100, known-weight scale) is at least this value.
+ * `confident` is not part of the rule: a scored call always knows its TRL (20) and topic (40) weight.
+ */
+export const CALL_FIT_RECOMMEND_MIN_SCORE = 50;
+
 /** Profile-level status codes (the route answers 409 with one of these). */
 export type ProfileStatus = 'profile_empty' | 'profile_incomplete';
 export type ProfileMissing = 'country' | 'trlRange';
@@ -92,7 +99,7 @@ export interface CallFitItem {
   status: CallFitStatus;
   /** Score 0..100 on the known-weight scale, or null when no criterion could be scored. */
   score: number | null;
-  /** True only when the call is scored, confident and its score is above 0. */
+  /** True only when the call is scored, has a profile keyword hit and its score is at least CALL_FIT_RECOMMEND_MIN_SCORE. */
   recommended: boolean;
   deadline: string | null;
   deadlineTz: string;
@@ -128,8 +135,8 @@ function statusOf(score: RuleScoreV2): CallFitStatus {
 
 /**
  * Scores every call for the profile and returns the list in display order: recommendations first
- * (scored, confident, above 0), then everything else in the same ranking. A 0-score call is never
- * placed among the recommendations.
+ * (scored, topic hit, score >= CALL_FIT_RECOMMEND_MIN_SCORE), then everything else in the same ranking.
+ * A call below the threshold is never placed among the recommendations.
  */
 export function scoreOpenCalls(
   profile: RuleProfile,
@@ -142,7 +149,8 @@ export function scoreOpenCalls(
     // A call with no keyword hit is not a recommendation, even when country and TRL fit: the topic is
     // what the tenant asked for. The score itself is unchanged; this only decides the badge and order.
     const topicHit = raw.titleHits.length + raw.bodyHits.length > 0;
-    const recommended = status === 'scored' && raw.confident && (raw.score ?? 0) > 0 && topicHit;
+    const recommended =
+      status === 'scored' && topicHit && (raw.score ?? 0) >= CALL_FIT_RECOMMEND_MIN_SCORE;
     const unknown = raw.criteria.filter((c) => c.state === 'unknown');
     const item: CallFitItem = {
       identifier: call.identifier,

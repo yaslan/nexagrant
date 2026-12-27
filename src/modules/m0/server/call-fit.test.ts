@@ -108,6 +108,31 @@ describe('scoreOpenCalls', () => {
     expect(items.filter((i) => i.identifier !== 'MATCH-TR').every((i) => !i.recommended)).toBe(true);
   });
 
+  it('NG-634: a scored call whose score is below 50 is not recommended, even when it has a topic hit', () => {
+    // Country unknown, TRL known but outside the range (0 points), one title keyword (20 of 40):
+    // known weight 60, earned 20, score 33. Confident (60 >= 50) but under the threshold.
+    const weak = call({
+      identifier: 'WEAK-33',
+      title: 'Yeni yol projeleri',
+      description: 'Turizm alanında',
+      eligibleCountries: null,
+      trl: 1,
+    });
+    const { items } = scoreOpenCalls({ ...profile, keywords: ['turizm', 'seyahat'] }, [weak], NOW);
+    expect(items[0]?.status).toBe('scored');
+    expect(items[0]?.score).toBeLessThan(50);
+    expect(items[0]?.recommended).toBe(false);
+  });
+
+  it('NG-634: a scored call with a topic hit and score 100 is recommended', () => {
+    const { items } = scoreOpenCalls({ ...profile, keywords: ['turizm', 'seyahat'] }, [
+      call({ identifier: 'FULL-100', title: 'Turizm ve seyahat yolları', eligibleCountries: null, trl: 5 }),
+    ], NOW);
+    expect(items[0]?.status).toBe('scored');
+    expect(items[0]?.score).toBe(100);
+    expect(items[0]?.recommended).toBe(true);
+  });
+
   it('a call with no keyword hit is not recommended even when country and TRL fit', () => {
     const { items } = scoreOpenCalls(profile, [call({ identifier: 'NO-HIT', title: 'Energy storage' })], NOW);
     expect(items[0]?.recommended).toBe(false);
