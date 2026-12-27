@@ -155,7 +155,7 @@ test('no member row of your own: its own message, no retry, "Ekle" passive (tr a
     await boardPage.addInitScript(() => {
       window.localStorage.setItem(
         'fabrika_cookie_consent',
-        JSON.stringify({ necessary: true, analytics: true, marketing: true, time: new Date().toISOString(), version: 'draft-2026-11-18' }),
+        JSON.stringify({ necessary: true, analytics: true, marketing: true, time: new Date(Date.now() - 60_000).toISOString(), version: 'draft-2026-11-18' }),
       );
     });
 

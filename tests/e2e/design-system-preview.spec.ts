@@ -28,7 +28,7 @@ async function signInAsPlatformAdmin(page: Page, baseURL: string): Promise<void>
   });
   await page.context().addCookies([{ name: COOKIE_NAME, value, url: baseURL }]);
   await page.addInitScript(() => {
-    window.localStorage.setItem('fabrika_cookie_consent', JSON.stringify({ necessary: true, analytics: true, marketing: true, time: new Date().toISOString(), version: 'draft-2026-11-18' }));
+    window.localStorage.setItem('fabrika_cookie_consent', JSON.stringify({ necessary: true, analytics: true, marketing: true, time: new Date(Date.now() - 60_000).toISOString(), version: 'draft-2026-11-18' }));
   });
 }
 
