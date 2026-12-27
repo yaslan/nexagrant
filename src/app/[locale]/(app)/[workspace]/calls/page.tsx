@@ -173,6 +173,15 @@ export default function CallsPage({
   // request instead of being green by default; no separate health probe is made.
   const [loadFailure, setLoadFailure] = useState<LoadFailure | null>(null);
   const loadFailed = loadFailure !== null;
+  // The badge speaks for SEDIA, so only a failure to reach it turns the badge red (NG-639). A plan,
+  // role or module refusal and our own 4xx never asked SEDIA; they get a neutral badge.
+  const sediaState = !loadFailure
+    ? 'live'
+    : loadFailure.kind === 'sediaUnavailable' || loadFailure.kind === 'network'
+      ? 'failed'
+      : loadFailure.kind === 'ngGate'
+        ? 'refused'
+        : 'notShown';
   const [savingSearch, setSavingSearch] = useState(false);
   const [savedSearchMessage, setSavedSearchMessage] = useState<string | null>(null);
   const [savedSearchError, setSavedSearchError] = useState<string | null>(null);
@@ -522,7 +531,16 @@ export default function CallsPage({
                 <span aria-hidden="true" className="w-2 h-2 rounded-full bg-gray-400"></span>
                 {t('liveApiChecking')}
               </span>
-            ) : loadFailed ? (
+            ) : sediaState === 'refused' || sediaState === 'notShown' ? (
+              <span
+                data-testid="sedia-status"
+                data-state={sediaState}
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-ground text-muted border border-border"
+              >
+                <span aria-hidden="true" className="w-2 h-2 rounded-full bg-gray-400"></span>
+                {t(sediaState === 'refused' ? 'callSearchClosed' : 'callListNotShown')}
+              </span>
+            ) : sediaState === 'failed' ? (
               <span
                 data-testid="sedia-status"
                 data-state="failed"

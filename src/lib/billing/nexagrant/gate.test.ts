@@ -24,8 +24,20 @@ const FEATURES: Record<string, string[]> = {
   'ng-pro': ['org_profile', 'eligibility_check', 'call_search', 'partner_search', 'similar_projects', 'seats'],
 };
 
-function fakeTx(sub: Record<string, unknown> | null, moduleStatus: string | null = 'ON'): TenantTx {
+/** `platformPlanId`: the live platform `Subscription`; null = none (Discover). */
+function fakeTx(
+  sub: Record<string, unknown> | null,
+  moduleStatus: string | null = 'ON',
+  platformPlanId: string | null = null
+): TenantTx {
   return {
+    tenant: {
+      findUnique: async () => ({
+        id: 't1',
+        subscription: platformPlanId ? { planId: platformPlanId, status: 'ACTIVE', addOns: [], planVersion: null } : null,
+        moduleStates: [],
+      }),
+    },
     ngSubscription: { findUnique: async () => sub },
     ngPlan: {
       findUnique: async ({ where }: { where: { id: string } }) => PLANS[where.id] ?? null,
@@ -68,6 +80,21 @@ describe('ngFeatureGate (NG-250)', () => {
   it('after the trial end the same request is refused with NG_FEATURE_NOT_IN_PLAN', async () => {
     const d = await ngFeatureGate(fakeTx(ENDED), OWNER, 'search_calls', 'call_search', NOW);
     expect(d).toEqual({ allowed: false, code: NG_GATE_CODES.notInPlan, feature: 'call_search' });
+  });
+
+  it('NG-639: after the trial end a live platform plan still opens what it sells', async () => {
+    const d = await ngFeatureGate(fakeTx(ENDED, 'ON', 'ultra'), OWNER, 'search_calls', 'call_search', NOW);
+    expect(d).toEqual({ allowed: true, enrolled: true });
+  });
+
+  it('NG-639: the platform plan does not pass the role or the module door', async () => {
+    const guest = { tenantId: 't1', role: 'GUEST_PARTNER' as const };
+    expect(
+      await ngFeatureGate(fakeTx(ENDED, 'ON', 'ultra'), guest, 'view_partner_search', 'partner_search', NOW)
+    ).toEqual({ allowed: false, code: NG_GATE_CODES.roleForbidden, feature: 'partner_search' });
+    expect(
+      await ngFeatureGate(fakeTx(ENDED, 'OFF', 'ultra'), OWNER, 'view_partner_search', 'partner_search', NOW)
+    ).toEqual({ allowed: false, code: NG_GATE_CODES.moduleClosed, feature: 'partner_search' });
   });
 
   it('a role without the action is refused with NG_ROLE_FORBIDDEN, before the plan', async () => {
