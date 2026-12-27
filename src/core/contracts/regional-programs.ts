@@ -1,0 +1,99 @@
+/**
+ * NG-635 SÖZLEŞME (sabit): bölgesel program (kalkınma ajansı) kaydı ve il eşlemesi.
+ * 2/4 (be-gnd) ve 3/4 (fe-gnd) bu tipleri ve işlev imzalarını kullanır. Sonradan değiştirilmez;
+ * zorunlu bir değişiklik olursa rapora yazılır.
+ *
+ * Kurallar (veritabanı da uygular):
+ * - Bir il EN FAZLA bir ajansa bağlıdır (`RegionalProgramProvince.province` UNIQUE).
+ * - `published = true` ise `officialUrl` ve `lastVerifiedAt` boş olamaz (CHECK).
+ * - Platform verisidir: yalnız `platform-admin` kapsamında okunur/yazılır (system_scope).
+ */
+
+/** Denetim kaydı türleri (AuditEvent.type). Her değişiklik işlemiyle birlikte yazılır. */
+export const REGIONAL_PROGRAM_AUDIT = {
+  linkChanged: 'regional-program.link.changed',
+  publishedChanged: 'regional-program.published.changed',
+  provinceAdded: 'regional-program.province.added',
+  provinceRemoved: 'regional-program.province.removed',
+} as const;
+
+/** Okuma satırı: ajans + bağlı iller (il adları TR_PROVINCES yazımıyla). */
+export interface RegionalProgramRow {
+  id: string;
+  agencyKey: string;
+  nameTr: string;
+  nameEn: string;
+  abbreviation: string;
+  /** TR Düzey 2 bölge kodu, örn. `TR71`. Benzersiz. */
+  nuts2Code: string;
+  /** Resmî destekler sayfası (https). Yayında ise dolu. */
+  officialUrl: string | null;
+  /** Son doğrulama tarihi (UTC). Yayında ise dolu. */
+  lastVerifiedAt: Date | null;
+  /** Son doğrulamada görülen HTTP durumu (200 beklenir). */
+  verifiedHttpStatus: number | null;
+  verificationNote: string | null;
+  published: boolean;
+  updatedBy: string | null;
+  updatedAt: Date;
+  provinces: string[];
+}
+
+export type RegionalProgramError =
+  | 'program_not_found'
+  | 'province_invalid'
+  | 'province_already_mapped'
+  | 'province_not_mapped'
+  | 'invalid_url'
+  | 'not_verified'
+  | 'tenant_not_found'
+  | 'tenant_ineligible';
+
+export type RegionalProgramResult<T> = { ok: true; value: T } | { ok: false; error: RegionalProgramError; programId?: string };
+
+export interface AddProvinceInput {
+  programId: string;
+  province: string;
+}
+
+export interface RemoveProvinceInput {
+  province: string;
+}
+
+export interface SetLinkInput {
+  programId: string;
+  officialUrl: string;
+  verifiedAt: Date;
+  verifiedHttpStatus: number;
+  verificationNote?: string | null;
+}
+
+export interface SetPublishedInput {
+  programId: string;
+  published: boolean;
+}
+
+/**
+ * Toplu lead eşlemesi: bir ajansın illerini hedef kiracıya bağlar.
+ * `apply = false` yalnız önizleme döndürür. `overwrite = false` (varsayılan) yalnız aktif
+ * yönlendirmesi OLMAYAN illeri doldurur; aktif olanı değiştirmek açık bir seçimdir.
+ */
+export interface BulkRouteInput {
+  programId: string;
+  targetTenantId: string;
+  overwrite: boolean;
+  apply: boolean;
+}
+
+export interface BulkRoutePreview {
+  /** Aktif yönlendirmesi olmayan iller (doldurulacak). */
+  empty: string[];
+  /** Zaten aktif yönlendirmesi olan iller ve hedefleri (`same` = hedef kiracı aynı). */
+  alreadyRouted: Array<{ province: string; tenantId: string; same: boolean }>;
+}
+
+export interface BulkRouteResult {
+  preview: BulkRoutePreview;
+  /** Yazılan yönlendirme sayısı (önizlemede 0). */
+  applied: number;
+}

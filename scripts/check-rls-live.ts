@@ -1075,6 +1075,24 @@ const SYSTEM_SCOPE_TABLES: ReadonlyArray<{
         : null,
   },
   {
+    // NG-635: development agency (26). Platform data; the probe row is rolled back with the rest of the probe.
+    table: 'RegionalProgram',
+    migration: 'add-regional-programs.sql',
+    purpose: 'platform-admin',
+    insert: (id) => [
+      `insert into "RegionalProgram" (id, "agencyKey", "nameTr", "nameEn", abbreviation, "nuts2Code", published, "updatedAt") values ($1, $2, 'probe', 'probe', 'PROBE', 'TRZZ', false, now())`,
+      [id, `probe-${id}`],
+    ],
+  },
+  {
+    // NG-635: province -> agency. Needs a parent RegionalProgram row, which the single-row probe does
+    // not build; the policy is the same as RegionalProgram's (checked by its own probe above).
+    table: 'RegionalProgramProvince',
+    migration: 'add-regional-programs.sql',
+    purpose: 'platform-admin',
+    insert: () => null,
+  },
+  {
     // NG-54 (lawyer Q6): the platform-wide "do not write to me" list, HMAC only. Read and
     // written under subject-scoped (src/lib/email/first-contact-store.ts, opt-out-store.ts).
     table: 'ContactBlock',
@@ -1459,6 +1477,8 @@ const PURPOSE_NARROWED = new Map<string, ReadonlySet<string>>([
   ['PublicLead', new Set(['public-intake', 'platform-admin', 'cross-tenant-job'])],
   [COOKIE_CONSENT_TABLE, new Set([COOKIE_CONSENT_PURPOSE, 'platform-admin', 'cross-tenant-job'])],
   ['ProvinceLeadRoute', new Set(['platform-admin', 'cross-tenant-job'])],
+  ['RegionalProgram', new Set(['platform-admin', 'cross-tenant-job'])],
+  ['RegionalProgramProvince', new Set(['platform-admin', 'cross-tenant-job'])],
   // NG-54 Ö-2 (lawyer Q6): the do-not-write list opens only for the person's own request.
   ['ContactBlock', new Set(['subject-scoped', 'platform-admin', 'cross-tenant-job'])],
 ]);
