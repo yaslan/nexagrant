@@ -72,13 +72,14 @@ export const MIN_IN_FLIGHT_MINUTES = Math.ceil((LLM_CALL_TOTAL_MS + LLM_RETRY_OV
 export const SETTLE_MARKER_FLOOR = new Date('2026-12-08T10:07:31Z');
 
 /**
- * The settle-marker rollout for the generic `generateCompletion` modules (M2, M6, M7, M9, M10), NG-501.
- * `null` = fail-closed: the reconciler refuses every generic module until the floor is set. Do NOT set it to a
- * dev commit time (NG-510 B-1): dev is not live, and a floor before the live deploy would let `--apply` refund
- * results delivered on the live system before that deploy. Set it in a separate PR once the live deploy time
- * is known, and only then run `--apply` for the generic modules (RELEASE_CHECKLIST §3.1).
+ * The settle-marker rollout for the generic `generateCompletion` modules (M2, M6, M7, M9, M10), NG-501: the
+ * LIVE deploy, not a dev commit time (NG-510 B-1). The first live release whose llm.ts writes the generic
+ * `settle:` row is efe80899 (370afb8a, live before it, has none). Its worker, the last process of that
+ * deploy, started 2026-12-16 21:09:56.955 UTC; the floor is rounded up past it (NG-532). Never move it
+ * earlier: `--apply` would then refund results that were delivered before the marker existed.
+ * `null` would be fail-closed (every generic module refused).
  */
-export const GENERIC_SETTLE_FLOOR: Date | null = null;
+export const GENERIC_SETTLE_FLOOR: Date | null = new Date('2026-12-16T21:15:00Z');
 
 const GENERIC_MODULES: ReadonlySet<string> = new Set(['M2', 'M6', 'M7', 'M9', 'M10']);
 
