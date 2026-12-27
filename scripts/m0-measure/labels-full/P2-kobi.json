@@ -1,0 +1,33 @@
+{
+  "profile": "P2-kobi",
+  "labelledBy": "coe-gnd, title + description start read by hand, before any v2 code or scoring run",
+  "pool": "474 active unique calls (fixtures/sedia-open-full-2026-12-27.json, deadlines not all passed at 2026-12-27T17:56Z)",
+  "rule": "relevant = renewable energy generation or integration (solar, wind, hydro, geothermal, wave/tidal, renewable fuels, renewable hydrogen), energy efficiency, smart grid / grid management, energy storage. Generic industrial decarbonisation, clean-tech in general, and non-energy topics = 0.",
+  "relevant": [
+    "HORIZON-BRIDGING-2027-01-12",
+    "HORIZON-CL4-2027-02-MAT-PROD-32-two-stage",
+    "HORIZON-CL4-2027-04-DATA-09",
+    "HORIZON-CL5-2027-02-D3-07",
+    "HORIZON-CL5-2027-02-D3-08",
+    "HORIZON-CL5-2027-02-D3-09",
+    "HORIZON-CL5-2027-02-D3-10",
+    "HORIZON-CL5-2027-02-D3-15",
+    "HORIZON-CL5-2027-02-D3-24",
+    "HORIZON-CL5-2027-02-D3-33",
+    "HORIZON-CL5-2027-03-D5-14",
+    "HORIZON-CL5-2027-05-D2-08",
+    "HORIZON-CL5-2027-05-D4-06",
+    "HORIZON-CL5-2027-05-D4-09",
+    "HORIZON-CL5-2027-07-D3-11",
+    "HORIZON-CL5-2027-07-D3-16",
+    "HORIZON-CL5-2027-07-D3-17",
+    "HORIZON-CL5-2027-07-D3-25",
+    "HORIZON-CL5-2027-07-D3-26",
+    "HORIZON-CL5-2027-07-D3-27",
+    "HORIZON-CL5-2027-07-D3-28",
+    "HORIZON-MISS-2027-04-CIT-01",
+    "INNOVFUND-2026-AUC-H2-RFNBO-GENERAL",
+    "INNOVFUND-2026-AUC-H2-RFNBOLOWCARB-GENERAL",
+    "LIFE-2027-CET-ENERCOMFACILITY"
+  ]
+}
