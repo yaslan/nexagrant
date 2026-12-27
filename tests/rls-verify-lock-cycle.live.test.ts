@@ -234,10 +234,10 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
       // waits. The app's transactions end after 5 s (Prisma's default), so this wait must stay below it.
       const bystander = new pg.Client({ connectionString: onDatabase(OWNER_URL!, DB) });
       await bystander.connect();
-      const queuedAt = Date.now();
+      const queuedAt = performance.now();
       const bystanderWait = bystander
         .query(`select 1 from ${quoteIdent(table)} limit 1`)
-        .then(() => Date.now() - queuedAt)
+        .then(() => performance.now() - queuedAt)
         .finally(() => bystander.end().catch(() => {}));
       bystanderWait.catch(() => {});
       writeFileSync(`${pauseFile}.pick.go`, '');
@@ -347,15 +347,22 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
       // The later probes write the same table with no lock timeout: they wait for as long as the DDL
       // holds it. A wait longer than the retry's own bound is therefore one of them, and proves that all
       // ten attempts are over. Only then is the lock released.
+      // NG-633: the wait is timed here, on the monotonic clock, from the first poll that saw it. waitstart
+      // only tells one wait from the next: `clock_timestamp() - waitstart` follows the wall clock, and a
+      // host step of +2.9 s made a 500 ms wait look past the bound (the lock was released at attempt 3).
+      const firstSeen = new Map<string, number>();
       const deadline = Date.now() + HANG_AFTER_MS;
       let pastRetries = false;
       while (!pastRetries && !ended && Date.now() < deadline) {
-        const { rows } = await owner!.query<{ n: number }>(
-          `select count(*)::int as n from pg_locks where relation = '"ExpertPreRegistration"'::regclass and not granted
-              and clock_timestamp() - waitstart > $1::int * interval '1 millisecond'`,
-          [4 * Number(SHORT_LOCK_TIMEOUT_MS)]
+        const { rows } = await owner!.query<{ wait: string }>(
+          `select pid || ' ' || waitstart as wait from pg_locks
+            where relation = '"ExpertPreRegistration"'::regclass and not granted and waitstart is not null`
         );
-        pastRetries = (rows[0]?.n ?? 0) > 0;
+        const seenAt = performance.now();
+        for (const { wait } of rows) {
+          if (!firstSeen.has(wait)) firstSeen.set(wait, seenAt);
+          if (seenAt - firstSeen.get(wait)! > 4 * Number(SHORT_LOCK_TIMEOUT_MS)) pastRetries = true;
+        }
         if (!pastRetries) await sleep(50);
       }
       expect(pastRetries, probe.output().slice(-2000)).toBe(true);
