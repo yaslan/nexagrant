@@ -108,10 +108,13 @@ export function decideModuleAccess(
   }
 
   // An unsold beta module has no plan to upgrade to: staff/pilot preview (DEV, PILOT)
-  // skips the plan check, and every other status is closed as MODULE_OFF, never as an
+  // skips the plan check. Any other status is closed as MODULE_OFF, never as an
   // upgrade, so it stays out of `upgradeModules` (state-machine.ts isStaffPreviewStatus).
+  // The one exception is a grant the tenant's own add-on carries (NG-623): then the
+  // module is entitled like any sold one, and ON opens it. Without that grant an
+  // unsold beta at ON stays closed, as before.
   if (isUnsoldBeta(moduleId)) {
-    if (!isStaffPreviewStatus(moduleId, status)) {
+    if (!isStaffPreviewStatus(moduleId, status) && !allowedModules.includes(moduleId)) {
       return { allowed: false, status, reason: 'MODULE_OFF' };
     }
   } else if (!allowedModules.includes(moduleId)) {
