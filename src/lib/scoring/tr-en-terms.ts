@@ -3,28 +3,54 @@
  * criterion. SEDIA text is in English; a tenant's keywords are often Turkish, so without
  * this a Turkish profile matches nothing (measured 27.12.2026: 0 hits on every call).
  *
- * Written from general grant vocabulary, not tuned on the measurement's labels. Keys are
- * the Turkish phrase as a tenant would type it (matching folds case and diacritics).
- * Values are English phrases as they appear in EU call texts. Short acronyms ("AI") are
- * left out: the matcher works on word starts, so "ai" would hit "aid", "air" and "aim".
+ * Source: written by hand from general grant vocabulary (Turkish phrase as a tenant types it,
+ * and the English phrase as it appears in EU call texts). EuroVoc was NOT used: no offline copy
+ * was available and its licence was not checked in this session. Not tuned on the measurement's
+ * labels for the 3 new profiles (P7-P9); the 4. round results (P4-P6) were read before the 5. round
+ * expansion, so P4-P6 are not blind to this file any more.
  *
- * Add a pair here when a measured profile shows a Turkish term that matches nothing.
- * Changing an entry changes scores: re-run scripts/m0-measure/measure.ts.
+ * Rules for entries:
+ * - Keys are whole phrases. A multi-word key is never split into its words ("organik tarım" does
+ *   not match "tarım" alone). Words that are too generic to count alone (dijital, sürdürülebilir,
+ *   yönetim, ...) are handled in call-rule-score-v2.ts (GENERIC_KEYWORDS), not here.
+ * - Short acronyms and short Turkish words are left out: the matcher works on word starts, so
+ *   "ai" would hit "aid", "air", "aim", and "su" would hit "sustainable".
+ * - Values are English phrases as they appear in EU call texts; an English term that is a prefix
+ *   of a common unrelated word ("sea" → "search") is left out.
+ *
+ * Changing an entry changes scores: re-run scripts/m0-measure/measure-r5.ts.
  */
 export const TR_EN_TERMS: Readonly<Record<string, readonly string[]>> = {
   // Digital and AI
   'yapay zeka': ['artificial intelligence', 'machine learning'],
   'makine öğrenmesi': ['machine learning'],
   'veri bilimi': ['data science'],
+  'veri': ['data'],
   'dijital dönüşüm': ['digital transformation'],
+  'dijital kimlik': ['digital identity'],
   'siber güvenlik': ['cybersecurity', 'cyber security'],
   'büyük veri': ['big data'],
+  'bulut': ['cloud'],
+  'blokzincir': ['blockchain'],
+  'kuantum': ['quantum'],
+  'yarı iletken': ['semiconductor'],
+  'robotik': ['robotics', 'robot'],
+  'açık kaynak': ['open source'],
+  'uzay': ['space'],
+  'savunma': ['defence', 'defense'],
   // Health and life sciences
   'sağlık': ['health'],
   'dijital sağlık': ['digital health'],
+  'ruh sağlığı': ['mental health'],
   'biyomedikal': ['biomedical'],
+  'tıbbi cihaz': ['medical device'],
   'ilaç': ['medicine', 'pharmaceutical'],
   'kanser': ['cancer'],
+  'hastalık': ['disease', 'diseases'],
+  'aşı': ['vaccine', 'vaccines'],
+  'hastane': ['hospital', 'hospitals'],
+  'yaşlı': ['older people', 'ageing', 'aging'],
+  'çocuk': ['children', 'child'],
   // Energy
   'enerji': ['energy'],
   'yenilenebilir enerji': ['renewable energy'],
@@ -32,38 +58,153 @@ export const TR_EN_TERMS: Readonly<Record<string, readonly string[]>> = {
   'rüzgâr enerjisi': ['wind energy'],
   'rüzgar enerjisi': ['wind energy'],
   'enerji verimliliği': ['energy efficiency'],
+  'enerji depolama': ['energy storage'],
   'akıllı şebeke': ['smart grid'],
+  'şebeke': ['grid'],
+  'elektrik': ['electricity'],
   'hidrojen': ['hydrogen'],
-  // Climate and environment
+  'nükleer': ['nuclear'],
+  'biyokütle': ['biomass'],
+  'karbonsuzlaşma': ['decarbonisation', 'decarbonization'],
+  'karbon': ['carbon'],
+  'bina': ['building', 'buildings'],
+  // Climate, water, environment, nature
   'iklim': ['climate'],
   'iklim değişikliği': ['climate change'],
+  'iklim uyumu': ['climate adaptation'],
   'çevre': ['environment'],
   'döngüsel ekonomi': ['circular economy'],
+  'geri dönüşüm': ['recycling'],
+  'atık': ['waste'],
+  'atık su': ['wastewater'],
+  'su yönetimi': ['water management'],
+  'su kaynakları': ['water resources'],
+  'su tasarrufu': ['water saving', 'water efficiency', 'water conservation'],
+  'hava kalitesi': ['air quality'],
+  'kuraklık': ['drought'],
+  'taşkın': ['flood', 'floods', 'flooding'],
   'biyoçeşitlilik': ['biodiversity'],
+  'ekosistem': ['ecosystem', 'ecosystems'],
+  'doğa': ['nature'],
+  'orman': ['forest', 'forests', 'forestry'],
+  'ormancılık': ['forestry'],
+  'deniz': ['marine', 'maritime', 'ocean'],
+  'okyanus': ['ocean'],
   // Cities, municipalities, regions
   'kentsel': ['urban'],
+  'kent': ['city', 'cities', 'urban'],
   'şehir': ['city', 'cities'],
   'şehirler': ['cities', 'city'],
   'sürdürülebilir şehirler': ['sustainable cities'],
   'belediye': ['municipality', 'municipal', 'municipalities'],
   'yeşil altyapı': ['green infrastructure'],
   'bölgesel kalkınma': ['regional development'],
-  // Education, culture, youth
-  'eğitim': ['education'],
-  'yükseköğretim': ['higher education'],
-  'mesleki eğitim': ['vocational education'],
-  'kültür': ['culture', 'cultural'],
-  'gençlik': ['youth'],
-  'girişimcilik': ['entrepreneurship'],
-  // Industry, SMEs, agriculture
+  'kırsal kalkınma': ['rural development', 'rural areas'],
+  // Agriculture and food
+  'tarım': ['agriculture', 'agricultural', 'farming'],
+  'tarımsal üretim': ['agricultural production'],
+  'organik tarım': ['organic farming', 'organic agriculture'],
+  'gıda': ['food'],
+  'gıda güvenliği': ['food safety', 'food security'],
+  'gıda israfı': ['food waste'],
+  'hasat sonrası kayıp': ['post-harvest losses', 'food waste'],
+  'hayvancılık': ['livestock'],
+  'balıkçılık': ['fisheries', 'fishing', 'aquaculture'],
+  // Transport and logistics
+  'ulaştırma': ['transport', 'transportation'],
+  'ulaşım': ['transport', 'transportation', 'mobility'],
+  'mobilite': ['mobility'],
+  'lojistik': ['logistics'],
+  'toplu taşıma': ['public transport', 'public transportation'],
+  'tedarik zinciri': ['supply chain'],
+  'sürdürülebilir ulaşım': ['sustainable transport', 'sustainable mobility'],
+  'depo otomasyonu': ['warehouse automation', 'warehouse'],
+  'elektrikli araç': ['electric vehicle', 'electric vehicles', 'e-mobility'],
+  'otonom araç': ['autonomous vehicle', 'autonomous driving'],
+  'demiryolu': ['railway', 'rail'],
+  'liman': ['port', 'ports', 'harbour', 'harbours'],
+  'havacılık': ['aviation', 'aerospace'],
+  'denizcilik': ['maritime', 'shipping'],
+  // Industry, materials, construction
+  'sanayi': ['industry', 'industrial'],
+  'imalat': ['manufacturing'],
+  'malzeme': ['materials', 'material'],
+  'kritik ham madde': ['critical raw materials'],
+  'ham madde': ['raw materials'],
+  'kimya': ['chemical', 'chemicals'],
+  'tekstil': ['textile', 'textiles'],
+  'inşaat': ['construction'],
+  'metal': ['metal', 'metals'],
   'kobi': ['sme', 'small and medium'],
   'küçük ve orta ölçekli işletme': ['small and medium'],
-  'tarım': ['agriculture', 'agricultural'],
-  'ulaştırma': ['transport'],
-  // Society
+  // Culture, heritage, media, creative sectors
+  'kültür': ['culture', 'cultural'],
+  'kültür mirası': ['cultural heritage', 'heritage'],
+  'miras': ['heritage'],
+  'müze': ['museum', 'museums'],
+  'dijital müze': ['digital museum', 'museums'],
+  'sanat': ['arts'],
+  'sanat eğitimi': ['arts education', 'art education'],
+  'yaratıcı endüstriler': ['creative industries', 'cultural and creative'],
+  'kültürel çeşitlilik': ['cultural diversity'],
+  'festival': ['festival', 'festivals'],
+  'medya': ['media'],
+  'gazetecilik': ['journalism', 'journalists'],
+  'film': ['film', 'films'],
+  'sinema': ['cinema', 'cinemas'],
+  'müzik': ['music'],
+  'edebiyat': ['literature', 'literary'],
+  'oyun': ['games', 'video games'],
+  'yayıncılık': ['publishing', 'broadcasting'],
+  // Tourism
+  'turizm': ['tourism'],
+  'sürdürülebilir turizm': ['sustainable tourism'],
+  'kültürel turizm': ['cultural tourism'],
+  'kıyı turizmi': ['coastal tourism'],
+  'konaklama': ['accommodation', 'hospitality'],
+  'destinasyon yönetimi': ['destination management'],
+  'seyahat': ['travel'],
+  // Education, youth, sport
+  'eğitim': ['education'],
+  'yükseköğretim': ['higher education'],
+  'üniversite': ['university', 'universities', 'higher education'],
+  'okul': ['school', 'schools'],
+  'öğretmen': ['teacher', 'teachers'],
+  'mesleki eğitim': ['vocational education'],
+  'beceri': ['skills'],
+  'gençlik': ['youth'],
+  'girişimcilik': ['entrepreneurship'],
+  'spor': ['sport', 'sports'],
+  // Social inclusion, rights
+  'sosyal içerme': ['social inclusion', 'inclusion'],
+  'kapsayıcılık': ['inclusive', 'inclusion'],
+  'engelli': ['disability', 'disabilities', 'persons with disabilities'],
+  'engelli hakları': ['disability rights', 'rights of persons with disabilities'],
+  'erişilebilirlik': ['accessibility', 'accessible'],
+  'zihinsel engel': ['intellectual disability'],
+  'bağımsız yaşam': ['independent living'],
+  'kapsayıcı eğitim': ['inclusive education'],
+  'yoksulluk': ['poverty'],
+  'işsizlik': ['unemployment'],
+  'istihdam': ['employment'],
+  'ayrımcılık': ['discrimination'],
   'göç': ['migration'],
+  'mülteci': ['refugee', 'refugees'],
+  'sığınmacı': ['asylum'],
   'insan hakları': ['human rights'],
   'demokrasi': ['democracy'],
   'eşitlik': ['equality'],
   'kadın': ['women', 'gender'],
+  // Disaster, crisis, security
+  'afet': ['disaster', 'disasters'],
+  'afet yönetimi': ['disaster management'],
+  'afet hazırlığı': ['disaster preparedness'],
+  'afet direnci': ['disaster resilience'],
+  'deprem': ['earthquake', 'seismic'],
+  'yangın': ['wildfire', 'wildfires', 'firefighting', 'fire safety'],
+  'kriz yönetimi': ['crisis management'],
+  'acil durum': ['emergency'],
+  'erken uyarı': ['early warning'],
+  'güvenlik': ['security'],
+  'sınır': ['border', 'borders'],
 };

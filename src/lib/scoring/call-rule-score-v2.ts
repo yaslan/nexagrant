@@ -22,6 +22,19 @@ import { foldTerm, normalizeKeywordList, scoreCallForProfile, RULE_WEIGHTS, CONF
 
 export const CALL_RULE_SCORE_V2_VERSION = 'call-rule-2';
 
+/**
+ * Single words so common in EU call texts that they say little about a topic. A profile keyword
+ * that is exactly one of these (folded) never counts as a hit on its own. Multi-word keywords that
+ * contain them ("dijital sağlık") are unaffected. Added in the 5. round; no effect on P4-P6, which
+ * use none of these words.
+ */
+export const GENERIC_KEYWORDS: ReadonlySet<string> = new Set(
+  [
+    'dijital', 'digital', 'sürdürülebilir', 'sustainable', 'yönetim', 'management',
+    'inovasyon', 'innovation', 'yenilikçi', 'innovative', 'sosyal', 'social', 'proje', 'project',
+  ].map(foldTerm),
+);
+
 export interface RuleCallV2 extends RuleCall {
   /** Deadlines as stored on `Topic.deadlines` (ISO `at`). Used only for the tie-break. */
   deadlineAts?: readonly string[];
@@ -89,6 +102,8 @@ export function scoreCallForProfileV2(
   const titleHits: string[] = [];
   const bodyHits: string[] = [];
   for (const keyword of keywords) {
+    // A generic word alone is not a topic match (see GENERIC_KEYWORDS). Multi-word keys are never split.
+    if (GENERIC_KEYWORDS.has(keyword)) continue;
     if (matches(titleText, keyword)) titleHits.push(keyword);
     else if (matches(bodyText, keyword)) bodyHits.push(keyword);
   }
