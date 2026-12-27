@@ -1,4 +1,10 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
+
+// NG-628 Faz B: M0:call-summary is pending the owner's approval, so the gate is closed by default.
+// The generation tests below exercise the path behind the gate, so they run with it open; the test
+// "POST with the gate closed" checks the closed side with the real gate restored to closed.
+const summaryGate = vi.hoisted(() => ({ enabled: true }));
+vi.mock('@/lib/calls/call-summary-gate', () => ({ callSummaryEnabled: () => summaryGate.enabled }));
 import type { LlmCompletion, LlmGenerateOptions } from '@/lib/llm';
 import type { TenantTx } from '@/lib/db';
 import type { TenantScope } from '@/lib/tenant';
@@ -175,6 +181,20 @@ describe('summary', () => {
     expect(res.status).toBe(403);
     expect(await res.json()).toMatchObject({ error: 'forbidden', code: 'MODULE_OFF', module: 'M0' });
     expect(log.generate).toEqual([]);
+  });
+
+  test('POST with the M0:call-summary price pending: 409, no topic read, no model call, no credit', async () => {
+    summaryGate.enabled = false;
+    try {
+      const { d, log } = deps();
+      const res = await postSummary(req('/x?locale=en', { method: 'POST' }), topic.identifier, d);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: 'ai_summary_disabled', code: 'PENDING_OWNER_APPROVAL' });
+      expect(log.generate).toEqual([]);
+      expect(log.writes).toEqual([]);
+    } finally {
+      summaryGate.enabled = true;
+    }
   });
 
   test('POST is refused with 403 when the plan does not cover M0 (module on, plan refusal)', async () => {

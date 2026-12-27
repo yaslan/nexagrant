@@ -18,6 +18,7 @@ import type { TenantTx } from '@/lib/db';
 import type { LlmCompletion, LlmGenerateOptions } from '@/lib/llm';
 import { NgPlanLimitError } from '@/lib/billing/nexagrant/usage';
 import { ModuleAccessError } from '@/lib/modules/access';
+import { callSummaryEnabled } from '@/lib/calls/call-summary-gate';
 import type { PromptLocale } from '@/lib/ai/prompts';
 import type { CallDetailData, CallDocumentView } from '@/core/contracts/call-detail';
 import { CallDocumentBatchSchema, type CallDocumentInput } from '@/lib/calls/call-documents';
@@ -147,6 +148,11 @@ export async function postSummary(req: Request, identifier: string, deps: CallDe
       return NextResponse.json({ error: 'forbidden', code: error.reason, module: error.moduleId }, { status: 403 });
     }
     throw error;
+  }
+  // NG-628 Faz B: while the M0:call-summary price is pending the owner's approval, nothing below runs:
+  // no topic read, no LLM call, no credit debit (AiUsageLog and CreditLedger stay untouched).
+  if (!callSummaryEnabled()) {
+    return NextResponse.json({ error: 'ai_summary_disabled', code: 'PENDING_OWNER_APPROVAL' }, { status: 409 });
   }
   const locale = await localeOf(req, deps);
   if (!locale) return badRequest('INVALID_LOCALE');

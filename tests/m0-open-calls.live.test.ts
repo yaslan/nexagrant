@@ -1,0 +1,305 @@
+/**
+ * NG-628 Faz B — GET /api/m0/open-calls over real HTTP against the isolated database.
+ *
+ * `.live`: needs the NG-628 Postgres (DATABASE_URL, DATABASE_URL_RLS_TEST from `pnpm db:setup`).
+ * Data is read as the RLS role (`fabrika_app`, NOBYPASSRLS), so the two-tenant isolation claims hold
+ * by the database, not by the test. The session and the module gate are stubbed, because this worktree
+ * has no login and M0 is "Yakında"; everything else (route, service, loader, withTenant, RLS) is real.
+ * Requests go through a loopback Node HTTP server that hands each request to the route's GET handler.
+ */
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+import type { PrismaClient } from '@prisma/client';
+import { createDbClient } from '@/lib/db';
+import { envValue } from './helpers/dotenv';
+import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
+
+const SUITE = 'm0-open-calls.live';
+const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
+const ADMIN_URL = envValue('DATABASE_URL');
+const RUN = `ng628-${Date.now().toString(36)}`;
+const PROGRAMME = 'NG628-PROG';
+
+/** The per-request identity and module state, set by each test before it calls the server. */
+const ctx = vi.hoisted(() => ({ tenantId: '', role: 'MEMBER', moduleOpen: true }));
+
+vi.mock('@/lib/db', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/db')>();
+  const { envValue: readEnv } = await import('./helpers/dotenv');
+  const url = readEnv('DATABASE_URL_RLS_TEST');
+  if (!url) return real;
+  const client = real.createDbClient(url);
+  return {
+    ...real,
+    prisma: client,
+    withTenant: <T,>(tenantId: string, cb: Parameters<typeof real.withTenant<T>>[1]) =>
+      real.withTenantOn(client, tenantId, cb),
+  };
+});
+
+vi.mock('@/lib/tenant', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/tenant')>();
+  return {
+    ...real,
+    requireTenantApi: async () => ({
+      ok: true,
+      scope: { tenantId: ctx.tenantId, userId: `${RUN}-user`, role: ctx.role },
+    }),
+  };
+});
+
+vi.mock('@/lib/modules/access', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/modules/access')>();
+  return {
+    ...real,
+    assertModuleAccess: async (moduleId: string) => {
+      if (!ctx.moduleOpen) throw new real.ModuleAccessError('M0', 'OFF', 'MODULE_OFF');
+      return { moduleId };
+    },
+  };
+});
+
+let rls: PrismaClient | undefined;
+let admin: PrismaClient | undefined;
+let server: http.Server | undefined;
+let base = '';
+let ready = false;
+let skipReason = '';
+
+const ids = { a: '', b: '', noProfile: '', incomplete: '' };
+
+const future = '2027-09-01T17:00:00.000Z';
+const past = '2024-01-01T17:00:00.000Z';
+
+async function seedTenant(tag: string, country: string, profile: { keywords: string[]; trlRange: number[] } | null) {
+  const t = await admin!.tenant.create({
+    data: { name: `${RUN} ${tag}`, slug: `${RUN}-${tag}`, country, kind: 'ORGANIZATION', orgType: 'SME' },
+    select: { id: true },
+  });
+  if (profile) {
+    await admin!.tenantProfile.create({
+      data: {
+        tenantId: t.id,
+        capabilities: `${RUN} ${tag}`,
+        keywords: profile.keywords,
+        naceCodes: [],
+        trlRange: profile.trlRange,
+        preferredRoles: [],
+      },
+    });
+  }
+  return t.id;
+}
+
+async function seedCalls(): Promise<void> {
+  await admin!.programme.upsert({
+    where: { id: PROGRAMME },
+    update: {},
+    create: { id: PROGRAMME, name: `${RUN} programme`, sourceKey: `${RUN}-src` },
+  });
+  const call = await admin!.call.create({
+    data: { programmeId: PROGRAMME, callIdentifier: `${RUN}-CALL`, title: `${RUN} call` },
+    select: { id: true },
+  });
+  const topic = (identifier: string, title: string, o: {
+    status?: 'OPEN' | 'CLOSED';
+    countries?: string[];
+    trl?: number | null;
+    next?: string;
+  }) =>
+    admin!.topic.create({
+      data: {
+        callId: call.id,
+        identifier,
+        title,
+        status: o.status ?? 'OPEN',
+        keywords: [],
+        eligibility: { eligibleCountries: o.countries ?? ['TR'] },
+        trl: o.trl === undefined ? 5 : o.trl,
+        deadlines: [{ stage: 1, at: o.next ?? future, tz: 'Europe/Brussels' }],
+        nextDeadlineAt: new Date(o.next ?? future),
+      },
+    });
+  const jobs: Array<Promise<unknown>> = [];
+  for (let i = 0; i < 12; i++) jobs.push(topic(`${RUN}-T${i}`, `Sustainable tourism pathway ${i}`, {}));
+  for (let i = 0; i < 8; i++) jobs.push(topic(`${RUN}-D${i}`, `Disaster management pathway ${i}`, {}));
+  for (let i = 0; i < 3; i++) jobs.push(topic(`${RUN}-X${i}`, `Tourism in Germany ${i}`, { countries: ['DE'] }));
+  for (let i = 0; i < 2; i++) jobs.push(topic(`${RUN}-U${i}`, `Tourism heritage ${i}`, { trl: null }));
+  jobs.push(topic(`${RUN}-C0`, 'Tourism closed call', { status: 'CLOSED' }));
+  jobs.push(topic(`${RUN}-P0`, 'Tourism expired call', { next: past }));
+  await Promise.all(jobs);
+}
+
+function handle(req: http.IncomingMessage, res: http.ServerResponse) {
+  // Loopback only: the route handler is the real one; NextRequest is built from the raw URL.
+  import('@/app/api/m0/open-calls/route').then(async ({ GET }) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const response = await GET(new NextRequest(url, { method: req.method ?? 'GET' }));
+    res.writeHead(response.status, { 'content-type': response.headers.get('content-type') ?? 'application/json' });
+    res.end(await response.text());
+  }).catch((e: unknown) => {
+    res.writeHead(500, { 'content-type': 'text/plain' });
+    res.end(String(e));
+  });
+}
+
+interface Item {
+  identifier: string;
+  status: string;
+  recommended: boolean;
+  score: number | null;
+  unknownCriteria: string[];
+  countedCriteria: string[];
+}
+
+async function getJson(tenantId: string, query = '') {
+  ctx.tenantId = tenantId;
+  const res = await fetch(`${base}/api/m0/open-calls${query}`);
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+}
+
+beforeAll(async () => {
+  const rlsUrl = requireRlsTestUrl(RLS_URL, SUITE);
+  if (!ADMIN_URL) skipOrFailInCi(SUITE, 'DATABASE_URL is not set');
+  if (!rlsUrl || !ADMIN_URL) {
+    skipReason = 'DATABASE_URL_RLS_TEST / DATABASE_URL not set. Run `pnpm db:setup`.';
+    return;
+  }
+  rls = createDbClient(rlsUrl);
+  admin = createDbClient(ADMIN_URL);
+  try {
+    await rls.$connect();
+    await assertRlsSubjectRole(rls, SUITE);
+  } catch (e) {
+    skipReason = `database unavailable: ${e instanceof Error ? e.message : String(e)}`;
+    skipOrFailInCi(SUITE, skipReason);
+    return;
+  }
+  ids.a = await seedTenant('a', 'TR', { keywords: ['turizm', 'zeytinyağı'], trlRange: [4, 7] });
+  ids.b = await seedTenant('b', 'TR', { keywords: ['afet yönetimi'], trlRange: [4, 7] });
+  ids.noProfile = await seedTenant('np', 'TR', null);
+  ids.incomplete = await seedTenant('inc', '', { keywords: ['turizm'], trlRange: [] });
+  await seedCalls();
+  server = http.createServer(handle);
+  await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', () => resolve()));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  ready = true;
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
+  await rls?.$disconnect();
+  await admin?.$disconnect();
+});
+
+const guard = () => {
+  if (!ready) return skipReason || 'not ready';
+  return false;
+};
+
+describe('GET /api/m0/open-calls (live, real HTTP)', () => {
+  test('module M0 closed → 403 MODULE_OFF and no call read', async () => {
+    if (guard()) return;
+    ctx.moduleOpen = false;
+    try {
+      const r = await getJson(ids.a);
+      expect(r.status).toBe(403);
+      expect(r.body).toMatchObject({ error: 'forbidden', code: 'MODULE_OFF', module: 'M0' });
+    } finally {
+      ctx.moduleOpen = true;
+    }
+  });
+
+  test('tenant without a profile → 409 profile_empty', async () => {
+    if (guard()) return;
+    const r = await getJson(ids.noProfile);
+    expect(r.status).toBe(409);
+    expect(r.body).toEqual({ error: 'profile_empty' });
+  });
+
+  test('profile without country and TRL range → 409 profile_incomplete, both fields listed', async () => {
+    if (guard()) return;
+    const r = await getJson(ids.incomplete);
+    expect(r.status).toBe(409);
+    expect(r.body).toEqual({ error: 'profile_incomplete', missing: ['country', 'trlRange'] });
+  });
+
+  test('bad paging → 400 with the offending field', async () => {
+    if (guard()) return;
+    expect(await getJson(ids.a, '?page=abc')).toMatchObject({ status: 400, body: { field: 'page' } });
+    expect(await getJson(ids.a, '?pageSize=51')).toMatchObject({ status: 400, body: { field: 'pageSize' } });
+    expect(await getJson(ids.a, '?page=2.0')).toMatchObject({ status: 400, body: { field: 'page' } });
+  });
+
+  test('tenant A: total matches open calls; recommendations first; pages cover the list once', async () => {
+    if (guard()) return;
+    const first = await getJson(ids.a, '?page=1&pageSize=10');
+    expect(first.status).toBe(200);
+    const total = first.body.total as number;
+    const expected = await admin!.topic.count({
+      where: { status: 'OPEN', OR: [{ nextDeadlineAt: null }, { nextDeadlineAt: { gt: new Date() } }] },
+    });
+    expect(total).toBe(expected);
+    expect(first.body.recommendedCount).toBeGreaterThanOrEqual(12);
+    expect(first.body.unknownKeywords).toEqual(['zeytinyağı']);
+
+    const pages = first.body.totalPages as number;
+    const all: Item[] = [];
+    for (let p = 1; p <= pages; p++) {
+      const r = await getJson(ids.a, `?page=${p}&pageSize=10`);
+      all.push(...(r.body.items as Item[]));
+    }
+    expect(all).toHaveLength(total);
+    expect(new Set(all.map((i) => i.identifier)).size).toBe(total);
+
+    const tourism = all.filter((i) => i.identifier.startsWith(`${RUN}-T`));
+    expect(tourism).toHaveLength(12);
+    expect(tourism.every((i) => i.recommended && i.status === 'scored')).toBe(true);
+    const lastRecommended = all.reduce((acc, i, idx) => (i.recommended ? idx : acc), -1);
+    const firstNot = all.findIndex((i) => !i.recommended);
+    expect(firstNot === -1 || firstNot > lastRecommended).toBe(true);
+
+    const x = all.find((i) => i.identifier === `${RUN}-X0`);
+    expect(x?.status).toBe('country_not_eligible');
+    expect(x?.recommended).toBe(false);
+    const u = all.find((i) => i.identifier === `${RUN}-U0`);
+    expect(u?.status).toBe('call_trl_unknown');
+    expect(u?.unknownCriteria).toContain('trl');
+    expect(all.find((i) => i.identifier.startsWith(`${RUN}-C`))).toBeUndefined();
+    expect(all.find((i) => i.identifier.startsWith(`${RUN}-P`))).toBeUndefined();
+  });
+
+  test('paging is stable: the same page twice gives the same identifiers', async () => {
+    if (guard()) return;
+    const a = await getJson(ids.a, '?page=2&pageSize=5');
+    const b = await getJson(ids.a, '?page=2&pageSize=5');
+    const ids1 = (a.body.items as Item[]).map((i) => i.identifier);
+    const ids2 = (b.body.items as Item[]).map((i) => i.identifier);
+    expect(ids1).toEqual(ids2);
+    expect(ids1).toHaveLength(5);
+  });
+
+  test('tenant B sees only its own profile and its own recommendations', async () => {
+    if (guard()) return;
+    const r = await getJson(ids.b, '?page=1&pageSize=50');
+    expect(r.status).toBe(200);
+    expect(r.body.unknownKeywords).toEqual([]);
+    const items = r.body.items as Item[];
+    const recommended = items
+      .filter((i) => i.recommended && i.identifier.startsWith(`${RUN}-`))
+      .map((i) => i.identifier);
+    expect(recommended.length).toBeGreaterThan(0);
+    expect(recommended.every((id) => id.startsWith(`${RUN}-T`) || id.startsWith(`${RUN}-D`))).toBe(true);
+    expect(recommended.some((id) => id.startsWith(`${RUN}-D`))).toBe(true);
+  });
+
+  test('no AI and no credit: AiUsageLog and CreditLedger get no rows for these tenants', async () => {
+    if (guard()) return;
+    const tenants = [ids.a, ids.b, ids.noProfile, ids.incomplete];
+    const ai = await admin!.aiUsageLog.count({ where: { tenantId: { in: tenants } } });
+    const credit = await admin!.creditLedger.count({ where: { tenantId: { in: tenants } } });
+    expect({ ai, credit }).toEqual({ ai: 0, credit: 0 });
+  });
+});
