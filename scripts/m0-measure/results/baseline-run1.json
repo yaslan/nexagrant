@@ -1,0 +1,2758 @@
+{
+  "version": "call-rule-1",
+  "glossary": "none",
+  "snapshot": {
+    "fetchedAt": "2026-12-27T17:48:03.260Z",
+    "count": 300,
+    "sha256": "73379c74d19efe8b75cdd7a6ad612a6ae292d1a01a237d613174ac425deeb0ce"
+  },
+  "profilesSha256": "e4e6394072ce10c305ef5c97699b493f613a948969febed84b8b96b398381741",
+  "criteria": {
+    "topN": 10,
+    "minRelevantTop10": 7,
+    "minGap": 20
+  },
+  "criterionCounts": {
+    "P1-universite/tr": {
+      "country:unknown": 295,
+      "applicantType:unknown": 300,
+      "trl:unknown": 300,
+      "topic:scored": 300,
+      "country:blocked": 5
+    },
+    "P1-universite/en": {
+      "country:unknown": 295,
+      "applicantType:unknown": 300,
+      "trl:unknown": 300,
+      "topic:scored": 300,
+      "country:blocked": 5
+    },
+    "P2-kobi/tr": {
+      "country:unknown": 295,
+      "applicantType:unknown": 300,
+      "trl:unknown": 300,
+      "topic:scored": 300,
+      "country:blocked": 5
+    },
+    "P2-kobi/en": {
+      "country:unknown": 295,
+      "applicantType:unknown": 300,
+      "trl:unknown": 300,
+      "topic:scored": 300,
+      "country:blocked": 5
+    },
+    "P3-belediye/tr": {
+      "country:unknown": 295,
+      "applicantType:unknown": 300,
+      "trl:unknown": 300,
+      "topic:scored": 300,
+      "country:blocked": 5
+    },
+    "P3-belediye/en": {
+      "country:unknown": 295,
+      "applicantType:unknown": 300,
+      "trl:unknown": 300,
+      "topic:scored": 300,
+      "country:blocked": 5
+    }
+  },
+  "runs": [
+    {
+      "profile": "P1-universite",
+      "label": "Üniversite (yapay zekâ / sağlık)",
+      "lang": "tr",
+      "keywords": [
+        "yapay zeka",
+        "makine öğrenmesi",
+        "sağlık",
+        "dijital sağlık",
+        "veri bilimi",
+        "biyomedikal"
+      ],
+      "relevantTotal": 32,
+      "relevantTop10": 0,
+      "top10MeanScore": 0,
+      "medianScore": 0,
+      "gap": 0,
+      "scoredCalls": 300,
+      "blockedInTop10": 0,
+      "passed": false,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "CEF-E-2023-PCI-STUDIES",
+          "title": "Electricity, Gas, Smart Grids and CO₂ networks - Studies",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 2,
+          "identifier": "CEF-E-2023-PCI-WORKS",
+          "title": "Electricity, Gas, Smart Grids and CO₂ networks - Works",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 3,
+          "identifier": "CEF-T-2021-AFIFCOEN-UNITS",
+          "title": "Alternative Fuel Infrastructure Facility - Unit Contributions",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 4,
+          "identifier": "CEF-T-2021-AFIFCOEN-WORKS-LNG",
+          "title": "Alternative Fuel Infrastructure Facility - Works - LNG",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 5,
+          "identifier": "CEF-T-2021-AFIFCOEN-WORKS-ZE",
+          "title": "Alternative Fuel Infrastructure Facility - Works - Zero Emissions",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 6,
+          "identifier": "CEF-T-2021-AFIFGEN-UNITS",
+          "title": "Alternative Fuel Infrastructure Facility - Unit Contributions",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 7,
+          "identifier": "CEF-T-2021-AFIFGEN-WORKS-LNG",
+          "title": "Alternative Fuel Infrastructure Facility - Works - LNG",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 8,
+          "identifier": "CEF-T-2021-AFIFGEN-WORKS-ZE",
+          "title": "Alternative Fuel Infrastructure Facility - Works - Zero Emissions",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 9,
+          "identifier": "CEF-T-2023-MILMOB-WORKS",
+          "title": "Adaptation of the TEN-T to civilian-defence dual use - studies, works or mixed",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 10,
+          "identifier": "CERV-2023-CITIZENS-CIV",
+          "title": "Citizens’ engagement and participation",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        }
+      ],
+      "missedRelevant": [
+        {
+          "identifier": "DIGITAL-2022-CLOUD-AI-B-03-AI-ON-DEMAND",
+          "title": "Deployment of the AI-on-demand platform",
+          "rank": 50,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "identifier": "DIGITAL-2023-CLOUD-AI-04-COORDINATEF",
+          "title": "Coordination of AI sectorial testing and experimentation facilities",
+          "rank": 52,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "identifier": "DIGITAL-2023-CLOUD-AI-04-GENOME",
+          "title": "Genome of Europe",
+          "rank": 54,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "identifier": "DIGITAL-2023-CLOUD-AI-04-ICU-DATA",
+          "title": "Federated European Infrastructure for intensive care units' (ICU) data",
+          "rank": 55,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-AI4SME",
+          "title": "Strengthening cybersecurity capacities of European SMEs  with cybersecure AI-powered solutions",
+          "rank": 73,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        }
+      ]
+    },
+    {
+      "profile": "P1-universite",
+      "label": "Üniversite (yapay zekâ / sağlık)",
+      "lang": "en",
+      "keywords": [
+        "artificial intelligence",
+        "machine learning",
+        "health",
+        "digital health",
+        "data science",
+        "biomedical"
+      ],
+      "relevantTotal": 32,
+      "relevantTop10": 8,
+      "top10MeanScore": 80.8,
+      "medianScore": 0,
+      "gap": 80.8,
+      "scoredCalls": 300,
+      "blockedInTop10": 0,
+      "passed": true,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "DIGITAL-2023-CLOUD-AI-04-GENOME",
+          "title": "Genome of Europe",
+          "score": 100,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 40,
+              "code": "KONU_ORTUSUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "artificial intelligence",
+            "health",
+            "biomedical"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "DIGITAL-2023-CLOUD-AI-04-ICU-DATA",
+          "title": "Federated European Infrastructure for intensive care units' (ICU) data",
+          "score": 100,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 40,
+              "code": "KONU_ORTUSUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "artificial intelligence",
+            "health",
+            "biomedical"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "EU4H-2027-SANTE-01-PJ-08",
+          "title": "Call for proposals for Artificial Intelligence for smart European Health Data Space compliance support (DG SANTE) - DI-g-26-24",
+          "score": 100,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 40,
+              "code": "KONU_ORTUSUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "artificial intelligence",
+            "health",
+            "digital health"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "HORIZON-BRIDGING-2027-01-13",
+          "title": "EU Frontier AI Initiative: Advanced Scaling Frameworks for High-Performance AI Models (RIA) - Apply AI",
+          "score": 100,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 40,
+              "code": "KONU_ORTUSUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "artificial intelligence",
+            "machine learning",
+            "health"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "DIGITAL-2023-CLOUD-AI-04-COORDINATEF",
+          "title": "Coordination of AI sectorial testing and experimentation facilities",
+          "score": 68,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 27,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "artificial intelligence",
+            "machine learning"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "DIGITAL-2023-DEPLOY-04-EDMO-HUBS",
+          "title": "European Digital Media observatory (EDMO) - National and multinational hubs",
+          "score": 68,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 27,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "artificial intelligence",
+            "health"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-AI4SME",
+          "title": "Strengthening cybersecurity capacities of European SMEs  with cybersecure AI-powered solutions",
+          "score": 68,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 27,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "artificial intelligence",
+            "machine learning"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-CYBERAI",
+          "title": "Cybersecure tools, technologies and services relying on AI",
+          "score": 68,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 27,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "artificial intelligence",
+            "machine learning"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-DUALUSE",
+          "title": "Dual-use technologies",
+          "score": 68,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 27,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "artificial intelligence",
+            "health"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "EU4H-2027-SANTE-01-PJ-01",
+          "title": "Call for proposals to support action for addressing health inequalities in people with intellectual and developmental disabilities across the EU, focusing on cardiovascular health (DG SANTE) - DP-g-26-09",
+          "score": 68,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 27,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "artificial intelligence",
+            "health"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "identifier": "EU4H-2027-SANTE-01-PJ-02",
+          "title": "Call for proposals to address the broader impacts of social media on health and well-being, focusing on the mental health of children and young people (DG SANTE) - DP-g-26-10",
+          "rank": 11,
+          "score": 68,
+          "blockReasons": [],
+          "topicHits": [
+            "health",
+            "digital health"
+          ]
+        },
+        {
+          "identifier": "EU4H-2027-SANTE-01-PJ-06",
+          "title": "Call for proposals to facilitate the use of emerging AI tools in primary care and the required health workforce skills (DG SANTE) - HS-g-26-16",
+          "rank": 12,
+          "score": 68,
+          "blockReasons": [],
+          "topicHits": [
+            "health",
+            "digital health"
+          ]
+        },
+        {
+          "identifier": "EU4H-2027-SANTE-01-PJ-07",
+          "title": "Call for proposals for European Health Data Space Readiness Package for secondary use of health data (DG SANTE) - DI-g-26-23",
+          "rank": 13,
+          "score": 68,
+          "blockReasons": [],
+          "topicHits": [
+            "health",
+            "digital health"
+          ]
+        },
+        {
+          "identifier": "EU4H-2027-SANTE-01-PJ-09",
+          "title": "Call for proposals for advancing Artificial Intelligence in healthcare through local performance assessment (DG SANTE) - DI-g-26-25",
+          "rank": 14,
+          "score": 68,
+          "blockReasons": [],
+          "topicHits": [
+            "artificial intelligence",
+            "health"
+          ]
+        },
+        {
+          "identifier": "EU4H-2027-SANTE-01-PJ-10",
+          "title": "Call for proposals for designing the ecosystem for multimodal Artificial Intelligence driven prevention and early detection of neurodegenerative diseases (DG SANTE) - DI-g-26-26",
+          "rank": 15,
+          "score": 68,
+          "blockReasons": [],
+          "topicHits": [
+            "artificial intelligence",
+            "health"
+          ]
+        }
+      ]
+    },
+    {
+      "profile": "P2-kobi",
+      "label": "KOBİ (yenilenebilir enerji)",
+      "lang": "tr",
+      "keywords": [
+        "yenilenebilir enerji",
+        "güneş enerjisi",
+        "enerji verimliliği",
+        "rüzgâr enerjisi",
+        "akıllı şebeke"
+      ],
+      "relevantTotal": 7,
+      "relevantTop10": 4,
+      "top10MeanScore": 0,
+      "medianScore": 0,
+      "gap": 0,
+      "scoredCalls": 300,
+      "blockedInTop10": 0,
+      "passed": false,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "CEF-E-2023-PCI-STUDIES",
+          "title": "Electricity, Gas, Smart Grids and CO₂ networks - Studies",
+          "score": 0,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 2,
+          "identifier": "CEF-E-2023-PCI-WORKS",
+          "title": "Electricity, Gas, Smart Grids and CO₂ networks - Works",
+          "score": 0,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 3,
+          "identifier": "CEF-T-2021-AFIFCOEN-UNITS",
+          "title": "Alternative Fuel Infrastructure Facility - Unit Contributions",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 4,
+          "identifier": "CEF-T-2021-AFIFCOEN-WORKS-LNG",
+          "title": "Alternative Fuel Infrastructure Facility - Works - LNG",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 5,
+          "identifier": "CEF-T-2021-AFIFCOEN-WORKS-ZE",
+          "title": "Alternative Fuel Infrastructure Facility - Works - Zero Emissions",
+          "score": 0,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 6,
+          "identifier": "CEF-T-2021-AFIFGEN-UNITS",
+          "title": "Alternative Fuel Infrastructure Facility - Unit Contributions",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 7,
+          "identifier": "CEF-T-2021-AFIFGEN-WORKS-LNG",
+          "title": "Alternative Fuel Infrastructure Facility - Works - LNG",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 8,
+          "identifier": "CEF-T-2021-AFIFGEN-WORKS-ZE",
+          "title": "Alternative Fuel Infrastructure Facility - Works - Zero Emissions",
+          "score": 0,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 9,
+          "identifier": "CEF-T-2023-MILMOB-WORKS",
+          "title": "Adaptation of the TEN-T to civilian-defence dual use - studies, works or mixed",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 10,
+          "identifier": "CERV-2023-CITIZENS-CIV",
+          "title": "Citizens’ engagement and participation",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        }
+      ],
+      "missedRelevant": [
+        {
+          "identifier": "DIGITAL-2023-DEPLOY-BESTUSE-TECH-04-ENERSAVING",
+          "title": "EU Energy saving reference framework",
+          "rank": 60,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "identifier": "HORIZON-CID-2027-01-01",
+          "title": "R&I in Support of the Clean Industrial Deal: Decarbonisation of energy intensive industries (IA) (Processes4Planet and Clean Steel partnerships)",
+          "rank": 218,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "identifier": "HORIZON-CID-2027-01-02",
+          "title": "R&I in Support of the Clean Industrial Deal: Clean Technologies for Climate Action",
+          "rank": 219,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        }
+      ]
+    },
+    {
+      "profile": "P2-kobi",
+      "label": "KOBİ (yenilenebilir enerji)",
+      "lang": "en",
+      "keywords": [
+        "renewable energy",
+        "solar",
+        "energy efficiency",
+        "wind energy",
+        "smart grid"
+      ],
+      "relevantTotal": 7,
+      "relevantTop10": 2,
+      "top10MeanScore": 46.7,
+      "medianScore": 0,
+      "gap": 46.7,
+      "scoredCalls": 300,
+      "blockedInTop10": 0,
+      "passed": false,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "HORIZON-BRIDGING-2027-01-12",
+          "title": "Large-Scale piloting of next-generation AI-driven digital platforms for a more affordable, secure and sustainable European energy system (IA) - Apply AI",
+          "score": 100,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 40,
+              "code": "KONU_ORTUSUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "renewable energy",
+            "energy efficiency",
+            "smart grid"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "ERASMUS-EDU-2027-CBHE-CROSS-REGIONAL",
+          "title": "Capacity Building in Higher Education: Cross-Regional",
+          "score": 68,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 27,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "renewable energy",
+            "energy efficiency"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "HORIZON-BRIDGING-2027-06-02",
+          "title": "Valorising Horizon project results via innovation ecosystems",
+          "score": 68,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 27,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "renewable energy",
+            "energy efficiency"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "CEF-E-2023-PCI-STUDIES",
+          "title": "Electricity, Gas, Smart Grids and CO₂ networks - Studies",
+          "score": 33,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 13,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "smart grid"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "CEF-E-2023-PCI-WORKS",
+          "title": "Electricity, Gas, Smart Grids and CO₂ networks - Works",
+          "score": 33,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 13,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "smart grid"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "DIGITAL-2023-CLOUD-AI-04-IPCEI-EXPLOIT",
+          "title": "Cloud IPCEI Exploitation office",
+          "score": 33,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 13,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "energy efficiency"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-CYBERAI",
+          "title": "Cybersecure tools, technologies and services relying on AI",
+          "score": 33,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 13,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "smart grid"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "ERASMUS-EDU-2027-CBHE-REGION-11",
+          "title": "Capacity Building in Higher Education: Caribbean",
+          "score": 33,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 13,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "renewable energy"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "ERASMUS-EDU-2027-CBHE-REGION-2",
+          "title": "Capacity Building in Higher Education: Neighbourhood East",
+          "score": 33,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 13,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "energy efficiency"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "HORIZON-BRIDGING-2027-01-10",
+          "title": "Autonomous Drive Ambition Cities (IA) - Apply AI",
+          "score": 33,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 13,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "smart grid"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "identifier": "HORIZON-CID-2027-01-01",
+          "title": "R&I in Support of the Clean Industrial Deal: Decarbonisation of energy intensive industries (IA) (Processes4Planet and Clean Steel partnerships)",
+          "rank": 12,
+          "score": 33,
+          "blockReasons": [],
+          "topicHits": [
+            "renewable energy"
+          ]
+        },
+        {
+          "identifier": "CEF-T-2021-AFIFCOEN-WORKS-ZE",
+          "title": "Alternative Fuel Infrastructure Facility - Works - Zero Emissions",
+          "rank": 16,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "identifier": "CEF-T-2021-AFIFGEN-WORKS-ZE",
+          "title": "Alternative Fuel Infrastructure Facility - Works - Zero Emissions",
+          "rank": 19,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "identifier": "DIGITAL-2023-DEPLOY-BESTUSE-TECH-04-ENERSAVING",
+          "title": "EU Energy saving reference framework",
+          "rank": 70,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "identifier": "HORIZON-CID-2027-01-02",
+          "title": "R&I in Support of the Clean Industrial Deal: Clean Technologies for Climate Action",
+          "rank": 220,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        }
+      ]
+    },
+    {
+      "profile": "P3-belediye",
+      "label": "Belediye (iklim / şehir)",
+      "lang": "tr",
+      "keywords": [
+        "iklim",
+        "kentsel",
+        "sürdürülebilir şehirler",
+        "belediye",
+        "yeşil altyapı"
+      ],
+      "relevantTotal": 10,
+      "relevantTop10": 2,
+      "top10MeanScore": 0,
+      "medianScore": 0,
+      "gap": 0,
+      "scoredCalls": 300,
+      "blockedInTop10": 0,
+      "passed": false,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "CEF-E-2023-PCI-STUDIES",
+          "title": "Electricity, Gas, Smart Grids and CO₂ networks - Studies",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 2,
+          "identifier": "CEF-E-2023-PCI-WORKS",
+          "title": "Electricity, Gas, Smart Grids and CO₂ networks - Works",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 3,
+          "identifier": "CEF-T-2021-AFIFCOEN-UNITS",
+          "title": "Alternative Fuel Infrastructure Facility - Unit Contributions",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 4,
+          "identifier": "CEF-T-2021-AFIFCOEN-WORKS-LNG",
+          "title": "Alternative Fuel Infrastructure Facility - Works - LNG",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 5,
+          "identifier": "CEF-T-2021-AFIFCOEN-WORKS-ZE",
+          "title": "Alternative Fuel Infrastructure Facility - Works - Zero Emissions",
+          "score": 0,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 6,
+          "identifier": "CEF-T-2021-AFIFGEN-UNITS",
+          "title": "Alternative Fuel Infrastructure Facility - Unit Contributions",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 7,
+          "identifier": "CEF-T-2021-AFIFGEN-WORKS-LNG",
+          "title": "Alternative Fuel Infrastructure Facility - Works - LNG",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 8,
+          "identifier": "CEF-T-2021-AFIFGEN-WORKS-ZE",
+          "title": "Alternative Fuel Infrastructure Facility - Works - Zero Emissions",
+          "score": 0,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 9,
+          "identifier": "CEF-T-2023-MILMOB-WORKS",
+          "title": "Adaptation of the TEN-T to civilian-defence dual use - studies, works or mixed",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "rank": 10,
+          "identifier": "CERV-2023-CITIZENS-CIV",
+          "title": "Citizens’ engagement and participation",
+          "score": 0,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 0,
+              "code": "KONU_ORTUSMUYOR"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": []
+        }
+      ],
+      "missedRelevant": [
+        {
+          "identifier": "CERV-2023-CITIZENS-TOWN-TT",
+          "title": "Town-Twinning",
+          "rank": 12,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "identifier": "CERV-2027-CITIZENS-TOWN-NT",
+          "title": "Networks of Towns",
+          "rank": 20,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "identifier": "DIGITAL-2023-CLOUD-AI-04-DEVELOPCITI",
+          "title": "Developing citiverse",
+          "rank": 53,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "identifier": "HORIZON-BRIDGING-2027-01-10",
+          "title": "Autonomous Drive Ambition Cities (IA) - Apply AI",
+          "rank": 207,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "identifier": "HORIZON-BRIDGING-2027-04-03",
+          "title": "Bringing innovative climate preparedness and resilience solutions closer to the market",
+          "rank": 213,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        }
+      ]
+    },
+    {
+      "profile": "P3-belediye",
+      "label": "Belediye (iklim / şehir)",
+      "lang": "en",
+      "keywords": [
+        "climate",
+        "urban",
+        "sustainable cities",
+        "municipality",
+        "green infrastructure"
+      ],
+      "relevantTotal": 10,
+      "relevantTop10": 4,
+      "top10MeanScore": 54,
+      "medianScore": 0,
+      "gap": 54,
+      "scoredCalls": 300,
+      "blockedInTop10": 0,
+      "passed": false,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "ERASMUS-EDU-2027-CBHE-CROSS-REGIONAL",
+          "title": "Capacity Building in Higher Education: Cross-Regional",
+          "score": 68,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 27,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "climate",
+            "urban"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "ERASMUS-EDU-2027-CBHE-REGION-2",
+          "title": "Capacity Building in Higher Education: Neighbourhood East",
+          "score": 68,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 27,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "climate",
+            "urban"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "ERASMUS-EDU-2027-CBHE-REGION-3",
+          "title": "Capacity Building in Higher Education: South Mediterranean",
+          "score": 68,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 27,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "climate",
+            "urban"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "HORIZON-BRIDGING-2027-04-03",
+          "title": "Bringing innovative climate preparedness and resilience solutions closer to the market",
+          "score": 68,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 27,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "climate",
+            "urban"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "HORIZON-CL2-2027-01-HERITAGE-06",
+          "title": "Future-proofing sustainable cultural tourism",
+          "score": 68,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 27,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "climate",
+            "urban"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "HORIZON-CL2-2027-01-TRANSFO-01",
+          "title": "Impact of access to nature-positive environments in promoting social cohesion and reducing inequalities in urban and peri-urban settings",
+          "score": 68,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 27,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "climate",
+            "urban"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "CERV-2023-CITIZENS-CIV",
+          "title": "Citizens’ engagement and participation",
+          "score": 33,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 13,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "climate"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "CERV-2023-CITIZENS-TOWN-TT",
+          "title": "Town-Twinning",
+          "score": 33,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 13,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "municipality"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "DIGITAL-2023-CLOUD-AI-04-DEVELOPCITI",
+          "title": "Developing citiverse",
+          "score": 33,
+          "relevant": true,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 13,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "urban"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "DIGITAL-2023-CLOUD-DATA-04-DIGIPASS",
+          "title": "Digital Product Passport",
+          "score": 33,
+          "relevant": false,
+          "knownWeight": 40,
+          "confident": false,
+          "criteria": [
+            {
+              "criterion": "country",
+              "state": "unknown",
+              "points": 0,
+              "code": "KISIT_KAYDI_YOK"
+            },
+            {
+              "criterion": "applicantType",
+              "state": "unknown",
+              "points": 0,
+              "code": "KAYIT_YOK"
+            },
+            {
+              "criterion": "trl",
+              "state": "unknown",
+              "points": 0,
+              "code": "TRL_BILINMIYOR"
+            },
+            {
+              "criterion": "topic",
+              "state": "scored",
+              "points": 13,
+              "code": "KONU_KISMEN"
+            }
+          ],
+          "blockReasons": [],
+          "topicHits": [
+            "climate"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "identifier": "HORIZON-BRIDGING-2027-01-10",
+          "title": "Autonomous Drive Ambition Cities (IA) - Apply AI",
+          "rank": 23,
+          "score": 33,
+          "blockReasons": [],
+          "topicHits": [
+            "urban"
+          ]
+        },
+        {
+          "identifier": "HORIZON-BRIDGING-2027-04-08",
+          "title": "Sustainability and resilience of climate projections and related data records for European and global science and policy",
+          "rank": 25,
+          "score": 33,
+          "blockReasons": [],
+          "topicHits": [
+            "climate"
+          ]
+        },
+        {
+          "identifier": "HORIZON-CL2-2024-HERITAGE-01-01",
+          "title": "New European Bauhaus – Innovative solutions for greener and fairer ways of life through arts and culture, architecture and design for all",
+          "rank": 30,
+          "score": 33,
+          "blockReasons": [],
+          "topicHits": [
+            "climate"
+          ]
+        },
+        {
+          "identifier": "CEF-T-2021-AFIFCOEN-WORKS-ZE",
+          "title": "Alternative Fuel Infrastructure Facility - Works - Zero Emissions",
+          "rank": 41,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        },
+        {
+          "identifier": "CEF-T-2021-AFIFGEN-WORKS-ZE",
+          "title": "Alternative Fuel Infrastructure Facility - Works - Zero Emissions",
+          "rank": 44,
+          "score": 0,
+          "blockReasons": [],
+          "topicHits": []
+        }
+      ]
+    }
+  ]
+}

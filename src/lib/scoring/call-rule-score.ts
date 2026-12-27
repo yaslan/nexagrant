@@ -1,0 +1,254 @@
+/**
+ * NG-628 (M0 Faz A) — rule-based fit of one open call against one tenant profile.
+ *
+ * Pure: no database, no I/O, no AI call. The score is a sum of four rules, each either
+ * scored, unknown or blocked:
+ *
+ *   country        25  the tenant's country is admitted by the call's eligible countries
+ *   applicant type 15  the tenant's organisation type is one the call names
+ *   TRL            20  the call's TRL is inside (or near) the tenant's TRL range
+ *   topic          40  profile keywords found in the call text (3 hits = full)
+ *
+ * Rules for what is not known:
+ *   - An unknown criterion is never a zero. It is left out of the score; the score is the
+ *     earned points over the weight of the criteria that were known (`knownWeight`).
+ *   - `confident` is true when the known weight is at least CONFIDENT_WEIGHT. A call that
+ *     is only known on one rule can still score 100, but it is not confident and ranks below.
+ *   - A blocked criterion (the call excludes the tenant) is not hidden: the call keeps its
+ *     score and carries the reason in `blockReasons`; ranking puts it after the others.
+ *
+ * The TRL term reuses `trlFit` (src/lib/scoring/trl-fit.ts) and the country term reuses
+ * `countryEligibilityTokens` (src/lib/calls-filters.ts), so the rules match the calls API.
+ * The M18 matcher (src/modules/m18/server/matching.ts) is not imported: its rules are
+ * the consultancy's client matching, a different question.
+ */
+
+import { countryEligibilityTokens } from '@/lib/calls-filters';
+import { callTrlRangeOf, trlFit } from '@/lib/scoring/trl-fit';
+
+export const CALL_RULE_SCORE_VERSION = 'call-rule-1';
+
+export const RULE_WEIGHTS = { country: 25, applicantType: 15, trl: 20, topic: 40 } as const;
+export type RuleCriterion = keyof typeof RULE_WEIGHTS;
+
+/** Keyword hits that earn the full topic weight (same as M18 `keywordsForFull`). */
+export const TOPIC_HITS_FOR_FULL = 3;
+
+/** Known weight from which a score counts as confident (0..100 scale). */
+export const CONFIDENT_WEIGHT = 50;
+
+export type CriterionState = 'scored' | 'unknown' | 'blocked';
+
+export interface CriterionResult {
+  criterion: RuleCriterion;
+  state: CriterionState;
+  points: number;
+  max: number;
+  /** Stable code, e.g. ULKE_UYGUN, KISIT_KAYDI_YOK. */
+  code: string;
+}
+
+export interface RuleProfile {
+  /** ISO 3166-1 alpha-2 of the tenant (`Tenant.country`). */
+  country: string | null;
+  /** OrgType enum name (`Tenant.orgType`), e.g. "UNIVERSITY". */
+  orgType: string | null;
+  /** `TenantProfile.trlRange` as [min, max]; null when the profile has none. */
+  trlRange: readonly [number, number] | null;
+  /** `TenantProfile.keywords`, in the language the tenant wrote them. */
+  keywords: readonly string[];
+}
+
+export interface RuleCall {
+  identifier: string;
+  title: string;
+  callTitle?: string | null;
+  /** As stored on `Topic.keywords`; may hold JSON-encoded lists (see normalizeKeywordList). */
+  keywords: readonly unknown[];
+  description?: string | null;
+  /** `Topic.eligibility.eligibleCountries`; null or [] = no restriction recorded. */
+  eligibleCountries: readonly string[] | null;
+  /** `Call.eligibleApplicantTypes`; [] = not recorded. */
+  eligibleApplicantTypes: readonly string[];
+  /** `Topic.trl`, 1..9 or null. */
+  trl: number | null;
+}
+
+export interface RuleScoreOptions {
+  /** Optional term glossary: folded profile keyword → English terms to try as well. */
+  glossary?: Readonly<Record<string, readonly string[]>>;
+}
+
+export interface RuleScore {
+  identifier: string;
+  /** 0..100 over the known weight; null when no criterion was known. */
+  score: number | null;
+  criteria: CriterionResult[];
+  knownWeight: number;
+  confident: boolean;
+  blocked: boolean;
+  blockReasons: string[];
+  /** Keyword hits behind the topic criterion (folded profile keywords that matched). */
+  topicHits: string[];
+}
+
+/** Lower-case, Turkish-aware, diacritics removed, one space between words. Used on both sides. */
+export function foldTerm(value: string): string {
+  return value
+    .toLocaleLowerCase('tr-TR')
+    .replace(/ı/g, 'i')
+    .normalize('NFD')
+    .replace(/\p{M}+/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * `Topic.keywords` is a text array, but the SEDIA adapter stores some topics' keyword list
+ * as one JSON-encoded string ('["a","b"]') — seen on 254 of 300 topics on 27.12.2026.
+ * This flattens both shapes, drops empty entries and the literal "[]".
+ */
+export function normalizeKeywordList(raw: readonly unknown[]): string[] {
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          for (const inner of parsed) if (typeof inner === 'string' && inner.trim()) out.push(inner.trim());
+        }
+        continue;
+      } catch {
+        // Not JSON after all: keep the text as one keyword below.
+      }
+    }
+    if (trimmed && trimmed !== '[]') out.push(trimmed);
+  }
+  return out;
+}
+
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Term at the start of a word: "city" matches "City networks", not "capacity". */
+function termInText(foldedText: string, foldedTerm: string): boolean {
+  if (!foldedTerm) return false;
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(foldedTerm)}`, 'u').test(foldedText);
+}
+
+/** Glossary keys and values folded the same way as the text, so "Yapay Zeka" and "yapay zeka" meet. */
+function foldedGlossary(glossary: RuleScoreOptions['glossary']): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [key, terms] of Object.entries(glossary ?? {})) {
+    const k = foldTerm(key);
+    out.set(k, [...(out.get(k) ?? []), ...terms.map(foldTerm).filter(Boolean)]);
+  }
+  return out;
+}
+
+function callText(call: RuleCall): string {
+  return foldTerm(
+    [call.title, call.callTitle ?? '', ...normalizeKeywordList(call.keywords), call.description ?? ''].join(' \n '),
+  );
+}
+
+const result = (
+  criterion: RuleCriterion,
+  state: CriterionState,
+  code: string,
+  points = 0,
+): CriterionResult => ({ criterion, state, points, max: RULE_WEIGHTS[criterion], code });
+
+function countryRule(profile: RuleProfile, call: RuleCall): CriterionResult {
+  if (!profile.country) return result('country', 'unknown', 'PROFIL_ULKE_YOK');
+  const listed = call.eligibleCountries ?? [];
+  if (listed.length === 0) return result('country', 'unknown', 'KISIT_KAYDI_YOK');
+  const admitted = countryEligibilityTokens(profile.country.toUpperCase()).some((token) => listed.includes(token));
+  return admitted
+    ? result('country', 'scored', 'ULKE_UYGUN', RULE_WEIGHTS.country)
+    : result('country', 'blocked', 'ULKE_UYGUN_DEGIL');
+}
+
+function applicantTypeRule(profile: RuleProfile, call: RuleCall): CriterionResult {
+  if (call.eligibleApplicantTypes.length === 0) return result('applicantType', 'unknown', 'KAYIT_YOK');
+  if (!profile.orgType) return result('applicantType', 'unknown', 'PROFIL_KURUM_YOK');
+  const wanted = profile.orgType.trim().toUpperCase();
+  const named = call.eligibleApplicantTypes.some((code) => code.trim().toUpperCase() === wanted);
+  return named
+    ? result('applicantType', 'scored', 'KURUM_TURU_UYGUN', RULE_WEIGHTS.applicantType)
+    : result('applicantType', 'blocked', 'KURUM_TURU_UYGUN_DEGIL');
+}
+
+function trlRule(profile: RuleProfile, call: RuleCall): CriterionResult {
+  if (!profile.trlRange) return result('trl', 'unknown', 'PROFIL_TRL_YOK');
+  const callRange = callTrlRangeOf(call.trl);
+  if (!callRange) return result('trl', 'unknown', 'TRL_BILINMIYOR');
+  // The profile edge nearest to the call's TRL; inside the range this is the TRL itself (factor 1).
+  const [lo, hi] = profile.trlRange;
+  const nearest = Math.min(Math.max(callRange[0], lo), hi);
+  const fit = trlFit(nearest, callRange);
+  const factor = fit.trlFactor ?? 0;
+  const points = Math.round(RULE_WEIGHTS.trl * factor);
+  return result('trl', 'scored', factor === 1 ? 'TRL_UYUMLU' : 'TRL_UYUMSUZ', points);
+}
+
+function topicRule(profile: RuleProfile, call: RuleCall, options: RuleScoreOptions): { rule: CriterionResult; hits: string[] } {
+  const keywords = [...new Set(profile.keywords.map(foldTerm).filter(Boolean))];
+  if (keywords.length === 0) return { rule: result('topic', 'unknown', 'PROFIL_ANAHTAR_YOK'), hits: [] };
+  const text = callText(call);
+  const glossary = foldedGlossary(options.glossary);
+  const hits = keywords.filter((keyword) => {
+    const candidates = [keyword, ...(glossary.get(keyword) ?? [])];
+    return candidates.some((term) => termInText(text, term));
+  });
+  const points = Math.round((RULE_WEIGHTS.topic * Math.min(hits.length, TOPIC_HITS_FOR_FULL)) / TOPIC_HITS_FOR_FULL);
+  const code = hits.length === 0 ? 'KONU_ORTUSMUYOR' : hits.length >= TOPIC_HITS_FOR_FULL ? 'KONU_ORTUSUYOR' : 'KONU_KISMEN';
+  return { rule: result('topic', 'scored', code, points), hits };
+}
+
+/** Scores one call for one profile. Pure. */
+export function scoreCallForProfile(
+  profile: RuleProfile,
+  call: RuleCall,
+  options: RuleScoreOptions = {},
+): RuleScore {
+  const topic = topicRule(profile, call, options);
+  const criteria: CriterionResult[] = [
+    countryRule(profile, call),
+    applicantTypeRule(profile, call),
+    trlRule(profile, call),
+    topic.rule,
+  ];
+  const known = criteria.filter((c) => c.state !== 'unknown');
+  const knownWeight = known.reduce((sum, c) => sum + c.max, 0);
+  const earned = criteria.reduce((sum, c) => sum + c.points, 0);
+  const blockReasons = criteria.filter((c) => c.state === 'blocked').map((c) => c.code);
+  return {
+    identifier: call.identifier,
+    score: knownWeight === 0 ? null : Math.round((earned / knownWeight) * 100),
+    criteria,
+    knownWeight,
+    confident: knownWeight >= CONFIDENT_WEIGHT,
+    blocked: blockReasons.length > 0,
+    blockReasons,
+    topicHits: topic.hits,
+  };
+}
+
+/**
+ * Order for the list: not blocked first; then confident; then higher score (null last);
+ * then identifier, so equal inputs always give the same order.
+ */
+export function compareRuleScores(a: RuleScore, b: RuleScore): number {
+  if (a.blocked !== b.blocked) return a.blocked ? 1 : -1;
+  if (a.confident !== b.confident) return a.confident ? -1 : 1;
+  const sa = a.score ?? -1;
+  const sb = b.score ?? -1;
+  if (sa !== sb) return sb - sa;
+  return a.identifier < b.identifier ? -1 : a.identifier > b.identifier ? 1 : 0;
+}
+
+export function rankRuleScores(scores: readonly RuleScore[]): RuleScore[] {
+  return [...scores].sort(compareRuleScores);
+}
