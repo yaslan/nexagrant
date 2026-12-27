@@ -43,10 +43,10 @@ pnpm jobs:enqueue -- <iş-adı> --force     # önceki elle eklenen iş kalıcı 
 `usage:<modül>` borçlarını bulur ve iade eder. Varsayılan **dry-run**; yazmak için `--apply`.
 
 - `--since` zorunlu: settle işaretinin devreye girdiği an. Bundan önceki teslim edilmiş işler işaretsizdir ve iade edilirdi.
-  Her modülün tabanı `settleFloor` ile gelir (`src/lib/ai-reservation-reconcile.ts`): M17/M18 için `SETTLE_MARKER_FLOOR`
-  (2026-12-08T10:07:31Z); genel modüller (M2/M6/M7/M9/M10) için `GENERIC_SETTLE_FLOOR`
-  (2026-12-16T21:15:00Z, NG-532). Bu tabandan önceki `--since` reddedilir; taban `null` olsaydı genel modüller hiç taranmazdı.
-  Taban, dev birleşme commit'inin zamanına (2026-12-09T07:44:14Z) ayarlanmamalı: dev canlı değildir ve canlı deploy'dan önce
+  Her modülün tabanı `settleFloor` ile gelir (`src/lib/ai-reservation-reconcile.ts`): M17/M18 için `SETTLE_MARKER_FLOOR`,
+  genel modüller (M2/M6/M7/M9/M10) için `GENERIC_SETTLE_FLOOR`; işaret aynı yayınla canlıya çıktığından ikisi de
+  2026-12-16T21:15:00Z. Bu tabandan önceki `--since` reddedilir; taban `null` olsaydı genel modüller hiç taranmazdı.
+  Taban, dev commit'inin ya da birleşmesinin zamanına (ör. 2026-12-08T10:07:31Z, 2026-12-09T07:44:14Z) ayarlanmamalı: dev canlı değildir ve canlı deploy'dan önce
   bir taban, canlıda teslim edilmiş işleri iade ettirebilir.
   Dayanak: işareti yazan ilk canlı sürüm `efe80899`; son süreci (worker) 2026-12-16 21:09:56.955 UTC'de başladı, taban
   bunun birkaç dakika sonrasıdır. Tabanı öne alma. Önce dry-run çıktısı incelenir; canlıda `--apply` ayrı onay ister

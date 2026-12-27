@@ -222,6 +222,7 @@ describe('generic generateCompletion reservations (NG-501)', () => {
 });
 
 describe('settle-marker floor per module (NG-501 B-1)', () => {
+  // The dev commit that introduced the marker: eight days before it was live.
   const MARKER = new Date('2026-12-08T10:07:31Z');
   const after = new Date('2026-12-08T12:00:00Z');
 
@@ -229,10 +230,11 @@ describe('settle-marker floor per module (NG-501 B-1)', () => {
     expect(() => assertSinceAllowed({ modules: ['M2'], since: MARKER }, null)).toThrow(/GENERIC_SETTLE_FLOOR is unset/);
   });
 
-  it('the production generic floor is after the live deploy that brought the marker (NG-532)', () => {
+  it('the production floors are after the live deploy that brought the marker (NG-532)', () => {
     // efe80899: the worker, the last process of that deploy, started at this instant.
     const lastProcessStarted = new Date('2026-12-16T21:09:56.955Z');
     expect(GENERIC_SETTLE_FLOOR!.getTime()).toBeGreaterThan(lastProcessStarted.getTime());
+    expect(SETTLE_MARKER_FLOOR.getTime()).toBeGreaterThan(lastProcessStarted.getTime());
   });
 
   it.each(['M2', 'M6', 'M7', 'M9', 'M10'])('%s: a since 1 ms before the production floor is refused, the floor itself accepted (NG-532)', (name) => {
@@ -251,17 +253,22 @@ describe('settle-marker floor per module (NG-501 B-1)', () => {
     expect(() => assertSinceAllowed({ modules: ['M2'], since: MARKER }, undefined as unknown as null)).toThrow(/GENERIC_SETTLE_FLOOR is unset/);
   });
 
-  it('accepts M18 with the same since (its floor is the M17/M18 marker)', () => {
-    expect(() => assertSinceAllowed({ modules: ['M18'], since: MARKER }, GENERIC_SETTLE_FLOOR)).not.toThrow();
+  it.each(['M17', 'M18'])('%s: the dev commit time is refused, the marker was not live yet', (name) => {
+    expect(() => assertSinceAllowed({ modules: [name], since: MARKER }, GENERIC_SETTLE_FLOOR)).toThrow(/before the settle marker of/);
   });
 
-  it('refuses M18 with a since before the M17/M18 marker', () => {
-    expect(() => assertSinceAllowed({ modules: ['M18'], since: new Date('2026-12-08T10:00:00Z') }, GENERIC_SETTLE_FLOOR)).toThrow(/before the settle marker of M18/);
+  it.each(['M17', 'M18'])('%s: 1 ms before the floor is refused, the floor itself accepted, with or without a generic floor', (name) => {
+    const justBefore = new Date(SETTLE_MARKER_FLOOR.getTime() - 1);
+    for (const generic of [GENERIC_SETTLE_FLOOR, null]) {
+      expect(() => assertSinceAllowed({ modules: [name], since: justBefore }, generic)).toThrow(/before the settle marker of/);
+      expect(() => assertSinceAllowed({ modules: [name], since: SETTLE_MARKER_FLOOR }, generic)).not.toThrow();
+    }
   });
 
   it('a mixed list is refused as soon as one generic module has no floor, or a later one', () => {
-    expect(() => assertSinceAllowed({ modules: ['M18', 'M10'], since: after }, null)).toThrow(/M10/);
-    expect(() => assertSinceAllowed({ modules: ['M18', 'M10'], since: after }, GENERIC_SETTLE_FLOOR)).toThrow(/M10/);
+    const later = new Date(SETTLE_MARKER_FLOOR.getTime() + 60_000);
+    expect(() => assertSinceAllowed({ modules: ['M18', 'M10'], since: SETTLE_MARKER_FLOOR }, null)).toThrow(/M10/);
+    expect(() => assertSinceAllowed({ modules: ['M18', 'M10'], since: SETTLE_MARKER_FLOOR }, later)).toThrow(/M10/);
   });
 
   it('with a generic floor set (after the NG-501 merge), M2 is refused before it and accepted after it', () => {
@@ -272,7 +279,6 @@ describe('settle-marker floor per module (NG-501 B-1)', () => {
 
   it('the generic floor does not leak to the M17/M18 floor', () => {
     expect(settleFloor('M18', new Date('2026-12-20T00:00:00Z'))).toEqual(SETTLE_MARKER_FLOOR);
-    expect(SETTLE_MARKER_FLOOR).toEqual(MARKER);
   });
 
   it('an unknown module has no floor and is refused', () => {
