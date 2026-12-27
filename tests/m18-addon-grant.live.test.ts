@@ -3,7 +3,7 @@ import { Role, type PrismaClient } from '@prisma/client';
 import { createDbClient } from '@/lib/db';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
-import { presentIds } from './helpers/teardown-guard';
+import { presentIds, requireId } from './helpers/teardown-guard';
 
 /**
  * NG-623 — M18 add-on grant, against the real database (sync and read side only; option C).
@@ -81,10 +81,11 @@ describe.skipIf(!reachable)('M18 add-on grant (live)', () => {
 
   afterAll(async () => {
     const db = admin!;
-    const ids = presentIds(ALL);
-    await db.addOn.deleteMany({ where: { tenantId: { in: ids } } });
-    await db.subscription.deleteMany({ where: { tenantId: { in: ids } } });
-    await db.tenant.deleteMany({ where: { id: { in: ids } } });
+    for (const id of presentIds(ALL)) {
+      await db.addOn.deleteMany({ where: { tenantId: requireId(id, 'tenantId') } });
+      await db.subscription.deleteMany({ where: { tenantId: requireId(id, 'tenantId') } });
+      await db.tenant.deleteMany({ where: { id: requireId(id, 'tenant.id') } });
+    }
     await Promise.all([admin?.$disconnect(), rls?.$disconnect()]);
   });
 
