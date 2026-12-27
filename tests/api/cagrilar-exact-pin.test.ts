@@ -40,7 +40,7 @@ vi.mock('@/lib/calls-topic-trl', () => ({
 }));
 
 import { GET } from '@/app/api/cagrilar/route';
-import { cagrilarCache } from '@/lib/cagrilar-cache';
+import { cagrilarCache, cagrilarWalkCache } from '@/lib/cagrilar-cache';
 
 const CALL = 'HORIZON-CL5-2027-D3-01';
 const EXACT = `${CALL}-05`;
@@ -59,7 +59,7 @@ const page1 = Array.from({ length: 20 }, (_, i) => topic(`OTHER-${i + 1}`));
 let testNo = 0;
 
 beforeEach(() => {
-  cagrilarCache.clear();
+  cagrilarCache.clear(); cagrilarWalkCache.clear();
   mocks.session.ok = true;
   mocks.session.userId = `pin-u-${++testNo}`;
   mocks.searchSedia.mockReset().mockResolvedValue({ totalResults: 500, pageNumber: 1, pageSize: 20, topics: page1, errors: [] });
@@ -76,8 +76,10 @@ describe('/api/cagrilar exact topic code on page 1 (NG-462 K-2)', () => {
     mocks.findTopicByIdentifier.mockResolvedValue({ status: 'found', topic: topic(EXACT) });
     const body = await (await get(`?q=${CALL}&page=1&lang=en`)).json();
     expect(body.topics[0].identifier).toBe(EXACT);
-    // SEDIA's 20 rows plus the pinned call: one more than the page size, still under the 50 cap.
-    expect(body.topics).toHaveLength(21);
+    // NG-641: the pin is the first row of the whole list (21 = SEDIA's 20 rows + the pinned call);
+    // page 1 keeps its 20 places, so the last SEDIA row moves to page 2 and nothing is listed twice.
+    expect(body.totalResults).toBe(21);
+    expect(body.topics).toHaveLength(20);
     expect(mocks.findTopicByIdentifier).toHaveBeenCalledWith(CALL, expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
 

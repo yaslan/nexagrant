@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { internalError } from '@/lib/api-error';
-import { SediaAdapter, type SediaSearchOptions, type SediaTopic } from '@/lib/adapters/sedia';
+import {
+  SediaAdapter,
+  type SediaSearchOptions,
+  type SediaSearchResult,
+  type SediaTopic,
+} from '@/lib/adapters/sedia';
 import { parseTopicCode } from '@/lib/calls/resolve-topic';
 import { pinExactFirst } from '@/lib/calls-relevance';
 import { translateTopicsBatch } from '@/lib/translation';
@@ -9,11 +14,13 @@ import { requireTenantApi } from '@/lib/tenant';
 import { ngGateResponse } from '@/lib/billing/nexagrant/route-gate';
 import { logger } from '@/lib/logger';
 import { UserWindowLimiter } from '@/lib/user-rate-limit';
-import { SEDIA_RESULT_WINDOW, clampSearchText } from '@/lib/calls-paging';
-import { cagrilarCache, searchCacheKey, shareInFlight } from '@/lib/cagrilar-cache';
+import { SEDIA_PAGE_SIZE, SEDIA_RESULT_WINDOW, clampSearchText } from '@/lib/calls-paging';
+import { cagrilarCache, cagrilarWalkCache, searchCacheKey, shareInFlight } from '@/lib/cagrilar-cache';
 import type { TopicStatusCode } from '@/lib/call-display';
 import { filterByEffectiveStatus, sediaStatusCodesFor, totalIsUpperBound } from '@/lib/calls-status-filter';
+import { buildFullCallList, pageSlice } from '@/lib/calls-full-list';
 import { lookupTopicTrl, withTopicTrl } from '@/lib/calls-topic-trl';
+import type { TtlCache } from '@/lib/ttl-cache';
 
 /**
  * The largest page this route asks SEDIA for. Every title on the page is
@@ -21,6 +28,12 @@ import { lookupTopicTrl, withTopicTrl } from '@/lib/calls-topic-trl';
  * calls per request (TASK-MUN66T2HM4A4E O-1).
  */
 const CAGRILAR_MAX_PAGE_SIZE = 50;
+
+/**
+ * SEDIA pages a whole-list walk may read: the full result window, so a walk
+ * never reads past what SEDIA will answer at all (NG-641).
+ */
+const SEDIA_WALK_MAX_PAGES = SEDIA_RESULT_WINDOW / SEDIA_PAGE_SIZE;
 
 /**
  * The highest page number a caller may ask for (FO-42). One request reads one
@@ -75,11 +88,28 @@ const limiter = new UserWindowLimiter(CAGRILAR_PER_USER_PER_MINUTE);
  * request signal: a visitor who closes the page must not turn the call into a
  * 503 for the others waiting on it (FO-204 A-1).
  */
-async function searchSediaAndRemember(cacheKey: string, options: SediaSearchOptions) {
+async function searchSediaAndRemember(
+  cache: TtlCache<SediaSearchResult>,
+  cacheKey: string,
+  options: SediaSearchOptions
+) {
   const result = await new SediaAdapter().searchSedia(options);
   const aborted = options.signal?.aborted ?? false;
-  if (!aborted && result.errors.length === 0) cagrilarCache.set(cacheKey, result);
+  if (!aborted && result.errors.length === 0) cache.set(cacheKey, result);
   return result;
+}
+
+/** 503 for "not one SEDIA page came back" — a 200 with no topics would read as "no calls match". */
+function sediaUnavailable() {
+  logger.warn('[API /api/cagrilar] SEDIA returned no page');
+  return internalError(
+    {
+      success: false,
+      error: 'sedia_unavailable',
+      message: 'The EU funding portal (SEDIA) did not answer in time. Please try again shortly.',
+    },
+    { status: 503, headers: { 'Retry-After': '30' } }
+  );
 }
 
 export async function GET(request: NextRequest) {
@@ -128,7 +158,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'page_out_of_window' }, { status: 400 });
     }
     const lang = (searchParams.get('lang') || searchParams.get('locale') || 'tr').toLowerCase();
-    
+
     // Status filter: 'OPEN', 'FORTHCOMING', 'CLOSED' or numeric codes ('31094501', '31094502', '31094503').
     // The requested statuses are the effective ones (a passed deadline is CLOSED); SEDIA is asked
     // for the codes that can produce them, and the rows are filtered below (NG-404 K2-2).
@@ -157,57 +187,99 @@ export async function GET(request: NextRequest) {
     const typeParam = searchParams.get('type') || '1';
     const types = typeParam.split(',').map(t => t.trim());
 
-    // The English SEDIA page is what gets remembered; translation runs on every
-    // request below, so a quota outage never leaves the list stuck in English.
-    const cacheKey = searchCacheKey({ text, page, pageSize, lang, statuses, frameworkProgrammes, types });
-    const result =
-      cagrilarCache.get(cacheKey) ??
-      (await shareInFlight(cacheKey, () =>
-        searchSediaAndRemember(cacheKey, {
-          text,
-          pageSize,
-          startPage: page,
-          maxPages: 1, // One SEDIA call per request: the page the caller asked for
-          statuses,
-          frameworkProgrammes,
-          types,
-          languages: [lang, 'en'],
-          signal: budget.signal,
-        })
-      ));
+    // A full topic code in the search text is looked up on its own, so the call shows on page 1
+    // (NG-462 K-2). The exact lookup is one SEDIA call that is not cached.
+    const exactCode = page === 1 ? parseTopicCode(text) : null;
 
-    // Not one page came back: SEDIA is down or slower than the budget. A 200
-    // with no topics would read as "no calls match", which is not what happened.
-    if (result.topics.length === 0 && result.errors.length > 0) {
-      logger.warn('[API /api/cagrilar] SEDIA returned no page', { firstError: result.errors[0] });
-      return internalError(
-        {
-          success: false,
-          error: 'sedia_unavailable',
-          message: 'The EU funding portal (SEDIA) did not answer in time. Please try again shortly.',
-        },
-        { status: 503, headers: { 'Retry-After': '30' } }
-      );
-    }
+    // The English SEDIA answer is what gets remembered; translation runs on every request below,
+    // so a quota outage never leaves the list stuck in English.
+    let rows: Array<SediaTopic & { status: TopicStatusCode }>;
+    let totalResults: number;
+    let totalIsUpper: boolean;
+    let partial: boolean;
+    let pageNumberOut: number;
+    let pageSizeOut: number;
 
-    // Keep only the rows whose effective status (a passed deadline reads CLOSED) was asked for,
-    // and send that status on. The total stays SEDIA's count, which is an upper bound whenever
-    // a row can be dropped (totalIsUpperBound).
-    let processedTopics = filterByEffectiveStatus(result.topics, requestedStatuses, new Date());
+    if (!requestedStatuses.includes('CLOSED')) {
+      // NG-641: the visitor sees every matching call, so the list is the whole SEDIA walk for this
+      // filter, read once, deduplicated, filtered by effective status and only then cut into pages.
+      // The total is the real count. A page change reuses the walk (cagrilarWalkCache).
+      const walkKey = searchCacheKey({ text, page: 0, pageSize: 0, lang, statuses, frameworkProgrammes, types });
+      const walk =
+        cagrilarWalkCache.get(walkKey) ??
+        (await shareInFlight(walkKey, () =>
+          searchSediaAndRemember(cagrilarWalkCache, walkKey, {
+            text,
+            pageSize: SEDIA_PAGE_SIZE,
+            startPage: 1,
+            maxPages: SEDIA_WALK_MAX_PAGES,
+            statuses,
+            frameworkProgrammes,
+            types,
+            languages: [lang, 'en'],
+            signal: budget.signal,
+          })
+        ));
 
-    // NG-462 K-2: a search that is a full topic code finds that call on page 1 even when SEDIA's
-    // relevance puts it on a later page. The exact lookup is one SEDIA call that is not cached.
-    // A call that is not found or SEDIA not answering leaves the page as it was.
-    if (page === 1) {
-      const code = parseTopicCode(text);
-      if (code) {
-        const exact = await exactTopicFor(code, signal);
+      if (walk.topics.length === 0 && walk.errors.length > 0) return sediaUnavailable();
+
+      // A walk with a failed or cut-off page is not the whole list: it is served, marked partial,
+      // and never remembered (searchSediaAndRemember keeps only whole walks). Its count is not exact.
+      // A walk that read fewer rows than SEDIA counted is missing pages even when no page reported an
+      // error: it is not the whole list either.
+      partial = walk.errors.length > 0 || walk.topics.length < walk.totalResults || walk.totalResults > SEDIA_RESULT_WINDOW;
+      let list = buildFullCallList(walk.topics, requestedStatuses, new Date());
+
+      if (exactCode) {
+        const exact = await exactTopicFor(exactCode, signal);
         const exactInStatus = exact ? filterByEffectiveStatus([exact], requestedStatuses, new Date())[0] ?? null : null;
-        processedTopics = pinExactFirst(processedTopics, exactInStatus, CAGRILAR_MAX_PAGE_SIZE);
+        list = pinExactFirst(list, exactInStatus, Number.POSITIVE_INFINITY);
       }
+
+      rows = pageSlice(list, page, pageSize);
+      totalResults = list.length;
+      totalIsUpper = partial;
+      pageNumberOut = page;
+      pageSizeOut = pageSize;
+    } else {
+      // CLOSED lists more than SEDIA's window allows to be walked, so they keep the one-page
+      // SEDIA call the calls page has always used, with the status filter applied to that page.
+      const cacheKey = searchCacheKey({ text, page, pageSize, lang, statuses, frameworkProgrammes, types });
+      const result =
+        cagrilarCache.get(cacheKey) ??
+        (await shareInFlight(cacheKey, () =>
+          searchSediaAndRemember(cagrilarCache, cacheKey, {
+            text,
+            pageSize,
+            startPage: page,
+            maxPages: 1, // One SEDIA call per request: the page the caller asked for
+            statuses,
+            frameworkProgrammes,
+            types,
+            languages: [lang, 'en'],
+            signal: budget.signal,
+          })
+        ));
+
+      if (result.topics.length === 0 && result.errors.length > 0) return sediaUnavailable();
+
+      // Keep only the rows whose effective status (a passed deadline reads CLOSED) was asked for.
+      // The total stays SEDIA's count, which is an upper bound whenever a row can be dropped.
+      rows = filterByEffectiveStatus(result.topics, requestedStatuses, new Date());
+      if (exactCode) {
+        const exact = await exactTopicFor(exactCode, signal);
+        const exactInStatus = exact ? filterByEffectiveStatus([exact], requestedStatuses, new Date())[0] ?? null : null;
+        rows = pinExactFirst(rows, exactInStatus, CAGRILAR_MAX_PAGE_SIZE);
+      }
+
+      partial = result.errors.length > 0;
+      totalResults = result.totalResults;
+      totalIsUpper = totalIsUpperBound(requestedStatuses);
+      pageNumberOut = result.pageNumber;
+      pageSizeOut = result.pageSize;
     }
 
-    const totalIsUpper = totalIsUpperBound(requestedStatuses);
+    let processedTopics = rows;
     let translated = false;
     let translationPartial = false;
 
@@ -248,10 +320,11 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      totalResults: result.totalResults,
+      totalResults,
       totalIsUpperBound: totalIsUpper,
-      pageNumber: result.pageNumber,
-      pageSize: result.pageSize,
+      partial,
+      pageNumber: pageNumberOut,
+      pageSize: pageSizeOut,
       topics: withTopicTrl(processedTopics, trlByIdentifier),
       translated,
       translationPartial,
@@ -274,4 +347,3 @@ export async function GET(request: NextRequest) {
     clearTimeout(budgetTimer);
   }
 }
-

@@ -159,7 +159,9 @@ describe('SediaAdapter.normalizeResult', () => {
 
 describe('SediaAdapter.fetchSediaTopics', () => {
   it('returns ok with topics for a well-formed payload', async () => {
-    globalThis.fetch = mockFetchJson(sediaFixture()) as unknown as typeof fetch;
+    // The one-row read is the whole list here: NG-641 makes a list whose total is larger than the
+    // pages read `error` (truncation), so the fixture's total is set to the one row it holds.
+    globalThis.fetch = mockFetchJson({ ...sediaFixture(), totalResults: 1 }) as unknown as typeof fetch;
 
     const result = await new SediaAdapter().fetchSediaTopics({ maxPages: 1, pageSize: 1 });
 

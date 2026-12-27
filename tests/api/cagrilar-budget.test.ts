@@ -37,10 +37,13 @@ vi.mock('@/lib/calls-topic-trl', async (importOriginal) => ({
 }));
 
 import { GET, CAGRILAR_BUDGET_MS } from '@/app/api/cagrilar/route';
-import { cagrilarCache } from '@/lib/cagrilar-cache';
+import { cagrilarCache, cagrilarWalkCache } from '@/lib/cagrilar-cache';
 
 // Each case starts with no remembered answers, so one case's search is never another's.
-beforeEach(() => cagrilarCache.clear());
+beforeEach(() => {
+  cagrilarCache.clear();
+  cagrilarWalkCache.clear();
+});
 
 const TOPIC = {
   identifier: 'HORIZON-CL5-2027-03-D5-06',

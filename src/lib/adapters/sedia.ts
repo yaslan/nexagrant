@@ -1,5 +1,6 @@
 import { logger } from '../logger';
-import { dedupeDeadlineStages } from '../call-deadline-stages';
+import { dedupeDeadlineStages, pickNextDeadline } from '../call-deadline-stages';
+import { SEDIA_PAGE_SIZE } from '../calls-paging';
 import { createAdapterAlert, reportSchemaDrift } from './alerts';
 import { UpstreamHttpError, withFetchRetry, type FetchRetryOptions } from './fetch-retry';
 import {
@@ -9,6 +10,7 @@ import {
   computeAgeInDays,
   type Deadline,
   detectLumpSum,
+  detectMultipleCutOff,
   detectTwoStage,
   type Eligibility,
   errorMessage,
@@ -45,6 +47,15 @@ export const SEDIA_SOURCE = 'sedia';
  * job) for as long as the socket stayed open (TASK-MUS7OVUMOJZP3).
  */
 export const SEDIA_TIMEOUT_MS = 10_000;
+
+/**
+ * Pages the nightly K1 run reads: 1 300 topics (bugün ~1 065). A larger SEDIA total is reported as
+ * an incomplete list, never cut silently (NG-641).
+ */
+export const K1_SEDIA_MAX_PAGES = 13;
+
+/** Longest the K1 SEDIA walk may take, retries included (NG-641 §6). */
+export const K1_SEDIA_TOTAL_BUDGET_MS = 15 * 60_000;
 
 /**
  * Sort sent with every search. Without one SEDIA answers the same query in a
@@ -234,6 +245,7 @@ export class SediaAdapter {
     let plannedOpeningDate = toIsoDate(firstOf(meta.plannedOpeningDate) ?? firstOf(meta.startDate));
     let budgetPerProjectCents: number | undefined;
     let isTwoStage = detectTwoStage(firstOf(meta.deadlineModel));
+    let isMultipleCutOff = detectMultipleCutOff(firstOf(meta.deadlineModel));
 
     // budgetOverview carries the authoritative deadline dates (17:00 Brussels),
     // the deadline model and the per-year budget.
@@ -245,6 +257,7 @@ export class SediaAdapter {
           for (const actions of Object.values(parsed.data.budgetTopicActionMap ?? {})) {
             for (const act of actions) {
               if (detectTwoStage(act.deadlineModel)) isTwoStage = true;
+              if (detectMultipleCutOff(act.deadlineModel)) isMultipleCutOff = true;
               if (act.plannedOpeningDate && !plannedOpeningDate) {
                 plannedOpeningDate = toIsoDate(act.plannedOpeningDate);
               }
@@ -275,7 +288,8 @@ export class SediaAdapter {
     // SEDIA repeats the same date once per budget action; one date is one stage row.
     // The two-stage flag comes only from the deadline model, never from the number of rows.
     const stages = dedupeDeadlineStages(deadlines);
-    const nextDeadlineAt = stages.length > 0 ? stages[0]!.at : null;
+    // NG-641: a multiple cut-off call stays open until its next round is past (pickNextDeadline).
+    const nextDeadlineAt = pickNextDeadline(stages, isMultipleCutOff, now);
 
     // The search payload already ships the topic description and the eligibility
     // conditions as HTML — no per-topic round-trip needed.
@@ -569,18 +583,45 @@ export class SediaAdapter {
    * so a dead SEDIA never takes the daily job down with it.
    */
   async fetchSediaTopics(options: SediaSearchOptions = {}): Promise<AdapterResult<SediaTopic>> {
+    const pageSize = options.pageSize ?? SEDIA_PAGE_SIZE;
+    const maxPages = options.maxPages ?? K1_SEDIA_MAX_PAGES;
     try {
-      const result = await this.searchSedia({ pageSize: 100, maxPages: 13, ...options });
+      // The whole walk, retries included, has one deadline (NG-641); a caller's own signal still applies.
+      const walkSignal = AbortSignal.timeout(K1_SEDIA_TOTAL_BUDGET_MS);
+      const result = await this.searchSedia({
+        ...options,
+        pageSize,
+        maxPages,
+        signal: options.signal ? AbortSignal.any([walkSignal, options.signal]) : walkSignal,
+      });
 
       await reportSchemaDrift(SEDIA_SOURCE, result.schemaDrift);
 
-      // Pagination died before any topic came back → treat as a source failure.
-      if (result.topics.length === 0 && result.errors.length > 0) {
-        return adapterError<SediaTopic>(
-          SEDIA_SOURCE,
-          result.errors[0] ?? 'SEDIA returned no topics',
-          result.schemaDrift
-        );
+      // NG-641: a list that is not whole is never reported as ok. A page that failed, the walk's
+      // deadline, or more topics than the pages read all make it incomplete.
+      const readLimit = pageSize * maxPages;
+      const incomplete =
+        result.errors[0] ??
+        (result.totalResults > readLimit
+          ? `SEDIA lists ${result.totalResults} topics; only ${readLimit} were read`
+          : null);
+
+      // Nothing came back and the walk failed → a source failure, as before.
+      if (incomplete !== null && result.topics.length === 0) {
+        return adapterError<SediaTopic>(SEDIA_SOURCE, incomplete, result.schemaDrift);
+      }
+
+      // Topics read before the cut are kept (the job writes what came back), but the source is
+      // `error`: its alert stays open and resolveAlerts does not run for it (NG-641).
+      if (incomplete !== null) {
+        return {
+          status: 'error',
+          source: SEDIA_SOURCE,
+          topics: result.topics,
+          topicsProcessed: result.topics.length,
+          reason: `SEDIA list incomplete: ${incomplete}`,
+          schemaDrift: result.schemaDrift,
+        };
       }
 
       return adapterOk(SEDIA_SOURCE, result.topics, result.schemaDrift);
