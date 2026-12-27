@@ -150,11 +150,11 @@ describe('e2e consent fixtures carry the current policy version', () => {
     });
   }
 
-  it('every seeded `time: new Date()` fixture names COOKIE_POLICY_VERSION', () => {
+  it('every seeded fixture dated now or one minute back names COOKIE_POLICY_VERSION', () => {
     const seeded: { file: string; version: string }[] = [];
     for (const file of specFiles(join(process.cwd(), 'tests', 'e2e'))) {
       // Whitespace-tolerant (Ö-5): a fixture written over several lines is still checked.
-      for (const match of readFileSync(file, 'utf8').matchAll(/time:\s*new Date\(\)\.toISOString\(\),\s*version:\s*'([^']+)'/g)) {
+      for (const match of readFileSync(file, 'utf8').matchAll(/time:\s*new Date\((?:Date\.now\(\)\s*-\s*60_000)?\)\.toISOString\(\),\s*version:\s*'([^']+)'/g)) {
         seeded.push({ file, version: match[1] ?? '' });
       }
     }
