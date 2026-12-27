@@ -160,7 +160,7 @@ add-rate-limit-window-purge.sql
 Canlı DB'de sıra (CI'daki `Prepare database` adımıyla aynı, `.github/workflows/ci.yml:99`):
 
 - [ ] 0. **Önce yedek** (§4.1) — geri dönüşün tek güvenli yolu.
-- [ ] 0b. **Yetim AI rezervasyonu (NG-510 B-1):** genel modüller (M2/M6/M7/M9/M10) için `pnpm jobs:ai-reserve-reconcile -- --apply` yalnız `GENERIC_SETTLE_FLOOR` canlı deploy zamanına ayarlandıktan sonra koşulur. Taban `null` iken genel modüller fail-closed reddedilir; bu madde o ayarın PR'ından önce `--apply` yasağını hatırlatır (`docs/INNGEST_SETUP.md`, "Yetim AI kredi rezervasyonları").
+- [ ] 0b. **Yetim AI rezervasyonu (NG-510 B-1):** genel modüller (M2/M6/M7/M9/M10) için `GENERIC_SETTLE_FLOOR` canlı deploy zamanına ayarlandı (2026-12-16T21:15:00Z, NG-532). `pnpm jobs:ai-reserve-reconcile -- --apply` canlıda ancak bu tabanı içeren sürüm yayındayken, dry-run çıktısı incelendikten ve ayrı onay alındıktan sonra koşulur (`docs/INNGEST_SETUP.md`, "Yetim AI kredi rezervasyonları").
 - [ ] 0c. **`AuditEvent(target, createdAt)` indeksi, `db push`'tan önce (NG-544).** 1. adımdan **önce**, sahip rolüyle:
   ```bash
   psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f prisma/migrations/add-audit-event-target-index.sql

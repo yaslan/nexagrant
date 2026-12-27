@@ -7,8 +7,8 @@
  * --since           REQUIRED. The rollout of the settle marker (settleAiReservation). Debits older than this
  *                   were never marked, so a delivered result from before it would look like an orphan.
  *                   Per module: must not be earlier than that module's settle-marker floor (settleFloor in
- *                   src/lib/ai-reservation-reconcile.ts). The generic modules (M2/M6/M7/M9/M10) have no floor
- *                   yet and are refused until GENERIC_SETTLE_FLOOR is set after the NG-501 merge.
+ *                   src/lib/ai-reservation-reconcile.ts). The generic modules (M2/M6/M7/M9/M10) start at
+ *                   GENERIC_SETTLE_FLOOR, the live deploy of their settle marker (NG-532).
  * --before-minutes  Debits younger than this may still be in flight and are skipped (default and minimum
  *                   MIN_IN_FLIGHT_MINUTES = the total call limit + retry overshoot + tail, NG-510).
  * --modules         Comma list of reserving modules (default M18). An unknown module is an error, never a

@@ -52,7 +52,7 @@ vi.mock('@/lib/env', async (importOriginal) => {
 const { aiCreditEntry } = await import('@/lib/billing/catalog');
 const { withTenant } = await import('@/lib/db');
 const llm = await import('@/lib/llm');
-const { reconcileAiReservations, MIN_IN_FLIGHT_MINUTES } = await import('@/lib/ai-reservation-reconcile');
+const { GENERIC_SETTLE_FLOOR, reconcileAiReservations, MIN_IN_FLIGHT_MINUTES } = await import('@/lib/ai-reservation-reconcile');
 const { reserveM18Action, releaseM18Action, settleM18Action } = await import('@/modules/m18/server/ai-credits');
 
 let admin: PrismaClient | undefined;
@@ -101,9 +101,9 @@ const WINDOW = () => ({
   before: new Date(Date.now() - 30 * MIN),
 });
 /**
- * The generic modules have no production settle floor yet (GENERIC_SETTLE_FLOOR = null, NG-501 B-1: the CLI
- * refuses them). The live test exercises the real settle write and the reconciler's M2 coverage, so it
- * injects a floor older than every fixture. Production still refuses the generic modules.
+ * WINDOW is relative to now, the production floor (GENERIC_SETTLE_FLOOR) is a fixed date. The tests that use
+ * WINDOW with a generic module inject a floor older than every fixture, so they do not depend on the machine's
+ * clock. The production floor has its own test below (NG-532).
  */
 const TEST_GENERIC_FLOOR = new Date('2026-01-01T00:00:00Z');
 
@@ -292,5 +292,28 @@ describe('generic generateCompletion reservations (NG-501)', () => {
     expect(second.orphans.map((o) => o.refId)).not.toContain(refId);
     expect(await balance(tenantId)).toBe(10);
     expect((await moves(tenantId)).length).toBe(2);
+  });
+
+  test('with the production floor, an open M2 debit from before it is not a candidate, one at it is (NG-532)', async () => {
+    if (!ready) return;
+    const floor = GENERIC_SETTLE_FLOOR!;
+    const tenantId = await makeTenant('m2-floor', 10);
+    const openDebitAt = async (createdAt: Date) => {
+      const refId = `M2:concept_note_draft:${randomUUID()}`;
+      await admin!.creditLedger.create({ data: { tenantId, delta: -1, reason: 'usage:M2', refId, createdAt } });
+      return refId;
+    };
+    const beforeFloor = await openDebitAt(new Date(floor.getTime() - 1));
+    const atFloor = await openDebitAt(floor);
+    const window = { since: floor, before: new Date(Date.now() - MIN_IN_FLIGHT_MINUTES * MIN - 1000) };
+
+    // No injected floor: this is the constant the CLI uses.
+    const dry = await reconcileAiReservations({ ...window, modules: ['M2'], apply: false });
+    const found = dry.orphans.map((o) => o.refId);
+    expect(found).toContain(atFloor);
+    expect(found).not.toContain(beforeFloor);
+    await expect(
+      reconcileAiReservations({ ...window, since: new Date(floor.getTime() - 1), modules: ['M2'], apply: false }),
+    ).rejects.toThrow(/before the settle marker of M2/);
   });
 });
