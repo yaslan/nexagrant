@@ -1,0 +1,38 @@
+{
+  "note": "NG-628 4. tur: bağımsız kurgu profiller (üçü de yeni). Anahtar kelimeler sözlük (tr-en-terms.ts) AÇILMADAN, bir kullanıcının yazacağı biçimde elle yazıldı. Kişisel veri, gerçek kuruluş ya da proje bilgisi yok. TRL aralığı kullanıcı beyanı değil, form varsayılanı gibi kurgusal bir aralıktır.",
+  "profiles": [
+    {
+      "id": "P4-tarim-kooperatif",
+      "label": "Tarım / gıda kooperatifi",
+      "country": "TR",
+      "orgType": "COOPERATIVE",
+      "trlRange": [5, 8],
+      "keywords": {
+        "tr": ["tarım", "gıda güvenliği", "organik tarım", "tarımsal üretim", "su tasarrufu", "hasat sonrası kayıp"],
+        "en": ["agriculture", "food safety", "organic farming", "agricultural production", "water saving", "post-harvest losses"]
+      }
+    },
+    {
+      "id": "P5-kultur-dernek",
+      "label": "Kültür-sanat derneği",
+      "country": "TR",
+      "orgType": "NGO",
+      "trlRange": [3, 6],
+      "keywords": {
+        "tr": ["kültür mirası", "sanat eğitimi", "dijital müze", "yaratıcı endüstriler", "festival", "kültürel çeşitlilik"],
+        "en": ["cultural heritage", "arts education", "digital museum", "creative industries", "festival", "cultural diversity"]
+      }
+    },
+    {
+      "id": "P6-lojistik-kobi",
+      "label": "Ulaşım / lojistik KOBİ",
+      "country": "TR",
+      "orgType": "SME",
+      "trlRange": [6, 9],
+      "keywords": {
+        "tr": ["lojistik", "toplu taşıma", "tedarik zinciri", "sürdürülebilir ulaşım", "depo otomasyonu", "elektrikli araç"],
+        "en": ["logistics", "public transport", "supply chain", "sustainable transport", "warehouse automation", "electric vehicle"]
+      }
+    }
+  ]
+}
