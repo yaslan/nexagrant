@@ -25,6 +25,24 @@ export function buildFullCallList<T extends { identifier: string; status: TopicS
   return filterByEffectiveStatus(dedupeByIdentifier(rows), requested, now);
 }
 
+/**
+ * Whether one SEDIA read is whole: no page failed, no shape drift was seen, and it holds at least the
+ * rows it should. One rule for both the route's `partial` flag and whether the read may be remembered
+ * (NG-641 I1, I2). `expectedRows` is what the read should hold: SEDIA's total for a walk, the page's
+ * share of that total for a single page.
+ */
+export function sediaReadIsWhole(
+  read: { errors: readonly string[]; schemaDrift: readonly string[]; topics: readonly unknown[] },
+  expectedRows: number,
+): boolean {
+  return read.errors.length === 0 && read.schemaDrift.length === 0 && read.topics.length >= expectedRows;
+}
+
+/** Rows a page holds when SEDIA counts `totalResults` and the page is `page` (1-based) of `pageSize`. */
+export function expectedPageRows(totalResults: number, page: number, pageSize: number): number {
+  return Math.max(0, Math.min(pageSize, totalResults - (page - 1) * pageSize));
+}
+
 /** One page (1-based) of an already complete list. Past the last page the slice is empty. */
 export function pageSlice<T>(list: readonly T[], page: number, pageSize: number): T[] {
   return list.slice((page - 1) * pageSize, page * pageSize);

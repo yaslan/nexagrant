@@ -96,6 +96,11 @@ export interface SediaSearchOptions extends Pick<FetchRetryOptions, 'attempts' |
   /** Per-page timeout; defaults to {@link SEDIA_TIMEOUT_MS}. */
   timeoutMs?: number;
   /**
+   * Pages after the first read at most this many at a time (NG-641 B1). The first page still goes
+   * first, since its total sets how many pages there are. The default 1 reads one page after another.
+   */
+  concurrency?: number;
+  /**
    * The caller's own deadline or cancellation. Once it fires, the page in
    * flight is abandoned and no further page is asked for.
    */
@@ -348,6 +353,7 @@ export class SediaAdapter {
       enrichFromTopicDetails = false,
       maxDetailFetches = 25,
       timeoutMs = SEDIA_TIMEOUT_MS,
+      concurrency = 1,
       attempts,
       backoffMs,
       signal,
@@ -364,131 +370,198 @@ export class SediaAdapter {
     }
 
     const queryObj = { bool: { must: mustConditions } };
+    const encodedText = encodeURIComponent(queryText);
 
     const topics: SediaTopic[] = [];
     const schemaDrift: string[] = [];
     const errors: string[] = [];
     const now = new Date();
     let totalResults = 0;
-    let pageNumber = startPage;
     let detailFetches = 0;
 
-    while (pageNumber < startPage + maxPages) {
-      if (signal?.aborted) {
-        errors.push(`Page ${pageNumber} not fetched: ${errorMessage(signal.reason)}`);
-        break;
+    interface PageRead {
+      rawResults: unknown[];
+      /** Undefined when the envelope did not match: the total is then unknown. */
+      totalResults?: number;
+      drift: string[];
+    }
+    type Outcome = { ok: true; read: PageRead } | { ok: false; message: string };
+
+    // One SEDIA page over HTTP, with retries and the envelope check. Throws on a transport or parse failure.
+    const fetchPage = async (pageNumber: number, pageSignal: AbortSignal | undefined): Promise<PageRead> => {
+      const searchUrl = `${this.baseUrl}?apiKey=${this.apiKey}&text=${encodedText}&pageSize=${pageSize}&pageNumber=${pageNumber}`;
+      const formData = new FormData();
+      formData.append(
+        'query',
+        new Blob([JSON.stringify(queryObj)], { type: 'application/json' }),
+        'query.json'
+      );
+      formData.append(
+        'sort',
+        new Blob([JSON.stringify(SEDIA_STABLE_SORT)], { type: 'application/json' }),
+        'sort.json'
+      );
+      formData.append(
+        'languages',
+        new Blob([JSON.stringify(languages)], { type: 'application/json' }),
+        'languages.json'
+      );
+
+      // A timeout ends up in the caller's catch like any other transport error: the pages already
+      // read are kept. The timeout is per try, so a retried page gets its full time again.
+      const data = await withFetchRetry(
+        `SediaAdapter page ${pageNumber}`,
+        async (): Promise<unknown> => {
+          const pageTimeout = AbortSignal.timeout(timeoutMs);
+          const response = await fetch(searchUrl, {
+            method: 'POST',
+            body: formData,
+            signal: pageSignal ? AbortSignal.any([pageTimeout, pageSignal]) : pageTimeout,
+          });
+          if (!response.ok) throw new UpstreamHttpError(response.status, response.statusText);
+          return response.json();
+        },
+        { attempts, backoffMs },
+        pageSignal
+      );
+
+      // Envelope check — a failure here is a real API contract change.
+      const envelope = SediaSearchEnvelopeSchema.safeParse(data);
+      const drift: string[] = [];
+      if (!envelope.success) {
+        drift.push(
+          `search envelope changed on page ${pageNumber}: ${envelope.error.issues
+            .slice(0, 3)
+            .map((i) => `${i.path.join('.') || '(root)'} ${i.message}`)
+            .join('; ')}`
+        );
       }
 
-      const encodedText = encodeURIComponent(queryText);
-      const searchUrl = `${this.baseUrl}?apiKey=${this.apiKey}&text=${encodedText}&pageSize=${pageSize}&pageNumber=${pageNumber}`;
+      const rawResults: unknown[] = envelope.success
+        ? envelope.data.results
+        : Array.isArray((data as { results?: unknown })?.results)
+          ? ((data as { results: unknown[] }).results)
+          : [];
 
+      return {
+        rawResults,
+        totalResults: envelope.success ? envelope.data.totalResults : undefined,
+        drift,
+      };
+    };
+
+    // One page, never throws: a failure comes back as the message the caller records.
+    const readOne = async (pageNumber: number, pageSignal: AbortSignal | undefined): Promise<Outcome> => {
+      if (pageSignal?.aborted) {
+        return { ok: false, message: `Page ${pageNumber} not fetched: ${errorMessage(pageSignal.reason)}` };
+      }
       logger.info(`[SediaAdapter] Fetching page ${pageNumber}/${maxPages}, size=${pageSize}`);
-
       try {
-        const formData = new FormData();
-        formData.append(
-          'query',
-          new Blob([JSON.stringify(queryObj)], { type: 'application/json' }),
-          'query.json'
-        );
-        formData.append(
-          'sort',
-          new Blob([JSON.stringify(SEDIA_STABLE_SORT)], { type: 'application/json' }),
-          'sort.json'
-        );
-        formData.append(
-          'languages',
-          new Blob([JSON.stringify(languages)], { type: 'application/json' }),
-          'languages.json'
-        );
-
-        // A timeout ends up in the catch below like any other transport error:
-        // pagination stops and the pages already read are returned.
-        // The timeout is per try, so a retried page gets its full time again.
-        const data = await withFetchRetry(
-          `SediaAdapter page ${pageNumber}`,
-          async (): Promise<unknown> => {
-            const pageTimeout = AbortSignal.timeout(timeoutMs);
-            const response = await fetch(searchUrl, {
-              method: 'POST',
-              body: formData,
-              signal: signal ? AbortSignal.any([pageTimeout, signal]) : pageTimeout,
-            });
-            if (!response.ok) throw new UpstreamHttpError(response.status, response.statusText);
-            return response.json();
-          },
-          { attempts, backoffMs },
-          signal
-        );
-
-        // Envelope check — a failure here is a real API contract change.
-        const envelope = SediaSearchEnvelopeSchema.safeParse(data);
-        if (!envelope.success) {
-          schemaDrift.push(
-            `search envelope changed on page ${pageNumber}: ${envelope.error.issues
-              .slice(0, 3)
-              .map((i) => `${i.path.join('.') || '(root)'} ${i.message}`)
-              .join('; ')}`
-          );
-        }
-
-        const rawResults: unknown[] = envelope.success
-          ? envelope.data.results
-          : Array.isArray((data as { results?: unknown })?.results)
-            ? ((data as { results: unknown[] }).results)
-            : [];
-
-        // The total is the same on every page, so the first page read supplies it.
-        // With a startPage above 1 that is not page 1 (FO-42).
-        if (pageNumber === startPage && envelope.success) {
-          totalResults = envelope.data.totalResults;
-        }
-
-        if (rawResults.length === 0) {
-          logger.info(`[SediaAdapter] No results on page ${pageNumber}, stopping pagination`);
-          break;
-        }
-
-        for (const item of rawResults) {
-          const shape = SediaRawResultSchema.safeParse(item);
-          if (!shape.success) {
-            schemaDrift.push(
-              `result missing required metadata: ${shape.error.issues
-                .slice(0, 2)
-                .map((i) => i.path.join('.'))
-                .join(', ')}`
-            );
-            continue;
-          }
-
-          try {
-            const topic = this.normalizeResult(shape.data as Record<string, unknown>, now);
-
-            if (
-              enrichFromTopicDetails &&
-              !topic.description &&
-              detailFetches < maxDetailFetches
-            ) {
-              detailFetches++;
-              const details = await this.fetchTopicDetails(topic.identifier);
-              if (details?.description) topic.description = details.description;
-              if (details?.eligibility?.restricted && !topic.eligibility.restricted) {
-                topic.eligibility = details.eligibility;
-              }
-            }
-
-            topics.push(topic);
-          } catch (itemErr) {
-            errors.push(`Topic normalize error: ${errorMessage(itemErr)}`);
-          }
-        }
-
-        pageNumber++;
+        return { ok: true, read: await fetchPage(pageNumber, pageSignal) };
       } catch (e) {
-        const msg = errorMessage(e);
         logger.error(`[SediaAdapter] Error on page ${pageNumber}:`, e);
-        errors.push(`Page ${pageNumber} fetch error: ${msg}`);
-        break;
+        return { ok: false, message: `Page ${pageNumber} fetch error: ${errorMessage(e)}` };
+      }
+    };
+
+    // Turns one page into topics, in page order. Returns false when the walk stops here (an empty page).
+    const takePage = async (pageNumber: number, read: PageRead): Promise<boolean> => {
+      schemaDrift.push(...read.drift);
+      // The total is the same on every page, so the first page read supplies it.
+      // With a startPage above 1 that is not page 1 (FO-42).
+      if (pageNumber === startPage && read.totalResults !== undefined) {
+        totalResults = read.totalResults;
+      }
+
+      if (read.rawResults.length === 0) {
+        logger.info(`[SediaAdapter] No results on page ${pageNumber}, stopping pagination`);
+        return false;
+      }
+
+      for (const item of read.rawResults) {
+        const shape = SediaRawResultSchema.safeParse(item);
+        if (!shape.success) {
+          schemaDrift.push(
+            `result missing required metadata: ${shape.error.issues
+              .slice(0, 2)
+              .map((i) => i.path.join('.'))
+              .join(', ')}`
+          );
+          continue;
+        }
+
+        try {
+          const topic = this.normalizeResult(shape.data as Record<string, unknown>, now);
+
+          if (
+            enrichFromTopicDetails &&
+            !topic.description &&
+            detailFetches < maxDetailFetches
+          ) {
+            detailFetches++;
+            const details = await this.fetchTopicDetails(topic.identifier);
+            if (details?.description) topic.description = details.description;
+            if (details?.eligibility?.restricted && !topic.eligibility.restricted) {
+              topic.eligibility = details.eligibility;
+            }
+          }
+
+          topics.push(topic);
+        } catch (itemErr) {
+          errors.push(`Topic normalize error: ${errorMessage(itemErr)}`);
+        }
+      }
+      return true;
+    };
+
+    const first = await readOne(startPage, signal);
+    if (!first.ok) {
+      errors.push(first.message);
+    } else if ((await takePage(startPage, first.read)) && maxPages > 1) {
+      if (concurrency <= 1) {
+        // Sequential (K1): one page after another until an empty page, an error or maxPages.
+        for (let pageNumber = startPage + 1; pageNumber < startPage + maxPages; pageNumber++) {
+          const outcome = await readOne(pageNumber, signal);
+          if (!outcome.ok) {
+            errors.push(outcome.message);
+            break;
+          }
+          if (!(await takePage(pageNumber, outcome.read))) break;
+        }
+      } else {
+        // Parallel (the calls route's whole walk, NG-641 B1). The first page's total says how many pages
+        // exist, so the rest are asked for `concurrency` at a time. Results are still taken in page order,
+        // so a topic listed twice keeps the same winner as the sequential walk. The first failed page stops
+        // every page not yet started, and its error is kept as the walk's error.
+        const knownPages =
+          first.read.totalResults === undefined ? 0 : Math.ceil(first.read.totalResults / pageSize);
+        const lastPage = Math.min(startPage + maxPages - 1, startPage + knownPages - 1);
+        const pages: number[] = [];
+        for (let pageNumber = startPage + 1; pageNumber <= lastPage; pageNumber++) pages.push(pageNumber);
+
+        const stop = new AbortController();
+        const pageSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+        const outcomes = new Map<number, Outcome>();
+        let next = 0;
+        const worker = async (): Promise<void> => {
+          while (next < pages.length) {
+            const pageNumber = pages[next++]!;
+            const outcome = await readOne(pageNumber, pageSignal);
+            outcomes.set(pageNumber, outcome);
+            if (!outcome.ok) stop.abort();
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(concurrency, pages.length) }, worker));
+
+        for (const pageNumber of pages) {
+          const outcome = outcomes.get(pageNumber);
+          if (!outcome) break;
+          if (!outcome.ok) {
+            errors.push(outcome.message);
+            break;
+          }
+          if (!(await takePage(pageNumber, outcome.read))) break;
+        }
       }
     }
 
@@ -498,9 +571,7 @@ export class SediaAdapter {
       });
     }
 
-    logger.info(
-      `[SediaAdapter] Total fetched: ${topics.length} topics across ${pageNumber - startPage} pages`
-    );
+    logger.info(`[SediaAdapter] Total fetched: ${topics.length} topics from start page ${startPage}`);
 
     return { totalResults, pageNumber: startPage, pageSize, topics, schemaDrift, errors };
   }

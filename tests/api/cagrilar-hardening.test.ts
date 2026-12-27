@@ -87,7 +87,7 @@ beforeEach(() => {
   mocks.session.ok = true;
   // A user per test, so the per-user limit below never leaks between tests.
   mocks.session.userId = `u-${++testNo}`;
-  mocks.searchSedia.mockReset().mockResolvedValue({ totalResults: 1, pageNumber: 1, pageSize: 20, topics: [TOPIC], errors: [] });
+  mocks.searchSedia.mockReset().mockResolvedValue({ totalResults: 1, pageNumber: 1, pageSize: 20, topics: [TOPIC], schemaDrift: [], errors: [] });
   mocks.translate.mockClear();
   mocks.topicUpsert.mockReset().mockResolvedValue({});
   mocks.lookupTopicTrl.mockReset().mockResolvedValue(new Map());

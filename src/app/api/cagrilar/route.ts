@@ -18,9 +18,16 @@ import { SEDIA_PAGE_SIZE, SEDIA_RESULT_WINDOW, clampSearchText } from '@/lib/cal
 import { cagrilarCache, cagrilarWalkCache, searchCacheKey, shareInFlight } from '@/lib/cagrilar-cache';
 import type { TopicStatusCode } from '@/lib/call-display';
 import { filterByEffectiveStatus, sediaStatusCodesFor, totalIsUpperBound } from '@/lib/calls-status-filter';
-import { buildFullCallList, pageSlice } from '@/lib/calls-full-list';
+import { buildFullCallList, expectedPageRows, pageSlice, sediaReadIsWhole } from '@/lib/calls-full-list';
 import { lookupTopicTrl, withTopicTrl } from '@/lib/calls-topic-trl';
+import { acquireSediaWalkSlot } from '@/lib/sedia-walk-gate';
 import type { TtlCache } from '@/lib/ttl-cache';
+
+/**
+ * Pages of one whole-list walk read at a time (NG-641 B1). Eleven pages one after another took about
+ * 21 s live, past the 20 s budget; four at a time finish inside it, and the first page still goes first.
+ */
+const SEDIA_WALK_CONCURRENCY = 4;
 
 /**
  * The largest page this route asks SEDIA for. Every title on the page is
@@ -84,6 +91,9 @@ const limiter = new UserWindowLimiter(CAGRILAR_PER_USER_PER_MINUTE);
  * budget or carrying a SEDIA error is not stored: the next visitor would be
  * served the gap for ten minutes.
  *
+ * "Whole" is the one rule sediaReadIsWhole (NG-641 I2): a read that stopped at an empty page, a bad
+ * envelope or a failed page is served as partial and never stored.
+ *
  * The shared call is bound to the budget only, never to the first caller's
  * request signal: a visitor who closes the page must not turn the call into a
  * 503 for the others waiting on it (FO-204 A-1).
@@ -91,12 +101,42 @@ const limiter = new UserWindowLimiter(CAGRILAR_PER_USER_PER_MINUTE);
 async function searchSediaAndRemember(
   cache: TtlCache<SediaSearchResult>,
   cacheKey: string,
-  options: SediaSearchOptions
+  options: SediaSearchOptions,
+  expectedRows: (read: SediaSearchResult) => number
 ) {
   const result = await new SediaAdapter().searchSedia(options);
   const aborted = options.signal?.aborted ?? false;
-  if (!aborted && result.errors.length === 0) cache.set(cacheKey, result);
+  if (!aborted && sediaReadIsWhole(result, expectedRows(result))) cache.set(cacheKey, result);
   return result;
+}
+
+/**
+ * The whole walk for one filter, read a few pages at a time, and only while a walk slot is free
+ * (NG-641 I3). A walk that cannot start before the budget ends answers with no pages, which the
+ * caller turns into the 503 it gives for any SEDIA outage.
+ */
+async function walkSediaWhole(walkKey: string, options: SediaSearchOptions, budgetSignal: AbortSignal) {
+  const slot = await acquireSediaWalkSlot(budgetSignal);
+  if (!slot) {
+    return {
+      totalResults: 0,
+      pageNumber: 1,
+      pageSize: options.pageSize ?? SEDIA_PAGE_SIZE,
+      topics: [],
+      schemaDrift: [],
+      errors: ['Walk not started: the request budget ran out while waiting for a SEDIA slot'],
+    } satisfies SediaSearchResult;
+  }
+  try {
+    return await searchSediaAndRemember(
+      cagrilarWalkCache,
+      walkKey,
+      { ...options, concurrency: SEDIA_WALK_CONCURRENCY },
+      (read) => read.totalResults
+    );
+  } finally {
+    slot.release();
+  }
 }
 
 /** 503 for "not one SEDIA page came back" — a 200 with no topics would read as "no calls match". */
@@ -208,26 +248,29 @@ export async function GET(request: NextRequest) {
       const walk =
         cagrilarWalkCache.get(walkKey) ??
         (await shareInFlight(walkKey, () =>
-          searchSediaAndRemember(cagrilarWalkCache, walkKey, {
-            text,
-            pageSize: SEDIA_PAGE_SIZE,
-            startPage: 1,
-            maxPages: SEDIA_WALK_MAX_PAGES,
-            statuses,
-            frameworkProgrammes,
-            types,
-            languages: [lang, 'en'],
-            signal: budget.signal,
-          })
+          walkSediaWhole(
+            walkKey,
+            {
+              text,
+              pageSize: SEDIA_PAGE_SIZE,
+              startPage: 1,
+              maxPages: SEDIA_WALK_MAX_PAGES,
+              statuses,
+              frameworkProgrammes,
+              types,
+              languages: [lang, 'en'],
+              signal: budget.signal,
+            },
+            budget.signal
+          )
         ));
 
       if (walk.topics.length === 0 && walk.errors.length > 0) return sediaUnavailable();
 
-      // A walk with a failed or cut-off page is not the whole list: it is served, marked partial,
-      // and never remembered (searchSediaAndRemember keeps only whole walks). Its count is not exact.
-      // A walk that read fewer rows than SEDIA counted is missing pages even when no page reported an
-      // error: it is not the whole list either.
-      partial = walk.errors.length > 0 || walk.topics.length < walk.totalResults || walk.totalResults > SEDIA_RESULT_WINDOW;
+      // A walk is whole only when it holds every row SEDIA counted and no page failed (NG-641 I1, I2).
+      // A partial walk is served with partial=true and is never remembered: its count is not exact,
+      // and the calls page says the list is incomplete.
+      partial = !sediaReadIsWhole(walk, walk.totalResults);
       let list = buildFullCallList(walk.topics, requestedStatuses, new Date());
 
       if (exactCode) {
@@ -248,17 +291,22 @@ export async function GET(request: NextRequest) {
       const result =
         cagrilarCache.get(cacheKey) ??
         (await shareInFlight(cacheKey, () =>
-          searchSediaAndRemember(cagrilarCache, cacheKey, {
-            text,
-            pageSize,
-            startPage: page,
-            maxPages: 1, // One SEDIA call per request: the page the caller asked for
-            statuses,
-            frameworkProgrammes,
-            types,
-            languages: [lang, 'en'],
-            signal: budget.signal,
-          })
+          searchSediaAndRemember(
+            cagrilarCache,
+            cacheKey,
+            {
+              text,
+              pageSize,
+              startPage: page,
+              maxPages: 1, // One SEDIA call per request: the page the caller asked for
+              statuses,
+              frameworkProgrammes,
+              types,
+              languages: [lang, 'en'],
+              signal: budget.signal,
+            },
+            (read) => expectedPageRows(read.totalResults, page, pageSize)
+          )
         ));
 
       if (result.topics.length === 0 && result.errors.length > 0) return sediaUnavailable();
@@ -272,7 +320,8 @@ export async function GET(request: NextRequest) {
         rows = pinExactFirst(rows, exactInStatus, CAGRILAR_MAX_PAGE_SIZE);
       }
 
-      partial = result.errors.length > 0;
+      // The same rule as the walk: a page that came back short or with drift is partial (NG-641 I2).
+      partial = !sediaReadIsWhole(result, expectedPageRows(result.totalResults, page, pageSize));
       totalResults = result.totalResults;
       totalIsUpper = totalIsUpperBound(requestedStatuses);
       pageNumberOut = result.pageNumber;

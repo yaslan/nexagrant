@@ -102,4 +102,44 @@ describe('GET /api/cagrilar — whole-list walk (NG-641)', () => {
     expect(status).toBe(503);
     expect(body.success).toBe(false);
   });
+
+  test('a walk that stopped short with no error is partial and not remembered (NG-641 I2)', async () => {
+    // The empty-page break in the adapter reports no error: 2 rows of SEDIA's 500 is the only sign.
+    mocks.searchSedia.mockResolvedValue(walk([topic('A'), topic('B')], 500));
+    const first = await call('status=OPEN&page=1&limit=20');
+    expect(first.body.partial).toBe(true);
+    await call('status=OPEN&page=1&limit=20');
+    expect(mocks.searchSedia).toHaveBeenCalledTimes(2);
+  });
+
+  test('a walk whose envelope drifted is partial and not remembered (NG-641 I1)', async () => {
+    // SEDIA dropped its total: the rows read are all there is, so the list cannot be called whole.
+    mocks.searchSedia.mockResolvedValue({
+      totalResults: 0,
+      pageNumber: 1,
+      pageSize: 100,
+      topics: [topic('A'), topic('B'), topic('C')],
+      schemaDrift: ['search envelope changed on page 1: totalResults Invalid input'],
+      errors: [],
+    });
+    const { body } = await call('status=OPEN&page=1&limit=20');
+    expect(body.partial).toBe(true);
+    await call('status=OPEN&page=1&limit=20');
+    expect(mocks.searchSedia).toHaveBeenCalledTimes(2);
+  });
+
+  test('a whole walk is remembered: the second visit with another page asks SEDIA nothing', async () => {
+    mocks.searchSedia.mockResolvedValue(walk([topic('A'), topic('B')], 2));
+    await call('status=OPEN&page=1&limit=1');
+    const again = await call('status=OPEN&page=2&limit=1');
+    expect(again.body.partial).toBe(false);
+    expect(again.body.topics.map((t: { identifier: string }) => t.identifier)).toEqual(['B']);
+    expect(mocks.searchSedia).toHaveBeenCalledTimes(1);
+  });
+
+  test('the walk reads its pages a few at a time', async () => {
+    mocks.searchSedia.mockResolvedValue(walk([topic('A')], 1));
+    await call('status=OPEN&page=1&limit=20');
+    expect(mocks.searchSedia.mock.calls[0]![0]).toMatchObject({ startPage: 1, concurrency: 4 });
+  });
 });
