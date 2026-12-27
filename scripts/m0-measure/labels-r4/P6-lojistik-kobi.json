@@ -1,0 +1,26 @@
+{
+  "profile": "P6-lojistik-kobi",
+  "labelledBy": "coe-gnd, title + description head read by hand, blind to scores, glossary and v2 code (4. tur)",
+  "pool": "474 active unique calls (fixtures/sedia-open-full-2026-12-27.json, deadlines not all passed at 2026-12-27T17:56Z)",
+  "rule": "relevant = yük ve yolcu taşımacılığı, lojistik ve tedarik zinciri, toplu taşıma, sürdürülebilir ulaşım ve mobilite, depo ve liman otomasyonu, karayolu taşıtlarının elektrifikasyonu ve şarjı. Ulaşımla ilgisi olmayan enerji/üretim = ilgisiz.",
+  "relevant": [
+    "HORIZON-BRIDGING-2027-01-10",
+    "HORIZON-CL3-2027-01-BM-03",
+    "HORIZON-CL5-2027-03-D5-03",
+    "HORIZON-CL5-2027-03-D5-04",
+    "HORIZON-CL5-2027-03-D5-05",
+    "HORIZON-CL5-2027-03-D5-06",
+    "HORIZON-CL5-2027-03-D5-14",
+    "HORIZON-CL5-2027-03-D5-16",
+    "HORIZON-CL5-2027-03-D5-17",
+    "HORIZON-CL5-2027-03-D5-18",
+    "HORIZON-CL5-2027-06-D6-04",
+    "HORIZON-CL5-2027-06-D6-05",
+    "HORIZON-CL5-2027-06-D6-08",
+    "HORIZON-MISS-2027-03-OCEAN-02",
+    "HORIZON-MISS-2027-03-OCEAN-03",
+    "HORIZON-MISS-2027-04-CIT-03",
+    "HORIZON-MISS-2027-04-CIT-CCRI-04",
+    "INNOVFUND-2026-MAR"
+  ]
+}
