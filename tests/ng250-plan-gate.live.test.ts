@@ -157,16 +157,17 @@ describe.skipIf(!reachable)('NG-250 plan gate, counters and status guard (live)'
   });
 
   it('gate: running trial → open; ended trial → NG_FEATURE_NOT_IN_PLAN; no row → open, not enrolled', async () => {
-    expect(await asTenant(T.trial, (tx) => ngFeatureGate(tx, OWNER(T.trial), 'search_calls', 'call_search', NOW))).toEqual({
+    // NG-657: `call_api` is the feature the free tier does not grant (`call_search` is granted there).
+    expect(await asTenant(T.trial, (tx) => ngFeatureGate(tx, OWNER(T.trial), 'search_calls', 'call_api', NOW))).toEqual({
       allowed: true,
       enrolled: true,
     });
-    expect(await asTenant(T.ended, (tx) => ngFeatureGate(tx, OWNER(T.ended), 'search_calls', 'call_search', NOW))).toEqual({
+    expect(await asTenant(T.ended, (tx) => ngFeatureGate(tx, OWNER(T.ended), 'search_calls', 'call_api', NOW))).toEqual({
       allowed: false,
       code: NG_GATE_CODES.notInPlan,
-      feature: 'call_search',
+      feature: 'call_api',
     });
-    expect(await asTenant(T.bare, (tx) => ngFeatureGate(tx, OWNER(T.bare), 'search_calls', 'call_search', NOW))).toEqual({
+    expect(await asTenant(T.bare, (tx) => ngFeatureGate(tx, OWNER(T.bare), 'search_calls', 'call_api', NOW))).toEqual({
       allowed: true,
       enrolled: false,
     });

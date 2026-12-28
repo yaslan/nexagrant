@@ -314,6 +314,22 @@ Bu adım yalnız dev/izole DB'de doğrulandı. Canlıya ancak patron onayıyla, 
 
 Geri alma: `add-regional-programs.down.sql` yalnız satır yokken çalışır; canlıda ajans satırları girildiyse önce dışa aktarılır.
 
+### 3.1b NG-657 ücretsiz plan çağrı listesi — canlıda KOŞULMADI (patron onayı bekliyor)
+
+Kod değişikliği: `ng-free` planına `call_search` (sınırsız) eklendi; Dış API'nin çağrı listesi ayrı `call_api` özelliğine taşındı (Temel ve üstü). Veri, NexaGrant kataloğundadır (`prisma/seed-data/nexagrant-catalog.ts`); bu tablo bir Prisma migration'ı değil, seed'dir. Bu yüzden canlıda yalnızca katalog seed'i koşulur:
+
+1. SIRA ZORUNLU: önce yeni kod yayınlanır, sonra katalog seed'i koşulur. Eski kod `/api/v1/calls` için de `call_search` kontrol eder; katalog önce gelirse ücretsiz kiracı eski kodda API'ye de erişir (açık). Kod yayını, seed'den önce doğrulanmalı.
+2. Canlı veritabanı sahip rolüyle (uygulama rolü `fabrika_app` değil, `DATABASE_URL` seed rolüne ayarlı):
+   ```bash
+   pnpm db:seed-nexagrant-catalog
+   ```
+   Beklenen son satır: `NexaGrant catalogue seeded (4 plans, 36 matrix cells, 16 price cells, 2 trial policies).` Eski katalogda 32 matris hücresi vardı; 36 olması 4 yeni hücrenin (ng-free `call_search` + ng-basic/pro/enterprise `call_api`) eklendiğini gösterir.
+3. Tekrar koşulabilir: dev'de iki kez koşuldu, iki çıktı da aynı; fiyat hücreleri yalnız eksikse eklenir, mevcut tutarlara dokunulmaz (16 → 16). Tam `db:seed` / `ops.sh seed` bu adım için KOŞULMAZ: `Plan` fiyatlarını varsayılana çevirir (bkz. 3.1a).
+4. Doğrulama (salt okuma, dev'de doğrulandı): `SELECT "planId", "featureKey", "limitValue" FROM "NgPlanFeature" WHERE "featureKey" IN ('call_search','call_api') ORDER BY 1,2;` → `ng-basic|call_api|`, `ng-basic|call_search|`, `ng-enterprise|call_api|`, `ng-enterprise|call_search|`, `ng-free|call_search|` (limit boş = sınırsız), `ng-pro|call_api|`, `ng-pro|call_search|`. `ng-free|call_api` satırı OLMAMALI.
+5. Canlı HTTP (yayın sonrası): deneme bitmiş ücretsiz bir kiracıyla `GET /api/cagrilar` 200; aynı kiracının API anahtarıyla `GET /api/v1/calls` 403 (`NG_FEATURE_NOT_IN_PLAN`, `call_api`).
+
+Geri alma (koşulmadı, sıra ters): önce eski katalog (`origin/dev` `prisma/seed-data/nexagrant-catalog.ts`) bu komutla seed edilir (veriden çıkan hücreler silinir: `ng-free` `call_search` kalkar), sonra eski kod yayınlanır. Yeni kod eski katalogla çalışırsa ekran ve API ücretsizde kapalı kalır; eski kod yeni katalogla çalışırsa API ücretsizde açılır, bu yüzden bu sıra kabul edilmez.
+
 ### 3.2 Geri dönüş — HAZIR (2 not)
 
 - Her düz dosyanın yanında `<ad>.down.sql`, klasörlünün yanında `down.sql` vardır; **ters sırayla, her dosya için bir çağrı** uygulanır. Komut (sahip rolüyle, §3.1 adım 3 ile aynı rol):

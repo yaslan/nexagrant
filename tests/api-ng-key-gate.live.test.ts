@@ -7,8 +7,9 @@ import { suiteHasDatabase } from './helpers/database-availability';
  *
  *   1. an NgSubscription whose trial has run out: on a platform plan that sells the feature the
  *      key authenticates; without a platform plan the M1 door refuses it first, and a tenant that
- *      keeps M1 from before a repackaging (grandfathered) meets the plan gate on call search:
- *      403 NG_FEATURE_NOT_IN_PLAN (the end plan ng-free does not grant it);
+ *      keeps M1 from before a repackaging (grandfathered) meets the plan gate on the API call list
+ *      (`call_api`, NG-657): 403 NG_FEATURE_NOT_IN_PLAN (the end plan ng-free does not grant it;
+ *      the screen list `call_search` is open on ng-free, so the key route is what refuses);
  *   2. the same tenant while the trial runs: the key authenticates (ng-pro grants partner_search);
  *   3. a tenant with no NgSubscription row: unchanged, the key authenticates (K-584603 = A).
  *
@@ -24,7 +25,8 @@ const suffix = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const HAS_DB = await suiteHasDatabase('api-ng-key-gate.live');
 
 const PARTNER_SEARCH = { action: 'view_partner_search', feature: 'partner_search' } as const;
-const CALL_SEARCH = { action: 'search_calls', feature: 'call_search' } as const;
+// NG-657: the key door of /api/v1/calls is `call_api`; `call_search` is the screen's list only.
+const CALL_API = { action: 'search_calls', feature: 'call_api' } as const;
 const DAY = 86_400_000;
 
 describe.skipIf(!HAS_DB)('/api/v1 NexaGrant plan gate on the API-key door (live DB)', () => {
@@ -79,10 +81,10 @@ describe.skipIf(!HAS_DB)('/api/v1 NexaGrant plan gate on the API-key door (live 
 
   const dropPlatformPlan = () => prisma.subscription.deleteMany({ where: { tenantId: requireId(tenantId, 'tenantId') } });
 
-  it('NG-639: platform Pro, trial run out: the key authenticates for partner and call search', async () => {
+  it('NG-639: platform Pro, trial run out: the key authenticates for partner search and the API call list', async () => {
     await trial(new Date(Date.now() - 1 * DAY));
     expect((await call()).authenticated).toBe(true);
-    expect((await call(CALL_SEARCH)).authenticated).toBe(true);
+    expect((await call(CALL_API)).authenticated).toBe(true);
   });
 
   it('no platform plan, trial run out: the M1 door refuses the key', async () => {
@@ -106,7 +108,7 @@ describe.skipIf(!HAS_DB)('/api/v1 NexaGrant plan gate on the API-key door (live 
     expect(res.authenticated).toBe(true);
   });
 
-  it('the gate is per route: grandfathered M1 without a platform plan opens partner search, not call search', async () => {
+  it('the gate is per route: grandfathered M1 without a platform plan opens partner search, not the API call list', async () => {
     await trial(new Date(Date.now() - 1 * DAY));
     await dropPlatformPlan();
     await prisma.moduleState.updateMany({
@@ -114,13 +116,13 @@ describe.skipIf(!HAS_DB)('/api/v1 NexaGrant plan gate on the API-key door (live 
       data: { grandfathered: true },
     });
     expect((await call()).authenticated).toBe(true);
-    const res = await call(CALL_SEARCH);
+    const res = await call(CALL_API);
     expect(res.authenticated).toBe(false);
     if (res.authenticated) return;
     expect(await res.errorResponse.json()).toEqual({
       error: 'Forbidden',
       code: 'NG_FEATURE_NOT_IN_PLAN',
-      feature: 'call_search',
+      feature: 'call_api',
     });
   });
 });

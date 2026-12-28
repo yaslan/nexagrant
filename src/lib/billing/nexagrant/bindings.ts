@@ -183,7 +183,7 @@ export interface NgKeyRoute {
 const PARTNER_KEY_ACTION = 'view_partner_search' as const;
 
 export const NG_KEY_ROUTES: readonly NgKeyRoute[] = [
-  { door: 'api', file: 'src/app/api/v1/calls/route.ts', feature: 'call_search', action: 'search_calls' },
+  { door: 'api', file: 'src/app/api/v1/calls/route.ts', feature: 'call_api', action: 'search_calls' },
   { door: 'api', file: 'src/app/api/v1/partners/route.ts', feature: 'partner_search', action: PARTNER_KEY_ACTION },
   { door: 'api', file: 'src/app/api/v1/partners/[pic]/route.ts', feature: 'partner_search', action: PARTNER_KEY_ACTION },
   { door: 'api', file: 'src/app/api/v1/partners/leaders/route.ts', feature: 'partner_search', action: PARTNER_KEY_ACTION },

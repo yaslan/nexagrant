@@ -10,21 +10,22 @@ import type { TenantTx } from '@/lib/db';
 import type { Action } from '@/lib/rbac';
 import { PLAN_GRANTS } from '@/lib/billing/catalog';
 import { INTERNAL_PLAN_CHOICES } from '@/lib/billing/internal-plan';
-import { NG_ROUTE_BINDINGS } from './bindings';
+import { NG_KEY_ROUTES, NG_ROUTE_BINDINGS } from './bindings';
 import type { NgFeatureKey } from './features';
 import { NG_GATE_CODES, ngFeatureGate } from './gate';
 import { PLATFORM_PLAN_FEATURES } from './platform-features';
 
 const ACTIONS: Record<(typeof PLATFORM_PLAN_FEATURES)[number], Action> = {
   call_search: 'search_calls',
+  call_api: 'search_calls',
   partner_search: 'view_partner_search',
   similar_projects: 'view_partner_search',
 };
 const FEATURES = Object.keys(ACTIONS) as (keyof typeof ACTIONS)[];
 
 const NOTHING: readonly NgFeatureKey[] = [];
-const CALLS: readonly NgFeatureKey[] = ['call_search'];
-const ALL: readonly NgFeatureKey[] = ['call_search', 'partner_search', 'similar_projects'];
+const CALLS: readonly NgFeatureKey[] = ['call_search', 'call_api'];
+const ALL: readonly NgFeatureKey[] = ['call_search', 'call_api', 'partner_search', 'similar_projects'];
 const EXPECTED: Record<string, readonly NgFeatureKey[]> = {
   free: NOTHING,
   basic: CALLS,
@@ -102,7 +103,10 @@ describe('platform plan × gated feature, registration trial over (NG-639)', () 
   });
 
   it('the table covers every feature a route or page is gated by', () => {
-    const bound = [...new Set(NG_ROUTE_BINDINGS.map((b) => b.feature))].sort();
+    // Session routes and API key doors both gate a feature (NG-657: `call_api` is a key door only).
+    const bound = [
+      ...new Set([...NG_ROUTE_BINDINGS.map((b) => b.feature), ...NG_KEY_ROUTES.flatMap((k) => (k.feature ? [k.feature] : []))]),
+    ].sort();
     expect([...FEATURES].sort()).toEqual(bound);
     expect([...PLATFORM_PLAN_FEATURES].sort()).toEqual(bound);
   });

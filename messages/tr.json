@@ -6774,6 +6774,7 @@
       "org_profile": "Kurum profili",
       "eligibility_check": "Uygunluk kontrolü",
       "call_search": "Çağrı arama ve uygunluk filtresi",
+      "call_api": "Dış API: çağrı listesi",
       "trl_score": "TRL uyum puanı",
       "apply_decision": "Başvur / vazgeç kaydı",
       "newsletter": "Uygun çağrı bülteni",

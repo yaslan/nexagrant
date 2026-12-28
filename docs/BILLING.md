@@ -471,8 +471,8 @@ NexaGrant'ın kendi plan kataloğu Fabrika merdiveninden (§1) ayrıdır (K-5841
 
 | Plan | id | Satılır mı | Kapsam (S1) |
 |---|---|---|---|
-| Ücretsiz Kontrol | `ng-free` | hayır (fallback) | kurum profili; uygunluk kontrolü ayda 3; 1 koltuk* |
-| Temel | `ng-basic` | evet | + çağrı arama, sınırsız uygunluk, TRL, başvur/vazgeç kararı, bülten; 2 koltuk |
+| Ücretsiz Kontrol | `ng-free` | hayır (fallback) | kurum profili; uygunluk kontrolü ayda 3; çağrı listesi (ekran, sınırsız, NG-657); 1 koltuk* |
+| Temel | `ng-basic` | evet | + Dış API: çağrı listesi (`/api/v1/calls`), sınırsız uygunluk, TRL, başvur/vazgeç kararı, bülten; 2 koltuk |
 | Profesyonel | `ng-pro` | evet | + partner arama, outreach, benzer projeler; 5 koltuk; YZ yazım ayda 50 |
 | Kurumsal | `ng-enterprise` | hayır (S2, ön kayıt) | Profesyonel kapsamı; sınırsız koltuk; YZ ayda 300 |
 
@@ -480,6 +480,7 @@ NexaGrant'ın kendi plan kataloğu Fabrika merdiveninden (§1) ayrıdır (K-5841
 
 - **Deneme:** 14 gün Profesyonel; kurum tipi `MUNICIPALITY` ise 30 gün. Kart istenmez. Bitince Ücretsiz Kontrol'e düşer (K-584180 = A).
 - **İki plan kaydı, tek kapı (NG-639):** Her kiracı kayıtta deneme satırı (`NgSubscription`) alır. Deneme bitince kapı, §1 merdivenindeki canlı plana (`getEntitlements`: Stripe, sözleşme, pilot ya da dahili atama) da bakar: çağrı arama Basic ve üstünde, ortak arama ve benzer projeler M1'i tam veren planda (Pro ve üstü ya da M1 eklentisi) açıktır. Sınırlı M1 (Discover, Basic, TTO Edition) bunları açmaz. Kural `src/lib/billing/nexagrant/platform-features.ts`'te. Aylık YZ yazım sayacı da canlı planda (Basic ve üstü) uygulanmaz; orada sınır planın aylık kredisidir. Koltuk sayacı bu kuralın dışındadır.
+- **Çağrı listesi ekranı ve Dış API ayrımı (NG-657):** Ekrandaki çağrı listesi (`/api/cagrilar`, özellik `call_search`) her katmanda açık, Ücretsiz Kontrol dahil. Dış API'nin çağrı listesi (`/api/v1/calls` ve API anahtarı, özellik `call_api`) yalnızca ücretli katmanlarda açık; Ücretsiz Kontrol'de kapalı kalır. Ortak arama ve benzer projeler bu değişiklikten etkilenmez. Platform planı (`platform-features.ts`) `call_api`'yi `call_search` ile aynı kuralla (deneme dışı) açar. Fiyat ve kredi değişmedi.
 - **Fiyat:** Hücreler TRY ve EUR, yıllık ve aylık olarak açıldı (K-584156 = A). **Tutar yok:** NG-57 kartı tutar üretmiyor, tutarlar mali müşavir onayını bekliyor. Tutarı NULL olan hücre satın alınamaz.
 - **Kararlaştırılmayanlar:** Para birimi seçim kuralı (NG-244 §3) ve TL ödeme sağlayıcısı (§3.3). Ödeme entegrasyonu NG-57 kapsamında değil.
 - **Başarı primi** bu katalogda yer almaz ve uygun maliyet olarak modellenmez (§5).

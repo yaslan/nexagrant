@@ -28,6 +28,8 @@ export interface PlatformEntitlement {
 /** The gated features a platform plan can open; any other feature is the NexaGrant plan's alone. */
 export const PLATFORM_PLAN_FEATURES = [
   'call_search',
+  // NG-657: the API's call list keeps the platform plan it had as `call_search` (above Discover).
+  'call_api',
   'partner_search',
   'similar_projects',
 ] as const satisfies readonly NgFeatureKey[];
@@ -44,6 +46,7 @@ export function platformPlanMetersAi(entitlement: Pick<PlatformEntitlement, 'pla
 export function platformPlanGrants(entitlement: PlatformEntitlement, feature: NgFeatureKey): boolean {
   switch (feature) {
     case 'call_search':
+    case 'call_api':
       return entitlement.planId !== FALLBACK_PLAN_ID;
     case 'partner_search':
     case 'similar_projects':
