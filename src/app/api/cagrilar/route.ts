@@ -125,6 +125,8 @@ async function walkSediaWhole(walkKey: string, options: SediaSearchOptions, budg
       topics: [],
       schemaDrift: [],
       errors: ['Walk not started: the request budget ran out while waiting for a SEDIA slot'],
+      rowsRead: 0,
+      duplicatesDropped: 0,
     } satisfies SediaSearchResult;
   }
   try {

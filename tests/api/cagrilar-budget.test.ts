@@ -57,6 +57,7 @@ const ok = (topics: unknown[], errors: string[] = []) => ({
   pageNumber: 1,
   pageSize: 20,
   topics,
+  rowsRead: topics.length,
   schemaDrift: [],
   errors,
 });

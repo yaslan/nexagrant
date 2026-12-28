@@ -38,7 +38,7 @@ const topic = (identifier: string) => ({
 });
 
 function walk(topics: unknown[], totalResults: number, errors: string[] = []) {
-  return { totalResults, pageNumber: 1, pageSize: 100, topics, schemaDrift: [], errors };
+  return { totalResults, pageNumber: 1, pageSize: 100, topics, rowsRead: topics.length, schemaDrift: [], errors };
 }
 
 async function call(query: string) {
@@ -119,6 +119,7 @@ describe('GET /api/cagrilar — whole-list walk (NG-641)', () => {
       pageNumber: 1,
       pageSize: 100,
       topics: [topic('A'), topic('B'), topic('C')],
+      rowsRead: 3,
       schemaDrift: ['search envelope changed on page 1: totalResults Invalid input'],
       errors: [],
     });

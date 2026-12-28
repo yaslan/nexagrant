@@ -7,25 +7,26 @@ import { expectedPageRows, sediaReadIsWhole } from '@/lib/calls-full-list';
 
 const ok = { errors: [], schemaDrift: [] } as const;
 
+// `rowsRead` is the raw row count read before duplicates are settled (NG-647 B-1).
 describe('sediaReadIsWhole (NG-641 I1, I2)', () => {
   test('every row read and no error or drift: whole', () => {
-    expect(sediaReadIsWhole({ ...ok, topics: [1, 2, 3] }, 3)).toBe(true);
+    expect(sediaReadIsWhole({ ...ok, rowsRead: 3 }, 3)).toBe(true);
   });
 
   test('fewer rows than SEDIA counted (an empty page cut the walk): not whole, even with no error', () => {
-    expect(sediaReadIsWhole({ ...ok, topics: [1, 2] }, 500)).toBe(false);
+    expect(sediaReadIsWhole({ ...ok, rowsRead: 2 }, 500)).toBe(false);
   });
 
   test('a failed page is not whole, even when every row of the pages read came back', () => {
-    expect(sediaReadIsWhole({ errors: ['Page 5 fetch error: 500'], schemaDrift: [], topics: [1, 2, 3] }, 3)).toBe(false);
+    expect(sediaReadIsWhole({ errors: ['Page 5 fetch error: 500'], schemaDrift: [], rowsRead: 3 }, 3)).toBe(false);
   });
 
   test('schema drift is not whole: a missing total or a dropped row is a contract change, not a complete list', () => {
-    expect(sediaReadIsWhole({ errors: [], schemaDrift: ['search envelope changed'], topics: [1] }, 1)).toBe(false);
+    expect(sediaReadIsWhole({ errors: [], schemaDrift: ['search envelope changed'], rowsRead: 1 }, 1)).toBe(false);
   });
 
   test('an empty read that SEDIA counted as empty is whole', () => {
-    expect(sediaReadIsWhole({ ...ok, topics: [] }, 0)).toBe(true);
+    expect(sediaReadIsWhole({ ...ok, rowsRead: 0 }, 0)).toBe(true);
   });
 });
 

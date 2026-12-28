@@ -75,7 +75,7 @@ function walkOf(n: number) {
     ...TOPIC,
     identifier: `HORIZON-T-${String(i + 1).padStart(3, '0')}`,
   }));
-  return { totalResults: n, pageNumber: 1, pageSize: 100, topics, schemaDrift: [], errors: [] };
+  return { totalResults: n, pageNumber: 1, pageSize: 100, topics, rowsRead: n, schemaDrift: [], errors: [] };
 }
 
 /** The walk the route asks SEDIA for: every page, from page 1, at SEDIA's page size. */
@@ -87,7 +87,7 @@ beforeEach(() => {
   mocks.session.ok = true;
   // A user per test, so the per-user limit below never leaks between tests.
   mocks.session.userId = `u-${++testNo}`;
-  mocks.searchSedia.mockReset().mockResolvedValue({ totalResults: 1, pageNumber: 1, pageSize: 20, topics: [TOPIC], schemaDrift: [], errors: [] });
+  mocks.searchSedia.mockReset().mockResolvedValue({ totalResults: 1, pageNumber: 1, pageSize: 20, topics: [TOPIC], rowsRead: 1, schemaDrift: [], errors: [] });
   mocks.translate.mockClear();
   mocks.topicUpsert.mockReset().mockResolvedValue({});
   mocks.lookupTopicTrl.mockReset().mockResolvedValue(new Map());

@@ -208,6 +208,13 @@ export interface SediaSearchResult {
   schemaDrift: string[];
   /** Transport/parse errors that stopped pagination early. */
   errors: string[];
+  /**
+   * Raw rows read across the pages, before a duplicate identifier is settled (NG-647 B-1). A read is
+   * whole when this holds every row SEDIA counted, so one topic listed twice is not a gap.
+   */
+  rowsRead: number;
+  /** Duplicate copies left out because a fresher copy of the same identifier was read (NG-647 B-3). */
+  duplicatesDropped: number;
 }
 
 function firstOf(value: unknown): string | undefined {
@@ -429,6 +436,7 @@ export class SediaAdapter {
     const now = new Date();
     let totalResults = 0;
     let detailFetches = 0;
+    let duplicatesDropped = 0;
 
     interface PageRead {
       rawResults: unknown[];
@@ -545,18 +553,11 @@ export class SediaAdapter {
       return true;
     };
 
-    // One raw row → one topic. Schema failures and normalize errors are recorded, not thrown.
+    // One settled raw row → one topic. Normalize errors are recorded, not thrown. A row that fails the
+    // shape check never gets here: it was recorded as drift before the duplicates were settled.
     const takeRow = async (item: unknown): Promise<void> => {
       const shape = SediaRawResultSchema.safeParse(item);
-      if (!shape.success) {
-        schemaDrift.push(
-          `result missing required metadata: ${shape.error.issues
-            .slice(0, 2)
-            .map((i) => i.path.join('.'))
-            .join(', ')}`
-        );
-        return;
-      }
+      if (!shape.success) return;
 
       try {
         const topic = this.normalizeResult(shape.data as Record<string, unknown>, now);
@@ -634,8 +635,27 @@ export class SediaAdapter {
       }
     }
 
-    // Settled once, over every page: a topic that SEDIA sent twice keeps its freshest copy (NG-647).
-    for (const item of pickFreshestRows(collected)) {
+    // A row that fails the shape check is recorded as drift and left out BEFORE a duplicate is settled,
+    // so a broken newest copy cannot hide an older valid copy of the same topic (NG-647 B-2).
+    const valid: unknown[] = [];
+    for (const item of collected) {
+      const shape = SediaRawResultSchema.safeParse(item);
+      if (!shape.success) {
+        schemaDrift.push(
+          `result missing required metadata: ${shape.error.issues
+            .slice(0, 2)
+            .map((i) => i.path.join('.'))
+            .join(', ')}`
+        );
+        continue;
+      }
+      valid.push(item);
+    }
+
+    // Settled once, over every page: a topic that SEDIA sent twice keeps its freshest valid copy (NG-647).
+    const settled = pickFreshestRows(valid);
+    duplicatesDropped = valid.length - settled.length;
+    for (const item of settled) {
       await takeRow(item);
     }
 
@@ -645,9 +665,21 @@ export class SediaAdapter {
       });
     }
 
-    logger.info(`[SediaAdapter] Total fetched: ${topics.length} topics from start page ${startPage}`);
+    logger.info(
+      `[SediaAdapter] Total fetched: ${topics.length} topics from start page ${startPage}; ` +
+        `${duplicatesDropped} duplicate copie(s) dropped in favour of the freshest copy`
+    );
 
-    return { totalResults, pageNumber: startPage, pageSize, topics, schemaDrift, errors };
+    return {
+      totalResults,
+      pageNumber: startPage,
+      pageSize,
+      topics,
+      schemaDrift,
+      errors,
+      rowsRead: collected.length,
+      duplicatesDropped,
+    };
   }
 
   /**

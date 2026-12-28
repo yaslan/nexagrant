@@ -62,7 +62,7 @@ beforeEach(() => {
   cagrilarCache.clear(); cagrilarWalkCache.clear();
   mocks.session.ok = true;
   mocks.session.userId = `pin-u-${++testNo}`;
-  mocks.searchSedia.mockReset().mockResolvedValue({ totalResults: 500, pageNumber: 1, pageSize: 20, topics: page1, schemaDrift: [], errors: [] });
+  mocks.searchSedia.mockReset().mockResolvedValue({ totalResults: 500, pageNumber: 1, pageSize: 20, topics: page1, rowsRead: page1.length, schemaDrift: [], errors: [] });
   mocks.findTopicByIdentifier.mockReset().mockResolvedValue({ status: 'not_found' });
   mocks.translate.mockClear();
 });
@@ -85,7 +85,7 @@ describe('/api/cagrilar exact topic code on page 1 (NG-462 K-2)', () => {
 
   test('a code already on page 1 is moved to the top and not listed twice', async () => {
     const onPage = [...page1.slice(0, 9), topic(EXACT), ...page1.slice(9, 19)];
-    mocks.searchSedia.mockResolvedValue({ totalResults: 500, pageNumber: 1, pageSize: 20, topics: onPage, schemaDrift: [], errors: [] });
+    mocks.searchSedia.mockResolvedValue({ totalResults: 500, pageNumber: 1, pageSize: 20, topics: onPage, rowsRead: onPage.length, schemaDrift: [], errors: [] });
     mocks.findTopicByIdentifier.mockResolvedValue({ status: 'found', topic: topic(EXACT) });
     const body = await (await get(`?q=${CALL}&page=1&lang=en`)).json();
     const ids = body.topics.map((t: { identifier: string }) => t.identifier);

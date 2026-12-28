@@ -47,6 +47,7 @@ const ok = (errors: string[] = []) => ({
   pageNumber: 1,
   pageSize: 20,
   topics: [TOPIC],
+  rowsRead: 1,
   schemaDrift: [],
   errors,
 });
