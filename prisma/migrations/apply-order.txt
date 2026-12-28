@@ -134,3 +134,4 @@ add-outreach-step-send-claim.sql
 add-evidence-verified-by.sql
 drop-evidence-category-default.sql
 add-regional-programs.sql
+add-ng-call-api-feature.sql
