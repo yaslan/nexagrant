@@ -169,8 +169,9 @@ async function tryConnection(url: string, source: string): Promise<Measurer | nu
 
 /**
  * Creates a throwaway login role that RLS applies to, measures with it, and
- * drops it again. SELECT and INSERT only: the probe reads, and writes one row
- * it always rolls back. No DDL, no DELETE, no ownership.
+ * drops it again. SELECT on every table and INSERT on the base tables only (not on
+ * views, not on sequences): the probe reads, and writes one row it always rolls
+ * back. No DDL, no DELETE, no UPDATE, no ownership.
  */
 async function createProbeRole(admin: pg.Client, adminUrl: string): Promise<Measurer | null> {
   const PROBE_ROLE = `${PROBE_ROLE_PREFIX}_${process.pid}_${randomBytes(4).toString('hex')}`;
@@ -1899,7 +1900,7 @@ async function probeRegionalPublicView(m: pg.Client): Promise<{ failures: string
     )
   ).rows[0];
   if (!shape?.exists) {
-    failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} görünümü YOK — ajans karnesi okunamaz (pnpm db:rls)`);
+    failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} görünümü YOK — ajans karnesi okunamaz (scripts/apply-migrations.sh; görünümü migration dosyası kurar)`);
     return { failures, checks };
   }
   const cols = [...(shape.cols ?? [])].sort();
@@ -1915,9 +1916,11 @@ async function probeRegionalPublicView(m: pg.Client): Promise<{ failures: string
   else checks.push(`${p}: ${REGIONAL_PUBLIC_VIEW} güncellenemez`);
 
   const grants = (
-    await m.query<{ who: string; priv: string }>(
-      `select case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee)::text end as who, a.privilege_type::text as priv
-         from pg_class c, aclexplode(c.relacl) a
+    await m.query<{ who: string; priv: string; is_grantable: boolean; rolsuper: boolean; rolbypassrls: boolean }>(
+      `select case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee)::text end as who,
+              a.privilege_type::text as priv, a.is_grantable,
+              coalesce(r.rolsuper, false) as rolsuper, coalesce(r.rolbypassrls, false) as rolbypassrls
+         from pg_class c, aclexplode(c.relacl) a left join pg_roles r on r.oid = a.grantee
         where c.oid = to_regclass($1) and a.grantee <> c.relowner`,
       [rel]
     )
@@ -1934,14 +1937,18 @@ async function probeRegionalPublicView(m: pg.Client): Promise<{ failures: string
   }
   // A per-run probe role of another run in progress (rls_verify_probe_<pid>_<hex>) holds SELECT here and
   // nothing else: not an unexpected owner. Any other role, or any other privilege on this view, still fails.
+  // NG-646 Ö-1: the exemption also needs the role to be a plain one: a probe role with SUPERUSER or BYPASSRLS
+  // (it would see past every policy) or with GRANT OPTION (it could pass the SELECT on) is not exempt.
   const privsByWho = new Map<string, Set<string>>();
+  const unsafeWho = new Set<string>();
   for (const g of grants) {
     if (g.who === 'fabrika_app' || (REGIONAL_PUBLIC_NO_GRANT as readonly string[]).includes(g.who)) continue;
     privsByWho.set(g.who, (privsByWho.get(g.who) ?? new Set<string>()).add(g.priv));
+    if (g.is_grantable || g.rolsuper || g.rolbypassrls) unsafeWho.add(g.who);
   }
   const others = [...privsByWho].filter(([who, privs]) => {
     const onlySelect = privs.size === 1 && privs.has('SELECT');
-    return !(isRunProbeRole(who) && onlySelect);
+    return !(isRunProbeRole(who) && onlySelect && !unsafeWho.has(who));
   });
   if (others.length > 0) failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} beklenmeyen yetki sahibi: ${others.map(([who]) => who).join(', ')}`);
   return { failures, checks };
@@ -1968,7 +1975,7 @@ async function probeExpertDirectory(
     )
   ).rows[0];
   if (!shape?.exists) {
-    failures.push(`${p}: ${EXPERT_DIRECTORY_VIEW} görünümü YOK — M8 uzman havuzu okunamaz (pnpm db:rls)`);
+    failures.push(`${p}: ${EXPERT_DIRECTORY_VIEW} görünümü YOK — M8 uzman havuzu okunamaz (scripts/apply-migrations.sh; görünümü migration dosyası kurar)`);
     return { failures, checks };
   }
   const cols = [...(shape.cols ?? [])].sort();

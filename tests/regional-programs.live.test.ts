@@ -527,6 +527,58 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
     expect(await auditOf(PROVINCE_ROUTE_AUDIT.set, BORROWED[0])).toHaveLength(setBefore.length);
   });
 
+  test('bulk route re-reads after its locks: a route that moved to a third tenant while the bulk waited is moved from there (NG-646 N-2: second lock turn)', async () => {
+    // Timeline. The bulk's first read sees Kocaeli on T.b; it then locks {T.a, T.b} and waits for T.b. Counter 1 holds
+    // T.b, moves Kocaeli to `third` and commits. Only then the bulk gets T.b and reads again: `third` is a new target and
+    // the loop must lock it. Counter 2 holds `third` from the start until ~1.5 s. So the bulk can finish only after
+    // counter 2 has let go: that is the second turn waiting. A single pass takes no lock on `third` and finishes at the
+    // first commit (~0.7 s), which this test catches.
+    const third = await admin.tenant.create({
+      data: { name: `ng635-c2-${RUN}`, slug: `ng635-c2-${RUN}`, country: 'TR', orgType: 'CONSULTANCY', kind: 'ORGANIZATION' },
+    });
+    await addProvinceToProgram({ programId: fixtureId, province: BORROWED[0] }, ACTOR);
+    await admin.provinceLeadRoute.deleteMany({ where: { province: { in: [...BORROWED] } } });
+    await admin.provinceLeadRoute.create({ data: { province: BORROWED[0], targetTenantId: T.b, active: true, updatedBy: ACTOR } });
+    const movedBefore = await auditOf(PROVINCE_ROUTE_AUDIT.moved, BORROWED[0]);
+
+    let thirdReleased = 0;
+    let bulkDone = 0;
+    const counter1 = admin.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${T.b} FOR UPDATE`;
+      await sleep(600); // the bulk reads (T.b), then waits for this lock
+      // Only Kocaeli has an active route here: the test's start deleted every BORROWED route, and Balıkesir got none.
+      await tx.provinceLeadRoute.updateMany({ where: { province: { in: [...BORROWED] }, active: true }, data: { targetTenantId: third.id, updatedBy: ACTOR } });
+    });
+    const counter2 = admin
+      .$transaction(async (tx) => {
+        // FOR NO KEY UPDATE, not FOR UPDATE: counter 1's move to `third` checks the foreign key with FOR KEY SHARE, which
+        // FOR NO KEY UPDATE does not block (FOR UPDATE would, and counter 1 would then wait here before the bulk starts).
+        // The bulk's lockTenantRows takes FOR UPDATE, which does conflict with it.
+        await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${third.id} FOR NO KEY UPDATE`;
+        await sleep(1500);
+      })
+      .then(() => {
+        thirdReleased = Date.now();
+      });
+    await sleep(300);
+    const bulk = bulkRouteRegionalProgram({ programId: fixtureId, targetTenantId: T.a, overwrite: true, apply: true }, ACTOR).then((r) => {
+      bulkDone = Date.now();
+      return r;
+    });
+    const [res] = await Promise.all([bulk, counter1, counter2]);
+
+    // Any other unrouted province of the fixture is filled too (applied may be 2); what this test pins is Kocaeli.
+    expect(res).toMatchObject({ ok: true });
+    expect(bulkDone).toBeGreaterThanOrEqual(thirdReleased);
+    const route = await admin.provinceLeadRoute.findMany({ where: { province: BORROWED[0] } });
+    expect(route).toMatchObject([{ active: true, targetTenantId: T.a }]);
+    const moved = await auditOf(PROVINCE_ROUTE_AUDIT.moved, BORROWED[0]);
+    expect(moved).toHaveLength(movedBefore.length + 1);
+    const fromThird = moved.filter((m) => (m.data as { fromTenantId?: unknown } | null)?.fromTenantId === third.id);
+    expect(fromThird).toHaveLength(1);
+    expect(fromThird[0]?.data).toMatchObject({ fromTenantId: third.id, toTenantId: T.a });
+  });
+
   test('bulk apply with the previewed plan: a province routed after the preview is refused, nothing written (NG-637 Ö-2, Zonguldak case)', async () => {
     // The fixture holds Kocaeli and Balıkesir, both free of an active route. The admin previews: both are empty.
     for (const province of BORROWED) {
