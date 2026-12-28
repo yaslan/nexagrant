@@ -35,6 +35,19 @@ const VIEWPORTS = [
 ] as const;
 const REFUSED_FILE = 'ng591-not-evidence.txt';
 
+// NG-651 — the longest lists the two modals can show, measured on the real state machine and catalogue.
+// Cascade: M1 is required by M4, M7, M8, M9; through them by M10, M11, M14. Switching M1 off lists all seven.
+const CASCADE_TENANT = { id: 'ng651-cascade-tenant', name: 'NG-651 cascade', slug: 'ng651-cascade' } as const;
+const CASCADE_TARGET = 'M1';
+const CASCADE_LIST = ['M4', 'M7', 'M8', 'M9', 'M10', 'M11', 'M14'] as const;
+// Demo checkout: the cart keeps one line per sku and the catalogue has four skus (src/lib/billing/catalog.ts).
+const DEMO_CART = [
+  { sku: 'plan-basic', type: 'plan', name: 'Basic', billingCycle: 'monthly', quantity: 1 },
+  { sku: 'plan-pro', type: 'plan', name: 'Pro', billingCycle: 'monthly', quantity: 1 },
+  { sku: 'plan-ultra', type: 'plan', name: 'Ultra', billingCycle: 'monthly', quantity: 1 },
+  { sku: 'lifetime-ultra', type: 'lifetime', name: 'Lifetime Ultra', billingCycle: 'one-time', quantity: 1 },
+] as const;
+
 const F = {
   tenantId: 'ng591-e2e-tenant',
   workspaceId: 'ng591-e2e-workspace',
@@ -104,13 +117,28 @@ async function seed() {
   });
 }
 
+// NG-651: a tenant with the target and its whole dependent chain switched on, for the admin cascade modal.
+async function seedCascade() {
+  await prisma.moduleState.deleteMany({ where: { tenantId: CASCADE_TENANT.id } });
+  await prisma.tenant.deleteMany({ where: { id: CASCADE_TENANT.id } });
+  await prisma.tenant.create({
+    data: { id: CASCADE_TENANT.id, name: CASCADE_TENANT.name, slug: CASCADE_TENANT.slug, country: 'TR', kind: 'ORGANIZATION' },
+  });
+  for (const moduleId of [CASCADE_TARGET, ...CASCADE_LIST]) {
+    await prisma.moduleState.create({ data: { tenantId: CASCADE_TENANT.id, moduleId, status: 'ON', changedBy: 'ng651-e2e' } });
+  }
+}
+
 test.beforeAll(async () => {
   await seed();
+  await seedCascade();
   await seedIdentity({ userId: BLOG_ADMIN.userId, email: BLOG_ADMIN.email, role: 'TENANT_OWNER', tenantId: BLOG_ADMIN.tenantId, workspaceIds: [], isPlatformAdmin: true });
 });
 
 test.afterAll(async () => {
   await cleanupIdentity([BLOG_ADMIN.userId]);
+  await prisma.moduleState.deleteMany({ where: { tenantId: CASCADE_TENANT.id } });
+  await prisma.tenant.deleteMany({ where: { id: CASCADE_TENANT.id } });
   await prisma.membership.deleteMany({ where: { tenantId: F.tenantId } });
   await prisma.moduleState.deleteMany({ where: { tenantId: F.tenantId } });
   await prisma.user.deleteMany({ where: { id: { in: [F.userId, F.memberId] } } });
@@ -311,6 +339,48 @@ for (const vp of VIEWPORTS) {
       const imageDialog = page.getByRole('dialog', { name: 'Görsel ekle' });
       await expect(imageDialog).toBeVisible();
       await measure(page, 'blog-image', imageDialog, imageDialog.getByRole('button', { name: 'Uygula' }));
+    });
+
+    test('admin cascade confirm: longest list (M1 off, seven dependents)', async ({ page }) => {
+      await signInAs(page, { id: BLOG_ADMIN.userId, email: BLOG_ADMIN.email, tenantId: BLOG_ADMIN.tenantId, role: 'TENANT_OWNER', isPlatformAdmin: true });
+      await page.goto('/tr/admin/modules');
+      await page.locator('#admin-tenant-select').selectOption(CASCADE_TENANT.id);
+      // The module row is the div whose id badge reads M1 (requirement pills in other rows use the same text, not this class).
+      const row = page.locator('div.rounded-xl').filter({ has: page.locator('span.font-bold', { hasText: new RegExp(`^${CASCADE_TARGET}$`) }) }).first();
+      await expectHydrated(row.getByRole('button', { name: 'OFF', exact: true }));
+      await row.getByRole('button', { name: 'OFF', exact: true }).click();
+      const heading = page.getByRole('heading', { name: /Bağlantılı Kapatmayı Onaylayın/ });
+      await expect(heading).toBeVisible();
+      const inner = heading.locator('xpath=ancestor::div[contains(@class,"max-w-md")][1]');
+      const listed = inner.locator('div[class*="bg-amber/10"] > div');
+      await expect(listed).toHaveCount(CASCADE_LIST.length);
+      const ids = (await listed.allInnerTexts()).map((text) => text.match(/\((M\d+)\)/)?.[1] ?? '').sort();
+      expect(ids).toEqual([...CASCADE_LIST].sort());
+      await measure(page, 'admin-cascade', inner, inner.getByRole('button', { name: 'Bağlı Tüm Modülleri Kapat' }));
+    });
+
+    test('demo checkout summary: longest cart, all four catalogue lines', async ({ page }) => {
+      await page.addInitScript((cart) => {
+        window.localStorage.setItem('fonbridge_cart_items_v2', JSON.stringify(cart));
+        window.localStorage.setItem(
+          'fabrika_cookie_consent',
+          JSON.stringify({ necessary: true, analytics: false, marketing: false, time: new Date(Date.now() - 60_000).toISOString(), version: 'draft-2026-11-18' }),
+        );
+      }, DEMO_CART);
+      await signIn(page);
+      await page.goto(`/tr/${F.slug}/settings/billing`);
+      const opener = page.getByRole('button', { name: 'Sepeti aç' });
+      await expectHydrated(opener);
+      await opener.click();
+      const proceed = page.getByRole('button', { name: 'Stripe ile ödemeye geç' });
+      await expect(proceed).toBeVisible();
+      await proceed.click();
+      const heading = page.getByRole('heading', { name: 'Stripe ödeme simülasyonu' });
+      await expect(heading).toBeVisible();
+      const inner = heading.locator('xpath=ancestor::div[contains(@class,"max-w-md")][1]');
+      // One row per cart line; the total row also carries `flex`, so the line rows are picked by `text-ink`.
+      await expect(inner.locator('div.bg-ground > div.flex.text-ink')).toHaveCount(DEMO_CART.length);
+      await measure(page, 'demo-checkout', inner, inner.getByRole('button', { name: 'Test ödemesini tamamla (demo)' }));
     });
 
     test.describe('evidence upload modal (B-1)', () => {
