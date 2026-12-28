@@ -67,6 +67,8 @@ let admin: PrismaClient | undefined;
 let server: http.Server | undefined;
 let base = '';
 let ready = false;
+/** NG-634 D1: set only once the database accepted the connection; cleanup runs on this, not on the client's existence. */
+let dbConnected = false;
 let skipReason = '';
 
 const ids = { a: '', b: '', noProfile: '', incomplete: '' };
@@ -110,6 +112,7 @@ async function seedCalls(): Promise<void> {
     excluded?: string[];
     trl?: number | null;
     next?: string;
+    tz?: string;
   }) =>
     admin!.topic.create({
       data: {
@@ -120,7 +123,7 @@ async function seedCalls(): Promise<void> {
         keywords: [],
         eligibility: { eligibleCountries: o.countries ?? ['TR'], countriesExcluded: o.excluded ?? [] },
         trl: o.trl === undefined ? 5 : o.trl,
-        deadlines: [{ stage: 1, at: o.next ?? future, tz: 'Europe/Brussels' }],
+        deadlines: [{ stage: 1, at: o.next ?? future, tz: o.tz ?? 'Europe/Brussels' }],
         nextDeadlineAt: new Date(o.next ?? future),
       },
     });
@@ -131,6 +134,8 @@ async function seedCalls(): Promise<void> {
   for (let i = 0; i < 2; i++) jobs.push(topic(`${RUN}-U${i}`, `Tourism heritage ${i}`, { trl: null }));
   // NG-634 O-1: listed for TR, but TR is on the exclusion list: blocked, never recommended.
   jobs.push(topic(`${RUN}-E0`, 'Tourism excluded for Turkey', { excluded: ['TR'] }));
+  // NG-634 O-2: a Turkish agency's deadline keeps its own timezone in the answer (not the Brussels default).
+  jobs.push(topic(`${RUN}-I0`, 'Tourism Turkish agency call', { tz: 'Europe/Istanbul' }));
   jobs.push(topic(`${RUN}-C0`, 'Tourism closed call', { status: 'CLOSED' }));
   jobs.push(topic(`${RUN}-P0`, 'Tourism expired call', { next: past }));
   await Promise.all(jobs);
@@ -157,6 +162,7 @@ interface Item {
   unknownCriteria: string[];
   missingInfo: string[];
   countedCriteria: string[];
+  deadlineTz: string;
 }
 
 async function getJson(tenantId: string, query = '') {
@@ -177,6 +183,7 @@ beforeAll(async () => {
   try {
     await rls.$connect();
     await assertRlsSubjectRole(rls, SUITE);
+    dbConnected = true;
   } catch (e) {
     skipReason = `database unavailable: ${e instanceof Error ? e.message : String(e)}`;
     skipOrFailInCi(SUITE, skipReason);
@@ -199,7 +206,7 @@ afterAll(async () => {
   // read "the first OPEN topics" (e.g. ng582 pipeline suggestions) do not see them.
   // Ö-4: the tenants this run created go too (their profiles cascade). A setup that failed half way
   // still gets its rows removed: presentIds drops the ids never assigned, and an empty list matches nothing.
-  if (admin) {
+  if (dbConnected && admin) {
     await admin.topic.deleteMany({ where: { identifier: { startsWith: RUN } } });
     await admin.call.deleteMany({ where: { callIdentifier: `${RUN}-CALL` } });
     await admin.programme.deleteMany({ where: { id: PROGRAMME } });
@@ -263,20 +270,27 @@ describe('GET /api/m0/open-calls (live, real HTTP)', () => {
     // The open-call catalogue is shared by every live suite on this database, and
     // other suites insert OPEN topics while this one pages through. A walk that sees
     // a different `total` on any page is not one snapshot, so it is taken again.
-    const pages = first.body.totalPages as number;
+    // NG-634 Ö-1: each attempt takes its own snapshot: `total` and `totalPages` come from that attempt's
+    // page 1, and every later page must report the same `total`. A topic added by another suite and kept
+    // is then part of the snapshot; only a change during the walk forces another attempt.
     let all: Item[] = [];
-    for (let attempt = 1; attempt <= 5; attempt++) {
-      all = [];
-      let stable = true;
-      for (let p = 1; p <= pages; p++) {
+    let walkTotal = -1;
+    let stable = false;
+    for (let attempt = 1; attempt <= 5 && !stable; attempt++) {
+      const head = await getJson(ids.a, '?page=1&pageSize=10');
+      walkTotal = head.body.total as number;
+      const pages = head.body.totalPages as number;
+      all = [...(head.body.items as Item[])];
+      stable = true;
+      for (let p = 2; p <= pages; p++) {
         const r = await getJson(ids.a, `?page=${p}&pageSize=10`);
-        if (r.body.total !== total) stable = false;
+        if (r.body.total !== walkTotal) stable = false;
         all.push(...(r.body.items as Item[]));
       }
-      if (stable) break;
     }
-    expect(all).toHaveLength(total);
-    expect(new Set(all.map((i) => i.identifier)).size).toBe(total);
+    expect(stable).toBe(true);
+    expect(all).toHaveLength(walkTotal);
+    expect(new Set(all.map((i) => i.identifier)).size).toBe(walkTotal);
 
     const tourism = all.filter((i) => i.identifier.startsWith(`${RUN}-T`));
     expect(tourism).toHaveLength(12);
@@ -297,6 +311,9 @@ describe('GET /api/m0/open-calls (live, real HTTP)', () => {
     // NG-634 O-1: the exclusion list of the call is read through the rule of the G0 gate.
     const e = all.find((i) => i.identifier === `${RUN}-E0`);
     expect(e).toMatchObject({ status: 'country_not_eligible', recommended: false });
+    // NG-634 O-2: the answer carries the timezone of the deadline's own row, not the Brussels default.
+    const istanbul = all.find((i) => i.identifier === `${RUN}-I0`);
+    expect(istanbul?.deadlineTz).toBe('Europe/Istanbul');
     expect(all.find((i) => i.identifier.startsWith(`${RUN}-C`))).toBeUndefined();
     expect(all.find((i) => i.identifier.startsWith(`${RUN}-P`))).toBeUndefined();
   });

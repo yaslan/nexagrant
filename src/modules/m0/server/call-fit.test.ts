@@ -228,6 +228,36 @@ describe('scoreOpenCalls', () => {
     expect(de?.countedCriteria).toContain('country');
   });
 
+  it('NG-634 B-3: an unrecognised restriction label with no country list stays unknown for a tenant not on the exclusion list', () => {
+    const { items } = scoreOpenCalls({ ...profile, country: 'DE', keywords: ['turizm', 'seyahat'] }, [
+      call({
+        identifier: 'RESTRICTED-TR-NO-LIST',
+        title: 'Turizm ve seyahat yolları',
+        eligibleCountries: null,
+        trl: 5,
+        eligibility: { restricted: 'TR', countriesExcluded: [] },
+      }),
+    ], NOW);
+    expect(items[0]?.criteria.find((c) => c.criterion === 'country')).toMatchObject({ state: 'unknown' });
+    expect(items[0]?.unknownCriteria).toContain('country');
+    expect(items[0]?.countedCriteria).not.toContain('country');
+  });
+
+  it('NG-634 B-4: an explicit country list plus an exclusion list blocks a tenant the list does not name', () => {
+    const { items } = scoreOpenCalls({ ...profile, keywords: ['turizm', 'seyahat'] }, [
+      call({
+        identifier: 'LIST-DE-EXCL-RU',
+        title: 'Turizm ve seyahat yolları',
+        eligibleCountries: ['DE'],
+        trl: 5,
+        eligibility: { restricted: null, countriesExcluded: ['RU'] },
+      }),
+    ], NOW);
+    expect(items[0]?.status).toBe('country_not_eligible');
+    expect(items[0]?.recommended).toBe(false);
+    expect(items[0]?.criteria.find((c) => c.criterion === 'country')).toMatchObject({ state: 'blocked', code: 'ULKE_UYGUN_DEGIL' });
+  });
+
   it('NG-634 O-1: no country information is unknown, never a block', () => {
     const { items } = scoreOpenCalls({ ...profile, keywords: ['turizm', 'seyahat'] }, [
       call({

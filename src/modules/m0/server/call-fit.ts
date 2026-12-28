@@ -173,6 +173,11 @@ function withEligibilityVerdict(profile: RuleProfile, call: CallFitCall, raw: Ru
   const current = raw.criteria.find((c) => c.criterion === 'country');
   if (!current) return raw;
   const eligible = isCountryEligible(profile.country, rule).eligible;
+  // NG-634 B-3: isCountryEligible reads only EU_EEA_CH_ONLY. Any other restriction label is not a rule it
+  // can apply, so a tenant not on the exclusion list is "eligible" only by default: keep the call unknown.
+  const restriction = (rule.restricted ?? '').trim().toUpperCase();
+  const readsRestriction = restriction === '' || restriction === 'EU_EEA_CH_ONLY';
+  if (eligible && !readsRestriction) return raw;
   if (eligible && current.state !== 'unknown') return raw;
   if (!eligible && current.state === 'blocked') return raw;
   const country: CriterionResult = eligible
