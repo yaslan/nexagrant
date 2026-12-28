@@ -24,7 +24,7 @@ const RUN = `ng628-${Date.now().toString(36)}`;
 const PROGRAMME = 'NG628-PROG';
 
 /** The per-request identity and module state, set by each test before it calls the server. */
-const ctx = vi.hoisted(() => ({ tenantId: '', role: 'MEMBER', moduleOpen: true }));
+const ctx = vi.hoisted(() => ({ tenantId: '', role: 'MEMBER', moduleOpen: true, userSuffix: 'user' }));
 
 vi.mock('@/lib/db', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/lib/db')>();
@@ -46,7 +46,7 @@ vi.mock('@/lib/tenant', async (importOriginal) => {
     ...real,
     requireTenantApi: async () => ({
       ok: true,
-      scope: { tenantId: ctx.tenantId, userId: `${RUN}-user`, role: ctx.role },
+      scope: { tenantId: ctx.tenantId, userId: `${RUN}-${ctx.userSuffix}`, role: ctx.role },
     }),
   };
 });
@@ -146,7 +146,12 @@ function handle(req: http.IncomingMessage, res: http.ServerResponse) {
   import('@/app/api/m0/open-calls/route').then(async ({ GET }) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const response = await GET(new NextRequest(url, { method: req.method ?? 'GET' }));
-    res.writeHead(response.status, { 'content-type': response.headers.get('content-type') ?? 'application/json' });
+    // Every header the route set (Retry-After on 429 included); content-length is recomputed for the re-read body.
+    const headers: Record<string, string> = {};
+    response.headers.forEach((value, key) => {
+      if (key !== 'content-length') headers[key] = value;
+    });
+    res.writeHead(response.status, headers);
     res.end(await response.text());
   }).catch((e: unknown) => {
     res.writeHead(500, { 'content-type': 'text/plain' });
@@ -349,4 +354,25 @@ describe('GET /api/m0/open-calls (live, real HTTP)', () => {
     const credit = await admin!.creditLedger.count({ where: { tenantId: { in: tenants } } });
     expect({ ai, credit }).toEqual({ ai: 0, credit: 0 });
   });
+
+  test('rate limit: the 31st page request in a minute → 429 with Retry-After; another user is not affected', async () => {
+    if (guard()) return;
+    ctx.userSuffix = 'limit-user';
+    try {
+      for (let i = 1; i <= 30; i += 1) {
+        const r = await getJson(ids.a, '?page=1&pageSize=5');
+        expect(r.status, `request ${i}`).toBe(200);
+      }
+      const res = await fetch(`${base}/api/m0/open-calls?page=1&pageSize=5`);
+      expect(res.status).toBe(429);
+      expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(0);
+      expect(await res.json()).toEqual({ success: false, error: 'rate_limited' });
+
+      ctx.userSuffix = 'other-user';
+      const other = await getJson(ids.a, '?page=1&pageSize=5');
+      expect(other.status).toBe(200);
+    } finally {
+      ctx.userSuffix = 'user';
+    }
+  }, 120_000);
 });

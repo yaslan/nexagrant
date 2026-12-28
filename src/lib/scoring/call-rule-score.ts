@@ -137,13 +137,24 @@ function termInText(foldedText: string, foldedTerm: string): boolean {
   return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(foldedTerm)}`, 'u').test(foldedText);
 }
 
+/**
+ * Folded glossary memo (NG-648). The glossary is the same object for every call and every tenant, and
+ * folding it cost ~0.8 ms per call per scorer pass (80% of a 1065-call scoring run). Keyed by the object,
+ * so a different glossary object gets its own entry; a glossary must not be mutated after it is passed in.
+ */
+const foldedGlossaryMemo = new WeakMap<object, Map<string, string[]>>();
+
 /** Glossary keys and values folded the same way as the text, so "Yapay Zeka" and "yapay zeka" meet. */
-function foldedGlossary(glossary: RuleScoreOptions['glossary']): Map<string, string[]> {
+export function foldedGlossary(glossary: RuleScoreOptions['glossary']): Map<string, string[]> {
+  if (!glossary) return new Map<string, string[]>();
+  const memo = foldedGlossaryMemo.get(glossary);
+  if (memo) return memo;
   const out = new Map<string, string[]>();
-  for (const [key, terms] of Object.entries(glossary ?? {})) {
+  for (const [key, terms] of Object.entries(glossary)) {
     const k = foldTerm(key);
     out.set(k, [...(out.get(k) ?? []), ...terms.map(foldTerm).filter(Boolean)]);
   }
+  foldedGlossaryMemo.set(glossary, out);
   return out;
 }
 

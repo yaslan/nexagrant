@@ -3,6 +3,7 @@ import type { RuleCallV2 } from '@/lib/scoring/call-rule-score-v2';
 import { callSummaryEnabled } from '@/lib/calls/call-summary-gate';
 import {
   type CallFitCall,
+  missingInfoOf,
   pageOf,
   parsePaging,
   profileGate,
@@ -374,5 +375,31 @@ describe('shape helpers (Json columns)', () => {
 describe('AI call summary gate (M0:call-summary)', () => {
   it('is off while the price is pending the owner approval', () => {
     expect(callSummaryEnabled()).toBe(false);
+  });
+});
+
+describe('missingInfo dictionary (NG-648 item 5, FE contract)', () => {
+  it('maps every unknown-criterion code to one dotted name', () => {
+    expect({
+      PROFIL_ULKE_YOK: missingInfoOf('PROFIL_ULKE_YOK'),
+      KISIT_KAYDI_YOK: missingInfoOf('KISIT_KAYDI_YOK'),
+      KAYIT_YOK: missingInfoOf('KAYIT_YOK'),
+      PROFIL_KURUM_YOK: missingInfoOf('PROFIL_KURUM_YOK'),
+      PROFIL_TRL_YOK: missingInfoOf('PROFIL_TRL_YOK'),
+      TRL_BILINMIYOR: missingInfoOf('TRL_BILINMIYOR'),
+      PROFIL_ANAHTAR_YOK: missingInfoOf('PROFIL_ANAHTAR_YOK'),
+    }).toEqual({
+      PROFIL_ULKE_YOK: 'profile.country',
+      KISIT_KAYDI_YOK: 'call.eligibleCountries',
+      KAYIT_YOK: 'call.eligibleApplicantTypes',
+      PROFIL_KURUM_YOK: 'profile.orgType',
+      PROFIL_TRL_YOK: 'profile.trlRange',
+      TRL_BILINMIYOR: 'call.trl',
+      PROFIL_ANAHTAR_YOK: 'profile.keywords',
+    });
+  });
+
+  it('refuses a code outside the table instead of passing it through raw', () => {
+    expect(() => missingInfoOf('NOT_A_CODE')).toThrow(/no missingInfo entry/);
   });
 });
