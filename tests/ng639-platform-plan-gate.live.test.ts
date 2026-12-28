@@ -69,14 +69,16 @@ describe.skipIf(!rls)('internal Ultra behind the NexaGrant gate (live)', () => {
       return [calls.allowed, partners.allowed];
     });
 
-  it('refused without a plan, open on internal Ultra, call search only on Basic, refused after it is taken back', async () => {
-    expect(await gates()).toEqual([false, false]);
+  // NG-657: the screen's call list (call_search) is open on the free tier too; partner search stays
+  // refused there and returns with an internal Ultra.
+  it('call list open on every tier, partner search refused without a plan and open on internal Ultra, refused after it is taken back', async () => {
+    expect(await gates()).toEqual([true, false]);
     await assignInternalPlan(tenantId, 'ultra', null, 'ng639 live test');
     expect(await gates()).toEqual([true, true]);
     await assignInternalPlan(tenantId, 'basic', null, 'ng639 live test');
     expect(await gates()).toEqual([true, false]);
     await assignInternalPlan(tenantId, 'free', null, 'ng639 live test');
-    expect(await gates()).toEqual([false, false]);
+    expect(await gates()).toEqual([true, false]);
   });
 
   it('AI writing: refused without a plan, not counted on internal Basic and Ultra, refused after it is taken back', async () => {

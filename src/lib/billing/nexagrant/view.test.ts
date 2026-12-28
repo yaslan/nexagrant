@@ -24,6 +24,7 @@ describe('NG-57 catalogView', () => {
     expect(free.features).toEqual([
       { key: 'org_profile', limit: null },
       { key: 'eligibility_check', limit: 3 },
+      { key: 'call_search', limit: null },
       { key: 'seats', limit: 1 },
     ]);
     expect(free.prices).toHaveLength(4);

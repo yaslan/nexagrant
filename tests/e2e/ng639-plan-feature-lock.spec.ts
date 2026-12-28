@@ -14,12 +14,15 @@ import { ownerTx } from './helpers/owner-db';
  * NG-639 — two tenants whose registration trial is over, on the real gate:
  *
  *   ultra — the admin's internal Ultra: call search answers, the partners page opens;
- *   none  — no platform plan: the calls page shows the plan sentence and never blames SEDIA.
+ *   none  — no platform plan, on ng-free: call search answers here too (NG-657, the free plan
+ *           holds `call_search`), and the partners page stays closed (`partner_search`).
  *
  * `/api/cagrilar` is asked for real, so the gate decides. Behind the open gate the route asks the
- * live SEDIA, which a test run may not reach: 200 and 503 both mean the lock is gone. The table
- * of the ultra tenant is then filled from the recorded answer, so the row check does not depend
- * on SEDIA.
+ * live SEDIA, which a test run may not reach: 200 and 503 both mean there is no lock. The table
+ * is then filled from the recorded answer, so the row check does not depend on SEDIA.
+ *
+ * No plan in the catalogue refuses call search any more, so the calls page's own refusal screen
+ * (the plan sentence, SEDIA not blamed) is checked on a stubbed 403 with the gate's body.
  */
 
 const SHOTS = shotsDir('NG-639-evidence');
@@ -115,16 +118,50 @@ for (const [locale, m] of [
   ['tr', tr],
   ['en', en],
 ] as const) {
-  test(`no plan (${locale}): the plan sentence is shown, SEDIA is not blamed`, async ({ page }) => {
+  const callsPath = (ws: string) => (locale === 'tr' ? `/tr/${ws}/cagrilar` : `/en/${ws}/calls`);
+
+  test(`no plan (${locale}): the calls API is not locked and the table lists the calls`, async ({ page }) => {
     const s = SEATS[1]!;
     await signIn(page, s);
-    const answer = page.waitForResponse((r) => r.url().includes('/api/cagrilar?'));
-    await page.goto(locale === 'tr' ? `/tr/${s.ws}/cagrilar` : `/en/${s.ws}/calls`);
-    expect((await answer).status()).toBe(403);
+    const res = await page.request.get(`/api/cagrilar?lang=${locale}&limit=5`, { timeout: 40_000 });
+    console.log(`[ng657] /api/cagrilar on the free plan (${locale}): ${res.status()}`);
+    expect([200, 503]).toContain(res.status());
+
+    await page.route('**/api/cagrilar?**', (route) =>
+      route.fulfill({ contentType: 'application/json', body: CALLS_FIXTURE })
+    );
+    await page.goto(callsPath(s.ws));
+    await expect(page.getByTestId('sedia-status')).toHaveAttribute('data-state', 'live', { timeout: 30_000 });
+    await expect(page.getByText(FIRST_TITLE, { exact: true })).toBeVisible();
+    await expect(page.getByTestId('calls-load-error')).toHaveCount(0);
+    await expect(page.getByText(m.ngGate.NG_FEATURE_NOT_IN_PLAN)).toHaveCount(0);
+    await page.screenshot({ path: `${SHOTS}/none-calls-${locale}.png` });
+  });
+
+  test(`no plan (${locale}): the partners page is still refused by the plan gate`, async ({ page }) => {
+    const s = SEATS[1]!;
+    await signIn(page, s);
+    await page.goto(locale === 'tr' ? `/tr/${s.ws}/ortaklar` : `/en/${s.ws}/partners`);
+    const gate = page.getByTestId('ng-plan-gate');
+    await expect(gate).toBeVisible({ timeout: 30_000 });
+    await expect(gate).toHaveAttribute('data-ng-code', 'NG_FEATURE_NOT_IN_PLAN');
+    await expect(gate).toHaveAttribute('data-ng-feature', 'partner_search');
+    await expect(gate).toContainText(m.ngGate.NG_FEATURE_NOT_IN_PLAN);
+    await page.screenshot({ path: `${SHOTS}/none-partners-${locale}.png` });
+  });
+
+  test(`a plan refusal on the calls page (${locale}): the plan sentence is shown, SEDIA is not blamed`, async ({ page }) => {
+    const s = SEATS[1]!;
+    await signIn(page, s);
+    // The body `ngGateResponse` sends (src/lib/billing/nexagrant/route-gate.ts).
+    await page.route('**/api/cagrilar?**', (route) =>
+      route.fulfill({ status: 403, json: { error: 'Forbidden', code: 'NG_FEATURE_NOT_IN_PLAN', feature: 'call_search' } })
+    );
+    await page.goto(callsPath(s.ws));
     await expect(page.getByTestId('calls-load-error')).toHaveText(m.ngGate.NG_FEATURE_NOT_IN_PLAN, { timeout: 30_000 });
     await expect(page.getByTestId('sedia-status')).toHaveAttribute('data-state', 'refused');
     await expect(page.getByTestId('sedia-status')).toHaveText(m.callsPage.callSearchClosed);
     await expect(page.getByText(m.callsPage.liveApiFailed)).toHaveCount(0);
-    await page.screenshot({ path: `${SHOTS}/none-calls-${locale}.png` });
+    await page.screenshot({ path: `${SHOTS}/refused-calls-${locale}.png` });
   });
 }

@@ -5,6 +5,8 @@
  * expected table below is `06-Fiyat-Politikasi.md` §1 (S1 scope), §4 and §7, re-typed by
  * hand on purpose so a change to the data must be a change to this table too.
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   NG_PLANS,
@@ -36,7 +38,8 @@ const EXPECTED: Record<NgPlanId, Record<NgFeatureKey, Cell>> = {
   'ng-free': {
     org_profile: null,
     eligibility_check: 3,
-    call_search: false,
+    call_search: null,
+    call_api: false,
     trl_score: false,
     apply_decision: false,
     newsletter: false,
@@ -50,6 +53,7 @@ const EXPECTED: Record<NgPlanId, Record<NgFeatureKey, Cell>> = {
     org_profile: null,
     eligibility_check: null,
     call_search: null,
+    call_api: null,
     trl_score: null,
     apply_decision: null,
     newsletter: null,
@@ -63,6 +67,7 @@ const EXPECTED: Record<NgPlanId, Record<NgFeatureKey, Cell>> = {
     org_profile: null,
     eligibility_check: null,
     call_search: null,
+    call_api: null,
     trl_score: null,
     apply_decision: null,
     newsletter: null,
@@ -76,6 +81,7 @@ const EXPECTED: Record<NgPlanId, Record<NgFeatureKey, Cell>> = {
     org_profile: null,
     eligibility_check: null,
     call_search: null,
+    call_api: null,
     trl_score: null,
     apply_decision: null,
     newsletter: null,
@@ -123,6 +129,15 @@ describe('NG-57 plan × feature matrix', () => {
       expect(NG_PLAN_IDS as readonly string[]).toContain(row.planId);
       expect(NG_FEATURE_KEYS as readonly string[]).toContain(row.featureKey);
     }
+  });
+
+  it('the pre-code migration gives call_api to exactly the plans the catalogue gives it to (NG-657)', () => {
+    const sql = readFileSync(resolve(process.cwd(), 'prisma/migrations/add-ng-call-api-feature.sql'), 'utf8');
+    const list = /WHERE p\."id" IN \(([^)]*)\)/.exec(sql)?.[1] ?? '';
+    const inFile = [...list.matchAll(/'([^']+)'/g)].map((m) => m[1]).sort();
+    const inCatalogue = NG_PLAN_FEATURES.filter((r) => r.featureKey === 'call_api').map((r) => r.planId).sort();
+    expect(inFile).toEqual(inCatalogue);
+    expect(NG_PLAN_FEATURES.filter((r) => r.featureKey === 'call_api').every((r) => r.limitValue === null)).toBe(true);
   });
 
   it('upgrading never takes a feature away (free ⊆ basic ⊆ pro ⊆ enterprise)', () => {

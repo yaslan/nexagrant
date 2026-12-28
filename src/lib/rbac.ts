@@ -34,8 +34,8 @@ export type Action =
   | "view_tenant_branding"
   /**
    * NG-250: the call search (`/api/cagrilar`). Every role keeps it, a guest partner too, so the
-   * list keeps the audience it had before the NexaGrant plan gate, and the plan narrows it
-   * (`call_search`, src/lib/billing/nexagrant/bindings.ts), never the role.
+   * list keeps the audience it had before the NexaGrant plan gate, and the plan can narrow it
+   * (`call_search`, src/lib/billing/nexagrant/bindings.ts), never the role. Today every plan opens it (NG-657).
    */
   | "search_calls"
   /**

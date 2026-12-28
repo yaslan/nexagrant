@@ -47,8 +47,8 @@ export const NG_ROUTE_BINDINGS: readonly NgRouteBinding[] = [
     file: 'src/app/api/cagrilar/route.ts',
     method: 'GET',
     action: 'search_calls',
-    // The calls list has no module switch of its own: it stays open on every plan, whether M0
-    // (call-fit) is open or not (NG-629).
+    // The calls list has no module switch of its own and every plan holds `call_search`, ng-free
+    // included (NG-657): it stays open whether M0 (call-fit) is open or not (NG-629).
     module: null,
   },
   // NG-629: the call-fit list and the check that opens one call's reasons. The plan gate asks "is the
@@ -207,7 +207,7 @@ export interface NgKeyRoute {
 const PARTNER_KEY_ACTION = 'view_partner_search' as const;
 
 export const NG_KEY_ROUTES: readonly NgKeyRoute[] = [
-  { door: 'api', file: 'src/app/api/v1/calls/route.ts', feature: 'call_search', action: 'search_calls' },
+  { door: 'api', file: 'src/app/api/v1/calls/route.ts', feature: 'call_api', action: 'search_calls' },
   { door: 'api', file: 'src/app/api/v1/partners/route.ts', feature: 'partner_search', action: PARTNER_KEY_ACTION },
   { door: 'api', file: 'src/app/api/v1/partners/[pic]/route.ts', feature: 'partner_search', action: PARTNER_KEY_ACTION },
   { door: 'api', file: 'src/app/api/v1/partners/leaders/route.ts', feature: 'partner_search', action: PARTNER_KEY_ACTION },

@@ -34,6 +34,9 @@ const unlimited = null;
 const FREE: readonly [string, number | null][] = [
   ['org_profile', unlimited],
   ['eligibility_check', 3], // 3 per month (06 §1)
+  // NG-657: the call list on the screen opens on the free tier (patron, 28.12.2026). The
+  // Partner API's call list stays a paid feature (`call_api`, below).
+  ['call_search', unlimited],
   ['seats', 1],
 ];
 
@@ -41,6 +44,7 @@ const BASIC: readonly [string, number | null][] = [
   ['org_profile', unlimited],
   ['eligibility_check', unlimited],
   ['call_search', unlimited],
+  ['call_api', unlimited],
   ['trl_score', unlimited],
   ['apply_decision', unlimited],
   ['newsletter', unlimited],
