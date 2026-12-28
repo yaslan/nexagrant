@@ -103,6 +103,8 @@ async function seedTenant(): Promise<string> {
     data: { name: `${RUN} tenant`, slug: `${RUN}-tenant`, country: p1.country, kind: 'ORGANIZATION', orgType: p1.orgType as never },
     select: { id: true },
   });
+  // NG-629: a paid plan, so the list carries every reason (a free plan's rows are locked until opened).
+  await admin!.subscription.create({ data: { tenantId: t.id, planId: 'pro', status: 'ACTIVE' } });
   await admin!.tenantProfile.create({
     data: {
       tenantId: t.id,

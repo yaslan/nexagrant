@@ -19,7 +19,7 @@ BEGIN
     'NotificationPreference','NotificationEmailItem',
     'LeadOrganization','LeadContact','LeadMatch','Deal','DealActivity','DealTask',
     'ServicePackage','ServiceQuote','FunderRule','LeadEligibilityReport',
-    'NgSubscription','NgAiQuotaHold','CallAiSummary','OutreachStep','ExpertAssignment','OpportunityNote','OpportunityTask',
+    'NgSubscription','NgAiQuotaHold','CallFitCheck','CallAiSummary','OutreachStep','ExpertAssignment','OpportunityNote','OpportunityTask',
     'ContactLog','FirstContact'
   ] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);

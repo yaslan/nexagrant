@@ -3,7 +3,7 @@
  * the limit decision every counter shares (seats, AI writing operations).
  */
 import { describe, expect, it } from 'vitest';
-import { istanbulMonthStart, ngLimitAllows, ngSeatEnforcementOn } from './usage';
+import { istanbulMonthStart, istanbulNextMonthStart, ngLimitAllows, ngSeatEnforcementOn } from './usage';
 
 describe('istanbulMonthStart', () => {
   it('00:00 Istanbul on the 1st, as a UTC instant (UTC+3)', () => {
@@ -17,6 +17,17 @@ describe('istanbulMonthStart', () => {
 
   it('January rolls back to the previous year correctly', () => {
     expect(istanbulMonthStart(new Date('2027-01-01T00:30:00Z')).toISOString()).toBe('2026-12-31T21:00:00.000Z');
+  });
+});
+
+describe('istanbulNextMonthStart (NG-629: when the monthly checks renew)', () => {
+  it.each([
+    ['2026-11-19T09:00:00Z', '2026-11-30T21:00:00.000Z'],
+    ['2026-12-31T20:59:59.999Z', '2026-12-31T21:00:00.000Z'],
+    ['2026-12-31T21:00:00Z', '2027-01-31T21:00:00.000Z'],
+    ['2027-02-10T00:00:00Z', '2027-02-28T21:00:00.000Z'],
+  ])('%s → %s', (at, next) => {
+    expect(istanbulNextMonthStart(new Date(at)).toISOString()).toBe(next);
   });
 });
 

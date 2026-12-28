@@ -1356,7 +1356,7 @@ Kaynak: NG-244 §6.1, `06-Fiyat-Politikasi.md` §1/§4/§7; kararlar K-584182 = 
   - **CHECK `NgSubscription_trialing_has_end_check`** (`add-ng-subscription-trialing-check.sql`): `status <> 'TRIALING' OR ("trialEndsAt" IS NOT NULL AND "trialEndPlanId" IS NOT NULL)`. Bitişi yazılmamış bir deneme hiç düşmezdi; veritabanı artık böyle bir satırı reddeder. Kuralı bozan eski satır varsa migration sayısını yazıp durur, satırı kendisi düzeltmez. Geri alma: `.down.sql` (yalnız CHECK'i düşürür).
   - **Status koruması:** Planını yalnız `TRIALING` ve `ACTIVE` satırı taşır. `PAST_DUE`, `CANCELED` ve `PAUSED` satırlar fallback plan olarak okunur; satır ve status olduğu gibi kalır (`NG_PLAN_CARRYING_STATUSES`, `repository.ts`).
   - **Kapsam (K-584603 = A):** NexaGrant plan kapısı ve sayaçları yalnız `NgSubscription` satırı olan kiracıya uygulanır. Satırı olmayan kiracı (demo, Fabrika, e2e) mevcut Fabrika kapılarıyla devam eder.
-  - **Ürün yolları:** Özellik → yol tablosu `src/lib/billing/nexagrant/bindings.ts`. Modüle bağlı özellikler `NG_FEATURE_MODULE` içinde durur: `partner_search` ve `similar_projects` → M1.
+  - **Ürün yolları:** Özellik → yol tablosu `src/lib/billing/nexagrant/bindings.ts`. Modüle bağlı özellikler `NG_FEATURE_MODULE` içinde durur: `partner_search` ve `similar_projects` → M1; `eligibility_check` → M0 (NG-629).
   - **Sayaçlar** (`usage.ts`): koltuk = üyeler + bekleyen davetler. Uygulanması `NG_SEAT_LIMIT_ENFORCED=true` bayrağına bağlıdır, varsayılan kapalı. YZ kotası = bu İstanbul ayındaki `AiUsageLog` satır sayısı; `generateCompletion` içinde kredi kilidi altında uygulanır. Yeni tablo yok.
 - **NG-271 eklemesi — `NgAiQuotaHold` (kiracı verisi, `tenant_isolation`; `add-ng-ai-quota-hold.sql`):** uçuştaki bir NexaGrant YZ çağrısı için bir satır. Alanlar: `id` (cuid), `tenantId` (FK `Tenant`, birlikte silinir), `createdAt`, `expiresAt`; indeks `(tenantId, expiresAt)`.
   - **Neden:** Kota kontrolünün kredi kilidi, sağlayıcı çağrılmadan önce commit'te bırakılıyordu. `AiUsageLog` satırı ise yanıttan sonra yazılıyordu. Aynı anda başlayan N çağrı aynı sayımı görüyordu (ölçüm: limit 50, başlangıç 49, 12 paralel çağrının 12'si geçti, ay 61'de bitti).
@@ -1368,6 +1368,11 @@ Kaynak: NG-244 §6.1, `06-Fiyat-Politikasi.md` §1/§4/§7; kararlar K-584182 = 
   - **Plan ekranı:** `readNgUsage` hold'ları göstermez (yalnız satırlar); hold saniyelik bir ara durumdur.
   - **Kalıcılık:** Satırlar bir çağrı süresince yaşar; tabloda kalıcı veri yoktur. Geri alma: `.down.sql` (tabloyu düşürür; kodla aynı dağıtımda geri alınmalı).
   - **Dağıtım sırası:** Migration koddan ÖNCE uygulanır, yoksa NexaGrant kiracısının her YZ çağrısı düşer.
+- **NG-629 eklemesi — `CallFitCheck` (kiracı verisi, `tenant_isolation`; `add-call-fit-check.sql`):** bir kiracının bir ay içinde gerekçeli uygunluk sonucunu açtığı her çağrı için bir satır. Alanlar: `id` (cuid), `tenantId` (FK `Tenant`, birlikte silinir), `monthStart` (İstanbul ay başı, UTC), `topicIdentifier`, `createdAt`; UNIQUE `(tenantId, monthStart, topicIdentifier)`.
+  - **Hak:** Ay içinde bir çağrının sonucunu ilk kez açmak bir hak düşürür; aynı çağrı aynı ay yeniden ücretsiz açılır. Sayı katalogdan okunur (`eligibility_check`), karar `ngLimitAllows` ile verilir. Sınırsız planda satır yazılmaz.
+  - **Eşzamanlılık:** `takeEligibilityCheck` (`usage.ts`) sayım ile yazmayı kiracı başına `pg_advisory_xact_lock` altında yapar; aynı anda gelen istekler sınırı aşamaz.
+  - **`topicIdentifier` FK değildir:** Çağrı silinse de harcanan hak sayılmaya devam eder.
+  - **Dağıtım sırası:** Migration koddan ÖNCE uygulanır. Geri alma: `.down.sql` (tabloyu ve ay içi sayımı düşürür).
 
 ## 34. `CookieConsentRecord` — çerez rıza kaydı (NG-9 · FE-1.5)
 

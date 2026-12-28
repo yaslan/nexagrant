@@ -173,4 +173,18 @@ describe('GET /api/m0/open-calls: the real module gate (live, real HTTP, no gate
     expect(r.status).toBe(403);
     expect(r.body.module).toBe('M0');
   });
+
+  // NG-629: the route that opens a call's reasons stands behind the same door, whatever the row says.
+  test('POST /api/m0/open-calls/check → 403 COMING_SOON with M0 OFF, ON and grandfathered; no check is used', async () => {
+    if (guard()) return;
+    const { POST } = await import('@/app/api/m0/open-calls/check/route');
+    for (const [status, grandfathered] of [['OFF', true], ['ON', true], ['ON', false]] as const) {
+      await setM0(status, grandfathered);
+      const res = await POST(new NextRequest('http://127.0.0.1/api/m0/open-calls/check', { method: 'POST', body: '{"identifier":"x"}' }));
+      const body = await res.json();
+      console.log('CHECK_ROUTE_REAL_MANIFEST', status, grandfathered, res.status, JSON.stringify(body));
+      expect([res.status, body]).toEqual([403, { error: 'forbidden', code: 'COMING_SOON', module: 'M0' }]);
+    }
+    expect(await admin!.callFitCheck.count({ where: { tenantId: requireId(tenantId, 'tenantId') } })).toBe(0);
+  });
 });

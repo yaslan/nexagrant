@@ -4,6 +4,7 @@ import type { RuleCallV2 } from '@/lib/scoring/call-rule-score-v2';
 import { callSummaryEnabled } from '@/lib/calls/call-summary-gate';
 import {
   type CallFitCall,
+  listItemOf,
   missingInfoOf,
   pageOf,
   parsePaging,
@@ -317,6 +318,26 @@ describe('scoreOpenCalls', () => {
 
   it('empty input → no items and no recommendations (the route answers 200 with openCalls 0)', () => {
     expect(scoreOpenCalls(profile, [], NOW)).toEqual({ items: [], recommendedCount: 0 });
+  });
+});
+
+describe('listItemOf (NG-629: what a call not opened this month may show)', () => {
+  const [item] = scoreOpenCalls(profile, [call({ identifier: 'T-1', title: 'Sustainable tourism', trl: null })], NOW).items;
+
+  it('open: every field, marked unlocked', () => {
+    expect(listItemOf(item!, true)).toEqual({ ...item, locked: false });
+  });
+
+  it('locked: identity, deadline, recommendation and the missing information only', () => {
+    expect(listItemOf(item!, false)).toEqual({
+      identifier: 'T-1',
+      title: 'Sustainable tourism',
+      recommended: true,
+      deadline: item!.deadline,
+      deadlineTz: item!.deadlineTz,
+      missingInfo: ['call.eligibleApplicantTypes', 'call.trl'],
+      locked: true,
+    });
   });
 });
 

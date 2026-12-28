@@ -18,11 +18,12 @@ import { readNgBillingState, type NgBillingState } from './repository';
  * be open too (CLAUDE.md rule 4). Filled in NG-250 from the route bindings (bindings.ts): a
  * feature whose route sits behind a module must be listed here — bindings.test.ts fails when
  * one is missing (review U5). A feature not listed is gated by plan and role only, which is
- * right for call search (its module M0 is not openable) and for features without a route.
+ * right for call search (the calls list stays open whatever M0 says) and for features without a route.
  */
 export const NG_FEATURE_MODULE: Partial<Record<NgFeatureKey, ModuleId>> = {
   partner_search: 'M1',
   similar_projects: 'M1',
+  eligibility_check: 'M0',
 };
 
 export interface NgActor {

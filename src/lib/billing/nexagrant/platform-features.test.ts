@@ -5,7 +5,7 @@
  * EXPECTED is typed by hand from the pricing page, not derived from the catalogue: a plan or a
  * gated feature added without a line here fails the completeness tests.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { TenantTx } from '@/lib/db';
 import type { Action } from '@/lib/rbac';
 import { PLAN_GRANTS } from '@/lib/billing/catalog';
@@ -15,16 +15,24 @@ import type { NgFeatureKey } from './features';
 import { NG_GATE_CODES, ngFeatureGate } from './gate';
 import { PLATFORM_PLAN_FEATURES } from './platform-features';
 
+// This table is about plans. M0 (behind eligibility_check) is "Yakında" in the product, which refuses
+// every plan alike as NG_MODULE_CLOSED (NG-629), so it is read here as an open module.
+vi.mock('@/modules/m0/manifest', async (importOriginal) => {
+  const { m0Manifest } = await importOriginal<typeof import('@/modules/m0/manifest')>();
+  return { m0Manifest: { ...m0Manifest, statusBadge: 'beta', planTiers: ['free', 'basic', 'pro', 'ultra'] } };
+});
+
 const ACTIONS: Record<(typeof PLATFORM_PLAN_FEATURES)[number], Action> = {
   call_search: 'search_calls',
   partner_search: 'view_partner_search',
   similar_projects: 'view_partner_search',
+  eligibility_check: 'search_calls',
 };
 const FEATURES = Object.keys(ACTIONS) as (keyof typeof ACTIONS)[];
 
 const NOTHING: readonly NgFeatureKey[] = [];
-const CALLS: readonly NgFeatureKey[] = ['call_search'];
-const ALL: readonly NgFeatureKey[] = ['call_search', 'partner_search', 'similar_projects'];
+const CALLS: readonly NgFeatureKey[] = ['call_search', 'eligibility_check'];
+const ALL: readonly NgFeatureKey[] = ['call_search', 'partner_search', 'similar_projects', 'eligibility_check'];
 const EXPECTED: Record<string, readonly NgFeatureKey[]> = {
   free: NOTHING,
   basic: CALLS,

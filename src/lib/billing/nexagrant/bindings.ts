@@ -37,6 +37,7 @@ export interface NgRouteBinding {
 
 const PARTNER_SEARCH_GUARD = 'src/modules/m1/server/partner-search/http.ts';
 const CORDIS_GUARD = 'src/lib/cordis-api-auth.ts';
+const CALL_FIT_GUARD = 'src/modules/m0/server/http.ts';
 
 export const NG_ROUTE_BINDINGS: readonly NgRouteBinding[] = [
   {
@@ -46,8 +47,31 @@ export const NG_ROUTE_BINDINGS: readonly NgRouteBinding[] = [
     file: 'src/app/api/cagrilar/route.ts',
     method: 'GET',
     action: 'search_calls',
-    // The calls list has no module switch of its own (M0 call-fit is "Yakında" and cannot open).
+    // The calls list has no module switch of its own: it stays open on every plan, whether M0
+    // (call-fit) is open or not (NG-629).
     module: null,
+  },
+  // NG-629: the call-fit list and the check that opens one call's reasons. The plan gate asks "is the
+  // feature in the plan"; the monthly count is takeEligibilityCheck (usage.ts), in the check route.
+  {
+    kind: 'route',
+    feature: 'eligibility_check',
+    route: '/api/m0/open-calls',
+    file: 'src/app/api/m0/open-calls/route.ts',
+    method: 'GET',
+    action: 'search_calls',
+    module: 'M0',
+    moduleGuardFile: CALL_FIT_GUARD,
+  },
+  {
+    kind: 'route',
+    feature: 'eligibility_check',
+    route: '/api/m0/open-calls/check',
+    file: 'src/app/api/m0/open-calls/check/route.ts',
+    method: 'POST',
+    action: 'search_calls',
+    module: 'M0',
+    moduleGuardFile: CALL_FIT_GUARD,
   },
   {
     kind: 'route',
@@ -222,8 +246,6 @@ export const NG_KEY_ROUTES: readonly NgKeyRoute[] = [
 /** Features with no product route to gate today, each with the reason. */
 export const NG_UNBOUND_FEATURES: Readonly<Partial<Record<NgFeatureKey, string>>> = {
   org_profile: 'Granted on every tier, Ücretsiz Kontrol included; a gate would never refuse.',
-  eligibility_check:
-    'No route yet: the call-fit check (M0) is "Yakında". The monthly allowance decision is ngLimitAllows (usage.ts), to be called by that route.',
   trl_score: 'No product route scores TRL fit against a call yet (the M7 TRL field is a pilot item attribute, not this feature).',
   apply_decision: 'No product route records an apply / withdraw decision on a call yet.',
   newsletter: 'No newsletter of matching calls is sent yet; no route or job to gate.',

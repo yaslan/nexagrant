@@ -12,7 +12,9 @@
  *   - partner search and similar projects: M1 granted in full (Pro and up, or the M1 add-on).
  *     The limited M1 of Discover, Basic and TTO Edition (FO-41) does not open them here;
  *   - AI writing: every live plan above Discover sells it by monthly credits, so the NexaGrant
- *     count of writings does not apply on top (usage.ts).
+ *     count of writings does not apply on top (usage.ts);
+ *   - call-fit checks (M0, NG-629): three a month on the free plan, no limit on a paid one (owner
+ *     decision), so a live plan above Discover opens them and lifts the NexaGrant count (usage.ts).
  *
  * Pure: no database.
  */
@@ -30,6 +32,7 @@ export const PLATFORM_PLAN_FEATURES = [
   'call_search',
   'partner_search',
   'similar_projects',
+  'eligibility_check',
 ] as const satisfies readonly NgFeatureKey[];
 
 export function canPlatformPlanGrant(feature: NgFeatureKey): boolean {
@@ -44,6 +47,7 @@ export function platformPlanMetersAi(entitlement: Pick<PlatformEntitlement, 'pla
 export function platformPlanGrants(entitlement: PlatformEntitlement, feature: NgFeatureKey): boolean {
   switch (feature) {
     case 'call_search':
+    case 'eligibility_check':
       return entitlement.planId !== FALLBACK_PLAN_ID;
     case 'partner_search':
     case 'similar_projects':
