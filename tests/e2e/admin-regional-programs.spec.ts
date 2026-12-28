@@ -288,6 +288,42 @@ test.describe('bölgesel programlar (NG-637)', () => {
     }
   });
 
+  test('TR: the same refusal twice in a row is announced twice; the second confirm press re-announces it (NG-637 D-3)', async ({ page }) => {
+    const db = ownerDb();
+    await signInAdmin(page);
+    await page.goto('/tr/admin/regional-programs');
+    const bakka = card(page, AGENCY);
+    const live = bakka.getByRole('status');
+    await expectHydrated(bakka.getByRole('button', { name: `${PROVINCE} ilini ajanstan çıkar` }));
+
+    const other = await db.regionalProgram.findFirstOrThrow({ where: { abbreviation: OTHER_AGENCY }, select: { id: true } });
+    const bakkaRow = await db.regionalProgram.findUniqueOrThrow({ where: { agencyKey: AGENCY_KEY }, select: { id: true } });
+    await db.regionalProgramProvince.update({ where: { province: PROVINCE }, data: { programId: other.id } });
+    const REFUSED = 'Bu il bu ajansa bağlı değil; başka biri değiştirmiş olabilir. Sayfayı yenileyin.';
+    try {
+      // Every text the live region takes, in order, as a screen reader would hear the changes.
+      await live.evaluate((el) => {
+        const log: string[] = [];
+        (window as unknown as { __rpLive: string[] }).__rpLive = log;
+        new MutationObserver(() => log.push(el.textContent ?? '')).observe(el, { childList: true, characterData: true, subtree: true });
+      });
+      const log = () => page.evaluate(() => (window as unknown as { __rpLive: string[] }).__rpLive);
+      // The warning stays open after a refusal, so the confirm button is pressed again without reopening it.
+      const confirm = bakka.getByRole('button', { name: 'Eşlemeyi kaldır' });
+      await bakka.getByRole('button', { name: `${PROVINCE} ilini ajanstan çıkar` }).click();
+
+      await confirm.click();
+      await expect.poll(log).toEqual([REFUSED]);
+
+      // Same button, same refusal: the text is cleared and set again, so the live region announces it again.
+      await confirm.click();
+      await expect.poll(log).toEqual([REFUSED, '', REFUSED]);
+      await page.screenshot({ path: `${SHOTS}/09-tr-refusal-twice.png`, fullPage: true });
+    } finally {
+      await db.regionalProgramProvince.update({ where: { province: PROVINCE }, data: { programId: bakkaRow.id } });
+    }
+  });
+
   test('TR: a bulk match whose plan changed after the preview writes no route, and the approve button goes (NG-637 Ö-2, N-3)', async ({ page }) => {
     const db = ownerDb();
     await db.provinceLeadRoute.deleteMany({ where: { targetTenantId: TENANT_ID } });

@@ -123,6 +123,9 @@ function AgencyCard({
   };
 
   const run = (fn: () => Promise<AdminResult<unknown>>, onOk: () => string, section: Section, province?: string) => {
+    // NG-637 D-3: the previous message goes first. The live region announces a change of text; the same refusal
+    // twice in a row is no change unless the empty state was rendered in between.
+    setFeedback(null);
     startTransition(async () => {
       try {
         const res = await fn();
@@ -176,7 +179,8 @@ function AgencyCard({
   };
 
   const saveLink = () => {
-    // Emptying the note field is how a note is cleared on purpose; the server keeps nothing it was not sent.
+    // The note is always sent. An emptied field clears it on purpose (the server turns '' into null); a note left
+    // as it was goes back unchanged (NG-637 Ö-1). Only an omitted field keeps the stored note on the server.
     const sent = note.trim();
     run(
       () => setRegionalLinkAction({ programId: program.id, officialUrl: url, verifiedDate, declaredHttpStatus: 200, note: sent }),

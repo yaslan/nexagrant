@@ -90,7 +90,19 @@ export function planBulkRoute(
  * Prisma reports a deadlock (Postgres 40P01) or a serialization conflict as P2034 "write conflict or deadlock".
  * The transaction is rolled back, so nothing was written; it is a concurrent change (NG-637 N-2, measured:
  * code P2034, driverAdapterError.cause.originalCode 40P01, kind TransactionWriteConflict).
+ *
+ * A deadlock inside a raw query (lockTenantRows, `$queryRaw`) is P2010 "Raw query failed", with the same
+ * 40P01 in the same place (NG-637 D-1, measured: code P2010, driverAdapterError.cause.originalCode 40P01).
+ * Any other P2010 (connection, privilege, check) is not a concurrent change.
  */
 export function isWriteConflict(err: unknown): boolean {
-  return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'P2034';
+  if (typeof err !== 'object' || err === null) return false;
+  const code = (err as { code?: unknown }).code;
+  if (code === 'P2034') return true;
+  return code === 'P2010' && adapterOriginalCode(err) === '40P01';
+}
+
+function adapterOriginalCode(err: object): unknown {
+  const meta = (err as { meta?: { driverAdapterError?: { cause?: { originalCode?: unknown } } } }).meta;
+  return meta?.driverAdapterError?.cause?.originalCode;
 }

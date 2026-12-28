@@ -23,7 +23,8 @@ import { canPublish, isVerifiedStatus, isWriteConflict, planBulkRoute, samePrevi
  * NG-635 — bölgesel programlar (kalkınma ajansları) ve il eşlemesi. Platform verisi: her erişim
  * `withSystemScopeOn('platform-admin')` içinde (tablonun tek RLS politikası `system_scope`).
  * Çağıran `requirePlatformAdmin()` geçmiş olmalı. Her değişiklik, denetim satırıyla AYNI işlemde
- * yazılır (eski ve yeni değer). Denetim satırı yalnız ajans/il/kiracı kimlikleri taşır, kişisel veri yok.
+ * yazılır (eski ve yeni değer). Denetim satırı ajans/il/kiracı kimliklerinin yanında doğrulama notunu da taşır:
+ * not serbest metindir (yönetici yazar, en çok 500 karakter), bu yüzden kişisel veri girilmemeli; sistem denetlemez.
  */
 
 type ProgramRecord = Prisma.RegionalProgramGetPayload<{ include: { provinces: { select: { province: true } } } }>;

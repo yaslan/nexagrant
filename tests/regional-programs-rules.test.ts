@@ -10,6 +10,20 @@ describe('isWriteConflict (NG-637 N-2)', () => {
     expect(isWriteConflict({ name: 'PrismaClientKnownRequestError', code: 'P2034', meta: { driverAdapterError: { cause: { originalCode: '40P01' } } } })).toBe(true);
   });
 
+  test('the measured P2010 deadlock of a raw query (lockTenantRows) is a write conflict too (NG-637 D-1)', () => {
+    const raw = { name: 'PrismaClientKnownRequestError', code: 'P2010', meta: { driverAdapterError: { name: 'DriverAdapterError', cause: { originalCode: '40P01', originalMessage: 'deadlock detected', kind: 'TransactionWriteConflict' } } } };
+    expect(isWriteConflict(raw)).toBe(true);
+  });
+
+  test('other P2010 raw-query errors are not write conflicts: connection, privilege, check (NG-637 D-1)', () => {
+    const adapter = (originalCode: string) => ({ code: 'P2010', meta: { driverAdapterError: { cause: { originalCode } } } });
+    expect(isWriteConflict(adapter('08006'))).toBe(false);
+    expect(isWriteConflict(adapter('42501'))).toBe(false);
+    expect(isWriteConflict(adapter('23514'))).toBe(false);
+    expect(isWriteConflict({ code: 'P2010' })).toBe(false);
+    expect(isWriteConflict({ code: 'P2010', meta: { driverAdapterError: { cause: { code: '40P01' } } } })).toBe(false);
+  });
+
   test('other errors, unique violations included, are not write conflicts', () => {
     expect(isWriteConflict({ code: 'P2002' })).toBe(false);
     expect(isWriteConflict(new Error('boom'))).toBe(false);

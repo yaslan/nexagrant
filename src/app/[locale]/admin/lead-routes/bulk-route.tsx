@@ -68,6 +68,8 @@ export default function BulkRouteForm({ programs, tenants }: { programs: BulkPro
           setFeedback({ kind: 'ok', text: t('bulk_result', { count: res.value.applied }) });
           router.refresh();
         } else {
+          // A fresh preview replaces an older refusal: that message was about the plan that is gone.
+          setFeedback(null);
           setPreview(res.value.preview);
         }
       } catch {

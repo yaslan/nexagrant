@@ -67,7 +67,9 @@ const seededAgency = (provinces: readonly string[]): SeedAgency => ({
   officialUrl: null, verifiedAt: null, verifiedHttpStatus: null, verificationNote: null, published: false, provinces,
 });
 /** The two provinces the fixture agency borrows from the seed for add/remove/route tests. */
-const BORROWED = ['Bolu', 'Sinop'] as const;
+// NG-637 D-4: not Kocaeli and Balıkesir. tests/province-lead-route.live.test.ts routes those two in the same database,
+// and the two files run side by side. Kocaeli (MARKA) and Balıkesir (GMKA) are routed by no other live test.
+const BORROWED = ['Kocaeli', 'Balıkesir'] as const;
 const ISTANBUL = 'İstanbul';
 const NOW = new Date('2026-12-28T00:00:00Z');
 const T: Record<'a' | 'b' | 'nom', string> = { a: '', b: '', nom: '' };
@@ -205,7 +207,7 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
   });
 
   test('a province moved to another agency before the removal is not removed from it (NG-637 E-1)', async () => {
-    // The admin's page still shows Bolu under the fixture agency. Another admin moved Bolu to OTHER meanwhile.
+    // The admin's page still shows Kocaeli under the fixture agency. Another admin moved Kocaeli to OTHER meanwhile.
     const other = await admin.regionalProgram.upsert({
       where: { agencyKey: OTHER_KEY },
       update: {},
@@ -223,7 +225,7 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
       expect(await auditOf(REGIONAL_PROGRAM_AUDIT.provinceRemoved, FIXTURE_KEY)).toHaveLength(removedBefore.length);
       expect(await auditOf(REGIONAL_PROGRAM_AUDIT.provinceRemoved, OTHER_KEY)).toHaveLength(removedFromOther.length);
     } finally {
-      // Bolu belongs to the fixture for the rest of the file.
+      // Kocaeli belongs to the fixture for the rest of the file.
       await admin.regionalProgramProvince.upsert({ where: { province }, update: { programId: fixtureId }, create: { province, programId: fixtureId } });
     }
   });
@@ -364,7 +366,7 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
     const istka = await admin.regionalProgram.findUniqueOrThrow({ where: { agencyKey: 'istka' } });
     await admin.regionalProgram.update({ where: { id: istka.id }, data: { nameTr: 'Yönetici Adı (test)' } });
     try {
-      // Bolu and Sinop are now mapped to the fixture agency, away from the agencies the seed names.
+      // Kocaeli and Balıkesir are now mapped to the fixture agency, away from the agencies the seed names.
       expect(await seedRegionalPrograms(admin)).toEqual({ agenciesAdded: 0, provincesAdded: 0, provincesSkipped: 0 });
       const moved = await admin.regionalProgramProvince.findMany({ where: { province: { in: [...BORROWED] } } });
       expect(moved.map((m) => m.programId)).toEqual([fixtureId, fixtureId]);
@@ -378,13 +380,13 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
   test('a province the admin removed is not brought back by the seed rerun', async () => {
     const res = await removeProvinceFromProgram({ programId: fixtureId, province: BORROWED[1] }, ACTOR);
     expect(res.ok).toBe(true);
-    // KUZKA exists and the seed lists Sinop under it; the province is free, and must stay free.
+    // GMKA exists and the seed lists Balıkesir under it; the province is free, and must stay free.
     expect(await seedRegionalPrograms(admin)).toEqual({ agenciesAdded: 0, provincesAdded: 0, provincesSkipped: 0 });
     expect(await admin.regionalProgramProvince.findUnique({ where: { province: BORROWED[1] } })).toBeNull();
   });
 
   test('agency and provinces are one transaction: a failed run leaves nothing, the next one completes', async () => {
-    // Sinop is free (test above), Bolu belongs to the fixture. The bad spelling fails the province CHECK.
+    // Balıkesir is free (test above), Kocaeli belongs to the fixture. The bad spelling fails the province CHECK.
     await expect(seedRegionalPrograms(admin, [seededAgency([BORROWED[1], 'Geçersiz İl'])])).rejects.toThrow();
     expect(await admin.regionalProgram.findUnique({ where: { agencyKey: SEEDED_KEY } })).toBeNull();
     expect(await admin.regionalProgramProvince.findUnique({ where: { province: BORROWED[1] } })).toBeNull();
@@ -417,7 +419,7 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
     const closing = await admin.tenant.create({
       data: { ...M18_PILOT, name: `ng635-c-${RUN}`, slug: `ng635-c-${RUN}`, country: 'TR', orgType: 'CONSULTANCY', kind: 'ORGANIZATION' },
     });
-    // Fixture state: Bolu is mapped and routed to T.a. The bulk asks to move it to `closing`.
+    // Fixture state: Kocaeli is mapped and routed to T.a. The bulk asks to move it to `closing`.
     await admin.provinceLeadRoute.deleteMany({ where: { province: { in: [...BORROWED] } } });
     await admin.provinceLeadRoute.create({ data: { province: BORROWED[0], targetTenantId: T.a, active: true, updatedBy: ACTOR } });
     const movesBefore = await auditOf(PROVINCE_ROUTE_AUDIT.moved, BORROWED[0]);
@@ -467,7 +469,7 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
   });
 
   test('bulk route: a route closed meanwhile is not reported as moved; the whole run is undone (NG-638 Ö-1)', async () => {
-    // Sinop: mapped to the fixture, routed to T.b, which the bulk moves to T.a. Another admin closes the route first.
+    // Balıkesir: mapped to the fixture, routed to T.b, which the bulk moves to T.a. Another admin closes the route first.
     const province = requireId(BORROWED[1], 'BORROWED[1]');
     await admin.regionalProgramProvince.upsert({ where: { province }, update: { programId: fixtureId }, create: { province, programId: fixtureId } });
     await admin.provinceLeadRoute.updateMany({ where: { province, active: true }, data: { active: false } });
@@ -485,7 +487,7 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
 
   test('bulk route: an empty province taken by another route meanwhile gives concurrent_change, not a raw P2002 (NG-638 Ö-2)', async () => {
     const province = requireId(BORROWED[1], 'BORROWED[1]');
-    // Sinop: mapped to the fixture, no active route (the test above closed it). The other admin inserts an active route first.
+    // Balıkesir: mapped to the fixture, no active route (the test above closed it). The other admin inserts an active route first.
     await admin.regionalProgramProvince.upsert({ where: { province }, update: { programId: fixtureId }, create: { province, programId: fixtureId } });
     await admin.provinceLeadRoute.updateMany({ where: { province, active: true }, data: { active: false } });
     const setBefore = await auditOf(PROVINCE_ROUTE_AUDIT.set, province);
@@ -498,8 +500,35 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
     expect(await auditOf(PROVINCE_ROUTE_AUDIT.set, province)).toHaveLength(setBefore.length);
   });
 
+  test('bulk route vs a transaction that locks the same two tenants in reverse order: concurrent_change, nothing written (NG-637 D-2)', async () => {
+    // Kocaeli is mapped to the fixture and routed to T.b; the bulk moves it to T.a, so both tenant rows are wanted.
+    // The bulk takes the lower id first (lockTenantRows sorts); the counter takes the higher one first and, once the
+    // bulk is waiting for it, asks for the lower one: a real deadlock. Postgres aborts the bulk, which waited first.
+    const [lo, hi] = [T.a, T.b].sort() as [string, string];
+    await addProvinceToProgram({ programId: fixtureId, province: BORROWED[0] }, ACTOR);
+    await admin.provinceLeadRoute.deleteMany({ where: { province: { in: [...BORROWED] } } });
+    await admin.provinceLeadRoute.create({ data: { province: BORROWED[0], targetTenantId: T.b, active: true, updatedBy: ACTOR } });
+    const setBefore = await auditOf(PROVINCE_ROUTE_AUDIT.set, BORROWED[0]);
+    const movedBefore = await auditOf(PROVINCE_ROUTE_AUDIT.moved, BORROWED[0]);
+
+    const counter = admin.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${hi} FOR UPDATE`;
+      await sleep(600); // the bulk starts ~300 ms after this, takes lo and waits for hi by now
+      await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${lo} FOR UPDATE`;
+    });
+    await sleep(300);
+    const bulk = bulkRouteRegionalProgram({ programId: fixtureId, targetTenantId: T.a, overwrite: true, apply: true }, ACTOR);
+    const [res] = await Promise.all([bulk, counter]);
+
+    expect(res).toEqual({ ok: false, error: 'concurrent_change' });
+    const route = await admin.provinceLeadRoute.findMany({ where: { province: BORROWED[0] } });
+    expect(route).toMatchObject([{ active: true, targetTenantId: T.b }]);
+    expect(await auditOf(PROVINCE_ROUTE_AUDIT.moved, BORROWED[0])).toHaveLength(movedBefore.length);
+    expect(await auditOf(PROVINCE_ROUTE_AUDIT.set, BORROWED[0])).toHaveLength(setBefore.length);
+  });
+
   test('bulk apply with the previewed plan: a province routed after the preview is refused, nothing written (NG-637 Ö-2, Zonguldak case)', async () => {
-    // The fixture holds Bolu and Sinop, both free of an active route. The admin previews: both are empty.
+    // The fixture holds Kocaeli and Balıkesir, both free of an active route. The admin previews: both are empty.
     for (const province of BORROWED) {
       await admin.regionalProgramProvince.upsert({ where: { province }, update: { programId: fixtureId }, create: { province, programId: fixtureId } });
     }
@@ -508,13 +537,13 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
     if (!shown.ok) throw new Error('the preview must succeed');
     expect(shown.value.preview.empty).toEqual(expect.arrayContaining([BORROWED[0], BORROWED[1]]));
 
-    // Another admin routes Sinop to a third consultancy after the admin saw the preview (overwrite is on).
+    // Another admin routes Balıkesir to a third consultancy after the admin saw the preview (overwrite is on).
     await admin.provinceLeadRoute.create({ data: { province: BORROWED[1], targetTenantId: T.b, active: true, updatedBy: ACTOR } });
     const setBefore = await auditOf(PROVINCE_ROUTE_AUDIT.set, BORROWED[0]);
     const movedBefore = await auditOf(PROVINCE_ROUTE_AUDIT.moved, BORROWED[1]);
     const refused = await bulkRouteRegionalProgram({ programId: fixtureId, targetTenantId: T.a, overwrite: true, apply: true, expected: shown.value.preview }, ACTOR);
     expect(refused).toEqual({ ok: false, error: 'concurrent_change' });
-    // Nothing written: Bolu has no route, Sinop still belongs to the other consultancy, no audit row was added.
+    // Nothing written: Kocaeli has no route, Balıkesir still belongs to the other consultancy, no audit row was added.
     expect(await admin.provinceLeadRoute.count({ where: { province: BORROWED[0], active: true } })).toBe(0);
     expect(await admin.provinceLeadRoute.findMany({ where: { province: BORROWED[1], active: true } })).toMatchObject([{ targetTenantId: T.b }]);
     expect(await auditOf(PROVINCE_ROUTE_AUDIT.set, BORROWED[0])).toHaveLength(setBefore.length);
