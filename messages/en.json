@@ -2826,6 +2826,8 @@
     "liveApiActive": "Live SEDIA API Active",
     "liveApiChecking": "Checking SEDIA Connection",
     "liveApiFailed": "SEDIA Data Unavailable",
+    "callSearchClosed": "Call search is closed for your account",
+    "callListNotShown": "Call list could not be shown",
     "pageTitle": "EU Funding Calls & Topics (SEDIA)",
     "pageDescription": "Browse and search live funding opportunities across Horizon Europe, Digital Europe, Erasmus+, and EU programmes.",
     "grantsTab": "Grants",
