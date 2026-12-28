@@ -1,0 +1,466 @@
+'use client';
+
+/**
+ * NG-630 — Çağrı Uyum Analizi (M0) screen. Shown by the module page only while M0 is open; while the
+ * manifest says `soon` the page keeps the "Yakında" screen (src/app/[locale]/(app)/[workspace]/modules/call-fit).
+ *
+ * Reading the list never uses a monthly check (GET /api/m0/open-calls). A locked row is opened by a click
+ * (POST /api/m0/open-calls/check); that click is the only thing that can use one. Nothing here retries a
+ * POST on its own, and a second click while one is in flight does nothing.
+ */
+import Link from 'next/link';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { Badge } from '@/components/ui/Badge';
+import { buttonClass } from '@/components/ui/Button';
+import { ZonedDateTime } from '@/components/calls/ZonedDateTime';
+import { formatCallTime } from '@/components/calls/zoned-time';
+import { getWorkspaceRoute } from '@/lib/routes';
+import {
+  allowanceView,
+  appendPage,
+  failureOf,
+  missingKeyOf,
+  reasonKeyOf,
+  scoreLabelOf,
+  withOpenedRow,
+  type CallFitAllowance,
+  type CallFitFailure,
+  type CallFitRow,
+} from './call-fit-view';
+
+/** One page of 50: 1064 calls would need 54 requests at 20 and the limit is 30 a minute (NG-629 §13). */
+export const CALL_FIT_PAGE_SIZE = 50;
+/** The month boundary of a monthly check allowance is Istanbul 00:00 (NG-629 contract). */
+const RENEWS_ZONE = 'Europe/Istanbul';
+
+interface ListResponse {
+  asOf: string;
+  recommendedCount: number;
+  page: number;
+  totalPages: number;
+  total: number;
+  allowance: CallFitAllowance;
+  items: CallFitRow[];
+}
+
+interface OpenResponse {
+  charged: boolean;
+  allowance: CallFitAllowance;
+  item: CallFitRow;
+}
+
+type ListResult = { ok: true; body: ListResponse } | { ok: false; failure: CallFitFailure };
+
+async function parseBody(res: Response): Promise<unknown> {
+  return res.json().catch(() => null);
+}
+
+/** GET one page of the list. Reads only: no check is used. */
+async function fetchListPage(target: number): Promise<ListResult> {
+  try {
+    const res = await fetch(`/api/m0/open-calls?page=${target}&pageSize=${CALL_FIT_PAGE_SIZE}`, { cache: 'no-store' });
+    const body = await parseBody(res);
+    if (!res.ok) return { ok: false, failure: failureOf(res.status, body, res.headers.get('Retry-After')) };
+    return { ok: true, body: body as ListResponse };
+  } catch {
+    return { ok: false, failure: { key: 'network' } };
+  }
+}
+
+export function CallFitScreen({ locale, workspace }: { locale: string; workspace: string }) {
+  const t = useTranslations('callFit');
+  const [rows, setRows] = useState<CallFitRow[]>([]);
+  const [page, setPage] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [allowance, setAllowance] = useState<CallFitAllowance | null>(null);
+  const [recommendedCount, setRecommendedCount] = useState(0);
+  const [listFailure, setListFailure] = useState<CallFitFailure | null>(null);
+  const [ready, setReady] = useState(false);
+  const [loadingFirst, setLoadingFirst] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreFailure, setMoreFailure] = useState<CallFitFailure | null>(null);
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const [rowFailures, setRowFailures] = useState<Record<string, CallFitFailure>>({});
+  const [notice, setNotice] = useState<'charged' | 'notCharged' | null>(null);
+  // Synchronous guards: a double click, or a render between two clicks, must not send a second POST.
+  const openingRef = useRef<string | null>(null);
+  const pagingRef = useRef(false);
+
+  const applyFirst = useCallback((data: ListResponse) => {
+    setRows(data.items);
+    setPage(data.page);
+    setTotalPages(data.totalPages);
+    setTotal(data.total);
+    setAllowance(data.allowance);
+    setRecommendedCount(data.recommendedCount);
+    setListFailure(null);
+    setMoreFailure(null);
+    setRowFailures({});
+    setReady(true);
+  }, []);
+
+  const loadFirst = useCallback(async () => {
+    setLoadingFirst(true);
+    setNotice(null);
+    const result = await fetchListPage(1);
+    setLoadingFirst(false);
+    if (result.ok) applyFirst(result.body);
+    else setListFailure(result.failure);
+  }, [applyFirst]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const result = await fetchListPage(1);
+      if (cancelled) return;
+      setLoadingFirst(false);
+      if (result.ok) applyFirst(result.body);
+      else setListFailure(result.failure);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [applyFirst]);
+
+  async function loadMore() {
+    if (pagingRef.current || page >= totalPages) return;
+    pagingRef.current = true;
+    setLoadingMore(true);
+    setMoreFailure(null);
+    const result = await fetchListPage(page + 1);
+    pagingRef.current = false;
+    setLoadingMore(false);
+    if (!result.ok) {
+      setMoreFailure(result.failure);
+      return;
+    }
+    setRows((prev) => appendPage(prev, result.body.items));
+    setPage(result.body.page);
+    setTotalPages(result.body.totalPages);
+    setTotal(result.body.total);
+    setAllowance(result.body.allowance);
+  }
+
+  async function openCall(identifier: string) {
+    if (openingRef.current !== null) return;
+    openingRef.current = identifier;
+    setOpeningId(identifier);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/m0/open-calls/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier }),
+        cache: 'no-store',
+      });
+      const body = await parseBody(res);
+      if (!res.ok) {
+        const failure = failureOf(res.status, body, res.headers.get('Retry-After'));
+        if (failure.allowance) setAllowance(failure.allowance);
+        setRowFailures((prev) => ({ ...prev, [identifier]: failure }));
+        return;
+      }
+      const data = body as OpenResponse;
+      setRows((prev) => withOpenedRow(prev, data.item));
+      setAllowance(data.allowance);
+      setRowFailures((prev) => {
+        const next = { ...prev };
+        delete next[identifier];
+        return next;
+      });
+      setNotice(data.charged ? 'charged' : 'notCharged');
+    } catch {
+      setRowFailures((prev) => ({ ...prev, [identifier]: { key: 'network' } }));
+    } finally {
+      openingRef.current = null;
+      setOpeningId(null);
+    }
+  }
+
+  const renewsOf = (iso: string) => formatCallTime(iso, locale, RENEWS_ZONE, null)?.source ?? '';
+  const view = allowance ? allowanceView(allowance) : null;
+
+  return (
+    <section
+      aria-labelledby="call-fit-title"
+      data-testid="call-fit-screen"
+      className="mx-auto w-full min-w-0 max-w-5xl px-4 py-8 sm:px-6"
+    >
+      <header className="min-w-0">
+        <h1 id="call-fit-title" className="break-words text-2xl font-semibold text-ink">
+          {t('title')}
+        </h1>
+        <p className="mt-2 text-sm text-ink-2">{t('intro')}</p>
+        <p className="mt-2 text-sm font-semibold text-amber-ink">{t('internalNote')}</p>
+      </header>
+
+      {view && (
+        <div
+          role="status"
+          data-testid="call-fit-allowance"
+          className="mt-5 break-words rounded-xl border border-border bg-surface px-4 py-3 text-sm text-ink-2"
+        >
+          {view.unlimited ? (
+            <p>{t('allowanceUnlimited')}</p>
+          ) : (
+            <>
+              <p>{t('allowanceStatus', { used: view.used, limit: view.limit, remaining: view.remaining })}</p>
+              {allowance && <p className="text-muted">{t('allowanceRenews', { date: renewsOf(allowance.renewsAt) })}</p>}
+            </>
+          )}
+        </div>
+      )}
+
+      {notice && (
+        <p role="status" data-testid="call-fit-notice" className="mt-4 text-sm text-ink-2">
+          {t(`notice.${notice}`)}
+        </p>
+      )}
+
+      {loadingFirst && (
+        <p role="status" className="mt-6 text-sm text-muted">
+          {t('loading')}
+        </p>
+      )}
+
+      {!loadingFirst && listFailure && (
+        <ListError failure={listFailure} locale={locale} workspace={workspace} onRetry={() => void loadFirst()} renewsOf={renewsOf} />
+      )}
+
+      {!loadingFirst && !listFailure && ready && rows.length === 0 && (
+        <p data-testid="call-fit-empty" className="mt-6 text-sm text-ink-2">
+          {t('noCalls')}
+        </p>
+      )}
+
+      {!loadingFirst && !listFailure && ready && rows.length > 0 && (
+        <>
+          <p className="mt-6 text-sm text-muted">
+            {t('pageInfo', { shown: rows.length, total })} · {t('recommendedCount', { count: recommendedCount })} ·{' '}
+            {t('orderNote')}
+          </p>
+          <ol className="mt-4 space-y-4" data-testid="call-fit-list">
+            {rows.map((row) => (
+              <li key={row.identifier} className="min-w-0">
+                <CallFitRowView
+                  row={row}
+                  locale={locale}
+                  workspace={workspace}
+                  opening={openingId === row.identifier}
+                  busy={openingId !== null}
+                  failure={rowFailures[row.identifier] ?? null}
+                  remaining={view && !view.unlimited ? view.remaining : null}
+                  renewsOf={renewsOf}
+                  onOpen={() => void openCall(row.identifier)}
+                />
+              </li>
+            ))}
+          </ol>
+          {page < totalPages && (
+            <div className="mt-6 flex flex-col items-start gap-2">
+              <button type="button" onClick={() => void loadMore()} disabled={loadingMore} className={buttonClass('secondary')}>
+                {loadingMore ? t('loadingMore') : t('loadMore')}
+              </button>
+              {moreFailure && (
+                <p role="alert" className="text-sm text-rose-800">
+                  <FailureMessage failure={moreFailure} renewsOf={renewsOf} />
+                </p>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function CallFitRowView({
+  row,
+  locale,
+  workspace,
+  opening,
+  busy,
+  failure,
+  remaining,
+  renewsOf,
+  onOpen,
+}: {
+  row: CallFitRow;
+  locale: string;
+  workspace: string;
+  opening: boolean;
+  busy: boolean;
+  failure: CallFitFailure | null;
+  remaining: number | null;
+  renewsOf: (iso: string) => string;
+  onOpen: () => void;
+}) {
+  const t = useTranslations('callFit');
+  const headingId = `call-fit-${row.identifier}`;
+  const deadline = row.deadline ? (
+    <ZonedDateTime iso={row.deadline} locale={locale} zone={row.deadlineTz} />
+  ) : (
+    t('deadlineMissing')
+  );
+  const missing =
+    row.missingInfo.length > 0 ? (
+      <div className="mt-3">
+        <p className="text-xs font-semibold text-ink-2">{t('missingTitle')}</p>
+        <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-ink-2">
+          {row.missingInfo.map((info) => (
+            <li key={info}>{t(`missing.${missingKeyOf(info)}`)}</li>
+          ))}
+        </ul>
+      </div>
+    ) : null;
+  const recommended = row.recommended ? <Badge tone="ok">{t('recommended')}</Badge> : null;
+
+  if (row.locked) {
+    return (
+      <article
+        aria-labelledby={headingId}
+        data-testid="call-fit-row"
+        data-locked="true"
+        className="min-w-0 rounded-xl border border-border bg-surface p-4"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <p className="break-all font-mono text-xs text-muted">{row.identifier}</p>
+          {recommended}
+        </div>
+        <h2 id={headingId} className="mt-1 break-words text-base font-semibold text-ink">
+          {row.title}
+        </h2>
+        <p className="mt-3 text-sm text-ink-2">
+          <span className="font-semibold">{t('deadlineLabel')}: </span>
+          {deadline}
+        </p>
+        {missing}
+        <p className="mt-3 text-sm text-ink-2">{t('lockedBody')}</p>
+        <div className="mt-3 flex flex-col items-start gap-2">
+          <button
+            type="button"
+            onClick={onOpen}
+            disabled={busy}
+            aria-label={t('openButtonFor', { title: row.title })}
+            className={buttonClass('primary')}
+          >
+            {opening ? t('openingButton') : t('openButton')}
+          </button>
+          {remaining !== null && <p className="text-xs text-muted">{t('openHint', { remaining })}</p>}
+          {failure && (
+            <p role="alert" className="text-sm text-rose-800">
+              <FailureMessage failure={failure} renewsOf={renewsOf} />
+            </p>
+          )}
+        </div>
+      </article>
+    );
+  }
+
+  const score = scoreLabelOf(row.score);
+  return (
+    <article
+      aria-labelledby={headingId}
+      data-testid="call-fit-row"
+      data-locked="false"
+      className="min-w-0 rounded-xl border border-border bg-surface p-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <p className="break-all font-mono text-xs text-muted">{row.identifier}</p>
+        {recommended}
+      </div>
+      <h2 id={headingId} className="mt-1 break-words text-base font-semibold text-ink">
+        {row.title}
+      </h2>
+      <dl className="mt-3 grid gap-3 text-sm text-ink-2 sm:grid-cols-2">
+        <div>
+          <dt className="font-semibold">{t('scoreLabel')}</dt>
+          <dd data-testid="call-fit-score">
+            {score === null ? t('scoreUnknown') : t('scoreValue', { score })}{' '}
+            <span className="text-xs text-muted">· {t('internalLabel')}</span>
+          </dd>
+        </div>
+        <div>
+          <dt className="font-semibold">{t('deadlineLabel')}</dt>
+          <dd>{deadline}</dd>
+        </div>
+      </dl>
+      <p className="mt-2 text-xs text-muted">{t('noGuarantee')}</p>
+      <h3 className="mt-4 text-sm font-semibold text-ink">{t('reasonsTitle')}</h3>
+      <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-ink-2">
+        {row.criteria.map((c) => (
+          <li key={c.criterion}>{t(`reason.${reasonKeyOf(c.code)}`)}</li>
+        ))}
+      </ul>
+      {missing}
+      <div className="mt-4">
+        <Link href={getWorkspaceRoute('callDetail', locale, workspace, row.identifier)} className={buttonClass('ghost', 'sm')}>
+          {t('convertLink')}
+        </Link>
+      </div>
+    </article>
+  );
+}
+
+function ListError({
+  failure,
+  locale,
+  workspace,
+  onRetry,
+  renewsOf,
+}: {
+  failure: CallFitFailure;
+  locale: string;
+  workspace: string;
+  onRetry: () => void;
+  renewsOf: (iso: string) => string;
+}) {
+  const t = useTranslations('callFit');
+  if (failure.key === 'profileEmpty' || failure.key === 'profileIncomplete') {
+    const fields = (failure.missing ?? []).flatMap((m) => (m === 'country' || m === 'trlRange' ? [t(`profileField.${m}`)] : []));
+    return (
+      <div data-testid="call-fit-profile" className="mt-6 rounded-xl border border-border bg-surface p-4 text-sm text-ink-2">
+        <p>{failure.key === 'profileEmpty' ? t('error.profileEmpty') : t('error.profileIncomplete')}</p>
+        {fields.length > 0 && (
+          <p className="mt-1 text-muted">
+            {t('error.profileMissing', {
+              fields: new Intl.ListFormat(locale === 'tr' ? 'tr' : 'en', { style: 'long', type: 'conjunction' }).format(fields),
+            })}
+          </p>
+        )}
+        <Link href={getWorkspaceRoute('settingsProfile', locale, workspace)} className={`${buttonClass('secondary', 'sm')} mt-3`}>
+          {t('error.openProfile')}
+        </Link>
+      </div>
+    );
+  }
+  return (
+    <div role="alert" data-testid="call-fit-error" className="mt-6 rounded-xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-800">
+      <p className="font-semibold">{t('error.listTitle')}</p>
+      <p className="mt-1">
+        <FailureMessage failure={failure} renewsOf={renewsOf} />
+      </p>
+      <button type="button" onClick={onRetry} className={`${buttonClass('secondary', 'sm')} mt-3`}>
+        {t('error.retry')}
+      </button>
+    </div>
+  );
+}
+
+/** The one sentence a failure means on this screen. Codes never reach the page. */
+function FailureMessage({ failure, renewsOf }: { failure: CallFitFailure; renewsOf: (iso: string) => string }) {
+  const t = useTranslations('callFit');
+  if (failure.key === 'planLimit') {
+    const a = failure.allowance;
+    // Only a capped plan is refused, so `limit` is a number here; a null would fall back to the generic sentence.
+    if (!a || a.limit === null) return <>{t('error.generic')}</>;
+    return <>{t('error.planLimit', { used: a.used, limit: a.limit, date: renewsOf(a.renewsAt) })}</>;
+  }
+  if (failure.key === 'rateLimited') return <>{t('error.rateLimited', { seconds: failure.retryAfter ?? 0 })}</>;
+  if (failure.key === 'profileEmpty' || failure.key === 'profileIncomplete') {
+    return <>{failure.key === 'profileEmpty' ? t('error.profileEmpty') : t('error.profileIncomplete')}</>;
+  }
+  return <>{t(`error.${failure.key}`)}</>;
+}
