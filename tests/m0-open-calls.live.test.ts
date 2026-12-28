@@ -151,6 +151,7 @@ interface Item {
   recommended: boolean;
   score: number | null;
   unknownCriteria: string[];
+  missingInfo: string[];
   countedCriteria: string[];
 }
 
@@ -274,6 +275,9 @@ describe('GET /api/m0/open-calls (live, real HTTP)', () => {
     const u = all.find((i) => i.identifier === `${RUN}-U0`);
     expect(u?.status).toBe('call_trl_unknown');
     expect(u?.unknownCriteria).toContain('trl');
+    // NG-634: an unknown TRL no longer hides a topic match; the answer carries what is missing.
+    expect(u?.recommended).toBe(true);
+    expect(u?.missingInfo).toContain('call.trl');
     expect(all.find((i) => i.identifier.startsWith(`${RUN}-C`))).toBeUndefined();
     expect(all.find((i) => i.identifier.startsWith(`${RUN}-P`))).toBeUndefined();
   });

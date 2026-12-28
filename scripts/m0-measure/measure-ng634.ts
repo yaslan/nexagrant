@@ -152,18 +152,13 @@ for (const p of profileFile.profiles) {
     const scored = rows.filter((r) => r.status === 'scored').length;
     const byStatus: Record<string, number> = {};
     for (const r of rows) byStatus[r.status] = (byStatus[r.status] ?? 0) + 1;
-    // Sanity: the production count must equal the independent count from the rule in the card.
-    const independent = rows.filter((r) => r.status === 'scored' && r.hit && (r.score ?? 0) >= CALL_FIT_RECOMMEND_MIN_SCORE).length;
+    // Sanity: the production count must equal the independent count from the rule (owner decision
+    // 28.12.2026: an unknown TRL does not stop a recommendation; a blocked call never is one).
+    const allowed = (status: string) => status === 'scored' || status === 'call_trl_unknown';
+    const independent = rows.filter((r) => allowed(r.status) && r.hit && (r.score ?? 0) >= CALL_FIT_RECOMMEND_MIN_SCORE).length;
     if (independent !== recommendedCount) throw new Error(`${p.id} ${lang}: production ${recommendedCount} != independent ${independent}`);
 
-    // Sensitivity only, NOT the rule: what the list would hold if a call whose TRL is unknown
-    // (call_trl_unknown: every SEDIA topic) were allowed, same keyword and score threshold.
-    const sensitivity = rows.filter((r) => (r.status === 'scored' || r.status === 'call_trl_unknown') && r.hit && (r.score ?? 0) >= CALL_FIT_RECOMMEND_MIN_SCORE);
-    const sensitivityRelevant = sensitivity.filter((r) => r.relevant).length;
-
     const row = {
-      sensitivityTrlUnknownAllowed: sensitivity.length,
-      sensitivityRelevant,
       profile: p.id,
       label: p.label,
       lang,
@@ -195,7 +190,7 @@ for (const p of profileFile.profiles) {
 
 const report = {
   task: 'NG-634',
-  rule: { recommended: 'status scored && topic hit && score >= CALL_FIT_RECOMMEND_MIN_SCORE', threshold: CALL_FIT_RECOMMEND_MIN_SCORE },
+  rule: { recommended: 'not blocked && topic hit && score >= CALL_FIT_RECOMMEND_MIN_SCORE', threshold: CALL_FIT_RECOMMEND_MIN_SCORE },
   snapshot: { fetchedAt: now, rawCount: snapshot.topics.length, sha256: createHash('sha256').update(snapshotRaw).digest('hex') },
   pool: { count: calls.length, duplicates, expiredRemoved: expired, noDeadline },
   rows: profileRows,
@@ -203,7 +198,7 @@ const report = {
 };
 
 const header =
-  '| profil | dil | havuz | scored | eski öneri (ilgili) | yeni öneri (ilgili) | yeni kesinlik | etikette havuzda/toplam | duyarlılık (TRL bilinmeyen dahil, yalnız analiz) |\n|---|---|---|---|---|---|---|---|---|';
+  '| profil | dil | havuz | scored | eski öneri (ilgili) | yeni öneri (ilgili) | yeni kesinlik | etikette havuzda/toplam |\n|---|---|---|---|---|---|---|---|';
 console.log(header);
 console.log(tables.join('\n'));
 if (outFile) {

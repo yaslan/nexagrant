@@ -19,9 +19,11 @@ export const CALL_FIT_DEFAULT_PAGE_SIZE = 20;
 export const CALL_FIT_MAX_PAGE_SIZE = 50;
 
 /**
- * NG-634: the only threshold for a recommendation. A call is recommended when its status is `scored`,
- * a profile keyword hits it, and its score (0..100, known-weight scale) is at least this value.
- * `confident` is not part of the rule: a scored call always knows its TRL (20) and topic (40) weight.
+ * NG-634: the only threshold for a recommendation. A call is recommended when it is not blocked
+ * (country, applicant type), a profile keyword hits it, and its score (0..100, known-weight scale) is
+ * at least this value. An unknown call TRL does not stop it (owner decision, 28.12.2026): SEDIA sends no
+ * TRL at all, so requiring one left every list empty. The item keeps status `call_trl_unknown` and
+ * `missingInfo: ['call.trl', ...]`; a screen that shows the recommendation must show that too.
  */
 export const CALL_FIT_RECOMMEND_MIN_SCORE = 50;
 
@@ -86,7 +88,10 @@ export function unknownKeywords(keywords: readonly string[]): string[] {
   return out;
 }
 
-/** Why a call is not scored as a recommendation. One status per call, in this priority order. */
+/**
+ * What is known about the call. One status per call, in this priority order. The first two block a
+ * recommendation; `call_trl_unknown` does not (NG-634), it tells the reader the TRL was not compared.
+ */
 export type CallFitStatus =
   | 'country_not_eligible'
   | 'applicant_type_not_eligible'
@@ -99,7 +104,7 @@ export interface CallFitItem {
   status: CallFitStatus;
   /** Score 0..100 on the known-weight scale, or null when no criterion could be scored. */
   score: number | null;
-  /** True only when the call is scored, has a profile keyword hit and its score is at least CALL_FIT_RECOMMEND_MIN_SCORE. */
+  /** True only when the call is not blocked, has a profile keyword hit and its score is at least CALL_FIT_RECOMMEND_MIN_SCORE. */
   recommended: boolean;
   deadline: string | null;
   deadlineTz: string;
@@ -135,7 +140,7 @@ function statusOf(score: RuleScoreV2): CallFitStatus {
 
 /**
  * Scores every call for the profile and returns the list in display order: recommendations first
- * (scored, topic hit, score >= CALL_FIT_RECOMMEND_MIN_SCORE), then everything else in the same ranking.
+ * (not blocked, topic hit, score >= CALL_FIT_RECOMMEND_MIN_SCORE), then everything else in the same ranking.
  * A call below the threshold is never placed among the recommendations.
  */
 export function scoreOpenCalls(
@@ -149,8 +154,8 @@ export function scoreOpenCalls(
     // A call with no keyword hit is not a recommendation, even when country and TRL fit: the topic is
     // what the tenant asked for. The score itself is unchanged; this only decides the badge and order.
     const topicHit = raw.titleHits.length + raw.bodyHits.length > 0;
-    const recommended =
-      status === 'scored' && topicHit && (raw.score ?? 0) >= CALL_FIT_RECOMMEND_MIN_SCORE;
+    const blocked = status === 'country_not_eligible' || status === 'applicant_type_not_eligible';
+    const recommended = !blocked && topicHit && (raw.score ?? 0) >= CALL_FIT_RECOMMEND_MIN_SCORE;
     const unknown = raw.criteria.filter((c) => c.state === 'unknown');
     const item: CallFitItem = {
       identifier: call.identifier,

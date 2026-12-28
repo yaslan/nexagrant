@@ -101,11 +101,36 @@ describe('scoreOpenCalls', () => {
     expect(byId['TRL-UNKNOWN']?.missingInfo).toContain('call.trl');
   });
 
-  it('puts recommendations first; blocked, unknown and no-hit calls are never recommendations', () => {
+  it('puts recommendations first; blocked and no-hit calls are never recommendations', () => {
     const { items, recommendedCount } = scoreOpenCalls(profile, calls, NOW);
-    expect(items.map((i) => i.identifier)[0]).toBe('MATCH-TR');
+    expect(items.slice(0, 2).map((i) => i.identifier).sort()).toEqual(['MATCH-TR', 'TRL-UNKNOWN']);
+    expect(recommendedCount).toBe(2);
+    expect(items.slice(2).every((i) => !i.recommended)).toBe(true);
+  });
+
+  it('NG-634: a call with an unknown TRL is recommended on its topic, and the answer says the TRL is unknown', () => {
+    // The SEDIA shape: no TRL, no country list, no applicant type. Only the topic can be scored.
+    const sedia = call({ identifier: 'SEDIA', title: 'Tourism and heritage', eligibleCountries: null, trl: null });
+    const { items, recommendedCount } = scoreOpenCalls(profile, [sedia], NOW);
     expect(recommendedCount).toBe(1);
-    expect(items.filter((i) => i.identifier !== 'MATCH-TR').every((i) => !i.recommended)).toBe(true);
+    expect(items[0]).toMatchObject({ recommended: true, status: 'call_trl_unknown' });
+    expect(items[0]?.missingInfo).toContain('call.trl');
+    expect(items[0]?.unknownCriteria).toEqual(expect.arrayContaining(['trl', 'country', 'applicantType']));
+    expect(items[0]?.countedCriteria).toEqual(['topic']);
+  });
+
+  it('NG-634: an unknown TRL does not lift a blocked, a no-hit or a weak call into the recommendations', () => {
+    const { items } = scoreOpenCalls({ ...profile, keywords: ['turizm', 'enerji', 'balık'] }, [
+      call({ identifier: 'BLOCKED', title: 'Tourism in Germany', eligibleCountries: ['DE'], trl: null }),
+      call({ identifier: 'NO-HIT', title: 'Quantum sensing', trl: null }),
+      call({ identifier: 'WEAK', title: 'Yeni yollar', description: 'Turizm', eligibleCountries: null, trl: null }),
+    ], NOW);
+    const byId = Object.fromEntries(items.map((i) => [i.identifier, i]));
+    expect(byId['BLOCKED']).toMatchObject({ recommended: false, status: 'country_not_eligible' });
+    expect(byId['NO-HIT']).toMatchObject({ recommended: false, status: 'call_trl_unknown' });
+    expect(byId['WEAK']?.bodyHits.length).toBeGreaterThan(0);
+    expect(byId['WEAK']?.score).toBeLessThan(50);
+    expect(byId['WEAK']?.recommended).toBe(false);
   });
 
   it('NG-634: a scored call whose score is below 50 is not recommended, even when it has a topic hit', () => {
