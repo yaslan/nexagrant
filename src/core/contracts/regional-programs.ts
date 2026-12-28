@@ -71,7 +71,13 @@ export type RegionalProgramError =
   | 'invalid_url'
   | 'not_verified'
   | 'tenant_not_found'
-  | 'tenant_ineligible';
+  | 'tenant_ineligible'
+  /**
+   * NG-635 (Ö-1/Ö-2, NG-638): başka bir değişiklik aynı kaydı araya girerek değiştirdi (örn. toplu
+   * yönlendirmenin okuduğu yönlendirme kapandı ya da il bir başka kiracıya eklendi). İşlemin tamamı
+   * geri alınır; yazılmış bir şey kalmaz. Yeniden deneyin. NG-637 metni bu kodu ekler.
+   */
+  | 'concurrent_change';
 
 export type RegionalProgramResult<T> = { ok: true; value: T } | { ok: false; error: RegionalProgramError; programId?: string };
 

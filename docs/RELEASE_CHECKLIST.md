@@ -305,7 +305,11 @@ Bu adım yalnız dev/izole DB'de doğrulandı. Canlıya ancak patron onayıyla, 
 
 1. `prisma/migrations/add-regional-programs.sql` — `apply-migrations.sh` zincirinde (apply-order.txt'te son satır). Eklemeli; yeni iki tablo ve bir salt okunur görünüm (`PublishedRegionalProgram`), mevcut veriye dokunmaz.
 2. `prisma/rls.sql` (`pnpm db:rls`) — iki tablonun `system_scope` politikası.
-3. Platform referans seed'i (`prisma/seed.ts` → `seedRegionalPrograms`, eklemeli; yönetici değişikliğini ezmez). Demo kiracı kapalıyken de koşar.
+3. Bölgesel program yükleme (yalnız 26 ajans + 81 il; eklemeli, yönetici değişikliğini ezmez). Komut, sahip rolüyle (`DATABASE_URL` = tablonun sahibi; uygulama rolü `fabrika_app` değil, çünkü `system_scope` politikası sahip yetkisini kabul eder):
+   ```bash
+   DATABASE_URL=<sahip rol> pnpm db:seed-regional-programs
+   ```
+   Beklenen son satır: `Regional programs seeded (26 agencies added, 81 provinces added, 0 kept as the admin set them).` İlk kurulumda; sonra koşulursa `0 agencies added`. Bu betik `prisma/seed.ts` (`pnpm db:seed`, `ops.sh seed`) DEĞİL: tam seed plan fiyatlarını, şablon adını ve blog yazılarını varsayılana çevirir. Canlıda tam seed yerine yalnız bu komut koşulur. Betik yalnız `RegionalProgram` ve `RegionalProgramProvince` yazar (NG-638 E-1 ölçümü: Plan, PlanVersion, ConceptTemplate ve blog satırları aynı kalır).
 4. Doğrulama (salt okuma): `SELECT count(*) FROM "RegionalProgram";` → 26; `SELECT count(*) FROM "RegionalProgramProvince";` → 81; `SELECT count(*) FROM "RegionalProgram" WHERE published;` → 26; `SELECT count(*) FROM "PublishedRegionalProgram";` → 26 (ilk kurulumda; yönetici yayından kaldırdıysa daha az).
 
 Geri alma: `add-regional-programs.down.sql` yalnız satır yokken çalışır; canlıda ajans satırları girildiyse önce dışa aktarılır.
