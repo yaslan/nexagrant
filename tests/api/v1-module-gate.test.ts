@@ -62,7 +62,7 @@ const DENIED_BODY = { error: 'MODULE_ACCESS_DENIED', module: 'M1' };
 function call() {
   return authenticateApiKey(
     new Request('http://localhost/api/v1/calls', { headers: { 'x-api-key': KEY } }),
-    { action: 'search_calls', feature: 'call_search' },
+    { action: 'search_calls', feature: 'call_api' },
   );
 }
 
@@ -123,7 +123,7 @@ describe('/api/v1 is gated by M1 (module status and plan)', () => {
   test('an unknown key is still 401 and never reaches the module read', async () => {
     const res = await authenticateApiKey(
       new Request('http://localhost/api/v1/calls', { headers: { 'x-api-key': 'fp_live_nope' } }),
-      { action: 'search_calls', feature: 'call_search' },
+      { action: 'search_calls', feature: 'call_api' },
     );
     expect(res.authenticated).toBe(false);
     if (res.authenticated) return;

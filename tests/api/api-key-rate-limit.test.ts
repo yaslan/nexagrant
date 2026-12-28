@@ -37,7 +37,7 @@ vi.mock('@/lib/db', () => ({
 import { authenticateApiKey } from '@/lib/api-auth';
 
 function call() {
-  return authenticateApiKey(new Request('http://localhost/api/v1/calls', { headers: { 'x-api-key': KEY } }), { action: 'search_calls', feature: 'call_search' });
+  return authenticateApiKey(new Request('http://localhost/api/v1/calls', { headers: { 'x-api-key': KEY } }), { action: 'search_calls', feature: 'call_api' });
 }
 
 beforeEach(() => db.queryRaw.mockReset());
