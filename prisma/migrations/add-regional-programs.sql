@@ -15,7 +15,11 @@
 --   * nuts2Code shape TRxx / TRxy (CHECK).
 --
 -- RLS: system_scope only (same standing as ProvinceLeadRoute, ADR-0009 §7). Platform data:
--- no tenant reads it; only code inside withSystemScopeOn('platform-admin') reaches it.
+-- no tenant reads the tables; only code inside withSystemScopeOn('platform-admin') reaches them.
+--
+-- Public read: the view "PublishedRegionalProgram" (bottom of this file). The anonymous scorecard
+-- page must not open the platform-admin scope, so it gets its own read surface: published rows and
+-- public columns only (no updatedBy, verificationNote, HTTP status, ids or timestamps of edits).
 --
 -- Additive + idempotent (IF NOT EXISTS, constraints/policies dropped and re-added by name).
 -- Rollback: prisma/migrations/add-regional-programs.down.sql
@@ -26,7 +30,7 @@ CREATE TABLE IF NOT EXISTS "RegionalProgram" (
     "agencyKey"          TEXT NOT NULL,
     "nameTr"             TEXT NOT NULL,
     "nameEn"             TEXT NOT NULL,
-    "abbreviation"       TEXT NOT NULL,
+    "abbreviation"       TEXT,
     "nuts2Code"          TEXT NOT NULL,
     "officialUrl"        TEXT,
     "lastVerifiedAt"     TIMESTAMP(3),
@@ -46,6 +50,11 @@ CREATE TABLE IF NOT EXISTS "RegionalProgramProvince" (
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "RegionalProgramProvince_pkey" PRIMARY KEY ("id")
 );
+
+-- Not every agency has a short name (Zafer, Karacadağ): NULL, never an invented one. The ALTER is for
+-- a database where an earlier draft of this file created the column NOT NULL (CREATE TABLE IF NOT
+-- EXISTS leaves an existing table as it is); it does nothing on a fresh one.
+ALTER TABLE "RegionalProgram" ALTER COLUMN "abbreviation" DROP NOT NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS "RegionalProgram_agencyKey_key" ON "RegionalProgram" ("agencyKey");
 CREATE UNIQUE INDEX IF NOT EXISTS "RegionalProgram_nuts2Code_key" ON "RegionalProgram" ("nuts2Code");
@@ -112,5 +121,42 @@ DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_app') THEN
     GRANT SELECT, INSERT, UPDATE, DELETE ON "RegionalProgram", "RegionalProgramProvince" TO fabrika_app;
+  END IF;
+END $$;
+
+-- The public read surface. Owner-rights view: it reads the two tables as their owner, so its own
+-- WHERE is the only filter a caller meets, and the database (not a select list in the code) keeps
+-- unpublished rows and internal columns away. GROUP BY makes it non-updatable; fabrika_app holds
+-- SELECT only (prisma/rls-app-role.sql step 3f repeats the REVOKE after its ALL TABLES grant).
+-- DROP + CREATE, not OR REPLACE: a drifted view with an extra column cannot be narrowed by REPLACE.
+DROP VIEW IF EXISTS public."PublishedRegionalProgram";
+CREATE VIEW public."PublishedRegionalProgram" WITH (security_barrier = true) AS
+  SELECT a."agencyKey",
+         a."nameTr",
+         a."nameEn",
+         a."abbreviation",
+         a."nuts2Code",
+         a."officialUrl",
+         a."lastVerifiedAt",
+         coalesce(array_agg(p."province" ORDER BY p."province") FILTER (WHERE p."province" IS NOT NULL), ARRAY[]::text[]) AS "provinces"
+    FROM public."RegionalProgram" a
+    LEFT JOIN public."RegionalProgramProvince" p ON p."programId" = a."id"
+   WHERE a."published"
+   GROUP BY a."id";
+COMMENT ON VIEW public."PublishedRegionalProgram" IS
+  'NG-635: published development agencies for the public scorecard page. Public columns only (no updatedBy, verificationNote, verifiedHttpStatus or row ids). Not updatable. fabrika_app: SELECT only.';
+
+DO $$
+DECLARE r text;
+BEGIN
+  REVOKE ALL ON public."PublishedRegionalProgram" FROM PUBLIC;
+  -- anon / authenticated exist on Supabase only; the app never reads as them.
+  FOREACH r IN ARRAY ARRAY['anon', 'authenticated', 'fabrika_app'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      EXECUTE format('REVOKE ALL ON public."PublishedRegionalProgram" FROM %I', r);
+    END IF;
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fabrika_app') THEN
+    GRANT SELECT ON public."PublishedRegionalProgram" TO fabrika_app;
   END IF;
 END $$;

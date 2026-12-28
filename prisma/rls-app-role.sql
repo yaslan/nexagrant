@@ -136,6 +136,11 @@ BEGIN
     EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON public."ExpertDirectoryEntry" FROM %I', app_role);
   END IF;
 
+  -- 3f. The public agency view is read-only too (NG-635, add-regional-programs.sql).
+  IF to_regclass('public."PublishedRegionalProgram"') IS NOT NULL THEN
+    EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON public."PublishedRegionalProgram" FROM %I', app_role);
+  END IF;
+
   -- 4. And on everything created later, per owning role. Prisma migrations run
   --    as the owner role (fabrika_owner on the VPS; fabrika locally). Default
   --    privileges are recorded per grantor. Only roles the caller is a member of

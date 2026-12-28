@@ -8,6 +8,7 @@ import {
   type AddProvinceInput,
   type BulkRouteInput,
   type BulkRouteResult,
+  type PublishedRegionalProgram,
   type RegionalProgramResult,
   type RegionalProgramRow,
   type RemoveProvinceInput,
@@ -55,6 +56,18 @@ export async function listRegionalPrograms(db: typeof prisma = systemDbClient())
   });
 }
 
+/**
+ * Yayındaki ajanslar, herkese açık karne sayfası için (sunucudan çağrılır, oturum gerekmez).
+ * Yönetici kapsamı AÇILMAZ: `"PublishedRegionalProgram"` görünümü okunur
+ * (add-regional-programs.sql). Yayında olmayan satırı ve iç alanları veritabanı süzer.
+ */
+export async function listPublishedRegionalPrograms(db: Pick<typeof prisma, '$queryRaw'> = prisma): Promise<PublishedRegionalProgram[]> {
+  return db.$queryRaw<PublishedRegionalProgram[]>`
+    SELECT "agencyKey", "nameTr", "nameEn", abbreviation, "nuts2Code", "officialUrl", "lastVerifiedAt", provinces
+      FROM "PublishedRegionalProgram"
+     ORDER BY "nuts2Code"`;
+}
+
 async function loadProgram(tx: SystemTx, programId: string): Promise<ProgramRecord | null> {
   return tx.regionalProgram.findUnique({ where: { id: programId }, include: programInclude });
 }
@@ -74,6 +87,7 @@ export async function addProvinceToProgram(
       const owner = await tx.regionalProgramProvince.findUnique({ where: { province }, select: { programId: true } });
       if (owner) return { ok: false, error: 'province_already_mapped', programId: owner.programId };
       await tx.regionalProgramProvince.create({ data: { province, programId: program.id } });
+      await tx.regionalProgram.update({ where: { id: program.id }, data: { updatedBy: actorId } });
       await tx.auditEvent.create({
         data: {
           tenantId: null,
@@ -108,6 +122,7 @@ export async function removeProvinceFromProgram(
     const program = await loadProgram(tx, mapping.programId);
     if (!program) return { ok: false, error: 'program_not_found', programId: mapping.programId };
     await tx.regionalProgramProvince.delete({ where: { province } });
+    await tx.regionalProgram.update({ where: { id: program.id }, data: { updatedBy: actorId } });
     await tx.auditEvent.create({
       data: {
         tenantId: null,

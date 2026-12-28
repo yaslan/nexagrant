@@ -303,10 +303,10 @@ Yalnız `legacyClaims`'i kaldırıp kolonu bırakmak, eski worker kalmışsa tab
 
 Bu adım yalnız dev/izole DB'de doğrulandı. Canlıya ancak patron onayıyla, sırayla:
 
-1. `prisma/migrations/add-regional-programs.sql` — `apply-migrations.sh` zincirinde (apply-order.txt'te son satır). Eklemeli; yeni iki tablo, mevcut veriye dokunmaz.
+1. `prisma/migrations/add-regional-programs.sql` — `apply-migrations.sh` zincirinde (apply-order.txt'te son satır). Eklemeli; yeni iki tablo ve bir salt okunur görünüm (`PublishedRegionalProgram`), mevcut veriye dokunmaz.
 2. `prisma/rls.sql` (`pnpm db:rls`) — iki tablonun `system_scope` politikası.
 3. Platform referans seed'i (`prisma/seed.ts` → `seedRegionalPrograms`, eklemeli; yönetici değişikliğini ezmez). Demo kiracı kapalıyken de koşar.
-4. Doğrulama (salt okuma): `SELECT count(*) FROM "RegionalProgram";` → 26; `SELECT count(*) FROM "RegionalProgramProvince";` → 81; `SELECT count(*) FROM "RegionalProgram" WHERE published;` → 25 (AHİKA yayında değil; bkz. NG-635 raporu).
+4. Doğrulama (salt okuma): `SELECT count(*) FROM "RegionalProgram";` → 26; `SELECT count(*) FROM "RegionalProgramProvince";` → 81; `SELECT count(*) FROM "RegionalProgram" WHERE published;` → 26; `SELECT count(*) FROM "PublishedRegionalProgram";` → 26 (ilk kurulumda; yönetici yayından kaldırdıysa daha az).
 
 Geri alma: `add-regional-programs.down.sql` yalnız satır yokken çalışır; canlıda ajans satırları girildiyse önce dışa aktarılır.
 

@@ -1008,11 +1008,11 @@
     {
       "check": "D",
       "file": "src/lib/regional-programs/store.ts",
-      "subject": "system-scope:platform-admin/withSystemScopeOn@addProvinceToProgram#regional-program.province.add~4eb5a136c3273385",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@addProvinceToProgram#regional-program.province.add~ee442390ac43097f",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
-      "reason": "Adds one province to an agency. Province spelling is checked by parseProvince before the write; the owner check and the create share the transaction. NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
+      "reason": "Adds one province to an agency. Province spelling is checked by parseProvince before the write; the owner check, the create and the stamp of updatedBy/updatedAt on that one RegionalProgram row share the transaction. NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
     },
     {
       "check": "D",
@@ -1035,11 +1035,11 @@
     {
       "check": "D",
       "file": "src/lib/regional-programs/store.ts",
-      "subject": "system-scope:platform-admin/withSystemScopeOn@removeProvinceFromProgram#regional-program.province.remove~3f9f2f84d538a361",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@removeProvinceFromProgram#regional-program.province.remove~f79c85012d088602",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
-      "reason": "Removes one province mapping and writes its AuditEvent in the same transaction. NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
+      "reason": "Removes one province mapping, stamps updatedBy/updatedAt on the agency it belonged to and writes the AuditEvent, all in one transaction. NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
     },
     {
       "check": "D",

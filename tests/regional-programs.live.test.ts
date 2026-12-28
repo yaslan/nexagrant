@@ -30,12 +30,13 @@ import { createDbClient, prisma } from '@/lib/db';
 import {
   addProvinceToProgram,
   bulkRouteRegionalProgram,
+  listPublishedRegionalPrograms,
   listRegionalPrograms,
   removeProvinceFromProgram,
   setRegionalProgramLink,
   setRegionalProgramPublished,
 } from '@/lib/regional-programs/store';
-import { seedRegionalPrograms } from '../prisma/regional-programs-seed';
+import { REGIONAL_PROGRAM_SEED, seedRegionalPrograms, type SeedAgency } from '../prisma/regional-programs-seed';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 
 const SUITE = 'regional programs test';
@@ -50,15 +51,24 @@ if (HAS_DB) await assertRlsSubjectRole(prisma, SUITE);
 
 const RUN = Math.random().toString(36).slice(2, 10);
 const ACTOR = `admin-ng635-${RUN}`;
-/** Test-only Düzey 2 code (`TR` + two alphanumerics): unique, never a real one. */
-const FIXTURE_NUTS2 = `TR${RUN.slice(0, 2).toUpperCase()}`;
+/** Test-only Düzey 2 codes: real ones start TR1–TR9, TRA, TRB or TRC, so TRY/TRZ never meet one. */
+const FIXTURE_NUTS2 = `TRZ${RUN.slice(0, 1).toUpperCase()}`;
+const SEEDED_NUTS2 = `TRY${RUN.slice(0, 1).toUpperCase()}`;
 const FIXTURE_KEY = `ng635-${RUN}`;
+/** An agency the seed does not know, handed to seedRegionalPrograms() as its own list. */
+const SEEDED_KEY = `ng635-seeded-${RUN}`;
+const seededAgency = (provinces: readonly string[]): SeedAgency => ({
+  agencyKey: SEEDED_KEY, nameTr: `Tohum ${RUN}`, nameEn: `Seeded ${RUN}`, abbreviation: null, nuts2Code: SEEDED_NUTS2,
+  officialUrl: null, verifiedAt: null, verifiedHttpStatus: null, verificationNote: null, published: false, provinces,
+});
 /** The two provinces the fixture agency borrows from the seed for add/remove/route tests. */
 const BORROWED = ['Bolu', 'Sinop'] as const;
 const ISTANBUL = 'İstanbul';
 const NOW = new Date('2026-12-28T00:00:00Z');
 const T: Record<'a' | 'b' | 'nom', string> = { a: '', b: '', nom: '' };
 let fixtureId = '';
+/** province -> agency id before this file borrowed it; afterAll writes exactly this back. */
+let borrowedFrom: Array<{ province: string; programId: string }> = [];
 
 const M18_PILOT = { moduleStates: { create: { moduleId: 'M18', status: 'PILOT' as const, changedBy: 'test fixture (NG-635)' } } };
 
@@ -69,6 +79,7 @@ async function auditOf(type: string, target: string) {
 describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
   beforeAll(async () => {
     // The fixture agency takes two seeded provinces for the duration of the file; afterAll puts them back.
+    borrowedFrom = await admin.regionalProgramProvince.findMany({ where: { province: { in: [...BORROWED] } }, select: { province: true, programId: true } });
     await admin.provinceLeadRoute.deleteMany({ where: { province: { in: [...BORROWED] } } });
     await admin.regionalProgramProvince.deleteMany({ where: { province: { in: [...BORROWED] } } });
     const fixture = await admin.regionalProgram.create({
@@ -86,10 +97,10 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
     await admin.auditEvent.deleteMany({ where: { actorId: ACTOR } });
     await admin.provinceLeadRoute.deleteMany({ where: { province: { in: [...BORROWED] } } });
     await admin.regionalProgramProvince.deleteMany({ where: { province: { in: [...BORROWED] } } });
-    await admin.regionalProgram.deleteMany({ where: { agencyKey: FIXTURE_KEY } });
+    await admin.regionalProgram.deleteMany({ where: { agencyKey: { in: [FIXTURE_KEY, SEEDED_KEY] } } });
     await admin.tenant.deleteMany({ where: { slug: { startsWith: `ng635-` } } });
-    // The seed gives the borrowed provinces back to their agencies (and keeps everything else as it is).
-    await seedRegionalPrograms(admin);
+    // Put back by hand: the seed no longer gives an existing agency a province (that is the fix under test).
+    await admin.regionalProgramProvince.createMany({ data: borrowedFrom });
     await admin.$disconnect();
     await prisma.$disconnect();
   });
@@ -110,7 +121,21 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
     const istka = rows.find((r) => r.agencyKey === 'istka');
     expect(istka?.provinces).toEqual([ISTANBUL]);
     expect(istka?.nuts2Code).toBe('TR10');
-    expect(rows.find((r) => r.agencyKey === 'ahiler')?.published).toBe(false);
+    expect(istka?.verifiedHttpStatus).toBe(200);
+    // Not every agency has a short name: the column is nullable in this database too.
+    expect(rows.find((r) => r.agencyKey === 'zafer')?.abbreviation).toBeNull();
+    expect(rows.find((r) => r.agencyKey === 'karacadag')?.abbreviation).toBeNull();
+  });
+
+  test('the database holds the seed table row by row (borrowed provinces aside)', async () => {
+    const rows = (await listRegionalPrograms(admin)).filter((r) => r.agencyKey !== FIXTURE_KEY);
+    const shape = (nameTr: string, abbreviation: string | null, code: string, provinces: readonly string[]) => ({
+      nameTr, abbreviation, code, provinces: provinces.filter((p) => !(BORROWED as readonly string[]).includes(p)).sort(),
+    });
+    const byCode = (a: { code: string }, b: { code: string }) => (a.code < b.code ? -1 : 1);
+    expect(rows.map((r) => shape(r.nameTr, r.abbreviation, r.nuts2Code, r.provinces)).sort(byCode)).toEqual(
+      REGIONAL_PROGRAM_SEED.map((a) => shape(a.nameTr, a.abbreviation, a.nuts2Code, a.provinces)).sort(byCode)
+    );
   });
 
   test('a province already mapped is refused with the owner, never moved silently', async () => {
@@ -133,8 +158,14 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
   });
 
   test('adding a free province writes its audit row with the change', async () => {
+    // Someone else touched the agency last: the add must stamp its own actor and time on it.
+    const old = new Date('2026-01-01T00:00:00Z');
+    await admin.regionalProgram.update({ where: { id: fixtureId }, data: { updatedBy: 'someone-else', updatedAt: old } });
     const res = await addProvinceToProgram({ programId: fixtureId, province: BORROWED[0] }, ACTOR);
     expect(res.ok).toBe(true);
+    const stamped = await admin.regionalProgram.findUniqueOrThrow({ where: { id: fixtureId } });
+    expect(stamped.updatedBy).toBe(ACTOR);
+    expect(stamped.updatedAt.getTime()).toBeGreaterThan(old.getTime());
     if (res.ok) expect(res.value.provinces).toEqual([BORROWED[0]]);
     expect(await auditOf(REGIONAL_PROGRAM_AUDIT.provinceAdded, FIXTURE_KEY)).toHaveLength(1);
   });
@@ -155,8 +186,13 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
   });
 
   test('removing a province deletes only its mapping and audits it', async () => {
+    const old = new Date('2026-01-01T00:00:00Z');
+    await admin.regionalProgram.update({ where: { id: fixtureId }, data: { updatedBy: 'someone-else', updatedAt: old } });
     const res = await removeProvinceFromProgram({ province: BORROWED[1] }, ACTOR);
     expect(res.ok).toBe(true);
+    const stamped = await admin.regionalProgram.findUniqueOrThrow({ where: { id: fixtureId } });
+    expect(stamped.updatedBy).toBe(ACTOR);
+    expect(stamped.updatedAt.getTime()).toBeGreaterThan(old.getTime());
     expect(await admin.regionalProgramProvince.findUnique({ where: { province: BORROWED[1] } })).toBeNull();
     expect(await auditOf(REGIONAL_PROGRAM_AUDIT.provinceRemoved, FIXTURE_KEY)).toHaveLength(1);
     const again = await removeProvinceFromProgram({ province: BORROWED[1] }, ACTOR);
@@ -184,12 +220,51 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
     expect(await auditOf(REGIONAL_PROGRAM_AUDIT.linkChanged, FIXTURE_KEY)).toHaveLength(1);
   });
 
-  test('with a verified link the agency can be published, then unpublished', async () => {
+  test('publish and unpublish decide what the public read returns, without internal fields', async () => {
+    // Default client = fabrika_app with no system scope: what the anonymous scorecard page has.
+    const publicRow = async () => (await listPublishedRegionalPrograms()).find((r) => r.agencyKey === FIXTURE_KEY);
+    expect(await publicRow()).toBeUndefined();
+
     const on = await setRegionalProgramPublished({ programId: fixtureId, published: true }, ACTOR);
     expect(on).toMatchObject({ ok: true, value: { published: true } });
+    // toEqual on the whole object: an extra key (updatedBy, verificationNote, id …) fails here.
+    expect(await publicRow()).toEqual({
+      agencyKey: FIXTURE_KEY,
+      nameTr: `Test ${RUN}`,
+      nameEn: `Test ${RUN}`,
+      abbreviation: 'NG635',
+      nuts2Code: FIXTURE_NUTS2,
+      officialUrl: 'https://x.gov.tr/destek',
+      lastVerifiedAt: NOW,
+      provinces: [BORROWED[0]],
+    });
+
     const off = await setRegionalProgramPublished({ programId: fixtureId, published: false }, ACTOR);
     expect(off).toMatchObject({ ok: true, value: { published: false } });
+    expect(await publicRow()).toBeUndefined();
     expect(await auditOf(REGIONAL_PROGRAM_AUDIT.publishedChanged, FIXTURE_KEY)).toHaveLength(2);
+  });
+
+  test('the public read returns exactly the published agencies', async () => {
+    const published = await admin.regionalProgram.findMany({ where: { published: true }, select: { agencyKey: true }, orderBy: { nuts2Code: 'asc' } });
+    const seen = await listPublishedRegionalPrograms();
+    expect(published.length).toBeGreaterThan(0);
+    expect(seen.map((r) => r.agencyKey)).toEqual(published.map((r) => r.agencyKey));
+  });
+
+  test('the public view has only the contract columns and fabrika_app cannot write through it', async () => {
+    const columns = await admin.$queryRaw<Array<{ name: string }>>`
+      SELECT attname::text AS name FROM pg_attribute
+       WHERE attrelid = 'public."PublishedRegionalProgram"'::regclass AND attnum > 0 AND NOT attisdropped ORDER BY 1`;
+    expect(columns.map((c) => c.name).sort()).toEqual(
+      ['abbreviation', 'agencyKey', 'lastVerifiedAt', 'nameEn', 'nameTr', 'nuts2Code', 'officialUrl', 'provinces']
+    );
+    const [priv] = await prisma.$queryRaw<Array<{ read: boolean; write: boolean }>>`
+      SELECT has_table_privilege('public."PublishedRegionalProgram"', 'SELECT') AS read,
+             has_table_privilege('public."PublishedRegionalProgram"', 'INSERT, UPDATE, DELETE, TRUNCATE') AS write`;
+    expect(priv).toEqual({ read: true, write: false });
+    await expect(prisma.$executeRaw`UPDATE "PublishedRegionalProgram" SET "nameTr" = 'x' WHERE "agencyKey" = ${FIXTURE_KEY}`).rejects.toThrow();
+    await expect(prisma.$executeRaw`DELETE FROM "PublishedRegionalProgram" WHERE "agencyKey" = ${FIXTURE_KEY}`).rejects.toThrow();
   });
 
   test('the table is closed outside system scope: an ordinary read sees no rows', async () => {
@@ -231,21 +306,39 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
     expect(await admin.provinceLeadRoute.count({ where: { targetTenantId: T.nom } })).toBe(0);
   });
 
-  test('the seed rerun keeps admin changes: a changed name stays, mapped provinces are not moved back', async () => {
+  test('the seed rerun touches no existing agency: a changed name and a moved province stay', async () => {
     const istka = await admin.regionalProgram.findUniqueOrThrow({ where: { agencyKey: 'istka' } });
     await admin.regionalProgram.update({ where: { id: istka.id }, data: { nameTr: 'Yönetici Adı (test)' } });
     try {
-      // Bolu and Sinop are now mapped to the fixture agency: the seed must skip them, not take them back.
-      const r = await seedRegionalPrograms(admin);
-      expect(r.agenciesAdded).toBe(0);
-      expect(r.provincesAdded).toBe(0);
-      expect(r.provincesSkipped).toBe(BORROWED.length);
-      const bolu = await admin.regionalProgramProvince.findUniqueOrThrow({ where: { province: 'Bolu' } });
-      expect(bolu.programId).toBe(fixtureId);
+      // Bolu and Sinop are now mapped to the fixture agency, away from the agencies the seed names.
+      expect(await seedRegionalPrograms(admin)).toEqual({ agenciesAdded: 0, provincesAdded: 0, provincesSkipped: 0 });
+      const moved = await admin.regionalProgramProvince.findMany({ where: { province: { in: [...BORROWED] } } });
+      expect(moved.map((m) => m.programId)).toEqual([fixtureId, fixtureId]);
       const after = await admin.regionalProgram.findUniqueOrThrow({ where: { agencyKey: 'istka' } });
       expect(after.nameTr).toBe('Yönetici Adı (test)');
     } finally {
       await admin.regionalProgram.update({ where: { id: istka.id }, data: { nameTr: istka.nameTr } });
     }
+  });
+
+  test('a province the admin removed is not brought back by the seed rerun', async () => {
+    const res = await removeProvinceFromProgram({ province: BORROWED[1] }, ACTOR);
+    expect(res.ok).toBe(true);
+    // KUZKA exists and the seed lists Sinop under it; the province is free, and must stay free.
+    expect(await seedRegionalPrograms(admin)).toEqual({ agenciesAdded: 0, provincesAdded: 0, provincesSkipped: 0 });
+    expect(await admin.regionalProgramProvince.findUnique({ where: { province: BORROWED[1] } })).toBeNull();
+  });
+
+  test('agency and provinces are one transaction: a failed run leaves nothing, the next one completes', async () => {
+    // Sinop is free (test above), Bolu belongs to the fixture. The bad spelling fails the province CHECK.
+    await expect(seedRegionalPrograms(admin, [seededAgency([BORROWED[1], 'Geçersiz İl'])])).rejects.toThrow();
+    expect(await admin.regionalProgram.findUnique({ where: { agencyKey: SEEDED_KEY } })).toBeNull();
+    expect(await admin.regionalProgramProvince.findUnique({ where: { province: BORROWED[1] } })).toBeNull();
+
+    expect(await seedRegionalPrograms(admin, [seededAgency(BORROWED)])).toEqual({ agenciesAdded: 1, provincesAdded: 1, provincesSkipped: 1 });
+    const seeded = await admin.regionalProgram.findUniqueOrThrow({ where: { agencyKey: SEEDED_KEY }, include: { provinces: true } });
+    expect(seeded.provinces.map((p) => p.province)).toEqual([BORROWED[1]]);
+    const bolu = await admin.regionalProgramProvince.findUniqueOrThrow({ where: { province: BORROWED[0] } });
+    expect(bolu.programId).toBe(fixtureId);
   });
 });

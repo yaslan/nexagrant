@@ -68,7 +68,44 @@ describe('planBulkRoute', () => {
   });
 });
 
+/** The card's table (NG-635, source of the seed), row by row: agency (short name) | code | provinces. */
+const CARD_TABLE = `İstanbul Kalkınma Ajansı (İSTKA) | TR10 | İstanbul
+Trakya Kalkınma Ajansı (TRAKYAKA) | TR21 | Tekirdağ, Edirne, Kırklareli
+Güney Marmara Kalkınma Ajansı (GMKA) | TR22 | Balıkesir, Çanakkale
+İzmir Kalkınma Ajansı (İZKA) | TR31 | İzmir
+Güney Ege Kalkınma Ajansı (GEKA) | TR32 | Aydın, Denizli, Muğla
+Zafer Kalkınma Ajansı | TR33 | Manisa, Afyonkarahisar, Kütahya, Uşak
+Bursa Eskişehir Bilecik Kalkınma Ajansı (BEBKA) | TR41 | Bursa, Eskişehir, Bilecik
+Doğu Marmara Kalkınma Ajansı (MARKA) | TR42 | Kocaeli, Sakarya, Düzce, Bolu, Yalova
+Ankara Kalkınma Ajansı (ANKARAKA) | TR51 | Ankara
+Mevlana Kalkınma Ajansı (MEVKA) | TR52 | Konya, Karaman
+Batı Akdeniz Kalkınma Ajansı (BAKA) | TR61 | Antalya, Isparta, Burdur
+Çukurova Kalkınma Ajansı (ÇKA) | TR62 | Adana, Mersin
+Doğu Akdeniz Kalkınma Ajansı (DOĞAKA) | TR63 | Hatay, Kahramanmaraş, Osmaniye
+Ahiler Kalkınma Ajansı (AHİKA) | TR71 | Kırıkkale, Aksaray, Niğde, Nevşehir, Kırşehir
+Orta Anadolu Kalkınma Ajansı (ORAN) | TR72 | Kayseri, Sivas, Yozgat
+Batı Karadeniz Kalkınma Ajansı (BAKKA) | TR81 | Zonguldak, Karabük, Bartın
+Kuzey Anadolu Kalkınma Ajansı (KUZKA) | TR82 | Kastamonu, Çankırı, Sinop
+Orta Karadeniz Kalkınma Ajansı (OKA) | TR83 | Samsun, Tokat, Çorum, Amasya
+Doğu Karadeniz Kalkınma Ajansı (DOKA) | TR90 | Trabzon, Ordu, Giresun, Rize, Artvin, Gümüşhane
+Kuzeydoğu Anadolu Kalkınma Ajansı (KUDAKA) | TRA1 | Erzurum, Erzincan, Bayburt
+Serhat Kalkınma Ajansı (SERKA) | TRA2 | Ağrı, Kars, Iğdır, Ardahan
+Fırat Kalkınma Ajansı (FKA) | TRB1 | Malatya, Elazığ, Bingöl, Tunceli
+Doğu Anadolu Kalkınma Ajansı (DAKA) | TRB2 | Van, Muş, Bitlis, Hakkari
+İpekyolu Kalkınma Ajansı (İKA) | TRC1 | Gaziantep, Adıyaman, Kilis
+Karacadağ Kalkınma Ajansı | TRC2 | Şanlıurfa, Diyarbakır
+Dicle Kalkınma Ajansı (DİKA) | TRC3 | Mardin, Batman, Şırnak, Siirt`;
+
 describe('REGIONAL_PROGRAM_SEED', () => {
+  test('is the card table row by row: name, short name, code, provinces', () => {
+    const rows = REGIONAL_PROGRAM_SEED.map(
+      (a) => `${a.nameTr}${a.abbreviation === null ? '' : ` (${a.abbreviation})`} | ${a.nuts2Code} | ${a.provinces.join(', ')}`
+    );
+    expect(rows).toEqual(CARD_TABLE.split('\n'));
+  });
+  test('an agency without a short name carries null, not an invented one', () => {
+    expect(REGIONAL_PROGRAM_SEED.filter((a) => a.abbreviation === null).map((a) => a.agencyKey)).toEqual(['zafer', 'karacadag']);
+  });
   const all = REGIONAL_PROGRAM_SEED.flatMap((a) => a.provinces);
   test('26 agencies, unique keys and Düzey 2 codes', () => {
     expect(REGIONAL_PROGRAM_SEED).toHaveLength(26);
@@ -85,6 +122,8 @@ describe('REGIONAL_PROGRAM_SEED', () => {
   });
   test('every agency with a link is verified; no agency is published without a link', () => {
     for (const a of REGIONAL_PROGRAM_SEED) {
+      if (a.officialUrl === null) expect(a.published).toBe(false);
+      else expect(isVerifiedStatus(a.verifiedHttpStatus ?? 0)).toBe(true);
       if (a.officialUrl !== null) expect(validateOfficialUrl(a.officialUrl)).toBe(a.officialUrl);
       if (a.published) {
         const verified = a.verifiedAt === null ? null : new Date(a.verifiedAt);

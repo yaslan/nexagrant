@@ -7,6 +7,9 @@
  * - Bir il EN FAZLA bir ajansa bağlıdır (`RegionalProgramProvince.province` UNIQUE).
  * - `published = true` ise `officialUrl` ve `lastVerifiedAt` boş olamaz (CHECK).
  * - Platform verisidir: yalnız `platform-admin` kapsamında okunur/yazılır (system_scope).
+ * - Herkese açık sayfa `RegionalProgramRow` OKUMAZ. Tek okuma yolu `listPublishedRegionalPrograms()`
+ *   (`PublishedRegionalProgram`): yalnız yayındaki ajanslar, iç alanlar olmadan.
+ * - İl ekleme/çıkarma da ajansın `updatedBy`/`updatedAt` alanlarını aynı işlemde günceller.
  */
 
 /** Denetim kaydı türleri (AuditEvent.type). Her değişiklik işlemiyle birlikte yazılır. */
@@ -23,7 +26,8 @@ export interface RegionalProgramRow {
   agencyKey: string;
   nameTr: string;
   nameEn: string;
-  abbreviation: string;
+  /** Ajansın kendi kullandığı kısaltma; yoksa null (Zafer, Karacadağ). Ekranda null ise `nameTr` gösterilir. */
+  abbreviation: string | null;
   /** TR Düzey 2 bölge kodu, örn. `TR71`. Benzersiz. */
   nuts2Code: string;
   /** Resmî destekler sayfası (https). Yayında ise dolu. */
@@ -36,6 +40,26 @@ export interface RegionalProgramRow {
   published: boolean;
   updatedBy: string | null;
   updatedAt: Date;
+  provinces: string[];
+}
+
+/**
+ * Herkese açık okuma satırı (sunucudaki karne sayfası). Yalnız `published = true` ajanslar gelir.
+ * Alan kümesi veritabanı görünümünün (`"PublishedRegionalProgram"`) sütunlarıdır; iç alanlar
+ * (`id`, `updatedBy`, `updatedAt`, `verificationNote`, `verifiedHttpStatus`) görünümde yoktur.
+ */
+export interface PublishedRegionalProgram {
+  agencyKey: string;
+  nameTr: string;
+  nameEn: string;
+  /** Kısaltması olmayan ajansta null. */
+  abbreviation: string | null;
+  nuts2Code: string;
+  /** Resmî destekler sayfası (https). */
+  officialUrl: string;
+  /** Son doğrulama tarihi (UTC). */
+  lastVerifiedAt: Date;
+  /** Bağlı iller, TR_PROVINCES yazımıyla. İl → ajans araması bu listeden yapılır. */
   provinces: string[];
 }
 

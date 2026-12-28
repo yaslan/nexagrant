@@ -17,5 +17,7 @@ BEGIN
   END IF;
 END $$;
 
+-- The view reads both tables, so it goes first.
+DROP VIEW IF EXISTS public."PublishedRegionalProgram";
 DROP TABLE IF EXISTS "RegionalProgramProvince";
 DROP TABLE IF EXISTS "RegionalProgram";

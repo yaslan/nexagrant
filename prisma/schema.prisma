@@ -969,7 +969,8 @@ model RegionalProgram {
   agencyKey          String    @unique
   nameTr             String
   nameEn             String
-  abbreviation       String
+  /// Short name as the agency itself uses it; null when it has none (Zafer, Karacadağ).
+  abbreviation       String?
   /// TR Düzey 2 region code, e.g. `TR83`. One agency per region.
   nuts2Code          String    @unique
   /// Resmî destekler sayfası (https). Required while published (DB CHECK).
