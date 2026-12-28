@@ -114,6 +114,7 @@ function ProgrammeFacts({
           href={source.url}
           target="_blank"
           rel="noopener noreferrer"
+          aria-label={`${t('source')}: ${programme.name[locale === 'tr' ? 'tr' : 'en']}`}
           className="text-xs text-muted underline underline-offset-2"
         >
           {t('source')}
@@ -171,6 +172,7 @@ function CallCard({ call, locale, t }: { call: PublicSectorCall; locale: string;
           requirements={programme}
           readinessHref={readinessPath(locale)}
           idPrefix={`fit-${call.identifier}`}
+          subject={call.title}
         />
       )}
       <a
@@ -350,7 +352,12 @@ export default async function BelediyeCagrilariPage({
                     <p className="text-xs text-muted">{t('turkey_regions', { regions: p.turkeyRegions.join(', ') })}</p>
                   )}
                   {p.turkeyEligibility !== 'not_eligible' && (
-                    <FitCheck requirements={p} readinessHref={readinessPath(locale)} idPrefix={`fit-${p.key}`} />
+                    <FitCheck
+                      requirements={p}
+                      readinessHref={readinessPath(locale)}
+                      idPrefix={`fit-${p.key}`}
+                      subject={p.name[locale === 'tr' ? 'tr' : 'en']}
+                    />
                   )}
                   <a
                     href={p.officialUrl}
@@ -373,21 +380,19 @@ export default async function BelediyeCagrilariPage({
                   <h3 className="text-base font-bold text-ink">
                     {tReadiness('agency_title', { name: agencyName(a, locale) })}
                   </h3>
-                  {/* NG-636 N-3: the agency name leads each repeated summary row for screen readers. */}
                   <p className="text-sm leading-relaxed text-ink">
-                    <span className="sr-only">{agencyName(a, locale)}: </span>
                     {tReadiness('agency_text', {
                       count: a.provinces.length,
                       provinces: provinceList(a.provinces, locale),
                     })}
                   </p>
-                  <span className="sr-only">{agencyName(a, locale)}: </span>
                   <Badge className="bg-surface text-ink border-border">{tReadiness('agency_cofinancing')}</Badge>
                   <FitCheck
                     requirements={AGENCY_FIT_REQUIREMENTS}
                     readinessHref={readinessPath(locale)}
                     idPrefix={`fit-agency-${a.agencyKey}`}
-                    scope={t('fit.agency_scope', { provinces: provinceList(a.provinces, locale) })}
+                    subject={agencyName(a, locale)}
+                    scope={t('fit.agency_scope', { count: a.provinces.length, provinces: provinceList(a.provinces, locale) })}
                   />
                   <a
                     href={a.officialUrl}

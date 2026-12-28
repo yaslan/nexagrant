@@ -127,6 +127,67 @@ test.describe('NG-636 scorecard: agency of the chosen province', () => {
   });
 });
 
+const CALLS = {
+  tr: {
+    path: '/tr/belediye-cagrilari',
+    summary: 'Size uygun mu? 3 soru: ',
+    link: 'Resmî site: ',
+    izka: 'İzmir Kalkınma Ajansı (İZKA)',
+    one: 'Bu sonuç yalnız İzmir ilindeki kurumlar için geçerlidir.',
+    many: 'Bu sonuç yalnız Amasya, Çorum, Samsun ve Tokat illerindeki kurumlar için geçerlidir.',
+  },
+  en: {
+    path: '/en/municipal-calls',
+    summary: 'Is it a fit? 3 questions: ',
+    link: 'Official site: ',
+    izka: 'Izmir Development Agency (İZKA)',
+    one: 'This result applies only to organisations in İzmir.',
+    many: 'This result applies only to organisations in Amasya, Çorum, Samsun and Tokat.',
+  },
+} as const;
+
+test.describe('NG-636 municipal calls page: agency cards', () => {
+  test.setTimeout(120_000);
+
+  for (const locale of ['tr', 'en'] as const) {
+    const c = CALLS[locale];
+
+    test(`${locale} · N-2: the verdict names the agency's provinces, one and many`, async ({ page }) => {
+      await acceptCookies(page);
+      await page.goto(`${c.path}?orgType=municipality`);
+      for (const [key, sentence] of [['izka', c.one], ['oka', c.many]] as const) {
+        const card = page.locator(`[data-testid="radar-agency"][data-agency="${key}"]`);
+        const status = card.getByRole('status');
+        await card.locator('summary').click();
+        await expect(card.getByTestId('fit-scope')).toHaveCount(0);
+        // A click before hydration does not reach React; repeat until the verdict appears.
+        await expect(async () => {
+          for (const yes of await card.locator('label:has(input[data-answer$="-yes"])').all()) await yes.click();
+          await expect(card.getByTestId('fit-scope')).toBeVisible({ timeout: 500 });
+        }).toPass({ timeout: 60_000 });
+        // Inside the status region, so it is announced together with the verdict.
+        await expect(status).toContainText(sentence);
+        await card.screenshot({ path: `${SHOTS}/${locale}-calls-${key}-verdict.png` });
+      }
+    });
+
+    test(`${locale} · N-3: repeated links and summaries have their own accessible names`, async ({ page }) => {
+      await acceptCookies(page);
+      await page.goto(`${c.path}?orgType=municipality`);
+      const izka = page.locator('[data-testid="radar-agency"][data-agency="izka"]');
+      await expect(izka.locator('summary')).toHaveAccessibleName(`${c.summary}${c.izka}`);
+      await expect(izka.getByRole('link')).toHaveAccessibleName(`${c.link}${c.izka}`);
+      const cards = page.locator('[data-testid="radar-agency"], [data-testid="radar-programme"]');
+      for (const part of ['summary', 'a[target="_blank"]']) {
+        const names = await cards.locator(part).evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') ?? e.textContent));
+        expect(names.length).toBeGreaterThanOrEqual(26);
+        expect(new Set(names).size).toBe(names.length);
+      }
+      await izka.screenshot({ path: `${SHOTS}/${locale}-calls-izka-card.png` });
+    });
+  }
+});
+
 test.describe('NG-636 dashboard card', () => {
   test.beforeAll(async () => {
     const answers = Object.fromEntries(READINESS_QUESTIONS.map((q) => [q.id, 1 as const]));

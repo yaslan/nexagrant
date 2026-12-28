@@ -80,6 +80,17 @@ describe.skipIf(!HAS_DB)('NG-636 scorecard agencies (live)', () => {
     expect(recommendationCount(r)).toBe(3);
   });
 
+  // The timeout must stay inside the read's own transaction: a session-wide setting would ride the
+  // pooled connection into unrelated queries and cancel them after 2 s.
+  test('the read leaves no statement_timeout behind on the pooled connections', async () => {
+    const read = () => prisma.$queryRaw<{ v: string }[]>`SELECT current_setting('statement_timeout') AS v, pg_sleep(0.05)::text`;
+    const before = (await read())[0]!.v;
+    expect(before).not.toBe('2s');
+    await Promise.all(Array.from({ length: 10 }, () => loadPublishedAgencies()));
+    const after = await Promise.all(Array.from({ length: 10 }, read));
+    expect(new Set(after.map((rows) => rows[0]!.v))).toEqual(new Set([before]));
+  });
+
   // NG-636 N-1: a registry read stuck behind a lock must give up AND free its pool connection.
   // Before the fix the 3 s race only released the page: the stuck reads kept the shared pool, so an
   // unrelated query failed with "timeout exceeded when trying to connect" while the lock was held.

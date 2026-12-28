@@ -3866,7 +3866,7 @@
         "cofinancing": "Eş finansman için bütçe ayırma"
       },
       "readiness_link": "Fon Hazırlık Karnesi ile eksiklerinizi çıkarın",
-      "agency_scope": "Bu sonuç yalnız {provinces} illerindeki kurumlar için geçerlidir. İliniz bu listede değilse bu ajans size destek vermez.",
+      "agency_scope": "Bu sonuç yalnız {count, plural, one {{provinces} ilindeki} other {{provinces} illerindeki}} kurumlar için geçerlidir. Kurumunuz {count, plural, one {bu ilde} other {bu illerden birinde}} değilse bu ajans size destek vermez.",
       "reset": "Yeniden cevapla"
     }
   },

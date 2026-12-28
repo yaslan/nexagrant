@@ -3866,7 +3866,7 @@
         "cofinancing": "Reserving budget for co-financing"
       },
       "readiness_link": "List your gaps with the Funding Readiness Scorecard",
-      "agency_scope": "This result applies only to organisations in {provinces}. If your province is not on this list, this agency does not support you.",
+      "agency_scope": "This result applies only to organisations in {provinces}. If your organisation is not in {count, plural, one {this province} other {one of these provinces}}, this agency does not support you.",
       "reset": "Answer again"
     }
   },
