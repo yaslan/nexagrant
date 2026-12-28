@@ -51,7 +51,7 @@ export default function BulkRouteForm({ programs, tenants }: { programs: BulkPro
       try {
         const res = await bulkRouteRegionalProgramAction({ programId, targetTenantId: tenantId, overwrite, apply });
         if (!res.ok) {
-          setFeedback({ kind: 'error', text: t(res.error === 'invalid_input' ? 'bulk_error_invalid' : res.error === 'tenant_ineligible' ? 'bulk_error_tenant_ineligible' : res.error === 'tenant_not_found' ? 'bulk_error_tenant_not_found' : 'bulk_error_program') });
+          setFeedback({ kind: 'error', text: t(res.error === 'invalid_input' ? 'bulk_error_invalid' : res.error === 'tenant_ineligible' ? 'bulk_error_tenant_ineligible' : res.error === 'tenant_not_found' ? 'bulk_error_tenant_not_found' : res.error === 'concurrent_change' ? 'bulk_error_concurrent_change' : 'bulk_error_program') });
           return;
         }
         if (apply) {

@@ -4258,6 +4258,7 @@
     "bulk_error_tenant_ineligible": "Seçilen kuruluş şu an lead alamıyor (M18 açık değil).",
     "bulk_error_tenant_not_found": "Seçilen kuruluş bulunamadı.",
     "bulk_error_program": "Ajans bulunamadı. Sayfayı yenileyin.",
+    "bulk_error_concurrent_change": "Eşleme sırasında başka bir değişiklik oldu; hiçbir şey yazılmadı. Önizlemeyi yenileyip tekrar deneyin.",
     "bulk_error_generic": "Toplu eşleme tamamlanamadı. Tekrar deneyin."
   },
   "adminRegionalPrograms": {
@@ -4308,14 +4309,15 @@
     "error_program_not_found": "Ajans bulunamadı. Sayfayı yenileyin.",
     "error_province_invalid": "Geçersiz il adı.",
     "error_province_already_mapped": "{province} zaten {agency} ajansına bağlı. Sessizce taşınmadı; önce oradan çıkarın.",
-    "error_province_not_mapped": "Bu il hiçbir ajansa bağlı değil.",
+    "error_province_not_mapped": "Bu il bu ajansa bağlı değil; başka biri değiştirmiş olabilir. Sayfayı yenileyin.",
     "error_invalid_url": "Bağlantı https:// ile başlayan geçerli bir adres olmalı.",
     "error_not_verified": "Bağlantı yalnız HTTP 200 beyanı ve geçerli bir tarihle kaydedilir; yayına almak için ikisi de gerekir.",
     "error_tenant_not_found": "Kuruluş bulunamadı.",
     "error_tenant_ineligible": "Bu kuruluş lead alamıyor.",
     "error_invalid_input": "Girdi geçersiz. Alanları kontrol edip tekrar deneyin.",
     "error_invalid_date": "Tarih geçersiz. Takvimde olan bir gün seçin.",
-    "error_future_date": "Doğrulama tarihi bugünden sonra olamaz."
+    "error_future_date": "Doğrulama tarihi bugünden sonra olamaz.",
+    "error_concurrent_change": "Bu kayıt o sırada başka biri tarafından değiştirildi; hiçbir şey kaydedilmedi. Sayfayı yenileyip yeniden deneyin."
   },
   "adminBlog": {
     "authorRolePlaceholder": "Dr., Prof. Dr., Uzman",

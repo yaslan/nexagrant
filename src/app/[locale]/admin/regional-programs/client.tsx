@@ -4,6 +4,7 @@ import React, { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { agencyLabel } from '@/lib/regional-programs/input';
+import { REGIONAL_PROGRAM_ERROR_KEY } from '@/lib/regional-programs/error-keys';
 import type { RegionalProgramView } from '@/lib/regional-programs/view';
 import {
   addRegionalProvinceAction,
@@ -15,14 +16,7 @@ import {
 } from './actions';
 
 const ERROR_KEY = {
-  program_not_found: 'error_program_not_found',
-  province_invalid: 'error_province_invalid',
-  province_already_mapped: 'error_province_already_mapped',
-  province_not_mapped: 'error_province_not_mapped',
-  invalid_url: 'error_invalid_url',
-  not_verified: 'error_not_verified',
-  tenant_not_found: 'error_tenant_not_found',
-  tenant_ineligible: 'error_tenant_ineligible',
+  ...REGIONAL_PROGRAM_ERROR_KEY,
   invalid_input: 'error_invalid_input',
   invalid_date: 'error_invalid_date',
   future_date: 'error_future_date',

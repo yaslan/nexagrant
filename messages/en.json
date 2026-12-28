@@ -4258,6 +4258,7 @@
     "bulk_error_tenant_ineligible": "The chosen organisation cannot receive leads right now (M18 is not open).",
     "bulk_error_tenant_not_found": "The chosen organisation was not found.",
     "bulk_error_program": "Agency not found. Reload the page.",
+    "bulk_error_concurrent_change": "Another change happened during the match; nothing was written. Refresh the preview and try again.",
     "bulk_error_generic": "The bulk match could not be completed. Try again."
   },
   "adminRegionalPrograms": {
@@ -4308,14 +4309,15 @@
     "error_program_not_found": "Agency not found. Reload the page.",
     "error_province_invalid": "Invalid province name.",
     "error_province_already_mapped": "{province} already belongs to {agency}. It was not moved silently; remove it there first.",
-    "error_province_not_mapped": "This province does not belong to any agency.",
+    "error_province_not_mapped": "This province is not mapped to this agency; another admin may have changed it. Reload the page.",
     "error_invalid_url": "The link must be a valid address starting with https://.",
     "error_not_verified": "A link is saved only with an HTTP 200 declaration and a valid date; publishing needs both.",
     "error_tenant_not_found": "Organisation not found.",
     "error_tenant_ineligible": "This organisation cannot receive leads.",
     "error_invalid_input": "The input is invalid. Check the fields and try again.",
     "error_invalid_date": "The date is invalid. Choose a day that exists in the calendar.",
-    "error_future_date": "The verification date cannot be later than today."
+    "error_future_date": "The verification date cannot be later than today.",
+    "error_concurrent_change": "This record was changed by someone else at the same moment; nothing was saved. Reload the page and try again."
   },
   "adminBlog": {
     "authorRolePlaceholder": "Dr., Prof. Dr., Expert",
