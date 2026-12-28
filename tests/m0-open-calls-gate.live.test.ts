@@ -18,7 +18,7 @@ import type { PrismaClient } from '@prisma/client';
 import { createDbClient } from '@/lib/db';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
-import { presentIds } from './helpers/teardown-guard';
+import { presentIds, requireId } from './helpers/teardown-guard';
 
 const SUITE = 'm0-open-calls-gate.live';
 const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
@@ -168,7 +168,7 @@ describe('GET /api/m0/open-calls: the real module gate (live, real HTTP, no gate
 
   test('no ModuleState row at all → refused, never read as open', async () => {
     if (guard()) return;
-    await admin!.moduleState.deleteMany({ where: { tenantId, moduleId: 'M0' } });
+    await admin!.moduleState.deleteMany({ where: { tenantId: requireId(tenantId, 'tenantId'), moduleId: 'M0' } });
     const r = await getJson();
     expect(r.status).toBe(403);
     expect(r.body.module).toBe('M0');
