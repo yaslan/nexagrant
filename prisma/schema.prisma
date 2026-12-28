@@ -722,7 +722,7 @@ model Topic {
   isTwoStage     Boolean  @default(false)
   budgetPerProjectCents BigInt?
   numProjects    Int?
-  deadlines      Json     // [{stage:1, at:"2026-09-15T17:00:00Z", tz:"Europe/Brussels"}]
+  deadlines      Json     // [{stage:1, at:"2026-09-15T15:00:00Z", tz:"Europe/Brussels"}]  (17:00 Brussels CEST = 15:00 UTC; UTC stored, NG-644)
   nextDeadlineAt DateTime?
   eligibility    Json     @default("{}") // { restricted: "EU_EEA_CH_ONLY" | null, countriesExcluded: [] , notes }
   destination    String?
