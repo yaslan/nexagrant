@@ -1,0 +1,22 @@
+{
+  "profile": "P2-kobi",
+  "labelledBy": "coe-gnd, title-only, before scoring",
+  "indices": [
+    0,
+    1,
+    4,
+    7,
+    59,
+    221,
+    222
+  ],
+  "relevant": [
+    "CEF-E-2023-PCI-STUDIES",
+    "CEF-E-2023-PCI-WORKS",
+    "CEF-T-2021-AFIFCOEN-WORKS-ZE",
+    "CEF-T-2021-AFIFGEN-WORKS-ZE",
+    "DIGITAL-2023-DEPLOY-BESTUSE-TECH-04-ENERSAVING",
+    "HORIZON-CID-2027-01-01",
+    "HORIZON-CID-2027-01-02"
+  ]
+}

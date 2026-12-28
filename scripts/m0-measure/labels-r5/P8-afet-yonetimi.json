@@ -1,0 +1,12 @@
+{
+  "profile": "P8-afet-yonetimi",
+  "labelledBy": "coe-gnd, whole pool read by title + description head (5. tur), blind to scores and v2 code",
+  "pool": "474 active unique calls (fixtures/sedia-open-full-2026-12-27.json)",
+  "rule": "relevant = afet ve kriz yönetimi, afet hazırlığı ve müdahalesi, acil durum yanıtı, afet direnci, erken uyarı. İklim uyum/direnci, bilimsel aşırı olay araştırması, siber hazırlık, sporda acil durum = ilgisiz.",
+  "relevant": [
+    "HORIZON-CL3-2027-01-DRS-02",
+    "HORIZON-CL3-2027-01-DRS-03",
+    "HORIZON-CL3-2027-01-DRS-04",
+    "UCPM-2027-RESPONSE-IBA"
+  ]
+}

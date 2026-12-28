@@ -1,0 +1,3792 @@
+{
+  "version": "call-rule-2",
+  "glossary": "none",
+  "snapshot": {
+    "fetchedAt": "2026-12-27T17:56:11.324Z",
+    "rawCount": 1065,
+    "sha256": "3fe324e049617d3a0341a005e58f66e6193905707df26bfce9ce8b9722833658"
+  },
+  "pool": {
+    "count": 474,
+    "duplicates": 1,
+    "expiredRemoved": 590,
+    "noDeadline": 0
+  },
+  "knownCounts": {
+    "country": 16,
+    "applicantType": 0,
+    "trl": 0
+  },
+  "profilesSha256": "27568e6a60ec6c4bee7719b6f5954c53482137bbbdbd3b8507eaf9a4b85701f0",
+  "criteria": {
+    "topN": 10,
+    "minRelevantTop10": 7,
+    "minGap": 20
+  },
+  "runs": [
+    {
+      "version": "v2",
+      "profile": "P4-tarim-kooperatif",
+      "label": "Tarım / gıda kooperatifi",
+      "lang": "tr",
+      "keywords": [
+        "tarım",
+        "gıda güvenliği",
+        "organik tarım",
+        "tarımsal üretim",
+        "su tasarrufu",
+        "hasat sonrası kayıp"
+      ],
+      "relevantTotal": 30,
+      "relevantInPool": 30,
+      "relevantTop10": 0,
+      "top10MeanScore": 0,
+      "medianScore": 0,
+      "gap": 0,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": false,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "HORIZON-EIE-2027-02-CONNECT-01",
+          "title": "European Startup and Scaleup Hubs pilot",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-05T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "UCPM-2027-RESPONSE-IBA",
+          "title": "UCPM response emergency actions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-05T17:00:00.000Z",
+            "2027-01-12T17:00:00.000Z",
+            "2027-01-19T17:00:00.000Z",
+            "2027-01-26T17:00:00.000Z",
+            "2027-02-02T17:00:00.000Z",
+            "2027-02-09T17:00:00.000Z",
+            "2027-02-16T17:00:00.000Z",
+            "2027-02-23T17:00:00.000Z",
+            "2027-03-02T17:00:00.000Z",
+            "2027-03-09T17:00:00.000Z",
+            "2027-03-16T17:00:00.000Z",
+            "2027-03-23T17:00:00.000Z",
+            "2027-03-31T17:00:00.000Z",
+            "2027-04-06T17:00:00.000Z",
+            "2027-04-13T17:00:00.000Z",
+            "2027-04-20T17:00:00.000Z",
+            "2027-04-27T17:00:00.000Z",
+            "2027-05-04T17:00:00.000Z",
+            "2027-05-11T17:00:00.000Z",
+            "2027-05-18T17:00:00.000Z",
+            "2027-05-25T17:00:00.000Z",
+            "2027-06-01T17:00:00.000Z",
+            "2027-06-08T17:00:00.000Z",
+            "2027-06-15T17:00:00.000Z",
+            "2027-06-22T17:00:00.000Z",
+            "2027-06-29T17:00:00.000Z",
+            "2027-07-06T17:00:00.000Z",
+            "2027-07-13T17:00:00.000Z",
+            "2027-07-27T17:00:00.000Z",
+            "2027-08-03T17:00:00.000Z",
+            "2027-08-10T17:00:00.000Z",
+            "2027-08-17T17:00:00.000Z",
+            "2027-08-24T17:00:00.000Z",
+            "2027-08-31T17:00:00.000Z",
+            "2027-09-14T17:00:00.000Z",
+            "2027-09-21T17:00:00.000Z",
+            "2027-09-28T17:00:00.000Z",
+            "2027-10-05T17:00:00.000Z",
+            "2027-10-12T17:00:00.000Z",
+            "2027-10-19T17:00:00.000Z",
+            "2027-10-26T17:00:00.000Z",
+            "2027-11-03T17:00:00.000Z",
+            "2027-11-09T17:00:00.000Z",
+            "2027-11-16T17:00:00.000Z",
+            "2027-11-23T17:00:00.000Z",
+            "2027-12-01T17:00:00.000Z",
+            "2027-12-07T17:00:00.000Z",
+            "2027-12-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "ED-2026-CZECHIA-FPA",
+          "title": "Selection of partners to carry out EUROPE DIRECT activities in CZECHIA (2027-2030)",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "PPPA-SPORT-2026-EMERGENCY-YOUTH",
+          "title": "Sport Supports - emergency sport actions for youth",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "ERC-2027-COG",
+          "title": "ERC Consolidator Grant",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-12T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "HORIZON-MISS-2026-07-CROSS-04",
+          "title": "Demonstrating place-based experimentation and innovation spaces as enabling environments for scaling EU Missions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-13T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "IMREG-2026-INFOME",
+          "title": "Information measures for the EU Cohesion policy for 2026",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-13T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "CREA-MEDIA-2027-INNOVBUSMOD",
+          "title": "Innovative tools and business models",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-AI4SME",
+          "title": "Strengthening cybersecurity capacities of European SMEs  with cybersecure AI-powered solutions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-COORDPREP",
+          "title": "Coordinated preparedness testing and other preparedness actions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "rank": 29,
+          "identifier": "IMCAP-2027-INFOME",
+          "title": "Support for information measures relating to the common agricultural policy (IMCAP)",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 32,
+          "identifier": "EUBA-EFSA-2027-FIP-01",
+          "title": "Support to the re-evaluation of approved food additives under Regulation (EU) No 257/2010",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 52,
+          "identifier": "HORIZON-RAISE-2027-01-02",
+          "title": "Automated Scientific Discovery – Food (RAISE pilot)",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 137,
+          "identifier": "EUBA-EFSA-2027-ENREL-01",
+          "title": "Selection of hosting sites and fellows for EFSA's European Food Risk Assessment Fellowship (EU-FORA) Programme",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 210,
+          "identifier": "HORIZON-CL6-2027-02-FARM2FORK-01-two-stage",
+          "title": "Strengthening plant health: addressing emerging plant pest risks",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        }
+      ]
+    },
+    {
+      "version": "v2",
+      "profile": "P4-tarim-kooperatif",
+      "label": "Tarım / gıda kooperatifi",
+      "lang": "en",
+      "keywords": [
+        "agriculture",
+        "food safety",
+        "organic farming",
+        "agricultural production",
+        "water saving",
+        "post-harvest losses"
+      ],
+      "relevantTotal": 30,
+      "relevantInPool": 30,
+      "relevantTop10": 7,
+      "top10MeanScore": 48.6,
+      "medianScore": 0,
+      "gap": 48.6,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": true,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "HORIZON-CL6-2027-02-FARM2FORK-02-two-stage",
+          "title": "Optimising the water-nutrient-energy nexus for sustainable and climate smart agriculture in Africa (FNSSA)",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "agriculture"
+          ],
+          "bodyHits": [
+            "organic farming"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-04-08T17:00:00.000Z",
+            "2027-09-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "HORIZON-CL6-2027-02-FARM2FORK-01",
+          "title": "Increasing the resilience of agriculture in water and nutrient-scarce environments through digital innovations",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "agriculture"
+          ],
+          "bodyHits": [
+            "organic farming"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "HORIZON-CL6-2027-02-FARM2FORK-04",
+          "title": "Improving understanding of the contribution of the organic farming sector to sustainability",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "organic farming"
+          ],
+          "bodyHits": [
+            "agriculture"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "HORIZON-CL6-2027-03-GOVERNANCE-06",
+          "title": "Fostering generational renewal in agriculture via EU advisory network",
+          "score": 50,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "agriculture"
+          ],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-05-11T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "HORIZON-CL6-2027-01-ZEROPOLLUTION-03",
+          "title": "Improve the capacity to monitor and reduce air pollution from agriculture",
+          "score": 50,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "agriculture"
+          ],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-22T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "HORIZON-CL6-2027-02-CLIMATE-02",
+          "title": "Strengthening evidence-based policies for the resilience of European agriculture and forestry and related supply chains against crises and systemic risks",
+          "score": 50,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "agriculture"
+          ],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "HORIZON-NATURE-2027-02-02",
+          "title": "Living labs co-creating solutions for the restoration of ecosystems addressing implementation bottlenecks and improving resilience to risks",
+          "score": 33,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "agriculture",
+            "organic farming"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "HORIZON-NATURE-2027-02-03",
+          "title": "Networking to scale up living labs for nature restoration solutions and to address bottlenecks to implementation",
+          "score": 33,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "agriculture",
+            "organic farming"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "HORIZON-BRIDGING-2027-06-02",
+          "title": "Valorising Horizon project results via innovation ecosystems",
+          "score": 33,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "agriculture",
+            "food safety"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-16T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "HORIZON-CL6-2027-02-FARM2FORK-01-two-stage",
+          "title": "Strengthening plant health: addressing emerging plant pest risks",
+          "score": 33,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "agriculture",
+            "organic farming"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-04-08T17:00:00.000Z",
+            "2027-09-14T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "rank": 11,
+          "identifier": "HORIZON-MISS-2027-05-SOIL-03-two-stage",
+          "title": "Agroforestry for soil health at landscape level",
+          "score": 33,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "agriculture",
+            "organic farming"
+          ]
+        },
+        {
+          "rank": 12,
+          "identifier": "HORIZON-CL6-2027-03-GOVERNANCE-01",
+          "title": "Strengthening the resilience of European farmers through improved capacity in coping with risks and crises",
+          "score": 33,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "agriculture",
+            "organic farming"
+          ]
+        },
+        {
+          "rank": 13,
+          "identifier": "HORIZON-CL6-2027-03-GOVERNANCE-02",
+          "title": "Improving analytical capacity for sustainable competitiveness of the agricultural sector",
+          "score": 33,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "agriculture",
+            "organic farming"
+          ]
+        },
+        {
+          "rank": 14,
+          "identifier": "HORIZON-CL6-2027-01-BIODIV-09",
+          "title": "Enhancing the competitiveness of organic crop breeding: focus on intercropping adapted varieties",
+          "score": 33,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "agriculture",
+            "organic farming"
+          ]
+        },
+        {
+          "rank": 15,
+          "identifier": "HORIZON-CL6-2027-02-FARM2FORK-05",
+          "title": "Enhancing farmer's profitability and resilience through innovations for diversified crops and value chains",
+          "score": 33,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "agriculture",
+            "organic farming"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "v2",
+      "profile": "P5-kultur-dernek",
+      "label": "Kültür-sanat derneği",
+      "lang": "tr",
+      "keywords": [
+        "kültür mirası",
+        "sanat eğitimi",
+        "dijital müze",
+        "yaratıcı endüstriler",
+        "festival",
+        "kültürel çeşitlilik"
+      ],
+      "relevantTotal": 26,
+      "relevantInPool": 26,
+      "relevantTop10": 4,
+      "top10MeanScore": 10.4,
+      "medianScore": 0,
+      "gap": 10.4,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": false,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "CREA-MEDIA-2027-FEST",
+          "title": "European Festivals",
+          "score": 50,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "festival"
+          ],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-03-11T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "CREA-MEDIA-2027-INNOVBUSMOD",
+          "title": "Innovative tools and business models",
+          "score": 18,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "festival"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "CREA-CULT-2027-LIT",
+          "title": "Circulation of European literary works",
+          "score": 18,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "festival"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-27T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "CREA-CROSS-2027-INNOVLAB",
+          "title": "Creative Innovation Lab",
+          "score": 18,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "festival"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-04-22T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "HORIZON-EIE-2027-02-CONNECT-01",
+          "title": "European Startup and Scaleup Hubs pilot",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-05T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "UCPM-2027-RESPONSE-IBA",
+          "title": "UCPM response emergency actions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-05T17:00:00.000Z",
+            "2027-01-12T17:00:00.000Z",
+            "2027-01-19T17:00:00.000Z",
+            "2027-01-26T17:00:00.000Z",
+            "2027-02-02T17:00:00.000Z",
+            "2027-02-09T17:00:00.000Z",
+            "2027-02-16T17:00:00.000Z",
+            "2027-02-23T17:00:00.000Z",
+            "2027-03-02T17:00:00.000Z",
+            "2027-03-09T17:00:00.000Z",
+            "2027-03-16T17:00:00.000Z",
+            "2027-03-23T17:00:00.000Z",
+            "2027-03-31T17:00:00.000Z",
+            "2027-04-06T17:00:00.000Z",
+            "2027-04-13T17:00:00.000Z",
+            "2027-04-20T17:00:00.000Z",
+            "2027-04-27T17:00:00.000Z",
+            "2027-05-04T17:00:00.000Z",
+            "2027-05-11T17:00:00.000Z",
+            "2027-05-18T17:00:00.000Z",
+            "2027-05-25T17:00:00.000Z",
+            "2027-06-01T17:00:00.000Z",
+            "2027-06-08T17:00:00.000Z",
+            "2027-06-15T17:00:00.000Z",
+            "2027-06-22T17:00:00.000Z",
+            "2027-06-29T17:00:00.000Z",
+            "2027-07-06T17:00:00.000Z",
+            "2027-07-13T17:00:00.000Z",
+            "2027-07-27T17:00:00.000Z",
+            "2027-08-03T17:00:00.000Z",
+            "2027-08-10T17:00:00.000Z",
+            "2027-08-17T17:00:00.000Z",
+            "2027-08-24T17:00:00.000Z",
+            "2027-08-31T17:00:00.000Z",
+            "2027-09-14T17:00:00.000Z",
+            "2027-09-21T17:00:00.000Z",
+            "2027-09-28T17:00:00.000Z",
+            "2027-10-05T17:00:00.000Z",
+            "2027-10-12T17:00:00.000Z",
+            "2027-10-19T17:00:00.000Z",
+            "2027-10-26T17:00:00.000Z",
+            "2027-11-03T17:00:00.000Z",
+            "2027-11-09T17:00:00.000Z",
+            "2027-11-16T17:00:00.000Z",
+            "2027-11-23T17:00:00.000Z",
+            "2027-12-01T17:00:00.000Z",
+            "2027-12-07T17:00:00.000Z",
+            "2027-12-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "ED-2026-CZECHIA-FPA",
+          "title": "Selection of partners to carry out EUROPE DIRECT activities in CZECHIA (2027-2030)",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "PPPA-SPORT-2026-EMERGENCY-YOUTH",
+          "title": "Sport Supports - emergency sport actions for youth",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "ERC-2027-COG",
+          "title": "ERC Consolidator Grant",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-12T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "HORIZON-MISS-2026-07-CROSS-04",
+          "title": "Demonstrating place-based experimentation and innovation spaces as enabling environments for scaling EU Missions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-13T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "rank": 31,
+          "identifier": "CREA-MEDIA-2027-FILMOVE",
+          "title": "Films on the Move",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 36,
+          "identifier": "CREA-MEDIA-2027-DEVVGIM",
+          "title": "European video games and immersive content",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 79,
+          "identifier": "CREA-MEDIA-2027-TVONLINE-1",
+          "title": "TV and online content Animation projects",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 80,
+          "identifier": "CREA-MEDIA-2027-TVONLINE-2",
+          "title": "TV and online content Documentary projects",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 81,
+          "identifier": "CREA-MEDIA-2027-TVONLINE-3",
+          "title": "TV and online content Fiction projects",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        }
+      ]
+    },
+    {
+      "version": "v2",
+      "profile": "P5-kultur-dernek",
+      "label": "Kültür-sanat derneği",
+      "lang": "en",
+      "keywords": [
+        "cultural heritage",
+        "arts education",
+        "digital museum",
+        "creative industries",
+        "festival",
+        "cultural diversity"
+      ],
+      "relevantTotal": 26,
+      "relevantInPool": 26,
+      "relevantTop10": 9,
+      "top10MeanScore": 51.9,
+      "medianScore": 0,
+      "gap": 51.9,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": true,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "HORIZON-CL2-2027-02-HERITAGE-09-two-stage",
+          "title": "Open topic: Impact-driven research on realising the full potential of cultural heritage, arts and cultural and creative industries",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "cultural heritage",
+            "creative industries"
+          ],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-05-04T17:00:00.000Z",
+            "2027-09-30T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "HORIZON-CL2-2027-01-HERITAGE-04",
+          "title": "Culture, heritage and creative industries for health and well-being",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "creative industries"
+          ],
+          "bodyHits": [
+            "cultural heritage"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "HORIZON-CL2-2027-01-HERITAGE-07",
+          "title": "Societal impact of cultural heritage",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "cultural heritage"
+          ],
+          "bodyHits": [
+            "arts education"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "HORIZON-CL2-2027-01-HERITAGE-08",
+          "title": "Safeguarding & transmission of intangible cultural heritage",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "cultural heritage"
+          ],
+          "bodyHits": [
+            "cultural diversity"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "CREA-MEDIA-2027-FEST",
+          "title": "European Festivals",
+          "score": 50,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "festival"
+          ],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-03-11T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "CREA-CULT-2027-LIT",
+          "title": "Circulation of European literary works",
+          "score": 33,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "festival",
+            "cultural diversity"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-27T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "HORIZON-CL6-2027-01-BIODIV-04",
+          "title": "Living Labs for the eradication and/or management of invasive alien species",
+          "score": 33,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "cultural heritage",
+            "cultural diversity"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-22T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "HORIZON-CL2-2027-01-HERITAGE-02",
+          "title": "AI4Creatives Support Platform: embracing a fair AI revolution",
+          "score": 33,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "cultural heritage",
+            "cultural diversity"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "HORIZON-CL2-2027-01-HERITAGE-03",
+          "title": "Crafting routes to a circular economy",
+          "score": 33,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "cultural heritage",
+            "creative industries"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "HORIZON-CL2-2027-01-HERITAGE-06",
+          "title": "Future-proofing sustainable cultural tourism",
+          "score": 33,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "cultural heritage",
+            "creative industries"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "rank": 11,
+          "identifier": "CREA-MEDIA-2027-INNOVBUSMOD",
+          "title": "Innovative tools and business models",
+          "score": 18,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "festival"
+          ]
+        },
+        {
+          "rank": 23,
+          "identifier": "CREA-MEDIA-2027-CODEV",
+          "title": "European co-development",
+          "score": 18,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "cultural diversity"
+          ]
+        },
+        {
+          "rank": 25,
+          "identifier": "CREA-CROSS-2027-INNOVLAB",
+          "title": "Creative Innovation Lab",
+          "score": 18,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "festival"
+          ]
+        },
+        {
+          "rank": 26,
+          "identifier": "CREA-MEDIA-2027-DEVMINISLATE",
+          "title": "European mini-slate development",
+          "score": 18,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "cultural diversity"
+          ]
+        },
+        {
+          "rank": 27,
+          "identifier": "HORIZON-CL2-2027-01-HERITAGE-01",
+          "title": "Towards a consolidated culture and creativity driven European innovation ecosystem",
+          "score": 18,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "creative industries"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "v2",
+      "profile": "P6-lojistik-kobi",
+      "label": "Ulaşım / lojistik KOBİ",
+      "lang": "tr",
+      "keywords": [
+        "lojistik",
+        "toplu taşıma",
+        "tedarik zinciri",
+        "sürdürülebilir ulaşım",
+        "depo otomasyonu",
+        "elektrikli araç"
+      ],
+      "relevantTotal": 18,
+      "relevantInPool": 18,
+      "relevantTop10": 0,
+      "top10MeanScore": 0,
+      "medianScore": 0,
+      "gap": 0,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": false,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "HORIZON-EIE-2027-02-CONNECT-01",
+          "title": "European Startup and Scaleup Hubs pilot",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-05T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "UCPM-2027-RESPONSE-IBA",
+          "title": "UCPM response emergency actions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-05T17:00:00.000Z",
+            "2027-01-12T17:00:00.000Z",
+            "2027-01-19T17:00:00.000Z",
+            "2027-01-26T17:00:00.000Z",
+            "2027-02-02T17:00:00.000Z",
+            "2027-02-09T17:00:00.000Z",
+            "2027-02-16T17:00:00.000Z",
+            "2027-02-23T17:00:00.000Z",
+            "2027-03-02T17:00:00.000Z",
+            "2027-03-09T17:00:00.000Z",
+            "2027-03-16T17:00:00.000Z",
+            "2027-03-23T17:00:00.000Z",
+            "2027-03-31T17:00:00.000Z",
+            "2027-04-06T17:00:00.000Z",
+            "2027-04-13T17:00:00.000Z",
+            "2027-04-20T17:00:00.000Z",
+            "2027-04-27T17:00:00.000Z",
+            "2027-05-04T17:00:00.000Z",
+            "2027-05-11T17:00:00.000Z",
+            "2027-05-18T17:00:00.000Z",
+            "2027-05-25T17:00:00.000Z",
+            "2027-06-01T17:00:00.000Z",
+            "2027-06-08T17:00:00.000Z",
+            "2027-06-15T17:00:00.000Z",
+            "2027-06-22T17:00:00.000Z",
+            "2027-06-29T17:00:00.000Z",
+            "2027-07-06T17:00:00.000Z",
+            "2027-07-13T17:00:00.000Z",
+            "2027-07-27T17:00:00.000Z",
+            "2027-08-03T17:00:00.000Z",
+            "2027-08-10T17:00:00.000Z",
+            "2027-08-17T17:00:00.000Z",
+            "2027-08-24T17:00:00.000Z",
+            "2027-08-31T17:00:00.000Z",
+            "2027-09-14T17:00:00.000Z",
+            "2027-09-21T17:00:00.000Z",
+            "2027-09-28T17:00:00.000Z",
+            "2027-10-05T17:00:00.000Z",
+            "2027-10-12T17:00:00.000Z",
+            "2027-10-19T17:00:00.000Z",
+            "2027-10-26T17:00:00.000Z",
+            "2027-11-03T17:00:00.000Z",
+            "2027-11-09T17:00:00.000Z",
+            "2027-11-16T17:00:00.000Z",
+            "2027-11-23T17:00:00.000Z",
+            "2027-12-01T17:00:00.000Z",
+            "2027-12-07T17:00:00.000Z",
+            "2027-12-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "ED-2026-CZECHIA-FPA",
+          "title": "Selection of partners to carry out EUROPE DIRECT activities in CZECHIA (2027-2030)",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "PPPA-SPORT-2026-EMERGENCY-YOUTH",
+          "title": "Sport Supports - emergency sport actions for youth",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "ERC-2027-COG",
+          "title": "ERC Consolidator Grant",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-12T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "HORIZON-MISS-2026-07-CROSS-04",
+          "title": "Demonstrating place-based experimentation and innovation spaces as enabling environments for scaling EU Missions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-13T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "IMREG-2026-INFOME",
+          "title": "Information measures for the EU Cohesion policy for 2026",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-13T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "CREA-MEDIA-2027-INNOVBUSMOD",
+          "title": "Innovative tools and business models",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-AI4SME",
+          "title": "Strengthening cybersecurity capacities of European SMEs  with cybersecure AI-powered solutions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-COORDPREP",
+          "title": "Coordinated preparedness testing and other preparedness actions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "rank": 90,
+          "identifier": "HORIZON-BRIDGING-2027-01-10",
+          "title": "Autonomous Drive Ambition Cities (IA) - Apply AI",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 218,
+          "identifier": "HORIZON-CL5-2027-03-D5-03",
+          "title": "Data-driven circular economy for e-mobility ecosystem (2ZERO Partnership)",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 219,
+          "identifier": "HORIZON-CL5-2027-03-D5-04",
+          "title": "Demonstration of zero emission coaches and buses in long distance operations (2ZERO Partnership)",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 220,
+          "identifier": "HORIZON-CL5-2027-03-D5-05",
+          "title": "Higher Voltage, Megawatt Charging System compatible, modular powertrain for Heavy Duty Vehicles (HDV) (2ZERO Partnership)",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 221,
+          "identifier": "HORIZON-CL5-2027-03-D5-06",
+          "title": "Fire prevention and mitigation for EVs in confined areas (2ZERO Partnership)",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        }
+      ]
+    },
+    {
+      "version": "v2",
+      "profile": "P6-lojistik-kobi",
+      "label": "Ulaşım / lojistik KOBİ",
+      "lang": "en",
+      "keywords": [
+        "logistics",
+        "public transport",
+        "supply chain",
+        "sustainable transport",
+        "warehouse automation",
+        "electric vehicle"
+      ],
+      "relevantTotal": 18,
+      "relevantInPool": 18,
+      "relevantTop10": 7,
+      "top10MeanScore": 41.6,
+      "medianScore": 0,
+      "gap": 41.6,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": true,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "HORIZON-MISS-2027-04-CIT-03",
+          "title": "Inclusive and climate resilient multimodal passenger hubs enhancing modal shift towards sustainable transport and shared mobility",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "sustainable transport"
+          ],
+          "bodyHits": [
+            "public transport"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-10-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "HORIZON-MISS-2027-03-OCEAN-02",
+          "title": "Circularity of seafood supply chain",
+          "score": 50,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "supply chain"
+          ],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-21T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "HORIZON-CL6-2027-02-CLIMATE-02",
+          "title": "Strengthening evidence-based policies for the resilience of European agriculture and forestry and related supply chains against crises and systemic risks",
+          "score": 50,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "supply chain"
+          ],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "HORIZON-MISS-2027-04-CIT-CCRI-04",
+          "title": "Advancing circular logistics solutions in cities",
+          "score": 50,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "logistics"
+          ],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-10-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "HORIZON-BRIDGING-2027-01-10",
+          "title": "Autonomous Drive Ambition Cities (IA) - Apply AI",
+          "score": 33,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "logistics",
+            "public transport"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-16T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "HORIZON-CL5-2027-02-D3-09",
+          "title": "Innovative technologies and solutions to improve wave and tidal energy systems",
+          "score": 33,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "logistics",
+            "supply chain"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-03-31T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "HORIZON-CL5-2027-03-D5-03",
+          "title": "Data-driven circular economy for e-mobility ecosystem (2ZERO Partnership)",
+          "score": 33,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "supply chain",
+            "electric vehicle"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-04-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "HORIZON-CL5-2027-03-D5-06",
+          "title": "Fire prevention and mitigation for EVs in confined areas (2ZERO Partnership)",
+          "score": 33,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "sustainable transport",
+            "electric vehicle"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-04-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "HORIZON-MISS-2027-07-CLIMA-CIT-NEB-01",
+          "title": "Urban nature: supporting restoration of urban ecosystems, along urban transport networks and in the built environment  ",
+          "score": 33,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "public transport",
+            "sustainable transport"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-22T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "HORIZON-CL5-2027-06-D6-08",
+          "title": "Enhancing Mobility for All: affordable, reliable, and accessible multimodal transport for inclusive rural and urban connectivity – Societal Readiness pilot",
+          "score": 33,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "public transport",
+            "sustainable transport"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-10-07T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "rank": 26,
+          "identifier": "HORIZON-CL5-2027-03-D5-05",
+          "title": "Higher Voltage, Megawatt Charging System compatible, modular powertrain for Heavy Duty Vehicles (HDV) (2ZERO Partnership)",
+          "score": 18,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "electric vehicle"
+          ]
+        },
+        {
+          "rank": 46,
+          "identifier": "HORIZON-CL3-2027-01-BM-03",
+          "title": "Detection and characterisation of threats or illegal/ smuggled goods in cargo",
+          "score": 18,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "supply chain"
+          ]
+        },
+        {
+          "rank": 254,
+          "identifier": "HORIZON-CL5-2027-03-D5-04",
+          "title": "Demonstration of zero emission coaches and buses in long distance operations (2ZERO Partnership)",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 256,
+          "identifier": "HORIZON-CL5-2027-03-D5-14",
+          "title": "Onboard renewable energy solutions and energy saving measures to reduce the fuel consumption of ships by at least 55% (ZEWT Partnership)",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 258,
+          "identifier": "HORIZON-CL5-2027-03-D5-16",
+          "title": "Autonomous vessels in short sea shipping and inland waterways",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        }
+      ]
+    },
+    {
+      "version": "v2",
+      "profile": "P7-turizm-isletme",
+      "label": "Turizm işletmesi (KOBİ)",
+      "lang": "tr",
+      "keywords": [
+        "turizm",
+        "sürdürülebilir turizm",
+        "kültürel turizm",
+        "kıyı turizmi",
+        "konaklama",
+        "destinasyon yönetimi"
+      ],
+      "relevantTotal": 2,
+      "relevantInPool": 2,
+      "relevantTop10": 0,
+      "top10MeanScore": 0,
+      "medianScore": 0,
+      "gap": 0,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": false,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "HORIZON-EIE-2027-02-CONNECT-01",
+          "title": "European Startup and Scaleup Hubs pilot",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-05T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "UCPM-2027-RESPONSE-IBA",
+          "title": "UCPM response emergency actions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-05T17:00:00.000Z",
+            "2027-01-12T17:00:00.000Z",
+            "2027-01-19T17:00:00.000Z",
+            "2027-01-26T17:00:00.000Z",
+            "2027-02-02T17:00:00.000Z",
+            "2027-02-09T17:00:00.000Z",
+            "2027-02-16T17:00:00.000Z",
+            "2027-02-23T17:00:00.000Z",
+            "2027-03-02T17:00:00.000Z",
+            "2027-03-09T17:00:00.000Z",
+            "2027-03-16T17:00:00.000Z",
+            "2027-03-23T17:00:00.000Z",
+            "2027-03-31T17:00:00.000Z",
+            "2027-04-06T17:00:00.000Z",
+            "2027-04-13T17:00:00.000Z",
+            "2027-04-20T17:00:00.000Z",
+            "2027-04-27T17:00:00.000Z",
+            "2027-05-04T17:00:00.000Z",
+            "2027-05-11T17:00:00.000Z",
+            "2027-05-18T17:00:00.000Z",
+            "2027-05-25T17:00:00.000Z",
+            "2027-06-01T17:00:00.000Z",
+            "2027-06-08T17:00:00.000Z",
+            "2027-06-15T17:00:00.000Z",
+            "2027-06-22T17:00:00.000Z",
+            "2027-06-29T17:00:00.000Z",
+            "2027-07-06T17:00:00.000Z",
+            "2027-07-13T17:00:00.000Z",
+            "2027-07-27T17:00:00.000Z",
+            "2027-08-03T17:00:00.000Z",
+            "2027-08-10T17:00:00.000Z",
+            "2027-08-17T17:00:00.000Z",
+            "2027-08-24T17:00:00.000Z",
+            "2027-08-31T17:00:00.000Z",
+            "2027-09-14T17:00:00.000Z",
+            "2027-09-21T17:00:00.000Z",
+            "2027-09-28T17:00:00.000Z",
+            "2027-10-05T17:00:00.000Z",
+            "2027-10-12T17:00:00.000Z",
+            "2027-10-19T17:00:00.000Z",
+            "2027-10-26T17:00:00.000Z",
+            "2027-11-03T17:00:00.000Z",
+            "2027-11-09T17:00:00.000Z",
+            "2027-11-16T17:00:00.000Z",
+            "2027-11-23T17:00:00.000Z",
+            "2027-12-01T17:00:00.000Z",
+            "2027-12-07T17:00:00.000Z",
+            "2027-12-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "ED-2026-CZECHIA-FPA",
+          "title": "Selection of partners to carry out EUROPE DIRECT activities in CZECHIA (2027-2030)",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "PPPA-SPORT-2026-EMERGENCY-YOUTH",
+          "title": "Sport Supports - emergency sport actions for youth",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "ERC-2027-COG",
+          "title": "ERC Consolidator Grant",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-12T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "HORIZON-MISS-2026-07-CROSS-04",
+          "title": "Demonstrating place-based experimentation and innovation spaces as enabling environments for scaling EU Missions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-13T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "IMREG-2026-INFOME",
+          "title": "Information measures for the EU Cohesion policy for 2026",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-13T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "CREA-MEDIA-2027-INNOVBUSMOD",
+          "title": "Innovative tools and business models",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-AI4SME",
+          "title": "Strengthening cybersecurity capacities of European SMEs  with cybersecure AI-powered solutions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-COORDPREP",
+          "title": "Coordinated preparedness testing and other preparedness actions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "rank": 338,
+          "identifier": "HORIZON-MISS-2027-03-OCEAN-04",
+          "title": "Towards community-driven business models: coastal and freshwaters sustainable tourism",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 381,
+          "identifier": "HORIZON-CL2-2027-01-HERITAGE-06",
+          "title": "Future-proofing sustainable cultural tourism",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        }
+      ]
+    },
+    {
+      "version": "v2",
+      "profile": "P7-turizm-isletme",
+      "label": "Turizm işletmesi (KOBİ)",
+      "lang": "en",
+      "keywords": [
+        "tourism",
+        "sustainable tourism",
+        "cultural tourism",
+        "coastal tourism",
+        "accommodation",
+        "destination management"
+      ],
+      "relevantTotal": 2,
+      "relevantInPool": 2,
+      "relevantTop10": 2,
+      "top10MeanScore": 35.9,
+      "medianScore": 0,
+      "gap": 35.9,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": false,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "HORIZON-MISS-2027-03-OCEAN-04",
+          "title": "Towards community-driven business models: coastal and freshwaters sustainable tourism",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "tourism",
+            "sustainable tourism"
+          ],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-21T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "HORIZON-CL2-2027-01-HERITAGE-06",
+          "title": "Future-proofing sustainable cultural tourism",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "tourism",
+            "cultural tourism"
+          ],
+          "bodyHits": [
+            "sustainable tourism"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "HORIZON-CL2-2027-01-HERITAGE-07",
+          "title": "Societal impact of cultural heritage",
+          "score": 33,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "tourism",
+            "cultural tourism"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "HORIZON-JU-SNS-2027-STREAM-D-01",
+          "title": "Network-Native Media Services: Enabling Real-Time Immersive Communications in 6G",
+          "score": 18,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "tourism"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-04-15T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "CREA-CROSS-2027-INNOVLAB",
+          "title": "Creative Innovation Lab",
+          "score": 18,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "tourism"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-04-22T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "HORIZON-INFRA-2027-SERV-01-02",
+          "title": "Access to research infrastructure services to enable R&I addressing EU priorities and emerging challenges",
+          "score": 18,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "tourism"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-06-15T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "HORIZON-CL6-2027-01-BIODIV-06",
+          "title": "Living labs driving transformative change via knowledge integration and inclusive governance",
+          "score": 18,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "tourism"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-22T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "HORIZON-CL2-2027-01-HERITAGE-03",
+          "title": "Crafting routes to a circular economy",
+          "score": 18,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "tourism"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "HORIZON-CL2-2027-01-TRANSFO-07",
+          "title": "Persons with disabilities: opportunities for labour inclusion and social protection through the life course",
+          "score": 18,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "accommodation"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "HORIZON-CL6-2027-02-FARM2FORK-06",
+          "title": "Unleashing the potential of sustainable small-scale aquatic food production and recreational fisheries for prosperous local communities",
+          "score": 18,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "tourism"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": []
+    },
+    {
+      "version": "v2",
+      "profile": "P8-afet-yonetimi",
+      "label": "Afet ve kriz yönetimi (kamu)",
+      "lang": "tr",
+      "keywords": [
+        "afet yönetimi",
+        "afet hazırlığı",
+        "acil durum",
+        "afet direnci",
+        "erken uyarı",
+        "kriz yönetimi"
+      ],
+      "relevantTotal": 4,
+      "relevantInPool": 4,
+      "relevantTop10": 1,
+      "top10MeanScore": 0,
+      "medianScore": 0,
+      "gap": 0,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": false,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "HORIZON-EIE-2027-02-CONNECT-01",
+          "title": "European Startup and Scaleup Hubs pilot",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-05T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "UCPM-2027-RESPONSE-IBA",
+          "title": "UCPM response emergency actions",
+          "score": 0,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-05T17:00:00.000Z",
+            "2027-01-12T17:00:00.000Z",
+            "2027-01-19T17:00:00.000Z",
+            "2027-01-26T17:00:00.000Z",
+            "2027-02-02T17:00:00.000Z",
+            "2027-02-09T17:00:00.000Z",
+            "2027-02-16T17:00:00.000Z",
+            "2027-02-23T17:00:00.000Z",
+            "2027-03-02T17:00:00.000Z",
+            "2027-03-09T17:00:00.000Z",
+            "2027-03-16T17:00:00.000Z",
+            "2027-03-23T17:00:00.000Z",
+            "2027-03-31T17:00:00.000Z",
+            "2027-04-06T17:00:00.000Z",
+            "2027-04-13T17:00:00.000Z",
+            "2027-04-20T17:00:00.000Z",
+            "2027-04-27T17:00:00.000Z",
+            "2027-05-04T17:00:00.000Z",
+            "2027-05-11T17:00:00.000Z",
+            "2027-05-18T17:00:00.000Z",
+            "2027-05-25T17:00:00.000Z",
+            "2027-06-01T17:00:00.000Z",
+            "2027-06-08T17:00:00.000Z",
+            "2027-06-15T17:00:00.000Z",
+            "2027-06-22T17:00:00.000Z",
+            "2027-06-29T17:00:00.000Z",
+            "2027-07-06T17:00:00.000Z",
+            "2027-07-13T17:00:00.000Z",
+            "2027-07-27T17:00:00.000Z",
+            "2027-08-03T17:00:00.000Z",
+            "2027-08-10T17:00:00.000Z",
+            "2027-08-17T17:00:00.000Z",
+            "2027-08-24T17:00:00.000Z",
+            "2027-08-31T17:00:00.000Z",
+            "2027-09-14T17:00:00.000Z",
+            "2027-09-21T17:00:00.000Z",
+            "2027-09-28T17:00:00.000Z",
+            "2027-10-05T17:00:00.000Z",
+            "2027-10-12T17:00:00.000Z",
+            "2027-10-19T17:00:00.000Z",
+            "2027-10-26T17:00:00.000Z",
+            "2027-11-03T17:00:00.000Z",
+            "2027-11-09T17:00:00.000Z",
+            "2027-11-16T17:00:00.000Z",
+            "2027-11-23T17:00:00.000Z",
+            "2027-12-01T17:00:00.000Z",
+            "2027-12-07T17:00:00.000Z",
+            "2027-12-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "ED-2026-CZECHIA-FPA",
+          "title": "Selection of partners to carry out EUROPE DIRECT activities in CZECHIA (2027-2030)",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "PPPA-SPORT-2026-EMERGENCY-YOUTH",
+          "title": "Sport Supports - emergency sport actions for youth",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "ERC-2027-COG",
+          "title": "ERC Consolidator Grant",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-12T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "HORIZON-MISS-2026-07-CROSS-04",
+          "title": "Demonstrating place-based experimentation and innovation spaces as enabling environments for scaling EU Missions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-13T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "IMREG-2026-INFOME",
+          "title": "Information measures for the EU Cohesion policy for 2026",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-13T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "CREA-MEDIA-2027-INNOVBUSMOD",
+          "title": "Innovative tools and business models",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-AI4SME",
+          "title": "Strengthening cybersecurity capacities of European SMEs  with cybersecure AI-powered solutions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-COORDPREP",
+          "title": "Coordinated preparedness testing and other preparedness actions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "rank": 422,
+          "identifier": "HORIZON-CL3-2027-01-DRS-02",
+          "title": "Societal resilience, engagement of the younger generations and digital innovation for disaster resilience",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 423,
+          "identifier": "HORIZON-CL3-2027-01-DRS-03",
+          "title": "Enhancing decision support system for disaster crises: leveraging emerging technologies for improved civil preparedness and crisis management",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 424,
+          "identifier": "HORIZON-CL3-2027-01-DRS-04",
+          "title": "Enhancing preparedness for large-scale cross-border disasters",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        }
+      ]
+    },
+    {
+      "version": "v2",
+      "profile": "P8-afet-yonetimi",
+      "label": "Afet ve kriz yönetimi (kamu)",
+      "lang": "en",
+      "keywords": [
+        "disaster management",
+        "disaster preparedness",
+        "emergency",
+        "disaster resilience",
+        "early warning",
+        "crisis management"
+      ],
+      "relevantTotal": 4,
+      "relevantInPool": 4,
+      "relevantTop10": 4,
+      "top10MeanScore": 56.6,
+      "medianScore": 0,
+      "gap": 56.6,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": false,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "HORIZON-CL3-2027-01-DRS-02",
+          "title": "Societal resilience, engagement of the younger generations and digital innovation for disaster resilience",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "disaster resilience"
+          ],
+          "bodyHits": [
+            "disaster preparedness",
+            "emergency",
+            "crisis management"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-11-04T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "HORIZON-CL3-2027-01-DRS-03",
+          "title": "Enhancing decision support system for disaster crises: leveraging emerging technologies for improved civil preparedness and crisis management",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "crisis management"
+          ],
+          "bodyHits": [
+            "disaster management",
+            "disaster preparedness",
+            "emergency",
+            "disaster resilience",
+            "early warning"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-11-04T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "UCPM-2027-RESPONSE-IBA",
+          "title": "UCPM response emergency actions",
+          "score": 50,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "emergency"
+          ],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-05T17:00:00.000Z",
+            "2027-01-12T17:00:00.000Z",
+            "2027-01-19T17:00:00.000Z",
+            "2027-01-26T17:00:00.000Z",
+            "2027-02-02T17:00:00.000Z",
+            "2027-02-09T17:00:00.000Z",
+            "2027-02-16T17:00:00.000Z",
+            "2027-02-23T17:00:00.000Z",
+            "2027-03-02T17:00:00.000Z",
+            "2027-03-09T17:00:00.000Z",
+            "2027-03-16T17:00:00.000Z",
+            "2027-03-23T17:00:00.000Z",
+            "2027-03-31T17:00:00.000Z",
+            "2027-04-06T17:00:00.000Z",
+            "2027-04-13T17:00:00.000Z",
+            "2027-04-20T17:00:00.000Z",
+            "2027-04-27T17:00:00.000Z",
+            "2027-05-04T17:00:00.000Z",
+            "2027-05-11T17:00:00.000Z",
+            "2027-05-18T17:00:00.000Z",
+            "2027-05-25T17:00:00.000Z",
+            "2027-06-01T17:00:00.000Z",
+            "2027-06-08T17:00:00.000Z",
+            "2027-06-15T17:00:00.000Z",
+            "2027-06-22T17:00:00.000Z",
+            "2027-06-29T17:00:00.000Z",
+            "2027-07-06T17:00:00.000Z",
+            "2027-07-13T17:00:00.000Z",
+            "2027-07-27T17:00:00.000Z",
+            "2027-08-03T17:00:00.000Z",
+            "2027-08-10T17:00:00.000Z",
+            "2027-08-17T17:00:00.000Z",
+            "2027-08-24T17:00:00.000Z",
+            "2027-08-31T17:00:00.000Z",
+            "2027-09-14T17:00:00.000Z",
+            "2027-09-21T17:00:00.000Z",
+            "2027-09-28T17:00:00.000Z",
+            "2027-10-05T17:00:00.000Z",
+            "2027-10-12T17:00:00.000Z",
+            "2027-10-19T17:00:00.000Z",
+            "2027-10-26T17:00:00.000Z",
+            "2027-11-03T17:00:00.000Z",
+            "2027-11-09T17:00:00.000Z",
+            "2027-11-16T17:00:00.000Z",
+            "2027-11-23T17:00:00.000Z",
+            "2027-12-01T17:00:00.000Z",
+            "2027-12-07T17:00:00.000Z",
+            "2027-12-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "PPPA-SPORT-2026-EMERGENCY-YOUTH",
+          "title": "Sport Supports - emergency sport actions for youth",
+          "score": 50,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "emergency"
+          ],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "HORIZON-CL6-2027-02-CLIMATE-01-two-stage",
+          "title": "Open topic: Innovative solutions for the European Water Resilience Strategy",
+          "score": 50,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "emergency",
+            "disaster resilience",
+            "early warning",
+            "crisis management"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-04-08T17:00:00.000Z",
+            "2027-09-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "HORIZON-CL6-2027-03-GOVERNANCE-01",
+          "title": "Strengthening the resilience of European farmers through improved capacity in coping with risks and crises",
+          "score": 50,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "emergency",
+            "disaster resilience",
+            "crisis management"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-05-11T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "HORIZON-CL3-2027-01-DRS-01",
+          "title": "Open Topic on advanced protective gear optimized for CBRN-E (Chemical, Biological, Radiological, Nuclear, Explosives) environments and new generation of smart protective equipment for disaster responders",
+          "score": 50,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "disaster resilience",
+            "early warning",
+            "crisis management"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-11-04T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "HORIZON-CL3-2027-01-DRS-04",
+          "title": "Enhancing preparedness for large-scale cross-border disasters",
+          "score": 50,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "disaster management",
+            "emergency",
+            "disaster resilience",
+            "early warning",
+            "crisis management"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-11-04T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "HORIZON-CL5-2027-01-D1-07",
+          "title": "Advancing understanding, modelling and prediction of extreme events in a changing climate",
+          "score": 33,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "emergency",
+            "early warning"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-03-04T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "HORIZON-CL6-2027-02-CLIMATE-02",
+          "title": "Strengthening evidence-based policies for the resilience of European agriculture and forestry and related supply chains against crises and systemic risks",
+          "score": 33,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "disaster resilience",
+            "crisis management"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": []
+    },
+    {
+      "version": "v2",
+      "profile": "P9-engelli-haklari",
+      "label": "Engelli hakları derneği",
+      "lang": "tr",
+      "keywords": [
+        "engelli hakları",
+        "erişilebilirlik",
+        "engelli bireyler",
+        "kapsayıcı eğitim",
+        "zihinsel engel",
+        "bağımsız yaşam"
+      ],
+      "relevantTotal": 4,
+      "relevantInPool": 4,
+      "relevantTop10": 0,
+      "top10MeanScore": 0,
+      "medianScore": 0,
+      "gap": 0,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": false,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "HORIZON-EIE-2027-02-CONNECT-01",
+          "title": "European Startup and Scaleup Hubs pilot",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-05T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "UCPM-2027-RESPONSE-IBA",
+          "title": "UCPM response emergency actions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-05T17:00:00.000Z",
+            "2027-01-12T17:00:00.000Z",
+            "2027-01-19T17:00:00.000Z",
+            "2027-01-26T17:00:00.000Z",
+            "2027-02-02T17:00:00.000Z",
+            "2027-02-09T17:00:00.000Z",
+            "2027-02-16T17:00:00.000Z",
+            "2027-02-23T17:00:00.000Z",
+            "2027-03-02T17:00:00.000Z",
+            "2027-03-09T17:00:00.000Z",
+            "2027-03-16T17:00:00.000Z",
+            "2027-03-23T17:00:00.000Z",
+            "2027-03-31T17:00:00.000Z",
+            "2027-04-06T17:00:00.000Z",
+            "2027-04-13T17:00:00.000Z",
+            "2027-04-20T17:00:00.000Z",
+            "2027-04-27T17:00:00.000Z",
+            "2027-05-04T17:00:00.000Z",
+            "2027-05-11T17:00:00.000Z",
+            "2027-05-18T17:00:00.000Z",
+            "2027-05-25T17:00:00.000Z",
+            "2027-06-01T17:00:00.000Z",
+            "2027-06-08T17:00:00.000Z",
+            "2027-06-15T17:00:00.000Z",
+            "2027-06-22T17:00:00.000Z",
+            "2027-06-29T17:00:00.000Z",
+            "2027-07-06T17:00:00.000Z",
+            "2027-07-13T17:00:00.000Z",
+            "2027-07-27T17:00:00.000Z",
+            "2027-08-03T17:00:00.000Z",
+            "2027-08-10T17:00:00.000Z",
+            "2027-08-17T17:00:00.000Z",
+            "2027-08-24T17:00:00.000Z",
+            "2027-08-31T17:00:00.000Z",
+            "2027-09-14T17:00:00.000Z",
+            "2027-09-21T17:00:00.000Z",
+            "2027-09-28T17:00:00.000Z",
+            "2027-10-05T17:00:00.000Z",
+            "2027-10-12T17:00:00.000Z",
+            "2027-10-19T17:00:00.000Z",
+            "2027-10-26T17:00:00.000Z",
+            "2027-11-03T17:00:00.000Z",
+            "2027-11-09T17:00:00.000Z",
+            "2027-11-16T17:00:00.000Z",
+            "2027-11-23T17:00:00.000Z",
+            "2027-12-01T17:00:00.000Z",
+            "2027-12-07T17:00:00.000Z",
+            "2027-12-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "ED-2026-CZECHIA-FPA",
+          "title": "Selection of partners to carry out EUROPE DIRECT activities in CZECHIA (2027-2030)",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "PPPA-SPORT-2026-EMERGENCY-YOUTH",
+          "title": "Sport Supports - emergency sport actions for youth",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "ERC-2027-COG",
+          "title": "ERC Consolidator Grant",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-12T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "HORIZON-MISS-2026-07-CROSS-04",
+          "title": "Demonstrating place-based experimentation and innovation spaces as enabling environments for scaling EU Missions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-13T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "IMREG-2026-INFOME",
+          "title": "Information measures for the EU Cohesion policy for 2026",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-13T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "CREA-MEDIA-2027-INNOVBUSMOD",
+          "title": "Innovative tools and business models",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-AI4SME",
+          "title": "Strengthening cybersecurity capacities of European SMEs  with cybersecure AI-powered solutions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-COORDPREP",
+          "title": "Coordinated preparedness testing and other preparedness actions",
+          "score": 0,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "rank": 107,
+          "identifier": "HORIZON-HLTH-2027-01-STAYHLTH-01",
+          "title": "Addressing disabilities through the life course to support independent living and inclusion",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 126,
+          "identifier": "EU4H-2027-SANTE-01-PJ-01",
+          "title": "Call for proposals to support action for addressing health inequalities in people with intellectual and developmental disabilities across the EU, focusing on cardiovascular health (DG SANTE) - DP-g-26-09",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 275,
+          "identifier": "CERV-2027-EQUAL-DISA",
+          "title": "Promoting the rights of persons with disabilities.",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        },
+        {
+          "rank": 389,
+          "identifier": "HORIZON-CL2-2027-01-TRANSFO-07",
+          "title": "Persons with disabilities: opportunities for labour inclusion and social protection through the life course",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        }
+      ]
+    },
+    {
+      "version": "v2",
+      "profile": "P9-engelli-haklari",
+      "label": "Engelli hakları derneği",
+      "lang": "en",
+      "keywords": [
+        "disability rights",
+        "accessibility",
+        "persons with disabilities",
+        "inclusive education",
+        "intellectual disability",
+        "independent living"
+      ],
+      "relevantTotal": 4,
+      "relevantInPool": 4,
+      "relevantTop10": 3,
+      "top10MeanScore": 45,
+      "medianScore": 0,
+      "gap": 45,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": false,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "CERV-2027-EQUAL-DISA",
+          "title": "Promoting the rights of persons with disabilities.",
+          "score": 83,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "persons with disabilities"
+          ],
+          "bodyHits": [
+            "accessibility",
+            "independent living"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-05-20T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "HORIZON-HLTH-2027-01-STAYHLTH-01",
+          "title": "Addressing disabilities through the life course to support independent living and inclusion",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "independent living"
+          ],
+          "bodyHits": [
+            "persons with disabilities"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-17T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "HORIZON-CL2-2027-01-TRANSFO-07",
+          "title": "Persons with disabilities: opportunities for labour inclusion and social protection through the life course",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "persons with disabilities"
+          ],
+          "bodyHits": [
+            "accessibility"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "ERASMUS-EDU-2027-CBHE-CROSS-REGIONAL",
+          "title": "Capacity Building in Higher Education: Cross-Regional",
+          "score": 33,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "accessibility",
+            "inclusive education"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-09T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "ERASMUS-EDU-2027-CBHE-REGION-1",
+          "title": "Capacity Building in Higher Education: Western Balkans",
+          "score": 33,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "accessibility",
+            "inclusive education"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-09T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "ERASMUS-EDU-2027-CBHE-REGION-10",
+          "title": "Capacity Building in Higher Education: Latin America",
+          "score": 33,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "accessibility",
+            "inclusive education"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-09T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "ERASMUS-EDU-2027-CBHE-REGION-11",
+          "title": "Capacity Building in Higher Education: Caribbean",
+          "score": 33,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "accessibility",
+            "inclusive education"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-09T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "ERASMUS-EDU-2027-CBHE-REGION-2",
+          "title": "Capacity Building in Higher Education: Neighbourhood East",
+          "score": 33,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "accessibility",
+            "inclusive education"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-09T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "ERASMUS-EDU-2027-CBHE-REGION-3",
+          "title": "Capacity Building in Higher Education: South Mediterranean",
+          "score": 33,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "accessibility",
+            "inclusive education"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-09T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "ERASMUS-EDU-2027-CBHE-REGION-5a",
+          "title": "Capacity Building in Higher Education: Asia",
+          "score": 33,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "accessibility",
+            "inclusive education"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-09T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "rank": 171,
+          "identifier": "EU4H-2027-SANTE-01-PJ-01",
+          "title": "Call for proposals to support action for addressing health inequalities in people with intellectual and developmental disabilities across the EU, focusing on cardiovascular health (DG SANTE) - DP-g-26-09",
+          "score": 0,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": []
+        }
+      ]
+    }
+  ]
+}

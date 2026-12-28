@@ -1,0 +1,38 @@
+{
+  "note": "Kurgu profiller. Kişisel veri, gerçek kuruluş ya da proje bilgisi yok. Anahtar kelimeler ölçüm için elle yazıldı.",
+  "profiles": [
+    {
+      "id": "P1-universite",
+      "label": "Üniversite (yapay zekâ / sağlık)",
+      "country": "TR",
+      "orgType": "UNIVERSITY",
+      "trlRange": [3, 6],
+      "keywords": {
+        "tr": ["yapay zeka", "makine öğrenmesi", "sağlık", "dijital sağlık", "veri bilimi", "biyomedikal"],
+        "en": ["artificial intelligence", "machine learning", "health", "digital health", "data science", "biomedical"]
+      }
+    },
+    {
+      "id": "P2-kobi",
+      "label": "KOBİ (yenilenebilir enerji)",
+      "country": "TR",
+      "orgType": "SME",
+      "trlRange": [6, 9],
+      "keywords": {
+        "tr": ["yenilenebilir enerji", "güneş enerjisi", "enerji verimliliği", "rüzgâr enerjisi", "akıllı şebeke"],
+        "en": ["renewable energy", "solar", "energy efficiency", "wind energy", "smart grid"]
+      }
+    },
+    {
+      "id": "P3-belediye",
+      "label": "Belediye (iklim / şehir)",
+      "country": "TR",
+      "orgType": "MUNICIPALITY",
+      "trlRange": [5, 8],
+      "keywords": {
+        "tr": ["iklim", "kentsel", "sürdürülebilir şehirler", "belediye", "yeşil altyapı"],
+        "en": ["climate", "urban", "sustainable cities", "municipality", "green infrastructure"]
+      }
+    }
+  ]
+}
