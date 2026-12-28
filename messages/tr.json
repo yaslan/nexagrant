@@ -2826,6 +2826,8 @@
     "liveApiActive": "SEDIA Canlı API Bağlantısı Etkin",
     "liveApiChecking": "SEDIA Bağlantısı Kontrol Ediliyor",
     "liveApiFailed": "SEDIA Verisi Alınamadı",
+    "callSearchClosed": "Çağrı Araması Hesabınızda Kapalı",
+    "callListNotShown": "Çağrı Listesi Gösterilemedi",
     "pageTitle": "AB Hibeleri & Çağrı Başlıkları (SEDIA)",
     "pageDescription": "Avrupa Komisyonu (SEDIA) arama servisine canlı erişim ile Ufuk Avrupa, Dijital Avrupa, Erasmus+, LIFE ve diğer AB programlarına ait açık ve gelecek çağrıları arayın.",
     "grantsTab": "Hibeler (Grants)",
