@@ -86,7 +86,9 @@ export interface AddProvinceInput {
   province: string;
 }
 
+/** Çıkarma yalnız `programId` ajansının eşlemesini siler; il başka ajansa geçmişse `province_not_mapped` (NG-637 E-1). */
 export interface RemoveProvinceInput {
+  programId: string;
   province: string;
 }
 
@@ -95,6 +97,7 @@ export interface SetLinkInput {
   officialUrl: string;
   verifiedAt: Date;
   verifiedHttpStatus: number;
+  /** Verilmezse (undefined) mevcut not korunur; null bilerek siler (NG-637 Ö-1). */
   verificationNote?: string | null;
 }
 
@@ -113,6 +116,12 @@ export interface BulkRouteInput {
   targetTenantId: string;
   overwrite: boolean;
   apply: boolean;
+  /**
+   * Onaylanan önizleme (NG-637 Ö-2). `apply = true` için zorunludur (eylem katmanı denetler). Sunucu planı
+   * işlem içinde yeniden hesaplar; farklıysa hiçbir şey yazmadan `concurrent_change` döner. Yazılacak plan
+   * yine sunucunundur; bu alan yalnız karşılaştırmada kullanılır.
+   */
+  expected?: BulkRoutePreview;
 }
 
 export interface BulkRoutePreview {

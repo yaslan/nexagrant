@@ -7,6 +7,9 @@ import { TR_PROVINCES } from '@/lib/readiness/provinces';
 import type { IntakeTenantOption, ProvinceLeadRouteRow, StuckRoutedLeadPage, UnmatchedLeadRow, UnmatchedReason } from '@/core/contracts/lead-routing';
 import { listIntakeTenantOptionsAction, listProvinceLeadRoutesAction, listStuckRoutedLeadsAction, listUnmatchedLeadsAction } from './actions';
 import LeadRoutesClient, { type ProvinceView } from './client';
+import BulkRouteForm, { type BulkProgramOption } from './bulk-route';
+import { listRegionalProgramsAction } from '../regional-programs/actions';
+import { agencyLabel } from '@/lib/regional-programs/input';
 
 export const dynamic = 'force-dynamic';
 
@@ -89,6 +92,14 @@ export default async function AdminLeadRoutesPage({ params }: { params: Promise<
     console.error(`[AdminLeadRoutesPage] tenant options load failed: ${errorMessage(e)}`);
     tenantsError = true;
   }
+  // NG-637: agencies for the bulk match by agency region. Its own server action checks platform admin again.
+  let bulkPrograms: BulkProgramOption[] = [];
+  try {
+    bulkPrograms = (await listRegionalProgramsAction()).map((p) => ({ id: p.id, label: agencyLabel(p), provinces: p.provinces }));
+  } catch (e) {
+    if (e instanceof PlatformAdminRequiredError) notFound();
+    console.error(`[AdminLeadRoutesPage] regional programs load failed: ${errorMessage(e)}`);
+  }
   const picked = pickRoutes(routes);
   const provinces: ProvinceView[] = TR_PROVINCES.map((province) => {
     const r = picked.get(province);
@@ -130,6 +141,11 @@ export default async function AdminLeadRoutesPage({ params }: { params: Promise<
           </>
         )}
       </section>
+
+      <BulkRouteForm
+        programs={bulkPrograms}
+        tenants={intakeTenants.map((tn) => ({ id: tn.id, name: tn.name }))}
+      />
 
       <section aria-labelledby="lead-routes-unmatched" className="space-y-3">
         <div>
