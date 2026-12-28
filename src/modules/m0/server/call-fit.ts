@@ -11,6 +11,8 @@ import {
   foldTerm,
   RULE_WEIGHTS,
   type RuleProfile,
+  type UnknownCriterionCode,
+  type UnknownCriterionResult,
 } from '@/lib/scoring/call-rule-score';
 import {
   compareRuleScoresV2,
@@ -133,11 +135,11 @@ const STATUS_OF_BLOCK: Record<string, CallFitStatus> = {
 
 /**
  * NG-648 item 5: the one dictionary for `missingInfo` (the FE contract). Every code an unknown criterion
- * can carry (src/lib/scoring/call-rule-score.ts) maps to one dotted name. Before NG-648 three of them went
- * out raw (`KISIT_KAYDI_YOK`, `KAYIT_YOK`, and the profile codes) and one was dotted (`call.trl`). The old
- * codes are listed in docs/agent-results/NG-648-coe-gnd.md. The codes are typed (CriterionCode): a code that
- * is not in that union fails the build. A code that IS in CriterionCode but has no entry in the table below is
- * NOT caught by the compiler: missingInfoOf throws at run time, and the route answers 500 (NG-648 N-1).
+ * can carry (UnknownCriterionCode, src/lib/scoring/call-rule-score.ts) maps to one dotted name. Before NG-648
+ * three of them went out raw (`KISIT_KAYDI_YOK`, `KAYIT_YOK`, and the profile codes) and one was dotted
+ * (`call.trl`). The old codes are listed in docs/agent-results/NG-648-coe-gnd.md. NG-654: an unknown
+ * criterion carries only UnknownCriterionCode, and the table is typed as a Record over it, so a missing
+ * entry fails the build. The run-time guard below stays for values that arrive untyped (e.g. JSON).
  */
 export type MissingInfo =
   | 'call.eligibleCountries'
@@ -147,15 +149,6 @@ export type MissingInfo =
   | 'profile.orgType'
   | 'profile.trlRange'
   | 'profile.keywords';
-
-type UnknownCriterionCode =
-  | 'PROFIL_ULKE_YOK'
-  | 'KISIT_KAYDI_YOK'
-  | 'KAYIT_YOK'
-  | 'PROFIL_KURUM_YOK'
-  | 'PROFIL_TRL_YOK'
-  | 'TRL_BILINMIYOR'
-  | 'PROFIL_ANAHTAR_YOK';
 
 const MISSING_INFO_OF_CODE: Record<UnknownCriterionCode, MissingInfo> = {
   PROFIL_ULKE_YOK: 'profile.country',
@@ -168,9 +161,9 @@ const MISSING_INFO_OF_CODE: Record<UnknownCriterionCode, MissingInfo> = {
 };
 
 /** The dictionary entry of an unknown criterion's code. A code outside the table is a programming error. */
-export function missingInfoOf(code: string): MissingInfo {
+export function missingInfoOf(code: UnknownCriterionCode): MissingInfo {
   if (!Object.hasOwn(MISSING_INFO_OF_CODE, code)) throw new Error(`call-fit: no missingInfo entry for code ${code}`);
-  return MISSING_INFO_OF_CODE[code as UnknownCriterionCode];
+  return MISSING_INFO_OF_CODE[code];
 }
 
 function statusOf(score: RuleScoreV2): CallFitStatus {
@@ -260,7 +253,7 @@ export function scoreOpenCalls(
     // NG-634 Ö-3: "blocked" comes from the scorer's own block reasons, not from the status text.
     const topicHit = raw.titleHits.length + raw.bodyHits.length > 0;
     const recommended = !raw.blocked && topicHit && (raw.score ?? 0) >= CALL_FIT_RECOMMEND_MIN_SCORE;
-    const unknown = raw.criteria.filter((c) => c.state === 'unknown');
+    const unknown = raw.criteria.filter((c): c is UnknownCriterionResult => c.state === 'unknown');
     const item: CallFitItem = {
       identifier: call.identifier,
       title: call.title,

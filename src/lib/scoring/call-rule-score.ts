@@ -44,34 +44,59 @@ export type CriterionState = 'scored' | 'unknown' | 'blocked';
  * place that builds a result. Tables keyed by a subset of these codes (call-fit.ts MISSING_INFO_OF_CODE) are
  * still checked at run time only.
  */
-export type CriterionCode =
+/** The codes of an unknown criterion (state 'unknown'). The only codes `missingInfo` can be built from. */
+export type UnknownCriterionCode =
   | 'PROFIL_ULKE_YOK'
   | 'KISIT_KAYDI_YOK'
-  | 'ULKE_UYGUN'
-  | 'ULKE_UYGUN_DEGIL'
   | 'KAYIT_YOK'
   | 'PROFIL_KURUM_YOK'
-  | 'KURUM_TURU_UYGUN'
-  | 'KURUM_TURU_UYGUN_DEGIL'
   | 'PROFIL_TRL_YOK'
   | 'TRL_BILINMIYOR'
+  | 'PROFIL_ANAHTAR_YOK';
+
+/** The codes of a scored or blocked criterion. */
+export type KnownCriterionCode =
+  | 'ULKE_UYGUN'
+  | 'ULKE_UYGUN_DEGIL'
+  | 'KURUM_TURU_UYGUN'
+  | 'KURUM_TURU_UYGUN_DEGIL'
   | 'TRL_UYUMLU'
   | 'TRL_UYUMSUZ'
-  | 'PROFIL_ANAHTAR_YOK'
   | 'KONU_ORTUSMUYOR'
   | 'KONU_ORTUSUYOR'
   | 'KONU_KISMEN'
   | 'KONU_BASLIKTA'
   | 'KONU_ACIKLAMADA';
 
-export interface CriterionResult {
+/**
+ * Every code a criterion can carry (NG-648 N-1, NG-654). Built from the two lists above, so a new code is added
+ * to one of them and the compiler then checks each place that builds a result.
+ */
+export type CriterionCode = UnknownCriterionCode | KnownCriterionCode;
+
+interface CriterionResultBase {
   criterion: RuleCriterion;
-  state: CriterionState;
   points: number;
   max: number;
-  /** Stable code, e.g. ULKE_UYGUN, KISIT_KAYDI_YOK. */
-  code: CriterionCode;
 }
+
+/**
+ * One criterion's result (NG-654). An unknown criterion carries only an UnknownCriterionCode, so a code that
+ * is not in that list cannot be written into an unknown result: the build fails, not the route at run time.
+ */
+export type CriterionResult =
+  | (CriterionResultBase & {
+      state: 'scored' | 'blocked';
+      /** Stable code, e.g. ULKE_UYGUN, KONU_KISMEN. */
+      code: KnownCriterionCode;
+    })
+  | (CriterionResultBase & {
+      state: 'unknown';
+      /** Stable code, e.g. KISIT_KAYDI_YOK, PROFIL_ULKE_YOK. */
+      code: UnknownCriterionCode;
+    });
+
+export type UnknownCriterionResult = Extract<CriterionResult, { state: 'unknown' }>;
 
 export interface RuleProfile {
   /** ISO 3166-1 alpha-2 of the tenant (`Tenant.country`). */
@@ -191,15 +216,23 @@ function callText(call: RuleCall): string {
 
 const result = (
   criterion: RuleCriterion,
-  state: CriterionState,
-  code: CriterionCode,
+  state: 'scored' | 'blocked',
+  code: KnownCriterionCode,
   points = 0,
 ): CriterionResult => ({ criterion, state, points, max: RULE_WEIGHTS[criterion], code });
 
+const unknownResult = (criterion: RuleCriterion, code: UnknownCriterionCode): CriterionResult => ({
+  criterion,
+  state: 'unknown',
+  points: 0,
+  max: RULE_WEIGHTS[criterion],
+  code,
+});
+
 function countryRule(profile: RuleProfile, call: RuleCall): CriterionResult {
-  if (!profile.country) return result('country', 'unknown', 'PROFIL_ULKE_YOK');
+  if (!profile.country) return unknownResult('country', 'PROFIL_ULKE_YOK');
   const listed = call.eligibleCountries ?? [];
-  if (listed.length === 0) return result('country', 'unknown', 'KISIT_KAYDI_YOK');
+  if (listed.length === 0) return unknownResult('country', 'KISIT_KAYDI_YOK');
   const admitted = countryEligibilityTokens(profile.country.toUpperCase()).some((token) => listed.includes(token));
   return admitted
     ? result('country', 'scored', 'ULKE_UYGUN', RULE_WEIGHTS.country)
@@ -207,8 +240,8 @@ function countryRule(profile: RuleProfile, call: RuleCall): CriterionResult {
 }
 
 function applicantTypeRule(profile: RuleProfile, call: RuleCall): CriterionResult {
-  if (call.eligibleApplicantTypes.length === 0) return result('applicantType', 'unknown', 'KAYIT_YOK');
-  if (!profile.orgType) return result('applicantType', 'unknown', 'PROFIL_KURUM_YOK');
+  if (call.eligibleApplicantTypes.length === 0) return unknownResult('applicantType', 'KAYIT_YOK');
+  if (!profile.orgType) return unknownResult('applicantType', 'PROFIL_KURUM_YOK');
   const wanted = profile.orgType.trim().toUpperCase();
   const named = call.eligibleApplicantTypes.some((code) => code.trim().toUpperCase() === wanted);
   return named
@@ -217,9 +250,9 @@ function applicantTypeRule(profile: RuleProfile, call: RuleCall): CriterionResul
 }
 
 function trlRule(profile: RuleProfile, call: RuleCall): CriterionResult {
-  if (!profile.trlRange) return result('trl', 'unknown', 'PROFIL_TRL_YOK');
+  if (!profile.trlRange) return unknownResult('trl', 'PROFIL_TRL_YOK');
   const callRange = callTrlRangeOf(call.trl);
-  if (!callRange) return result('trl', 'unknown', 'TRL_BILINMIYOR');
+  if (!callRange) return unknownResult('trl', 'TRL_BILINMIYOR');
   // The profile edge nearest to the call's TRL; inside the range this is the TRL itself (factor 1).
   const [lo, hi] = profile.trlRange;
   const nearest = Math.min(Math.max(callRange[0], lo), hi);
@@ -231,7 +264,7 @@ function trlRule(profile: RuleProfile, call: RuleCall): CriterionResult {
 
 function topicRule(profile: RuleProfile, call: RuleCall, options: RuleScoreOptions): { rule: CriterionResult; hits: string[] } {
   const keywords = [...new Set(profile.keywords.map(foldTerm).filter(Boolean))];
-  if (keywords.length === 0) return { rule: result('topic', 'unknown', 'PROFIL_ANAHTAR_YOK'), hits: [] };
+  if (keywords.length === 0) return { rule: unknownResult('topic', 'PROFIL_ANAHTAR_YOK'), hits: [] };
   const text = callText(call);
   const glossary = foldedGlossary(options.glossary);
   const hits = keywords.filter((keyword) => {

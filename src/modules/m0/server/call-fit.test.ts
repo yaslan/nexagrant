@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { CriterionResult } from '@/lib/scoring/call-rule-score';
 import type { RuleCallV2 } from '@/lib/scoring/call-rule-score-v2';
 import { callSummaryEnabled } from '@/lib/calls/call-summary-gate';
 import {
@@ -415,6 +416,21 @@ describe('missingInfo dictionary (NG-648 item 5, FE contract)', () => {
   });
 
   it('refuses a code outside the table instead of passing it through raw', () => {
+    // NG-654: the parameter is UnknownCriterionCode, so this literal is a compile error. The run-time guard is
+    // still checked here with the value an untyped source (e.g. JSON) could pass in.
+    // @ts-expect-error NOT_A_CODE is not an UnknownCriterionCode (negative type test)
     expect(() => missingInfoOf('NOT_A_CODE')).toThrow(/no missingInfo entry/);
+  });
+
+  it('does not let a known-criterion code into an unknown result (NG-654 negative type test)', () => {
+    // @ts-expect-error ULKE_UYGUN is a scored code, not an UnknownCriterionCode (negative type test)
+    const bad: CriterionResult = {
+      criterion: 'country',
+      state: 'unknown',
+      points: 0,
+      max: 25,
+      code: 'ULKE_UYGUN',
+    };
+    expect(bad.state).toBe('unknown');
   });
 });

@@ -101,7 +101,7 @@ export function scoreCallForProfileV2(
 
   const topicPoints = keywords.length === 0 ? 0 : topicPointsV2(titleHits.length, bodyHits.length);
   const criteria: CriterionResult[] = base.criteria.map((c) =>
-    c.criterion === 'topic'
+    c.criterion === 'topic' && c.state !== 'unknown'
       ? {
           ...c,
           points: topicPoints,
