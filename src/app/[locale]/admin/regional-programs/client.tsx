@@ -22,7 +22,9 @@ const ERROR_KEY = {
   future_date: 'error_future_date',
 } as const satisfies Record<AdminError, string>;
 
-type Feedback = { kind: 'ok' | 'error'; text: string };
+/** Which form produced the message; the visible copy is drawn under that form (NG-637 B-3). */
+type Section = 'provinces' | 'link' | 'publish';
+type Feedback = { kind: 'ok' | 'error'; text: string; section: Section };
 
 interface Props {
   programs: RegionalProgramView[];
@@ -120,21 +122,30 @@ function AgencyCard({
     return t(ERROR_KEY[res.error]);
   };
 
-  const run = (fn: () => Promise<AdminResult<unknown>>, onOk: () => string, province?: string) => {
+  const run = (fn: () => Promise<AdminResult<unknown>>, onOk: () => string, section: Section, province?: string) => {
     startTransition(async () => {
       try {
         const res = await fn();
         if (res.ok) {
-          setFeedback({ kind: 'ok', text: onOk() });
+          setFeedback({ kind: 'ok', text: onOk(), section });
           router.refresh();
         } else {
-          setFeedback({ kind: 'error', text: errorText(res, province) });
+          setFeedback({ kind: 'error', text: errorText(res, province), section });
         }
       } catch {
-        setFeedback({ kind: 'error', text: t('error_generic') });
+        setFeedback({ kind: 'error', text: t('error_generic'), section });
       }
     });
   };
+
+  // NG-637 B-3: the visible copy sits under the form that was used. It is aria-hidden: the one live region at the
+  // end of the card (below) announces the text, so a screen reader reads each message once.
+  const visibleFeedback = (section: Section) =>
+    feedback?.section === section ? (
+      <p aria-hidden="true" className={`text-sm ${feedback.kind === 'error' ? 'font-medium text-bad' : 'text-ink-2'}`}>
+        {feedback.text}
+      </p>
+    ) : null;
 
   const addProvince = () => {
     if (!addValue) return;
@@ -145,6 +156,7 @@ function AgencyCard({
         setAddValue('');
         return t('saved_province_added', { province, agency: label });
       },
+      'provinces',
       province
     );
   };
@@ -158,6 +170,7 @@ function AgencyCard({
         setRemoveCandidate(null);
         return t('saved_province_removed', { province, agency: label });
       },
+      'provinces',
       province
     );
   };
@@ -171,7 +184,8 @@ function AgencyCard({
         setDeclared(false);
         setNote(sent);
         return t('saved_link', { agency: label });
-      }
+      },
+      'link'
     );
   };
 
@@ -179,7 +193,8 @@ function AgencyCard({
     const next = !program.published;
     run(
       () => setRegionalPublishedAction({ programId: program.id, published: next }),
-      () => (next ? t('saved_published', { agency: label }) : t('saved_unpublished', { agency: label }))
+      () => (next ? t('saved_published', { agency: label }) : t('saved_unpublished', { agency: label })),
+      'publish'
     );
   };
 
@@ -274,6 +289,7 @@ function AgencyCard({
             {pending && addValue ? t('adding') : t('add_button')}
           </button>
         </div>
+        {visibleFeedback('provinces')}
       </section>
 
       <section aria-labelledby={`rp-link-${program.id}`} className="space-y-3 border-t border-border pt-3">
@@ -330,6 +346,7 @@ function AgencyCard({
         >
           {pending ? t('saving') : t('link_save')}
         </button>
+        {visibleFeedback('link')}
 
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -345,9 +362,11 @@ function AgencyCard({
             <span id={statusId} className="text-xs text-ink-2">{t('published_needs_link')}</span>
           )}
         </div>
+        {visibleFeedback('publish')}
       </section>
 
-      <p role="status" aria-live="polite" className={`text-sm ${feedback?.kind === 'error' ? 'font-medium text-bad' : 'text-ink-2'}`}>
+      {/* The one announcement per card. Visually hidden: the visible copy sits under the form that was used. */}
+      <p role="status" aria-live="polite" className="sr-only">
         {feedback?.text}
       </p>
     </article>

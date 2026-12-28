@@ -19,6 +19,11 @@ const AGENCY = 'BAKKA';
 const AGENCY_KEY = 'bakka';
 const PROVINCE = 'Bartın';
 const OTHER_AGENCY = 'İSTKA';
+/** NG-637 B-2/B-3: Ankara belongs to ANKARAKA (seed key 'ankara'); MEVKA is the card that tries to take it. */
+const ANKARA = 'Ankara';
+const MEVKA = 'MEVKA';
+const MEVKA_KEY = 'mevka';
+const ANKARA_TAKEN_MSG = 'Ankara zaten ANKARAKA ajansına bağlı. Sessizce taşınmadı; önce oradan çıkarın.';
 const TENANT_ID = 'rp-e2e-consultancy';
 const TENANT_NAME = 'Bölgesel Program E2E Kuruluş';
 const ROUTED_TENANT_ID = 'rp-e2e-consultancy-b';
@@ -309,5 +314,65 @@ test.describe('bölgesel programlar (NG-637)', () => {
     await page.screenshot({ path: `${SHOTS}/07-tr-concurrent-bulk.png`, fullPage: true });
     // Nothing was written: Bartın was not routed to the target by this approval.
     expect(await db.provinceLeadRoute.count({ where: { targetTenantId: TENANT_ID } })).toBe(0);
+  });
+
+  /**
+   * Ankara is unmapped while the page is drawn, so MEVKA offers it. Then another admin maps it back to ANKARAKA,
+   * and the MEVKA admin adds it from the stale page: the server refuses with province_already_mapped.
+   */
+  async function drawWithAnkaraUnmapped(page: Page) {
+    const db = ownerDb();
+    const original = await db.regionalProgramProvince.findUniqueOrThrow({ where: { province: ANKARA }, select: { programId: true } });
+    await db.regionalProgramProvince.delete({ where: { province: ANKARA } });
+    try {
+      await signInAdmin(page);
+      await page.goto('/tr/admin/regional-programs');
+      await expect(page.getByTestId('rp-unmapped')).toContainText(ANKARA);
+    } finally {
+      await db.regionalProgramProvince.create({ data: { province: ANKARA, programId: original.programId } });
+    }
+    return original.programId;
+  }
+
+  test('TR: a refused add names the agency that holds the province, not "bilinmeyen ajans" (NG-637 B-2)', async ({ page }) => {
+    const ankaraOwner = await drawWithAnkaraUnmapped(page);
+    const mevka = card(page, MEVKA);
+    await expectHydrated(mevka.getByLabel('Ajansa eklenecek il'));
+    await mevka.getByLabel('Ajansa eklenecek il').selectOption(ANKARA);
+    await mevka.getByRole('button', { name: 'İl ekle' }).click();
+    await expect(mevka.getByRole('status')).toHaveText(ANKARA_TAKEN_MSG);
+    expect(await mevka.textContent()).not.toContain('bilinmeyen');
+    // Refused: Ankara still belongs to ANKARAKA and MEVKA has no audit row for it.
+    expect((await ownerDb().regionalProgramProvince.findUniqueOrThrow({ where: { province: ANKARA }, select: { programId: true } })).programId).toBe(ankaraOwner);
+    expect(await auditTypes(MEVKA_KEY)).not.toContain('regional-program.province.added');
+  });
+
+  test('TR: at 390 px the refused add is shown under its form, inside the screen, and announced once (NG-637 B-3)', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await drawWithAnkaraUnmapped(page);
+    const mevka = card(page, MEVKA);
+    await expectHydrated(mevka.getByLabel('Ajansa eklenecek il'));
+    await mevka.getByLabel('Ajansa eklenecek il').selectOption(ANKARA);
+    const addButton = mevka.getByRole('button', { name: 'İl ekle' });
+    // Put the button in the middle of the screen, as a user who has just scrolled to it would have it.
+    await addButton.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await addButton.click();
+    // Announced once: the live region is the only role=status element (the visible copy is aria-hidden).
+    await expect(mevka.getByRole('status')).toHaveCount(1);
+    await expect(mevka.getByRole('status')).toHaveText(ANKARA_TAKEN_MSG);
+    // The visible copy: the element with that text that is really drawn (a screen-reader-only live region is 1 px).
+    const drawn = [];
+    for (const el of await mevka.getByText(ANKARA_TAKEN_MSG).all()) {
+      const b = await el.boundingBox();
+      if (b && b.width > 1 && b.height > 1) drawn.push(b);
+    }
+    expect(drawn, 'one drawn copy of the message').toHaveLength(1);
+    const box = drawn[0]!;
+    const viewport = page.viewportSize();
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(viewport!.height);
+    await page.screenshot({ path: `${SHOTS}/08-tr-390-add-refused.png`, fullPage: false });
+    const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).include('[data-testid="rp-agency"]').analyze();
+    expect(results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
   });
 });
