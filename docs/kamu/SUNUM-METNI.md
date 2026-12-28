@@ -53,7 +53,7 @@
 
 1. `/fon-hazirlik` sayfasını aç. Kayıt istemediğini göster.
 2. Soruları kurumun ağzından hızlıca doldur (önceden bir örnek cevap seti hazırla; gerçek kurum verisi girme).
-3. Sonuç ekranı: puan, uygun 3 program, eksik listesi.
+3. Sonuç ekranı: puan, uygun programlar (sayı kuruma ve ile göre değişir; başlık gerçek sayıyı gösterir), eksik listesi.
 
 **Konuşma notu:** "Bu karneyi toplantıdan sonra her müdürlüğünüz kendisi doldurabilir; kayıt gerekmez. Pilotun ilk haftası bu."
 

@@ -3,8 +3,9 @@
  *
  * `scoreReadiness(answers, orgType)` turns the 15 answers of questions.ts into a
  * 0–100 total, a 0–100 score per dimension, a level, the list of gaps with a concrete
- * next step, and the 3 programmes from se-fb's public-sector catalogue that best fit
- * the answers. The catalogue is only READ here (src/lib/public-sector/ is not ours).
+ * next step, and up to 3 suggestions: the development agency of the chosen province (from
+ * the published registry, NG-636) and the programmes from the public-sector catalogue that
+ * best fit the answers. Both are only READ here.
  */
 
 import {
@@ -15,6 +16,7 @@ import {
   type PublicOrgType,
   type PublicSectorProgramme,
 } from '@/lib/public-sector/catalog';
+import { agencyFor, type ReadinessAgency } from './agency';
 import type { TrProvince } from './provinces';
 import {
   MAX_POINTS_PER_QUESTION,
@@ -45,7 +47,12 @@ export interface ReadinessResult {
   byDimension: Record<ReadinessDimension, number>;
   level: ReadinessLevel;
   gaps: GapItem[];
-  /** Up to 3 catalogue keys, best fit first. Fewer only if fewer programmes are applicable. */
+  /**
+   * The published agency of the chosen province; takes one of the 3 places at every score
+   * level. `null` without a province, for an org type that cannot apply, or when unpublished.
+   */
+  agency: ReadinessAgency | null;
+  /** Catalogue keys for the remaining places, best fit first. Fewer only if fewer are applicable. */
   recommended: ProgrammeKey[];
 }
 
@@ -72,6 +79,11 @@ const COMFORT_DIFFICULTY: Record<ReadinessLevel, number> = {
 const PARTIAL_COFINANCING_PCT = 20;
 
 export const RECOMMENDATION_COUNT = 3;
+
+/** How many suggestions this result really carries; the heading prints this number. */
+export function recommendationCount(result: Pick<ReadinessResult, 'agency' | 'recommended'>): number {
+  return result.recommended.length + (result.agency ? 1 : 0);
+}
 
 function points(answers: ReadinessAnswers, id: string): AnswerValue {
   return answers[id] ?? 0;
@@ -136,7 +148,7 @@ function fitScore(p: RecommendableProgramme, answers: ReadinessAnswers, level: R
 /**
  * Can this profile apply at all? Programmes Türkiye does not participate in (CERV, LIFE
  * per the official country lists) are never recommended, and a territorial programme
- * (OKA, Interreg) only when the chosen province is inside its area — with no province
+ * (Interreg) only when the chosen province is inside its area — with no province
  * given, territorial programmes are left out rather than guessed.
  */
 function isApplicable(p: RecommendableProgramme, profile: ReadinessProfile): boolean {
@@ -151,6 +163,7 @@ export function recommendProgrammes(
   profile: ReadinessProfile,
   level: ReadinessLevel,
   catalog: readonly RecommendableProgramme[],
+  count: number = RECOMMENDATION_COUNT,
 ): ProgrammeKey[] {
   return (
     catalog
@@ -163,7 +176,7 @@ export function recommendProgrammes(
       }))
       // Stable on ties: the catalogue order is the curator's own preference.
       .sort((a, b) => b.fit - a.fit || a.index - b.index)
-      .slice(0, RECOMMENDATION_COUNT)
+      .slice(0, count)
       .map(({ key }) => key)
   );
 }
@@ -179,6 +192,8 @@ export function scoreReadiness(
   options: {
     province?: TrProvince | null;
     catalog?: readonly RecommendableProgramme[];
+    /** Published agencies (loadPublishedAgencies). Left out, no agency is suggested. */
+    agencies?: readonly ReadinessAgency[];
   } = {},
 ): ReadinessResult {
   const catalog = options.catalog ?? PUBLIC_SECTOR_PROGRAMMES;
@@ -206,11 +221,20 @@ export function scoreReadiness(
     ];
   }).sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'critical' ? -1 : 1));
 
+  const agency = agencyFor(orgType, options.province, options.agencies ?? []);
+
   return {
     total0to100,
     byDimension,
     level,
     gaps,
-    recommended: recommendProgrammes(answers, { orgType, province: options.province }, level, catalog),
+    agency,
+    recommended: recommendProgrammes(
+      answers,
+      { orgType, province: options.province },
+      level,
+      catalog,
+      RECOMMENDATION_COUNT - (agency ? 1 : 0),
+    ),
   };
 }

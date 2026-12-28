@@ -3527,7 +3527,7 @@
   },
   "readiness": {
     "meta_title": "Funding Readiness Scorecard — are you ready for EU funding?",
-    "meta_description": "A free 15-question check for municipalities and public bodies: your readiness score, 3 EU programmes that fit you and the steps you are missing. No sign-up needed.",
+    "meta_description": "A free 15-question check for municipalities and public bodies: your readiness score, the programmes that fit you and the steps you are missing. No sign-up needed.",
     "badge": "Free · No sign-up · About 10 minutes",
     "title": "Funding Readiness Scorecard",
     "intro": "Answer 15 questions to see how ready your organisation is for EU funding, which programmes make sense as a start, and the steps that close your gaps. Your answers are not stored on our servers.",
@@ -3715,7 +3715,10 @@
     },
     "internal_note": "This scorecard is an internal pre-assessment, not an official eligibility decision.",
     "dimensions_title": "Score by dimension",
-    "recommended_title": "3 programmes for you",
+    "recommended_title": "{count, plural, =0 {Programmes for you} one {# programme for you} other {# programmes for you}}",
+    "agency_title": "{name} support programmes",
+    "agency_text": "National support programmes for {count, plural, one {the province} other {the provinces}} of {provinces}. The amount, the support rate and who can apply are stated in the application guide of each programme.",
+    "agency_cofinancing": "Co-financing: see the application guide",
     "recommended_empty": "No programme found for your organisation type.",
     "difficulty": "Difficulty: {level} / 3",
     "cofinancing_pct": "Co-financing: {pct}%",
@@ -3739,7 +3742,7 @@
     "cta_signup": "Create a free account",
     "shared_notice": "You are viewing a shared result.",
     "province_label": "Your province (optional)",
-    "province_hint": "Only used for programmes open to certain provinces (e.g. OKA, Interreg). If you skip it, those programmes are not recommended.",
+    "province_hint": "Only used for programmes open to certain provinces (e.g. your province's development agency, Interreg). If you skip it, those programmes are not recommended.",
     "province_none": "I prefer not to say",
     "lead": {
       "title": "Talk your result over with an expert",
@@ -3863,6 +3866,7 @@
         "cofinancing": "Reserving budget for co-financing"
       },
       "readiness_link": "List your gaps with the Funding Readiness Scorecard",
+      "agency_scope": "This result applies only to organisations in {provinces}. If your organisation is not in {count, plural, one {this province} other {one of these provinces}}, this agency does not support you.",
       "reset": "Answer again"
     }
   },

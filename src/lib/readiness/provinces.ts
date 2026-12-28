@@ -1,7 +1,7 @@
 /**
  * The 81 provinces of Türkiye, in the spelling the public-sector catalogue uses for
  * `turkeyRegions` (matched there with tr-TR case folding). Asked optionally on the
- * scorecard so territorial programmes (OKA, Interreg) are only recommended inside
+ * scorecard so territorial programmes (development agencies, Interreg) are only recommended inside
  * their area. Proper nouns, identical in both UI languages.
  */
 export const TR_PROVINCES = [

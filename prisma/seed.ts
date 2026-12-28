@@ -13,6 +13,7 @@ import {
 } from '../src/lib/billing/catalog';
 import { upsertPublicSectorPlans } from '../src/lib/billing/public-sector-plans';
 import { seedBlogPosts } from '../src/lib/blog-seed';
+import { seedRegionalPrograms } from './regional-programs-seed';
 import { rescoreOpportunityG0 } from '../src/lib/scoring/g0-compute';
 import { DEFAULT_CRITERIA } from '../src/modules/m6/types';
 import seedTenantWorkspace from './seed-tenant-workspace';
@@ -426,6 +427,11 @@ async function seedReferenceData() {
   // including one an admin edited, is left as it is.
   const blog = await seedBlogPosts(prisma);
   console.log(`Blog posts seeded (${blog.inserted} inserted, ${blog.kept} already present).`);
+
+  // NG-635: 26 development agencies and their 81 provinces. Insert-only: an agency or a province
+  // mapping an admin already changed is left as it is (prisma/regional-programs-seed.ts).
+  const regional = await seedRegionalPrograms(prisma);
+  console.log(`Regional programs seeded (${regional.agenciesAdded} agencies added, ${regional.provincesAdded} provinces added, ${regional.provincesSkipped} kept as the admin set them).`);
 }
 
 /**

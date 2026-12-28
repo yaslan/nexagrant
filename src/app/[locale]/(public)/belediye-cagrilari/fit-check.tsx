@@ -21,10 +21,16 @@ export default function FitCheck({
   requirements,
   readinessHref,
   idPrefix,
+  subject,
+  scope,
 }: {
   requirements: FitRequirements;
   readinessHref: string;
   idPrefix: string;
+  /** Names the repeated summary row for assistive tech (NG-636 N-3). */
+  subject: string;
+  /** Shown with every verdict when the answer only holds for some organisations (NG-636 N-2). */
+  scope?: string;
 }) {
   const t = useTranslations('publicSectorCalls');
   const [answers, setAnswers] = useState<Partial<Record<FitGap, boolean>>>({});
@@ -41,7 +47,10 @@ export default function FitCheck({
 
   return (
     <details className="group rounded-lg border border-border bg-background" data-testid="fit-check">
-      <summary className="cursor-pointer select-none list-none px-4 py-3 text-sm font-semibold text-accent-ink focus-visible:outline-2 focus-visible:outline-accent">
+      <summary
+        aria-label={`${t('fit.summary')}: ${subject}`}
+        className="cursor-pointer select-none list-none px-4 py-3 text-sm font-semibold text-accent-ink focus-visible:outline-2 focus-visible:outline-accent"
+      >
         {t('fit.summary')}
       </summary>
       <div className="space-y-4 border-t border-border px-4 py-4">
@@ -123,6 +132,7 @@ export default function FitCheck({
                 </ul>
               </>
             )}
+            {result && scope && <p className="mt-2 text-xs text-muted" data-testid="fit-scope">{scope}</p>}
           </div>
           {result && result.verdict !== 'fit' && (
             <a
