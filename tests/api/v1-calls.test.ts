@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import { GET as getCalls } from '../../src/app/api/v1/calls/route';
 
 /**
@@ -115,8 +115,20 @@ function request(query = '') {
   });
 }
 
+/**
+ * The route reads "now" for the deadline rule. Pinned so the fixtures keep their meaning:
+ * TOPIC_ROW's deadline (2026-10-15) is still ahead of this instant.
+ */
+const NOW = new Date('2026-09-01T00:00:00.000Z');
+
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
   (await topicFindMany()).mockReset().mockResolvedValue([TOPIC_ROW]);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('GET /api/v1/calls', () => {
@@ -316,6 +328,44 @@ describe('GET /api/v1/calls', () => {
     expect(at3.data[0].trlFit.factor).not.toBe(at8.data[0].trlFit.factor);
     expect(at3.data[1]).toMatchObject({ trl: null, trlFit: { factor: null, reason: 'call_trl_unknown' } });
     expect(at3.meta.ideaTrl).toBe(3);
+  });
+
+  // NG-653: a passed deadline is CLOSED, whatever the stored status says (src/lib/call-display.ts).
+  test('NG-653: OPEN and FORTHCOMING filter in the query by the deadline, not only the stored status', async () => {
+    for (const status of ['OPEN', 'FORTHCOMING']) {
+      (await topicFindMany()).mockClear();
+      await getCalls(request(`?status=${status}`));
+      const args = (await topicFindMany()).mock.calls[0]?.[0];
+      expect(args.where.status).toBe(status);
+      // notPastDeadlineWhere(NOW): no deadline (unknown) or a deadline still ahead, equal to now included.
+      expect(args.where.OR).toEqual([{ nextDeadlineAt: null }, { nextDeadlineAt: { gte: NOW } }]);
+    }
+  });
+
+  test('NG-653: CLOSED includes a stored-OPEN topic whose deadline has passed, and a stored CLOSED one', async () => {
+    await getCalls(request('?status=CLOSED'));
+    const args = (await topicFindMany()).mock.calls[0]?.[0];
+    expect(args.where.status).toBeUndefined();
+    expect(args.where.OR).toEqual([
+      { status: 'CLOSED' },
+      { NOT: { OR: [{ nextDeadlineAt: null }, { nextDeadlineAt: { gte: NOW } }] } },
+    ]);
+  });
+
+  test('NG-653: the response status is the effective one — a passed deadline reads CLOSED', async () => {
+    (await topicFindMany()).mockResolvedValue([
+      { ...TOPIC_ROW, nextDeadlineAt: new Date('2026-08-01T00:00:00.000Z') },
+    ]);
+    const body = await (await getCalls(request('?status=CLOSED'))).json();
+    expect(body.data[0].status).toBe('CLOSED');
+    expect(body.meta.statusFilter).toBe('CLOSED');
+  });
+
+  test('NG-653: a topic without a deadline keeps its stored status in the response', async () => {
+    (await topicFindMany()).mockResolvedValue([{ ...TOPIC_ROW, nextDeadlineAt: null, deadlines: [] }]);
+    const body = await (await getCalls(request('?status=OPEN'))).json();
+    expect(body.data[0].status).toBe('OPEN');
+    expect(body.data[0].deadlineAt).toBeNull();
   });
 });
 

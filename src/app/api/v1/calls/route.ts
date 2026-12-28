@@ -3,6 +3,7 @@ import { internalError } from '@/lib/api-error';
 import { z } from 'zod';
 import { authenticateApiKey } from '@/lib/api-auth';
 import { withTenant } from '@/lib/db';
+import { effectiveTopicStatus, notPastDeadlineWhere, type TopicStatusCode } from '@/lib/call-display';
 import { parseCallFilters, rowTrlFit, topicFilterWhere, type RowTrlFit } from '@/lib/calls-filters';
 import { errorMessage } from '@/lib/errors';
 import { isEuroCurrency, toDecimalString } from '@/lib/money';
@@ -69,7 +70,7 @@ interface TopicWithCall {
   id: string;
   identifier: string;
   title: string;
-  status: string;
+  status: TopicStatusCode;
   typeOfAction: string | null;
   nextDeadlineAt: Date | null;
   deadlines: unknown;
@@ -122,7 +123,7 @@ function centsToEur(cents: bigint | null | undefined): number | null {
   return Number(toDecimalString(Number(cents), 'EUR'));
 }
 
-function toApiRow(topic: TopicWithCall, ideaTrl: number | undefined): CallApiRow {
+function toApiRow(topic: TopicWithCall, ideaTrl: number | undefined, now: Date): CallApiRow {
   return {
     id: topic.id,
     topicId: topic.identifier,
@@ -137,7 +138,9 @@ function toApiRow(topic: TopicWithCall, ideaTrl: number | undefined): CallApiRow
     budgetPerProjectEur: isEuroCurrency(topic.call?.currency) ? centsToEur(topic.budgetPerProjectCents) : null,
     expectedGrantRangeEur: null,
     fundingType: topic.typeOfAction,
-    status: topic.status,
+    // NG-653: the effective status (src/lib/call-display.ts). A passed deadline reads CLOSED
+    // even when the stored status is still OPEN or FORTHCOMING.
+    status: effectiveTopicStatus({ status: topic.status, nextDeadlineAt: topic.nextDeadlineAt }, now),
     trl: topic.trl,
     trlFit: rowTrlFit(ideaTrl, topic.trl),
   };
@@ -182,7 +185,19 @@ export async function GET(req: Request) {
   }
   const filters = parsedFilters.filters;
 
-  const where: Record<string, unknown> = { status: parsedStatus.data };
+  // NG-653: the status a caller asks for is the *effective* one. A topic whose deadline has passed
+  // is CLOSED whatever its stored status says, so the deadline rule goes into the query itself:
+  // `take: limit` then counts only rows that really match, and past-deadline rows never fill a page.
+  const now = new Date();
+  const where: Record<string, unknown> = {};
+  if (parsedStatus.data === 'CLOSED') {
+    // Stored CLOSED, or a stored OPEN/FORTHCOMING whose deadline has passed: the complement of
+    // notPastDeadlineWhere.
+    where.OR = [{ status: 'CLOSED' }, { NOT: notPastDeadlineWhere(now) }];
+  } else {
+    where.status = parsedStatus.data;
+    where.OR = notPastDeadlineWhere(now).OR;
+  }
   const filterWhere = topicFilterWhere(filters);
   if (filterWhere.length > 0) where.AND = filterWhere;
   if (programme) {
@@ -241,7 +256,7 @@ export async function GET(req: Request) {
     });
   }
 
-  const calls = topics.map((topic) => toApiRow(topic, filters.ideaTrl));
+  const calls = topics.map((topic) => toApiRow(topic, filters.ideaTrl, now));
 
   return NextResponse.json({
     success: true,
