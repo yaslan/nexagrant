@@ -3,6 +3,8 @@ import { getTranslations } from 'next-intl/server';
 import { prisma } from '@/lib/db';
 import { errorMessage } from '@/lib/errors';
 import { readTenantReadiness } from '@/lib/readiness/account';
+import { agencyName } from '@/lib/readiness/agency';
+import { loadPublishedAgencies } from '@/lib/readiness/published-agencies';
 import { scoreReadiness } from '@/lib/readiness/score';
 import { buildShareQuery, readinessPath } from '@/lib/readiness/share';
 import { toTenantProvince } from '@/lib/province';
@@ -18,7 +20,7 @@ const link =
  * dashboard: the scorecard result the person chose to add at registration
  * (Tenant.settings.readiness, see src/lib/readiness/account.ts). Score, level
  * and gaps are recomputed from the stored answers with scoreReadiness, so they
- * match the scorecard. Renders nothing for a tenant with no stored result, and
+ * match the scorecard, and so does the agency of the tenant's province (NG-636). Renders nothing for a tenant with no stored result, and
  * nothing when the read fails: the KPI dashboard must not break over this card.
  */
 export async function ReadinessCard({ tenantId, locale }: { tenantId: string; locale: string }) {
@@ -39,7 +41,8 @@ export async function ReadinessCard({ tenantId, locale }: { tenantId: string; lo
   const t = await getTranslations({ locale, namespace: 'readiness' });
   const tCard = await getTranslations({ locale, namespace: 'Dashboard' });
   const province = toTenantProvince(tenant.province, tenant.country);
-  const result = scoreReadiness(stored.answers, stored.orgType, { province });
+  const agencies = await loadPublishedAgencies();
+  const result = scoreReadiness(stored.answers, stored.orgType, { province, agencies });
   const shown = result.gaps.slice(0, GAPS_SHOWN);
   const query = buildShareQuery(stored.orgType, stored.answers, province);
   const importedAt = stored.importedAt ? new Date(stored.importedAt) : null;
@@ -84,6 +87,20 @@ export async function ReadinessCard({ tenantId, locale }: { tenantId: string; lo
           <p className="text-sm font-semibold text-gray-700 dark:text-gray-300">{t(`levels.${result.level}`)}</p>
         </div>
       </div>
+
+      {result.agency && (
+        <p className="mt-4 text-sm text-gray-800 dark:text-gray-200">
+          <a
+            href={result.agency.officialUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="readiness-card-agency"
+            className="relative font-medium text-blue-700 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-blue-300"
+          >
+            {t('agency_title', { name: agencyName(result.agency, locale) })}
+          </a>
+        </p>
+      )}
 
       <h3 className="mt-5 text-sm font-semibold text-gray-900 dark:text-white">{t('gaps_title')}</h3>
       {shown.length === 0 ? (

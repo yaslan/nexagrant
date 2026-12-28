@@ -221,18 +221,24 @@ describe('recommendProgrammes — Türkiye eligibility and territory', () => {
 
 describe('scoreReadiness — against the real public-sector catalogue', () => {
   it('zero readiness in Samsun → the easy entry routes (OKA, National Agency, Erasmus+), never CERV/LIFE', () => {
-    const r = scoreReadiness(all(0), 'municipality', { province: 'Samsun' });
-    expect(r.recommended).toEqual([
-      'oka-financial-support',
-      'ulusal-ajans-decentralised',
-      'erasmus-ka2-partnerships',
-    ]);
+    const oka = {
+      agencyKey: 'oka',
+      nameTr: 'Orta Karadeniz Kalkınma Ajansı',
+      nameEn: 'Central Black Sea Development Agency',
+      abbreviation: 'OKA',
+      officialUrl: 'https://oka.gov.tr/destekler',
+      provinces: ['Amasya', 'Çorum', 'Samsun', 'Tokat'],
+    };
+    const r = scoreReadiness(all(0), 'municipality', { province: 'Samsun', agencies: [oka] });
+    expect(r.agency).toEqual(oka);
+    expect(r.recommended).toEqual(['ulusal-ajans-decentralised', 'erasmus-ka2-partnerships']);
   });
 
   it('zero readiness without a province → National Agency and Erasmus+ first, no territorial programme', () => {
     const r = scoreReadiness(all(0), 'municipality');
     expect(r.recommended.slice(0, 2)).toEqual(['ulusal-ajans-decentralised', 'erasmus-ka2-partnerships']);
-    expect(r.recommended).not.toContain('oka-financial-support');
+    expect(r.agency).toBeNull();
+    expect(r.recommended).not.toContain('interreg-next-black-sea-basin');
   });
 
   it('full readiness → the large Horizon programmes, led by the Cities Mission', () => {

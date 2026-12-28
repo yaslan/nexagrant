@@ -16,6 +16,9 @@ import {
   listPublicSectorCalls,
   type PublicSectorCall,
 } from '@/lib/public-sector/radar';
+import { AGENCY_FIT_REQUIREMENTS } from '@/lib/public-sector/fit';
+import { agencyName, canApplyToAgencies, provinceList } from '@/lib/readiness/agency';
+import { loadPublishedAgencies } from '@/lib/readiness/published-agencies';
 import LocalDeadline from '../calls/turkey/local-deadline';
 import FitCheck from './fit-check';
 
@@ -260,7 +263,13 @@ export default async function BelediyeCagrilariPage({
   const orgType = parseOrgType((await searchParams).orgType);
   const t = await getTranslations({ locale, namespace: 'publicSectorCalls' });
 
-  const calls = await listPublicSectorCalls({ orgType, locale });
+  const tReadiness = await getTranslations({ locale, namespace: 'readiness' });
+
+  const [calls, agencies] = await Promise.all([
+    listPublicSectorCalls({ orgType, locale }),
+    // From the registry (NG-636); an agency gives this support, it does not apply for it.
+    canApplyToAgencies(orgType) ? loadPublishedAgencies() : [],
+  ]);
   const active = calls.filter((c) => c.phase !== 'recently_closed');
   const closed = calls.filter((c) => c.phase === 'recently_closed');
   const offPortal = PUBLIC_SECTOR_PROGRAMMES.filter(
@@ -321,7 +330,7 @@ export default async function BelediyeCagrilariPage({
           </section>
         )}
 
-        {offPortal.length > 0 && (
+        {offPortal.length + agencies.length > 0 && (
           <section id="programmes" className="scroll-mt-24 space-y-4">
             <div>
               <h2 className="text-xl font-bold text-ink">{t('section_catalog')}</h2>
@@ -345,6 +354,38 @@ export default async function BelediyeCagrilariPage({
                   )}
                   <a
                     href={p.officialUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-block text-sm font-semibold text-accent-ink underline underline-offset-2"
+                  >
+                    {t('official_site')}
+                  </a>
+                </article>
+              ))}
+              {agencies.map((a) => (
+                <article
+                  key={a.agencyKey}
+                  className="space-y-3 rounded-xl border border-border bg-surface p-5"
+                  data-testid="radar-agency"
+                  data-agency={a.agencyKey}
+                >
+                  <h3 className="text-base font-bold text-ink">
+                    {tReadiness('agency_title', { name: agencyName(a, locale) })}
+                  </h3>
+                  <p className="text-sm leading-relaxed text-ink">
+                    {tReadiness('agency_text', {
+                      count: a.provinces.length,
+                      provinces: provinceList(a.provinces, locale),
+                    })}
+                  </p>
+                  <Badge className="bg-surface text-ink border-border">{tReadiness('agency_cofinancing')}</Badge>
+                  <FitCheck
+                    requirements={AGENCY_FIT_REQUIREMENTS}
+                    readinessHref={readinessPath(locale)}
+                    idPrefix={`fit-agency-${a.agencyKey}`}
+                  />
+                  <a
+                    href={a.officialUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-block text-sm font-semibold text-accent-ink underline underline-offset-2"
