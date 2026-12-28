@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma, withTenant, type TenantTx } from '@/lib/db';
-import { CALL_CLOSE_TZ, brusselsDeadlineToIso } from '@/lib/call-deadline-time';
+import { CALL_CLOSE_TZ, brusselsDeadlineToIso, verifiedCloseFor } from '@/lib/call-deadline-time';
 import { errorMessage } from '@/lib/errors';
 import { logger } from '@/lib/logger';
 import { dispatchNotification } from '@/lib/notifications/preferences';
@@ -142,16 +142,25 @@ function isPlainRow(value: ChangeValue | undefined): value is { [key: string]: C
  * after the fix would otherwise record every call as changed and send its linked opportunities back
  * to G0. Nothing wider: another day, another hour, another zone or another stage count is a change.
  */
-function isLegacyCloseHourFix(from: ChangeValue, to: ChangeValue): boolean {
+function isLegacyCloseHourFix(from: ChangeValue, to: ChangeValue, identifier?: string): boolean {
   if (!Array.isArray(from) || !Array.isArray(to) || from.length === 0 || from.length !== to.length) return false;
   for (let i = 0; i < from.length; i += 1) {
     const f = from[i];
     const t = to[i];
     if (!isPlainRow(f) || !isPlainRow(t)) return false;
-    if (f.stage !== t.stage || f.tz !== CALL_CLOSE_TZ || t.tz !== CALL_CLOSE_TZ) return false;
+    if (f.stage !== t.stage) return false;
     const legacy = typeof f.at === 'string' ? LEGACY_CLOSE_AT.exec(f.at) : null;
     if (!legacy) return false;
-    if (t.at !== brusselsDeadlineToIso(legacy[1]!)) return false;
+    const day = legacy[1]!;
+    // NG-644: the Brussels close hour (17:00 Brussels) for a day-only deadline.
+    const toBrusselsHour =
+      f.tz === CALL_CLOSE_TZ && t.tz === CALL_CLOSE_TZ && t.at === brusselsDeadlineToIso(day);
+    // NG-647: the closing time the call text states for that day (EUROSTARS-CALL-11 14:00 Brussels,
+    // TUBITAK-1709 23:59 Türkiye). Only that call and that day; the zone must be the one the text names.
+    const verified = identifier ? verifiedCloseFor(identifier, day) : null;
+    const toVerifiedHour =
+      verified !== null && f.tz === verified.tz && t.tz === verified.tz && t.at === verified.at;
+    if (!toBrusselsHour && !toVerifiedHour) return false;
   }
   return true;
 }
@@ -165,14 +174,14 @@ function isLegacyCloseHourFix(from: ChangeValue, to: ChangeValue): boolean {
  * the change record and the fan-out for that legacy-to-Brussels pattern are skipped
  * ({@link isLegacyCloseHourFix}).
  */
-export function diffTopic(before: TopicSnapshot, after: TopicSnapshot): CallFieldChange[] {
+export function diffTopic(before: TopicSnapshot, after: TopicSnapshot, identifier?: string): CallFieldChange[] {
   const out: CallFieldChange[] = [];
   for (const field of TRACKED_TOPIC_FIELDS) {
     if (after[field] === undefined) continue;
     const from = normalize(field, before[field]);
     const to = normalize(field, after[field]);
     if (JSON.stringify(from) === JSON.stringify(to)) continue;
-    if (field === 'deadlines' && isLegacyCloseHourFix(from, to)) continue;
+    if (field === 'deadlines' && isLegacyCloseHourFix(from, to, identifier)) continue;
     out.push({ field, from, to });
   }
   return out;
@@ -365,7 +374,7 @@ export function planTopicChange(
   after: TopicSnapshot,
   options: { actor: string; now?: Date }
 ): { entry: CallChangeRecord | null; event: TopicChangeEvent | null } {
-  const fields = diffTopic(existing, after);
+  const fields = diffTopic(existing, after, existing.identifier);
   if (fields.length === 0) return { entry: null, event: null };
   const entry = buildChangeEntry({
     fields,

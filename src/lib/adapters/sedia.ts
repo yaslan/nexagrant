@@ -73,6 +73,58 @@ export const K1_SEDIA_TOTAL_BUDGET_MS = 15 * 60_000;
  */
 export const SEDIA_STABLE_SORT = { field: 'identifier', order: 'ASC' } as const;
 
+/** Identifier of one raw SEDIA row (`metadata.identifier[0]`), or null when SEDIA sends none. */
+function rawIdentifier(item: unknown): string | null {
+  const meta = rawMetadata(item);
+  const value = meta?.identifier;
+  const first = Array.isArray(value) ? value[0] : value;
+  return typeof first === 'string' && first !== '' ? first : null;
+}
+
+/** `metadata` of one raw SEDIA row, when it is an object. */
+function rawMetadata(item: unknown): Record<string, unknown> | null {
+  if (typeof item !== 'object' || item === null) return null;
+  const meta = (item as { metadata?: unknown }).metadata;
+  return typeof meta === 'object' && meta !== null ? (meta as Record<string, unknown>) : null;
+}
+
+/**
+ * SEDIA's `esDA_IngestDate` of one raw row as epoch ms, or null. SEDIA writes the offset without a
+ * colon (`+0200`), which `Date.parse` may not read, so it is turned into `+02:00` first.
+ */
+function rawIngestedAt(item: unknown): number | null {
+  const value = rawMetadata(item)?.esDA_IngestDate;
+  const first = Array.isArray(value) ? value[0] : value;
+  if (typeof first !== 'string') return null;
+  const t = Date.parse(first.replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
+  return Number.isNaN(t) ? null : t;
+}
+
+/**
+ * One raw row per identifier (NG-647). SEDIA can hold two copies of one topic: a 2022 copy and the
+ * copy the portal shows, ingested later. The copy ingested last wins. A dated copy beats an undated one;
+ * two copies with the same date, or two undated ones, keep the later row (the order SEDIA sent).
+ * Rows without an identifier and the order of the kept rows are left as they were.
+ */
+export function pickFreshestRows(items: readonly unknown[]): unknown[] {
+  const winner = new Map<string, number>();
+  items.forEach((item, index) => {
+    const id = rawIdentifier(item);
+    if (id === null) return;
+    const prev = winner.get(id);
+    if (prev === undefined) {
+      winner.set(id, index);
+      return;
+    }
+    const before = rawIngestedAt(items[prev]);
+    const after = rawIngestedAt(item);
+    const takeNew = before === null ? true : after !== null && after >= before;
+    if (takeNew) winner.set(id, index);
+  });
+  const keep = new Set(winner.values());
+  return items.filter((item, index) => rawIdentifier(item) === null || keep.has(index));
+}
+
 /** `attempts` and `backoffMs` apply to each page; without them a page is tried once. */
 export interface SediaSearchOptions extends Pick<FetchRetryOptions, 'attempts' | 'backoffMs'> {
   text?: string;
@@ -485,7 +537,8 @@ export class SediaAdapter {
         return false;
       }
 
-      for (const item of read.rawResults) {
+      // Two copies of one identifier on a page: keep the freshest (NG-647).
+      for (const item of pickFreshestRows(read.rawResults)) {
         const shape = SediaRawResultSchema.safeParse(item);
         if (!shape.success) {
           schemaDrift.push(

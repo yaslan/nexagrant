@@ -221,7 +221,8 @@ describe('EurostarsAdapter', () => {
     expect(ids).toContain('EUROSTARS-CALL-12');
 
     const call11 = topics.find((t) => t.identifier === 'EUROSTARS-CALL-11')!;
-    expect(call11.nextDeadlineAt).toBe('2026-09-10T17:00:00.000Z');
+    // 10 Sep 2026 14:00 Brussels (CEST) = 12:00 UTC, from the TÜBİTAK 1709 2026/2 call text (NG-647).
+    expect(call11.nextDeadlineAt).toBe('2026-09-10T12:00:00.000Z');
     expect(call11.deadlines[0]!.tz).toBe('Europe/Brussels');
     expect(call11.status).toBe('OPEN');
     // No single-country restriction for a EUREKA consortium call.

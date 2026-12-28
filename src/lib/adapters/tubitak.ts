@@ -1,4 +1,5 @@
 import { logger } from '../logger';
+import { verifiedCloseFor } from '../call-deadline-time';
 import { createAdapterAlert, reportSchemaDrift } from './alerts';
 import { SOURCE_FETCH_TIMEOUT_MS, UpstreamHttpError, withFetchRetry, type FetchRetryOptions } from './fetch-retry';
 import {
@@ -111,7 +112,13 @@ export class TubitakAdapter {
         'i'
       )
     );
-    return match?.[1] ? parseDateString(match[1]) : null;
+    if (!match?.[1]) return null;
+    const at = parseDateString(match[1]);
+    // A day whose closing time the call text states (NG-647) uses that time instead of 17:00 UTC.
+    const [day, month, year] = match[1].split(/[./-]/);
+    if (!at || !day || !month || !year) return at;
+    const verified = verifiedCloseFor(identifier, `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`);
+    return verified ? verified.at : at;
   }
 
   private buildTopic(args: {

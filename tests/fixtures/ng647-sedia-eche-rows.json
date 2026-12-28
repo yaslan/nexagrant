@@ -1,0 +1,95 @@
+{
+  "_source": "SEDIA search API, query identifier=ERASMUS-EDU-2022-ECHE-CERT-FP, fetched 2026-12-28 (NG-647); type-1 rows only, metadata trimmed",
+  "rows": [
+    {
+      "reference": "44774210ERASMUSECHECharter1645574400000",
+      "url": "https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities/topic-details/ERASMUS-EDU-2022-ECHE-CERT-FP",
+      "metadata": {
+        "identifier": [
+          "ERASMUS-EDU-2022-ECHE-CERT-FP"
+        ],
+        "callIdentifier": [
+          "ERASMUS-EDU-2022-ECHE-CERT"
+        ],
+        "callTitle": [
+          "Erasmus Charter for Higher Education 2022"
+        ],
+        "title": [
+          "Erasmus Charter for Higher Education"
+        ],
+        "type": [
+          "1"
+        ],
+        "status": [
+          "31094502"
+        ],
+        "deadlineDate": [
+          "2022-05-03T00:00:00.000+0000",
+          "2023-01-26T00:00:00.000+0000",
+          "2024-01-25T00:00:00.000+0000",
+          "2025-01-28T00:00:00.000+0000",
+          "2026-03-24T00:00:00.000+0000"
+        ],
+        "esDA_IngestDate": [
+          "2026-10-06T11:37:47.169+0200"
+        ],
+        "DATASOURCE": [
+          "SEDIA"
+        ],
+        "startDate": [
+          "2022-02-23T00:00:00.000+0000"
+        ],
+        "programmePeriod": [
+          "2021 - 2027"
+        ],
+        "frameworkProgramme": [
+          "43353764"
+        ]
+      }
+    },
+    {
+      "reference": "44774210ERASMUSECHECharter1645574400000",
+      "url": "https://ec.europa.eu/info/funding-tenders/opportunities/data/topicDetails/ERASMUS-EDU-2022-ECHE-CERT-FP.json",
+      "metadata": {
+        "identifier": [
+          "ERASMUS-EDU-2022-ECHE-CERT-FP"
+        ],
+        "callIdentifier": [
+          "ERASMUS-EDU-2022-ECHE-CERT"
+        ],
+        "title": [
+          "Erasmus Charter for Higher Education"
+        ],
+        "type": [
+          "1"
+        ],
+        "status": [
+          "31094502"
+        ],
+        "deadlineDate": [
+          "2022-05-03T17:00:00.000+0000",
+          "2023-01-26T17:00:00.000+0000",
+          "2024-01-25T17:00:00.000+0000",
+          "2025-01-28T17:00:00.000+0000",
+          "2026-01-27T17:00:00.000+0000",
+          "2027-01-26T17:00:00.000+0000"
+        ],
+        "esDA_IngestDate": [
+          "2022-11-18T10:04:37.321+0100"
+        ],
+        "DATASOURCE": [
+          "SEDIA_PRD_CENTRICITY"
+        ],
+        "startDate": [
+          "2022-02-23T00:00:00.000+0000"
+        ],
+        "programmePeriod": [
+          "2021 - 2027"
+        ],
+        "frameworkProgramme": [
+          "43353764"
+        ]
+      }
+    }
+  ]
+}
