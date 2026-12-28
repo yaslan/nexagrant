@@ -20,6 +20,10 @@ import { withRoleDdlLock } from './role-ddl-lock';
 export const PROBE_ROLE_PREFIX = 'rls_verify_probe';
 const LEGACY_PROBE_ROLE = PROBE_ROLE_PREFIX;
 const RUN_PROBE_ROLE = /^rls_verify_probe_\d+_[0-9a-f]{8}$/;
+/** True for a per-run probe role name (`rls_verify_probe_<pid>_<hex>`), the only shape a run creates. */
+export function isRunProbeRole(role: string): boolean {
+  return RUN_PROBE_ROLE.test(role);
+}
 const SWEEP_ROLE_SQL = `^rls_verify_probe_[0-9]+_[0-9a-f]{8}$`;
 const OWNER_LOCK_NAMESPACE = 'rls-probe-owner';
 

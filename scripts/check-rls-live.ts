@@ -70,7 +70,7 @@ import {
 import { publicExecutableFunctions } from './public-execute';
 import { withRoleDdlLock } from './role-ddl-lock';
 import { isLockTimeout, retryLockTimeouts } from './lock-retry';
-import { claimProbeRole, PROBE_ROLE_PREFIX, sweepOrphanProbeRolesOrSkip } from './probe-role-sweep';
+import { claimProbeRole, isRunProbeRole, PROBE_ROLE_PREFIX, sweepOrphanProbeRolesOrSkip } from './probe-role-sweep';
 
 /**
  * NG-547: the probe role is cluster-wide, so each run gets its own name. A fixed name let one run drop
@@ -202,13 +202,19 @@ async function createProbeRole(admin: pg.Client, adminUrl: string): Promise<Meas
       // prisma/rls-app-role.sql, deliberately.
       await admin.query('SELECT set_config($1, $2, false)', ['fabrika.probe_password', password]);
       await admin.query(`DO $$
-        DECLARE pw text := current_setting('fabrika.probe_password', true);
+        DECLARE pw text := current_setting('fabrika.probe_password', true); rel record;
         BEGIN
           EXECUTE format(
             'CREATE ROLE ${PROBE_ROLE} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD %L', pw);
           EXECUTE format('GRANT CONNECT ON DATABASE %I TO ${PROBE_ROLE}', current_database());
           EXECUTE 'GRANT USAGE ON SCHEMA public TO ${PROBE_ROLE}';
-          EXECUTE 'GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO ${PROBE_ROLE}';
+          EXECUTE 'GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${PROBE_ROLE}';
+          -- NG-635: INSERT goes to base tables only. ALL TABLES also reaches views, and an INSERT grant on a
+          -- view (PublishedRegionalProgram) is not a privilege any measurement needs.
+          FOR rel IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') LOOP
+            EXECUTE format('GRANT INSERT ON public.%I TO %I', rel.relname, '${PROBE_ROLE}');
+          END LOOP;
           -- The system_scope policy calls these as the querying role; PUBLIC has
           -- no EXECUTE on them (revoke-api-role-function-execute.sql).
           IF to_regprocedure('public.system_scope_open(regclass)') IS NOT NULL THEN
@@ -1926,8 +1932,18 @@ async function probeRegionalPublicView(m: pg.Client): Promise<{ failures: string
     if (JSON.stringify(app) !== JSON.stringify(['SELECT'])) failures.push(`${p}: fabrika_app yetkileri [${app.join(', ')}] — beklenen yalnız SELECT`);
     else checks.push(`${p}: fabrika_app yalnız SELECT`);
   }
-  const others = grants.filter((g) => g.who !== 'fabrika_app' && !(REGIONAL_PUBLIC_NO_GRANT as readonly string[]).includes(g.who));
-  if (others.length > 0) failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} beklenmeyen yetki sahibi: ${[...new Set(others.map((g) => g.who))].join(', ')}`);
+  // A per-run probe role of another run in progress (rls_verify_probe_<pid>_<hex>) holds SELECT here and
+  // nothing else: not an unexpected owner. Any other role, or any other privilege on this view, still fails.
+  const privsByWho = new Map<string, Set<string>>();
+  for (const g of grants) {
+    if (g.who === 'fabrika_app' || (REGIONAL_PUBLIC_NO_GRANT as readonly string[]).includes(g.who)) continue;
+    privsByWho.set(g.who, (privsByWho.get(g.who) ?? new Set<string>()).add(g.priv));
+  }
+  const others = [...privsByWho].filter(([who, privs]) => {
+    const onlySelect = privs.size === 1 && privs.has('SELECT');
+    return !(isRunProbeRole(who) && onlySelect);
+  });
+  if (others.length > 0) failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} beklenmeyen yetki sahibi: ${others.map(([who]) => who).join(', ')}`);
   return { failures, checks };
 }
 
