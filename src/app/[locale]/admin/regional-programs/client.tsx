@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { agencyLabel } from '@/lib/regional-programs/input';
 import { REGIONAL_PROGRAM_ERROR_KEY } from '@/lib/regional-programs/error-keys';
+import type { LinkExpectation } from '@/core/contracts/regional-programs';
 import type { RegionalProgramView } from '@/lib/regional-programs/view';
 import {
   addRegionalProvinceAction,
@@ -44,6 +45,15 @@ function dateOnly(d: Date | string | null): string | null {
   if (!d) return null;
   const date = typeof d === 'string' ? new Date(d) : d;
   return date.toISOString().slice(0, 10);
+}
+
+/** NG-650: the stored link values in the shape the save sends back (`expected`). */
+function linkExpectation(p: { officialUrl: string | null; lastVerifiedAt: Date | string | null; verificationNote: string | null }): LinkExpectation {
+  return {
+    officialUrl: p.officialUrl,
+    lastVerifiedAt: p.lastVerifiedAt ? new Date(p.lastVerifiedAt).toISOString() : null,
+    verificationNote: p.verificationNote,
+  };
 }
 
 export default function RegionalProgramsClient({ programs, provinces, unmapped, todayUtc }: Props) {
@@ -102,6 +112,9 @@ function AgencyCard({
   const [declared, setDeclared] = useState(false);
   // NG-637 Ö-1: starts with the stored note, so a save that only changes the date sends it back unchanged.
   const [note, setNote] = useState(program.verificationNote ?? '');
+  // NG-650: the stored link values this form was drawn from (updated to what this tab saved). Sent with each save so the
+  // server refuses a draft made over an older row. Not reset by a router refresh: the draft still rests on these values.
+  const [seen, setSeen] = useState<LinkExpectation>(() => linkExpectation(program));
   // NG-637 F-1: the visible copy of the message, to bring it into view.
   const feedbackRef = useRef<HTMLParagraphElement | null>(null);
 
@@ -133,7 +146,7 @@ function AgencyCard({
     return t(ERROR_KEY[res.error]);
   };
 
-  const run = (fn: () => Promise<AdminResult<unknown>>, onOk: () => string, section: Section, province?: string) => {
+  const run = <T,>(fn: () => Promise<AdminResult<T>>, onOk: (value: T) => string, section: Section, province?: string) => {
     // NG-637 D-3: the previous message goes first. The live region announces a change of text; the same refusal
     // twice in a row is no change unless the empty state was rendered in between.
     setFeedback(null);
@@ -141,7 +154,7 @@ function AgencyCard({
       try {
         const res = await fn();
         if (res.ok) {
-          setFeedback({ kind: 'ok', text: onOk(), section });
+          setFeedback({ kind: 'ok', text: onOk(res.value), section });
           router.refresh();
         } else {
           setFeedback({ kind: 'error', text: errorText(res, province), section });
@@ -194,10 +207,12 @@ function AgencyCard({
     // as it was goes back unchanged (NG-637 Ö-1). Only an omitted field keeps the stored note on the server.
     const sent = note.trim();
     run(
-      () => setRegionalLinkAction({ programId: program.id, officialUrl: url, verifiedDate, declaredHttpStatus: 200, note: sent }),
-      () => {
+      () => setRegionalLinkAction({ programId: program.id, officialUrl: url, verifiedDate, declaredHttpStatus: 200, note: sent, expected: seen }),
+      (saved) => {
         setDeclared(false);
         setNote(sent);
+        // The row this tab just wrote is the new baseline: a second save from this tab is not refused by its own change.
+        setSeen(linkExpectation(saved));
         return t('saved_link', { agency: label });
       },
       'link'

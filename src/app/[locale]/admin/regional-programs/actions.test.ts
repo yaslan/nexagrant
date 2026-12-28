@@ -22,11 +22,19 @@ import {
   setRegionalPublishedAction,
 } from './actions';
 
+/** NG-650: the values the admin's screen showed when the form was drawn (the page's own stored values). */
+const shown = {
+  officialUrl: 'https://www.istka.org.tr/eski-destek',
+  lastVerifiedAt: '2026-12-01T00:00:00.000Z',
+  verificationNote: 'Eski not',
+};
+
 const link = {
   programId: 'rp_1',
   officialUrl: 'https://www.istka.org.tr/destek-turleri',
   verifiedDate: '2026-12-28',
   declaredHttpStatus: 200,
+  expected: shown,
 };
 
 /** NG-637 — every regional-program admin action is platform-admin only, validates input, and reaches the store only then. */
@@ -71,7 +79,25 @@ describe('regional-programs admin actions', () => {
         verifiedHttpStatus: 200,
         // No note in the request: the store keeps the stored note (NG-637 Ö-1). The page always sends one.
         verificationNote: undefined,
+        expected: shown,
       },
+      'admin_1'
+    );
+  });
+
+  test('NG-650: a link request without what the screen showed is refused before the store (no blind overwrite)', async () => {
+    const withoutExpected: Record<string, unknown> = { ...link };
+    delete withoutExpected.expected;
+    expect(await setRegionalLinkAction(withoutExpected)).toEqual({ ok: false, error: 'invalid_input' });
+    expect(await setRegionalLinkAction({ ...link, expected: { ...shown, lastVerifiedAt: 'ayni gun' } })).toEqual({ ok: false, error: 'invalid_input' });
+    expect(await setRegionalLinkAction({ ...link, expected: { ...shown, officialUrl: 5 } })).toEqual({ ok: false, error: 'invalid_input' });
+    expect(store.setRegionalProgramLink).not.toHaveBeenCalled();
+  });
+
+  test('NG-650: the shown values reach the store as typed; an unset date or note is null, not omitted', async () => {
+    await setRegionalLinkAction({ ...link, expected: { officialUrl: null, lastVerifiedAt: null, verificationNote: null } });
+    expect(store.setRegionalProgramLink).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expected: { officialUrl: null, lastVerifiedAt: null, verificationNote: null } }),
       'admin_1'
     );
   });

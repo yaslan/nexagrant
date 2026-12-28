@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import type { LinkExpectation } from '@/core/contracts/regional-programs';
 
 /**
  * NG-635 — bölgesel programlar (ajanslar) ve il eşlemesi. Gerçek Postgres, gerçek Prisma, `fabrika_app`
@@ -81,6 +82,12 @@ const M18_PILOT = { moduleStates: { create: { moduleId: 'M18', status: 'PILOT' a
 
 async function auditOf(type: string, target: string) {
   return admin.auditEvent.findMany({ where: { type, target, actorId: ACTOR } });
+}
+
+/** NG-650: the fixture's stored link values now, as the admin's screen would hold them (`expected` of a save). */
+async function shown(): Promise<LinkExpectation> {
+  const row = await admin.regionalProgram.findUniqueOrThrow({ where: { id: fixtureId }, select: { officialUrl: true, lastVerifiedAt: true, verificationNote: true } });
+  return { officialUrl: row.officialUrl, lastVerifiedAt: row.lastVerifiedAt ? row.lastVerifiedAt.toISOString() : null, verificationNote: row.verificationNote };
 }
 
 describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
@@ -238,13 +245,13 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
 
   test('a link is stored only when it is https and answered 200', async () => {
     expect(
-      await setRegionalProgramLink({ programId: fixtureId, officialUrl: 'http://x.gov.tr', verifiedAt: NOW, verifiedHttpStatus: 200 }, ACTOR)
+      await setRegionalProgramLink({ programId: fixtureId, officialUrl: 'http://x.gov.tr', verifiedAt: NOW, verifiedHttpStatus: 200, expected: await shown() }, ACTOR)
     ).toEqual({ ok: false, error: 'invalid_url', programId: fixtureId });
     expect(
-      await setRegionalProgramLink({ programId: fixtureId, officialUrl: 'https://x.gov.tr/destek', verifiedAt: NOW, verifiedHttpStatus: 404 }, ACTOR)
+      await setRegionalProgramLink({ programId: fixtureId, officialUrl: 'https://x.gov.tr/destek', verifiedAt: NOW, verifiedHttpStatus: 404, expected: await shown() }, ACTOR)
     ).toEqual({ ok: false, error: 'not_verified', programId: fixtureId });
     const ok = await setRegionalProgramLink(
-      { programId: fixtureId, officialUrl: 'https://x.gov.tr/destek', verifiedAt: NOW, verifiedHttpStatus: 200, verificationNote: 'test' },
+      { programId: fixtureId, officialUrl: 'https://x.gov.tr/destek', verifiedAt: NOW, verifiedHttpStatus: 200, verificationNote: 'test', expected: await shown() },
       ACTOR
     );
     expect(ok.ok).toBe(true);
@@ -255,11 +262,11 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
     // Same day as the other tests (NOW): the date is not what this test is about, and later tests read it.
     const day = NOW;
     const url = 'https://x.gov.tr/destek';
-    const noted = await setRegionalProgramLink({ programId: fixtureId, officialUrl: url, verifiedAt: NOW, verifiedHttpStatus: 200, verificationNote: 'Eski not' }, ACTOR);
+    const noted = await setRegionalProgramLink({ programId: fixtureId, officialUrl: url, verifiedAt: NOW, verifiedHttpStatus: 200, verificationNote: 'Eski not', expected: await shown() }, ACTOR);
     expect(noted).toMatchObject({ ok: true, value: { verificationNote: 'Eski not' } });
 
     // Only the date changes: the note is not in the request at all, so the store keeps it.
-    const kept = await setRegionalProgramLink({ programId: fixtureId, officialUrl: url, verifiedAt: day, verifiedHttpStatus: 200 }, ACTOR);
+    const kept = await setRegionalProgramLink({ programId: fixtureId, officialUrl: url, verifiedAt: day, verifiedHttpStatus: 200, expected: await shown() }, ACTOR);
     expect(kept).toMatchObject({ ok: true, value: { verificationNote: 'Eski not', lastVerifiedAt: day } });
     const keptAudit = await admin.auditEvent.findFirstOrThrow({
       where: { type: REGIONAL_PROGRAM_AUDIT.linkChanged, target: FIXTURE_KEY, actorId: ACTOR },
@@ -267,7 +274,7 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
     });
     expect(keptAudit.data).toMatchObject({ from: { verificationNote: 'Eski not' }, to: { verificationNote: 'Eski not' } });
 
-    const cleared = await setRegionalProgramLink({ programId: fixtureId, officialUrl: url, verifiedAt: day, verifiedHttpStatus: 200, verificationNote: null }, ACTOR);
+    const cleared = await setRegionalProgramLink({ programId: fixtureId, officialUrl: url, verifiedAt: day, verifiedHttpStatus: 200, verificationNote: null, expected: await shown() }, ACTOR);
     expect(cleared).toMatchObject({ ok: true, value: { verificationNote: null } });
     const clearedAudit = await admin.auditEvent.findFirstOrThrow({
       where: { type: REGIONAL_PROGRAM_AUDIT.linkChanged, target: FIXTURE_KEY, actorId: ACTOR },
@@ -559,7 +566,7 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
   });
 
   test('two concurrent unpublish calls write one audit row (NG-638 Ö-5)', async () => {
-    await setRegionalProgramLink({ programId: fixtureId, officialUrl: 'https://x.gov.tr/destek', verifiedAt: NOW, verifiedHttpStatus: 200 }, ACTOR);
+    await setRegionalProgramLink({ programId: fixtureId, officialUrl: 'https://x.gov.tr/destek', verifiedAt: NOW, verifiedHttpStatus: 200, expected: await shown() }, ACTOR);
     expect(await setRegionalProgramPublished({ programId: fixtureId, published: true }, ACTOR)).toMatchObject({ ok: true });
     const before = await auditOf(REGIONAL_PROGRAM_AUDIT.publishedChanged, FIXTURE_KEY);
     const results = await raceAgainst(
@@ -571,27 +578,44 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
     expect((await auditOf(REGIONAL_PROGRAM_AUDIT.publishedChanged, FIXTURE_KEY)).length - before.length).toBe(1);
   });
 
-  test('two concurrent link changes: the second audit row records the value the first one wrote (NG-638 Ö-5)', async () => {
+  test('two concurrent link changes from the same screen: one is written, the other is refused under the lock and writes no audit row (NG-638 Ö-5, NG-650)', async () => {
     const first = 'https://x.gov.tr/ng635-a';
     const second = 'https://x.gov.tr/ng635-b';
     const before = await auditOf(REGIONAL_PROGRAM_AUDIT.linkChanged, FIXTURE_KEY);
-    await raceAgainst(
+    // Both saves were drawn from the same stored values, read before the race.
+    const seen = await shown();
+    const results = await raceAgainst(
       lockProgramRowInTx(fixtureId),
       () =>
         Promise.all([
-          setRegionalProgramLink({ programId: fixtureId, officialUrl: first, verifiedAt: NOW, verifiedHttpStatus: 200 }, ACTOR),
-          setRegionalProgramLink({ programId: fixtureId, officialUrl: second, verifiedAt: NOW, verifiedHttpStatus: 200 }, ACTOR),
+          setRegionalProgramLink({ programId: fixtureId, officialUrl: first, verifiedAt: NOW, verifiedHttpStatus: 200, expected: seen }, ACTOR),
+          setRegionalProgramLink({ programId: fixtureId, officialUrl: second, verifiedAt: NOW, verifiedHttpStatus: 200, expected: seen }, ACTOR),
         ])
     );
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.filter((r) => !r.ok)).toEqual([{ ok: false, error: 'concurrent_change', programId: fixtureId }]);
     const added = (await auditOf(REGIONAL_PROGRAM_AUDIT.linkChanged, FIXTURE_KEY)).filter((r) => !before.some((b) => b.id === r.id));
     const links = added.map((r) => r.data as { from: { officialUrl: string | null }; to: { officialUrl: string } });
-    expect(links).toHaveLength(2);
-    // Exactly one row starts from the value before the race (set by the publish test); the other starts from the value the first wrote.
-    const beforeRace = 'https://x.gov.tr/destek';
-    expect(links.filter((l) => l.from.officialUrl === beforeRace)).toHaveLength(1);
-    const writer = links.find((l) => l.from.officialUrl === beforeRace);
-    const next = links.find((l) => l !== writer);
-    expect(next?.from.officialUrl).toBe(writer?.to.officialUrl);
+    expect(links).toHaveLength(1);
+    expect(links[0]?.from.officialUrl).toBe(seen.officialUrl);
+  });
+
+  test('NG-650: a save drawn from values another admin has since replaced is refused, writes nothing, and keeps the other admin\'s note', async () => {
+    const drawn = await shown();
+    const other = 'https://x.gov.tr/ng650-diger';
+    expect(
+      await setRegionalProgramLink({ programId: fixtureId, officialUrl: other, verifiedAt: NOW, verifiedHttpStatus: 200, verificationNote: 'Diğer yöneticinin notu', expected: await shown() }, ACTOR)
+    ).toMatchObject({ ok: true, value: { officialUrl: other } });
+    const auditBefore = (await auditOf(REGIONAL_PROGRAM_AUDIT.linkChanged, FIXTURE_KEY)).length;
+
+    const stale = await setRegionalProgramLink(
+      { programId: fixtureId, officialUrl: 'https://x.gov.tr/ng650-benim', verifiedAt: NOW, verifiedHttpStatus: 200, verificationNote: 'Benim notum', expected: drawn },
+      ACTOR
+    );
+    expect(stale).toEqual({ ok: false, error: 'concurrent_change', programId: fixtureId });
+    const row = await admin.regionalProgram.findUniqueOrThrow({ where: { id: fixtureId } });
+    expect(row).toMatchObject({ officialUrl: other, verificationNote: 'Diğer yöneticinin notu' });
+    expect((await auditOf(REGIONAL_PROGRAM_AUDIT.linkChanged, FIXTURE_KEY)).length).toBe(auditBefore);
   });
 });
 
