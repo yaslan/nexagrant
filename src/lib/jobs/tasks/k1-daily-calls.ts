@@ -6,7 +6,8 @@ import { SediaAdapter } from '@/lib/adapters/sedia';
 import { EurostarsAdapter } from '@/lib/adapters/eurostars';
 import { TubitakAdapter } from '@/lib/adapters/tubitak';
 import type { AdapterResult, BaseTopic } from '@/lib/adapters/schemas/common';
-import { recordAlert } from '@/lib/observability/system-alert';
+import { K1_FETCH_RETRY } from '@/lib/adapters/fetch-retry';
+import { ALERT_DEDUPE_KEY_KEY, recordAlert, resolveAlerts } from '@/lib/observability/system-alert';
 import { enqueueJob } from '../enqueue';
 import {
   TOPIC_CHANGE_SELECT,
@@ -136,9 +137,9 @@ function dedupeByIdentifier(topics: BaseTopic[]): {
 export const k1DailyCallsTask = defineJob('k1-daily-calls', async ({ helpers }): Promise<K1DailyCallsOutput> => {
   // No step memo under graphile-worker: a retry fetches all three sources
   // again. The upsert is idempotent, so that costs time, not data (ADR-0008 §6.2).
-  const sedia = await new SediaAdapter().fetchSediaTopics();
-  const eurostars = await new EurostarsAdapter().fetchEurostarsTopics();
-  const tubitak = await new TubitakAdapter().fetchTubitakTopics();
+  const sedia = await new SediaAdapter().fetchSediaTopics(K1_FETCH_RETRY);
+  const eurostars = await new EurostarsAdapter().fetchEurostarsTopics(K1_FETCH_RETRY);
+  const tubitak = await new TubitakAdapter().fetchTubitakTopics(K1_FETCH_RETRY);
   // NG-423: the never-ok check reads known_since on the worker's connection (fabrika_jobs), not Prisma.
   return syncK1Topics([sedia, eurostars, tubitak] as AdapterResult<BaseTopic>[], {
     scheduledSince: scheduledSinceFrom(helpers),
@@ -198,6 +199,19 @@ export async function syncK1Topics(
       message: `K1 source "${s.source}" failed: ${s.reason ?? 'unknown reason'}`,
       meta: { source: s.source, reason: s.reason },
       dedupeKey: `k1:source-failed:${s.source}`,
+    });
+  }
+
+  // NG-639: a source that answered closes its own open failure alerts, the job's and the
+  // adapter's. Another source's failure, a schema drift or a duplicate alert stays open.
+  for (const s of sources.filter((s) => s.status === 'ok')) {
+    await resolveAlerts({
+      source: 'k1_daily_calls',
+      meta: { [ALERT_DEDUPE_KEY_KEY]: `k1:source-failed:${s.source}` },
+    });
+    await resolveAlerts({
+      source: `${s.source}_adapter`,
+      meta: { [ALERT_DEDUPE_KEY_KEY]: `${s.source}:fetch-failed` },
     });
   }
 

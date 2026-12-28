@@ -4,8 +4,9 @@
  *
  *   NG_ROLE_FORBIDDEN       — the member's role does not carry the action (`can`, src/lib/rbac.ts);
  *   NG_MODULE_CLOSED        — the module behind the feature (NG_FEATURE_MODULE) is not open;
- *   NG_FEATURE_NOT_IN_PLAN  — the tenant's NexaGrant plan does not grant the feature (a trial
- *                             past its end already counts as its end plan).
+ *   NG_FEATURE_NOT_IN_PLAN  — neither the tenant's NexaGrant plan (a trial past its end already
+ *                             counts as its end plan) nor its platform plan grants the feature
+ *                             (NG-639, platform-features.ts).
  *
  * K-584603 = A: only a tenant with an `NgSubscription` row is a NexaGrant tenant. One without a
  * row passes (`enrolled: false`) whatever the member's role; the route's own role, module and

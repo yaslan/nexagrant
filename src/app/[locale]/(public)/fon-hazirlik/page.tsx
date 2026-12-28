@@ -1,9 +1,13 @@
 import React from 'react';
 import { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
+import { loadPublishedAgencies } from '@/lib/readiness/published-agencies';
 import { READINESS_ORG_TYPES } from '@/lib/readiness/score';
 import { parseShareQuery, readinessPath } from '@/lib/readiness/share';
 import ReadinessCheck from './readiness-check';
+
+/** The agency list is read per request: an unpublished agency is gone on the next load (NG-636). */
+export const dynamic = 'force-dynamic';
 
 export async function generateMetadata({
   params,
@@ -41,11 +45,12 @@ export default async function FonHazirlikPage({
     { get: (name) => (typeof query[name] === 'string' ? query[name] : null) },
     READINESS_ORG_TYPES,
   );
+  const agencies = await loadPublishedAgencies();
 
   return (
     <div className="flex-1 flex flex-col bg-background text-ink">
       <main id="main" className="flex-1 max-w-3xl mx-auto w-full px-edge sm:px-4 py-8 sm:py-12">
-        <ReadinessCheck locale={locale} shared={shared} />
+        <ReadinessCheck locale={locale} shared={shared} agencies={agencies} />
       </main>
     </div>
   );

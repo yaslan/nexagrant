@@ -17,6 +17,9 @@
  *                          tenant's credit lock, before the provider is called. A call in flight
  *                          counts too (NG-271): the check takes an `NgAiQuotaHold`, the call's
  *                          usage row replaces it, a call that delivers nothing gives it back.
+ *                          NG-639: a tenant on a live platform plan (Basic and up, whoever put it
+ *                          there) has no count: that plan sells AI by monthly credits, and
+ *                          `generateCompletion` already refuses a call the credits do not cover.
  *   - eligibility_check  — the Ücretsiz Kontrol monthly allowance has no product route yet
  *                          (bindings.ts, NG_UNBOUND_FEATURES); `ngLimitAllows` is the decision it
  *                          will use, nothing counts it today.
@@ -26,12 +29,14 @@
  */
 import type { TenantTx } from '@/lib/db';
 import { env } from '@/lib/env';
+import { getEntitlements } from '@/lib/billing';
 import { lockTenantSeats, seatInvitationRole, seatMembershipWhere } from '@/lib/billing/seat-limit';
 import { EMBEDDING_MODEL_PREFIX } from '@/lib/llm-embedding-model';
 import { requireActionId } from '@/lib/required-id';
 import { NG_PLAN_LIMIT_REACHED } from './codes';
 import { featureLimit, type NgFeatureLimit } from './entitlement';
 import type { NgFeatureKey } from './features';
+import { platformPlanMetersAi } from './platform-features';
 import { readNgBillingState, type NgBillingState } from './repository';
 
 const ISTANBUL = 'Europe/Istanbul';
@@ -102,6 +107,13 @@ function counterLimit(l: NgFeatureLimit): number | null {
   return l.granted ? l.limit : 0;
 }
 
+/** The monthly AI writing limit in force: the NexaGrant plan's, or none on a live platform plan (NG-639). */
+async function aiWritingLimit(tx: TenantTx, tenantId: string, state: NgBillingState): Promise<NgFeatureLimit> {
+  const limit = featureLimit(state.entitlement, 'ai_writing_monthly');
+  if (limit.granted && limit.limit === null) return limit;
+  return platformPlanMetersAi(await getEntitlements(tenantId, tx)) ? { granted: true, limit: null } : limit;
+}
+
 async function countSeats(tx: TenantTx, tenantId: string, at: Date, exceptEmail?: string): Promise<number> {
   // Sequential: one connection holds this transaction.
   const members = await tx.membership.count({ where: seatMembershipWhere(tenantId) });
@@ -142,7 +154,7 @@ export async function readNgUsage(
     seats: { used: seats, limit: counterLimit(featureLimit(s.entitlement, 'seats')) },
     aiWritingMonthly: {
       used: ai.used,
-      limit: counterLimit(featureLimit(s.entitlement, 'ai_writing_monthly')),
+      limit: counterLimit(await aiWritingLimit(tx, tenantId, s)),
       periodStart: ai.periodStart,
     },
   };
@@ -167,13 +179,13 @@ export const NG_AI_HOLD_TTL_MS = 15 * 60_000;
  * removed stops counting at `expiresAt` ({@link NG_AI_HOLD_TTL_MS}) and is deleted here.
  *
  * Returns undefined, and takes no hold, when nothing is counted: a tenant without a NexaGrant row
- * or a plan with no AI limit.
+ * a plan with no AI limit, or a tenant whose platform plan meters AI by credits (NG-639).
  */
 export async function assertNgAiQuota(tx: TenantTx, tenantId: string, now?: Date): Promise<string | undefined> {
   const at = now ?? new Date();
   const state = await readNgBillingState(tx, tenantId, at);
   if (state.source !== 'subscription') return undefined;
-  const limit = featureLimit(state.entitlement, 'ai_writing_monthly');
+  const limit = await aiWritingLimit(tx, tenantId, state);
   if (limit.granted && limit.limit === null) return undefined;
   // The deleteMany below must never lose its tenant filter.
   requireActionId(tenantId, 'tenantId');

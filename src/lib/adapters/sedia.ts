@@ -1,6 +1,7 @@
 import { logger } from '../logger';
 import { dedupeDeadlineStages } from '../call-deadline-stages';
 import { createAdapterAlert, reportSchemaDrift } from './alerts';
+import { UpstreamHttpError, withFetchRetry, type FetchRetryOptions } from './fetch-retry';
 import {
   type AdapterResult,
   adapterError,
@@ -55,7 +56,8 @@ export const SEDIA_TIMEOUT_MS = 10_000;
  */
 export const SEDIA_STABLE_SORT = { field: 'identifier', order: 'ASC' } as const;
 
-export interface SediaSearchOptions {
+/** `attempts` and `backoffMs` apply to each page; without them a page is tried once. */
+export interface SediaSearchOptions extends Pick<FetchRetryOptions, 'attempts' | 'backoffMs'> {
   text?: string;
   pageSize?: number;
   maxPages?: number;
@@ -332,6 +334,8 @@ export class SediaAdapter {
       enrichFromTopicDetails = false,
       maxDetailFetches = 25,
       timeoutMs = SEDIA_TIMEOUT_MS,
+      attempts,
+      backoffMs,
       signal,
     } = options;
 
@@ -386,17 +390,22 @@ export class SediaAdapter {
 
         // A timeout ends up in the catch below like any other transport error:
         // pagination stops and the pages already read are returned.
-        const pageTimeout = AbortSignal.timeout(timeoutMs);
-        const response = await fetch(searchUrl, {
-          method: 'POST',
-          body: formData,
-          signal: signal ? AbortSignal.any([pageTimeout, signal]) : pageTimeout,
-        });
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
-
-        const data: unknown = await response.json();
+        // The timeout is per try, so a retried page gets its full time again.
+        const data = await withFetchRetry(
+          `SediaAdapter page ${pageNumber}`,
+          async (): Promise<unknown> => {
+            const pageTimeout = AbortSignal.timeout(timeoutMs);
+            const response = await fetch(searchUrl, {
+              method: 'POST',
+              body: formData,
+              signal: signal ? AbortSignal.any([pageTimeout, signal]) : pageTimeout,
+            });
+            if (!response.ok) throw new UpstreamHttpError(response.status, response.statusText);
+            return response.json();
+          },
+          { attempts, backoffMs },
+          signal
+        );
 
         // Envelope check — a failure here is a real API contract change.
         const envelope = SediaSearchEnvelopeSchema.safeParse(data);
