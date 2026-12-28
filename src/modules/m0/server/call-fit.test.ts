@@ -329,6 +329,21 @@ describe('pageOf / parsePaging', () => {
     expect(pageOf([1, 2], 9, 2).items).toEqual([]);
   });
 
+  // NG-648 D-1: the live walk runs at pageSize 50 and may never reach a page boundary, so the boundary is
+  // pinned here, without a database: walking pages 1..4 of 20 rows at pageSize 5 must give every row once.
+  it('walking pages 1..4 of 20 rows at pageSize 5 gives every row once, in order', () => {
+    const all = Array.from({ length: 20 }, (_, i) => `T-${String(i).padStart(2, '0')}`);
+    expect(all.length).toBeGreaterThanOrEqual(20);
+    const walked: string[] = [];
+    for (let p = 1; p <= 4; p++) {
+      const page = pageOf(all, p, 5);
+      expect(page.items).toHaveLength(5);
+      walked.push(...page.items);
+    }
+    expect(walked).toEqual(all);
+    expect(new Set(walked).size).toBe(20);
+  });
+
   it('accepts plain positive integers only', () => {
     expect(parsePaging('2', '10')).toEqual({ ok: true, page: 2, pageSize: 10 });
     expect(parsePaging(null, null)).toEqual({ ok: true, page: 1, pageSize: 20 });

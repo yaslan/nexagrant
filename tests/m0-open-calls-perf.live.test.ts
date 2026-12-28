@@ -239,6 +239,12 @@ describe('GET /api/m0/open-calls under load (live, real HTTP, NG-648)', () => {
       const t1 = performance.now();
       const scored = scoreOpenCalls(gate.profile, calls, new Date().toISOString());
       const scoreMs = performance.now() - t1;
+      // NG-648 N-2: the stability check looks at this run's own rows only. Their scores depend on the call
+      // alone, so they match in every run whatever the other suites write in between.
+      const ownScored = scored.items
+        .filter((i) => i.identifier.startsWith(RUN))
+        .map((i) => [i.identifier, i.score, i.status, i.recommended, i.countedCriteria]);
+      const ownScoredSha256 = createHash('sha256').update(JSON.stringify(ownScored)).digest('hex');
 
       // Two pages over HTTP. The second page is sent together with a cheap request.
       const monitor = monitorEventLoopDelay({ resolution: 1 });
@@ -287,6 +293,8 @@ describe('GET /api/m0/open-calls under load (live, real HTTP, NG-648)', () => {
         totalPages: first.body.totalPages as number,
         recommendedCount: first.body.recommendedCount as number,
         page2_sha256: pageHash,
+        own_scored_sha256: ownScoredSha256,
+        own_scored_count: ownScored.length,
       });
     }
 
@@ -308,26 +316,16 @@ describe('GET /api/m0/open-calls under load (live, real HTTP, NG-648)', () => {
       distinct_page2_hashes: new Set(runs.map((x) => x.page2_sha256)).size,
       snapshots: new Set(runs.map((x) => `${x.total}/${x.page2_total}`)).size,
     };
-    // Same snapshot, same page: the hashes are compared per snapshot (the pair of totals the run saw), not across
-    // runs that saw different catalogues. The other suites change the catalogue at most twice during these runs, so
-    // at least two runs share a snapshot and the check is not empty.
-    const bySnapshot = new Map<string, { hashes: Set<unknown>; runs: number }>();
-    for (const x of runs) {
-      const key = `${x.total}/${x.page2_total}`;
-      const g = bySnapshot.get(key) ?? { hashes: new Set<unknown>(), runs: 0 };
-      g.hashes.add(x.page2_sha256);
-      g.runs += 1;
-      bySnapshot.set(key, g);
-    }
-    const largestSnapshot = Math.max(...[...bySnapshot.values()].map((g) => g.runs));
     console.log(`NG648_PERF ${JSON.stringify(summary)}`);
     if (LABEL) {
       const dir = join(dirname(fileURLToPath(import.meta.url)), '../scripts/m0-measure/results-ng648');
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, `live-${LABEL}.json`), JSON.stringify({ label: LABEL, summary, runs }, null, 2));
     }
-    // Stable input, stable output: within one snapshot, the same page 2 in every run that saw it.
-    expect(largestSnapshot).toBeGreaterThanOrEqual(2);
-    for (const g of bySnapshot.values()) expect(g.hashes.size).toBe(1);
+    // Stable input, stable output: this run's own rows score the same in every run. The HTTP page 2 is not compared:
+    // it moves with the catalogue the other suites write to, so a check on it can be red without any fault here.
+    expect(runs).toHaveLength(RUNS);
+    for (const x of runs) expect(x.own_scored_count).toBe(topicCount);
+    expect(new Set(runs.map((x) => x.own_scored_sha256)).size).toBe(1);
   }, 600_000);
 });
