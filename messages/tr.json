@@ -2858,7 +2858,7 @@
     "resultsCount": "Toplam {count} çağrı bulundu ({page}. sayfa)",
     "resultsCountUpTo": "En fazla {count} çağrı ({page}. sayfa; son tarihi geçenler listeden çıkarıldı)",
     "resultsCountPartial": "{count} çağrı gösteriliyor ({page}. sayfa; liste eksik)",
-    "listPartialNote": "Liste eksik: SEDIA'nın bütün sayfaları alınamadı, sonuçlar tam değil. Sayfayı yenileyip tekrar deneyin.",
+    "listPartialNote": "Liste eksik: SEDIA'nın tüm sayfaları alınamadı, sonuçlar tam değil. Sayfayı yenileyip tekrar deneyin.",
     "windowNote": "İlk {count, number} sonuç gösteriliyor, aramayı daraltın.",
     "translationPartial": "Devamı İngilizce: çeviri kotası, uzunluk sınırı ya da zaman aşımı nedeniyle bazı metinler özgün dilde gösteriliyor.",
     "sortRelevanceReset": "Alaka sırasına dön",

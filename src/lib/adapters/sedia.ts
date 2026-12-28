@@ -529,37 +529,41 @@ export class SediaAdapter {
           if (!(await takePage(pageNumber, outcome.read))) break;
         }
       } else {
-        // Parallel (the calls route's whole walk, NG-641 B1). The first page's total says how many pages
+        // Parallel (the calls route's whole walk, NG-641 B1, B3). The first page's total says how many pages
         // exist, so the rest are asked for `concurrency` at a time. Results are still taken in page order,
-        // so a topic listed twice keeps the same winner as the sequential walk. The first failed page stops
-        // every page not yet started, and its error is kept as the walk's error.
+        // so a topic listed twice keeps the same winner as the sequential walk.
+        // A failed page is asked once more while the caller's signal (the request budget) allows it. A page
+        // that still fails is recorded under its own number and skipped; the readable pages around it are
+        // kept. Nothing in flight is cancelled by a failure: only the caller's signal stops a request.
         const knownPages =
           first.read.totalResults === undefined ? 0 : Math.ceil(first.read.totalResults / pageSize);
         const lastPage = Math.min(startPage + maxPages - 1, startPage + knownPages - 1);
         const pages: number[] = [];
         for (let pageNumber = startPage + 1; pageNumber <= lastPage; pageNumber++) pages.push(pageNumber);
 
-        const stop = new AbortController();
-        const pageSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
         const outcomes = new Map<number, Outcome>();
         let next = 0;
         const worker = async (): Promise<void> => {
           while (next < pages.length) {
             const pageNumber = pages[next++]!;
-            const outcome = await readOne(pageNumber, pageSignal);
+            let outcome = await readOne(pageNumber, signal);
+            if (!outcome.ok && !signal?.aborted) outcome = await readOne(pageNumber, signal);
             outcomes.set(pageNumber, outcome);
-            if (!outcome.ok) stop.abort();
           }
         };
         await Promise.all(Array.from({ length: Math.min(concurrency, pages.length) }, worker));
 
         for (const pageNumber of pages) {
           const outcome = outcomes.get(pageNumber);
-          if (!outcome) break;
+          if (!outcome) {
+            errors.push(`Page ${pageNumber} not fetched`);
+            continue;
+          }
           if (!outcome.ok) {
             errors.push(outcome.message);
-            break;
+            continue;
           }
+          // An empty page is the end of the results: nothing after it is taken.
           if (!(await takePage(pageNumber, outcome.read))) break;
         }
       }
