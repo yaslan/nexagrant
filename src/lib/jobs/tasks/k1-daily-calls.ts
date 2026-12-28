@@ -102,10 +102,12 @@ function toSourceResult(result: AdapterResult<BaseTopic>): K1SourceResult {
  * between the two bodies forever. Measured on 2026-09-07: two identifiers,
  * +4 `RawFetch` rows per pair of runs, growing without bound.
  *
- * Last-one-wins is deliberate — it is exactly what the un-deduplicated loop
- * already persisted, so no `Topic` content changes. Which of the two bodies is
- * the *right* one is an adapter question (src/lib/adapters/sedia.ts); this job
- * only stops the duplicate from compounding and names the ids in an alert.
+ * Across the three sources the last record wins. SEDIA's own duplicate copies
+ * are settled earlier, in the adapter (`pickFreshestRows`, src/lib/adapters/sedia.ts,
+ * NG-647): the freshest valid copy is the one that arrives here, and the number of
+ * copies it left out is logged by the adapter (`duplicatesDropped`). So this alert
+ * fires for a duplicate across sources, not for SEDIA's own copies. This job only
+ * stops a duplicate from compounding and names the ids in an alert.
  */
 function dedupeByIdentifier(topics: BaseTopic[]): {
   topics: BaseTopic[];

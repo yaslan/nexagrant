@@ -77,6 +77,8 @@ export class SediaCircuitBreaker {
       topics: [],
       schemaDrift: [],
       errors: ['SEDIA Circuit Breaker is OPEN: Upstream API temporarily unavailable due to network failures'],
+      rowsRead: 0,
+      duplicatesDropped: 0,
     };
 
     return this.execute(() => adapter.searchSedia(options), fallbackResult);

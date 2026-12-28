@@ -73,6 +73,59 @@ export const K1_SEDIA_TOTAL_BUDGET_MS = 15 * 60_000;
  */
 export const SEDIA_STABLE_SORT = { field: 'identifier', order: 'ASC' } as const;
 
+/** Identifier of one raw SEDIA row (`metadata.identifier[0]`), or null when SEDIA sends none. */
+function rawIdentifier(item: unknown): string | null {
+  const meta = rawMetadata(item);
+  const value = meta?.identifier;
+  const first = Array.isArray(value) ? value[0] : value;
+  return typeof first === 'string' && first !== '' ? first : null;
+}
+
+/** `metadata` of one raw SEDIA row, when it is an object. */
+function rawMetadata(item: unknown): Record<string, unknown> | null {
+  if (typeof item !== 'object' || item === null) return null;
+  const meta = (item as { metadata?: unknown }).metadata;
+  return typeof meta === 'object' && meta !== null ? (meta as Record<string, unknown>) : null;
+}
+
+/**
+ * SEDIA's `esDA_IngestDate` of one raw row as epoch ms, or null. SEDIA writes the offset without a
+ * colon (`+0200`), which `Date.parse` may not read, so it is turned into `+02:00` first.
+ */
+function rawIngestedAt(item: unknown): number | null {
+  const value = rawMetadata(item)?.esDA_IngestDate;
+  const first = Array.isArray(value) ? value[0] : value;
+  if (typeof first !== 'string') return null;
+  const t = Date.parse(first.replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
+  return Number.isNaN(t) ? null : t;
+}
+
+/**
+ * One raw row per identifier (NG-647). SEDIA can hold two copies of one topic: a 2022 copy and the
+ * copy the portal shows, ingested later. The copy ingested last wins, wherever the copies sit in the
+ * walk (`searchSedia` calls this once over all pages). A dated copy beats an undated one; two copies
+ * with the same date, or two undated ones, keep the later row (the order the walk read them in, which
+ * is page order). Rows without an identifier and the order of the kept rows are left as they were.
+ */
+export function pickFreshestRows(items: readonly unknown[]): unknown[] {
+  const winner = new Map<string, number>();
+  items.forEach((item, index) => {
+    const id = rawIdentifier(item);
+    if (id === null) return;
+    const prev = winner.get(id);
+    if (prev === undefined) {
+      winner.set(id, index);
+      return;
+    }
+    const before = rawIngestedAt(items[prev]);
+    const after = rawIngestedAt(item);
+    const takeNew = before === null ? true : after !== null && after >= before;
+    if (takeNew) winner.set(id, index);
+  });
+  const keep = new Set(winner.values());
+  return items.filter((item, index) => rawIdentifier(item) === null || keep.has(index));
+}
+
 /** `attempts` and `backoffMs` apply to each page; without them a page is tried once. */
 export interface SediaSearchOptions extends Pick<FetchRetryOptions, 'attempts' | 'backoffMs'> {
   text?: string;
@@ -155,6 +208,13 @@ export interface SediaSearchResult {
   schemaDrift: string[];
   /** Transport/parse errors that stopped pagination early. */
   errors: string[];
+  /**
+   * Raw rows read across the pages, before a duplicate identifier is settled (NG-647 B-1). A read is
+   * whole when this holds every row SEDIA counted, so one topic listed twice is not a gap.
+   */
+  rowsRead: number;
+  /** Duplicate copies left out because a fresher copy of the same identifier was read (NG-647 B-3). */
+  duplicatesDropped: number;
 }
 
 function firstOf(value: unknown): string | undefined {
@@ -376,6 +436,7 @@ export class SediaAdapter {
     const now = new Date();
     let totalResults = 0;
     let detailFetches = 0;
+    let duplicatesDropped = 0;
 
     interface PageRead {
       rawResults: unknown[];
@@ -471,8 +532,12 @@ export class SediaAdapter {
       }
     };
 
-    // Turns one page into topics, in page order. Returns false when the walk stops here (an empty page).
-    const takePage = async (pageNumber: number, read: PageRead): Promise<boolean> => {
+    // Raw rows of the walk, in page order. They are turned into topics only after the last page, so a
+    // duplicate identifier is settled across all pages, not within one (NG-647).
+    const collected: unknown[] = [];
+
+    // Takes one page's rows in page order. Returns false when the walk stops here (an empty page).
+    const takePage = (pageNumber: number, read: PageRead): boolean => {
       schemaDrift.push(...read.drift);
       // The total is the same on every page, so the first page read supplies it.
       // With a startPage above 1 that is not page 1 (FO-42).
@@ -484,47 +549,38 @@ export class SediaAdapter {
         logger.info(`[SediaAdapter] No results on page ${pageNumber}, stopping pagination`);
         return false;
       }
-
-      for (const item of read.rawResults) {
-        const shape = SediaRawResultSchema.safeParse(item);
-        if (!shape.success) {
-          schemaDrift.push(
-            `result missing required metadata: ${shape.error.issues
-              .slice(0, 2)
-              .map((i) => i.path.join('.'))
-              .join(', ')}`
-          );
-          continue;
-        }
-
-        try {
-          const topic = this.normalizeResult(shape.data as Record<string, unknown>, now);
-
-          if (
-            enrichFromTopicDetails &&
-            !topic.description &&
-            detailFetches < maxDetailFetches
-          ) {
-            detailFetches++;
-            const details = await this.fetchTopicDetails(topic.identifier);
-            if (details?.description) topic.description = details.description;
-            if (details?.eligibility?.restricted && !topic.eligibility.restricted) {
-              topic.eligibility = details.eligibility;
-            }
-          }
-
-          topics.push(topic);
-        } catch (itemErr) {
-          errors.push(`Topic normalize error: ${errorMessage(itemErr)}`);
-        }
-      }
+      collected.push(...read.rawResults);
       return true;
+    };
+
+    // One settled raw row → one topic. Normalize errors are recorded, not thrown. A row that fails the
+    // shape check never gets here: it was recorded as drift before the duplicates were settled.
+    const takeRow = async (item: unknown): Promise<void> => {
+      const shape = SediaRawResultSchema.safeParse(item);
+      if (!shape.success) return;
+
+      try {
+        const topic = this.normalizeResult(shape.data as Record<string, unknown>, now);
+
+        if (enrichFromTopicDetails && !topic.description && detailFetches < maxDetailFetches) {
+          detailFetches++;
+          const details = await this.fetchTopicDetails(topic.identifier);
+          if (details?.description) topic.description = details.description;
+          if (details?.eligibility?.restricted && !topic.eligibility.restricted) {
+            topic.eligibility = details.eligibility;
+          }
+        }
+
+        topics.push(topic);
+      } catch (itemErr) {
+        errors.push(`Topic normalize error: ${errorMessage(itemErr)}`);
+      }
     };
 
     const first = await readOne(startPage, signal);
     if (!first.ok) {
       errors.push(first.message);
-    } else if ((await takePage(startPage, first.read)) && maxPages > 1) {
+    } else if (takePage(startPage, first.read) && maxPages > 1) {
       if (concurrency <= 1) {
         // Sequential (K1): one page after another until an empty page, an error or maxPages.
         for (let pageNumber = startPage + 1; pageNumber < startPage + maxPages; pageNumber++) {
@@ -533,7 +589,7 @@ export class SediaAdapter {
             errors.push(outcome.message);
             break;
           }
-          if (!(await takePage(pageNumber, outcome.read))) break;
+          if (!takePage(pageNumber, outcome.read)) break;
         }
       } else {
         // Parallel (the calls route's whole walk, NG-641 B1, B3). The first page's total says how many pages
@@ -574,9 +630,33 @@ export class SediaAdapter {
             continue;
           }
           // An empty page is the end of the results: nothing after it is taken.
-          if (!(await takePage(pageNumber, outcome.read))) break;
+          if (!takePage(pageNumber, outcome.read)) break;
         }
       }
+    }
+
+    // A row that fails the shape check is recorded as drift and left out BEFORE a duplicate is settled,
+    // so a broken newest copy cannot hide an older valid copy of the same topic (NG-647 B-2).
+    const valid: unknown[] = [];
+    for (const item of collected) {
+      const shape = SediaRawResultSchema.safeParse(item);
+      if (!shape.success) {
+        schemaDrift.push(
+          `result missing required metadata: ${shape.error.issues
+            .slice(0, 2)
+            .map((i) => i.path.join('.'))
+            .join(', ')}`
+        );
+        continue;
+      }
+      valid.push(item);
+    }
+
+    // Settled once, over every page: a topic that SEDIA sent twice keeps its freshest valid copy (NG-647).
+    const settled = pickFreshestRows(valid);
+    duplicatesDropped = valid.length - settled.length;
+    for (const item of settled) {
+      await takeRow(item);
     }
 
     if (errors.length > 0) {
@@ -585,9 +665,21 @@ export class SediaAdapter {
       });
     }
 
-    logger.info(`[SediaAdapter] Total fetched: ${topics.length} topics from start page ${startPage}`);
+    logger.info(
+      `[SediaAdapter] Total fetched: ${topics.length} topics from start page ${startPage}; ` +
+        `${duplicatesDropped} duplicate copie(s) dropped in favour of the freshest copy`
+    );
 
-    return { totalResults, pageNumber: startPage, pageSize, topics, schemaDrift, errors };
+    return {
+      totalResults,
+      pageNumber: startPage,
+      pageSize,
+      topics,
+      schemaDrift,
+      errors,
+      rowsRead: collected.length,
+      duplicatesDropped,
+    };
   }
 
   /**

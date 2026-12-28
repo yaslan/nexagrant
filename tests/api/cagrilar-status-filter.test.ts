@@ -54,6 +54,7 @@ function sedia(topics: unknown[]) {
     pageNumber: 1,
     pageSize: 20,
     topics,
+    rowsRead: topics.length,
     schemaDrift: [],
     errors: [],
   };

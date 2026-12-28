@@ -38,7 +38,7 @@ const topic = (identifier: string) => ({
 });
 
 function walk(topics: unknown[], totalResults: number, errors: string[] = []) {
-  return { totalResults, pageNumber: 1, pageSize: 100, topics, schemaDrift: [], errors };
+  return { totalResults, pageNumber: 1, pageSize: 100, topics, rowsRead: topics.length, schemaDrift: [], errors };
 }
 
 async function call(query: string) {
@@ -96,6 +96,48 @@ describe('GET /api/cagrilar — whole-list walk (NG-641)', () => {
     expect(body.topics.map((t: { identifier: string }) => t.identifier)).toEqual(['A', 'B']);
   });
 
+  test('SEDIA lists one topic twice: 10 raw rows for 9 topics is whole, not partial, and remembered (NG-647 B-1)', async () => {
+    // rowsRead counts the raw rows before duplicate copies are settled, so the duplicate is not a gap.
+    const nine = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8', 'T9'].map(topic);
+    mocks.searchSedia.mockResolvedValue({
+      totalResults: 10,
+      pageNumber: 1,
+      pageSize: 100,
+      topics: nine,
+      rowsRead: 10,
+      schemaDrift: [],
+      errors: [],
+    });
+    const first = await call('status=OPEN&page=1&limit=20');
+    expect(first.status).toBe(200);
+    expect(first.body.partial).toBe(false);
+    expect(first.body.totalIsUpperBound).toBe(false);
+    expect(first.body.totalResults).toBe(9);
+
+    const second = await call('status=OPEN&page=1&limit=20');
+    expect(second.body.partial).toBe(false);
+    expect(mocks.searchSedia).toHaveBeenCalledTimes(1);
+  });
+
+  test('9 raw rows for SEDIA total 10 with 9 topics is partial and not remembered (NG-647 B-1 counter-case)', async () => {
+    const nine = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8', 'T9'].map(topic);
+    mocks.searchSedia.mockResolvedValue({
+      totalResults: 10,
+      pageNumber: 1,
+      pageSize: 100,
+      topics: nine,
+      rowsRead: 9,
+      schemaDrift: [],
+      errors: [],
+    });
+    const first = await call('status=OPEN&page=1&limit=20');
+    expect(first.body.partial).toBe(true);
+    expect(first.body.totalIsUpperBound).toBe(true);
+
+    await call('status=OPEN&page=1&limit=20');
+    expect(mocks.searchSedia).toHaveBeenCalledTimes(2);
+  });
+
   test('all SEDIA pages failed and nothing came back: 503, not an empty list', async () => {
     mocks.searchSedia.mockResolvedValue(walk([], 0, ['page 1: SEDIA 500']));
     const { status, body } = await call('status=OPEN&page=1&limit=20');
@@ -119,6 +161,7 @@ describe('GET /api/cagrilar — whole-list walk (NG-641)', () => {
       pageNumber: 1,
       pageSize: 100,
       topics: [topic('A'), topic('B'), topic('C')],
+      rowsRead: 3,
       schemaDrift: ['search envelope changed on page 1: totalResults Invalid input'],
       errors: [],
     });
