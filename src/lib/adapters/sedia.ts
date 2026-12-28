@@ -1,8 +1,14 @@
 import { logger } from '../logger';
 import { dedupeDeadlineStages, pickNextDeadline } from '../call-deadline-stages';
+import { brusselsDeadlineToIso } from '../call-deadline-time';
 import { SEDIA_PAGE_SIZE } from '../calls-paging';
 import { createAdapterAlert, reportSchemaDrift } from './alerts';
-import { UpstreamHttpError, withFetchRetry, type FetchRetryOptions } from './fetch-retry';
+import {
+  isRetryableFetchError,
+  UpstreamHttpError,
+  withFetchRetry,
+  type FetchRetryOptions,
+} from './fetch-retry';
 import {
   type AdapterResult,
   adapterError,
@@ -166,14 +172,6 @@ function toArray(value: unknown): string[] {
   return [];
 }
 
-/** SEDIA sends `2027-04-06T00:00:00.000+0000` or a bare `2027-04-06`. */
-function toIsoDeadline(raw: string): string | null {
-  if (!raw) return null;
-  const withTime = raw.includes('T') ? raw : `${raw}T17:00:00Z`;
-  const d = new Date(withTime);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
-}
-
 function toIsoDate(raw: string | undefined | null): string | null {
   if (!raw) return null;
   const d = new Date(raw);
@@ -267,7 +265,7 @@ export class SediaAdapter {
                 plannedOpeningDate = toIsoDate(act.plannedOpeningDate);
               }
               for (const [idx, dStr] of (act.deadlineDates ?? []).entries()) {
-                const at = toIsoDeadline(dStr);
+                const at = brusselsDeadlineToIso(dStr);
                 if (at) deadlines.push({ stage: idx + 1, at, tz: 'Europe/Brussels' });
               }
               const budgets = Object.values(act.budgetYearMap ?? {}).map(
@@ -285,7 +283,7 @@ export class SediaAdapter {
 
     if (deadlines.length === 0) {
       for (const [idx, dStr] of toArray(meta.deadlineDate).entries()) {
-        const at = toIsoDeadline(dStr);
+        const at = brusselsDeadlineToIso(dStr);
         if (at) deadlines.push({ stage: idx + 1, at, tz: 'Europe/Brussels' });
       }
     }
@@ -385,7 +383,8 @@ export class SediaAdapter {
       totalResults?: number;
       drift: string[];
     }
-    type Outcome = { ok: true; read: PageRead } | { ok: false; message: string };
+    /** `retryable` is false for a permanent 4xx: asking the same page again gets the same refusal (NG-644). */
+    type Outcome = { ok: true; read: PageRead } | { ok: false; message: string; retryable: boolean };
 
     // One SEDIA page over HTTP, with retries and the envelope check. Throws on a transport or parse failure.
     const fetchPage = async (pageNumber: number, pageSignal: AbortSignal | undefined): Promise<PageRead> => {
@@ -453,14 +452,22 @@ export class SediaAdapter {
     // One page, never throws: a failure comes back as the message the caller records.
     const readOne = async (pageNumber: number, pageSignal: AbortSignal | undefined): Promise<Outcome> => {
       if (pageSignal?.aborted) {
-        return { ok: false, message: `Page ${pageNumber} not fetched: ${errorMessage(pageSignal.reason)}` };
+        return {
+          ok: false,
+          message: `Page ${pageNumber} not fetched: ${errorMessage(pageSignal.reason)}`,
+          retryable: false,
+        };
       }
       logger.info(`[SediaAdapter] Fetching page ${pageNumber}/${maxPages}, size=${pageSize}`);
       try {
         return { ok: true, read: await fetchPage(pageNumber, pageSignal) };
       } catch (e) {
         logger.error(`[SediaAdapter] Error on page ${pageNumber}:`, e);
-        return { ok: false, message: `Page ${pageNumber} fetch error: ${errorMessage(e)}` };
+        return {
+          ok: false,
+          message: `Page ${pageNumber} fetch error: ${errorMessage(e)}`,
+          retryable: isRetryableFetchError(e),
+        };
       }
     };
 
@@ -547,7 +554,10 @@ export class SediaAdapter {
           while (next < pages.length) {
             const pageNumber = pages[next++]!;
             let outcome = await readOne(pageNumber, signal);
-            if (!outcome.ok && !signal?.aborted) outcome = await readOne(pageNumber, signal);
+            // A permanent 4xx is not asked again (NG-644); 408, 429 and 5xx / network errors are.
+            if (!outcome.ok && outcome.retryable && !signal?.aborted) {
+              outcome = await readOne(pageNumber, signal);
+            }
             outcomes.set(pageNumber, outcome);
           }
         };
