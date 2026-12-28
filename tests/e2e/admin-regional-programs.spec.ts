@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { prisma } from '../../src/lib/db';
 import { ownerDb } from './helpers/owner-db';
@@ -410,5 +410,204 @@ test.describe('bölgesel programlar (NG-637)', () => {
     await page.screenshot({ path: `${SHOTS}/08-tr-390-add-refused.png`, fullPage: false });
     const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).include('[data-testid="rp-agency"]').analyze();
     expect(results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+  });
+
+  /**
+   * NG-637 F-1: the message of an action must be inside the screen even when the button sits at the bottom edge.
+   * A button's top at vh − 36 is the QA case (390×844: y = 808). Messages come from the real server refusals.
+   */
+  const VIEWPORTS = [
+    { name: '390 px', width: 390, height: 844 },
+    { name: 'masaüstü', width: 1440, height: 900 },
+  ] as const;
+  const BUTTON_HEIGHT = 36; // min-h-9
+  const REFUSED_REMOVE = 'Bu il bu ajansa bağlı değil; başka biri değiştirmiş olabilir. Sayfayı yenileyin.';
+  const LINK_TOO_NEW = 'Doğrulama tarihi bugünden sonra olamaz.';
+  const STALE_BULK = 'Eşleme sırasında başka bir değişiklik oldu; hiçbir şey yazılmadı. Önizlemeyi yenileyip tekrar deneyin.';
+
+  /** Scrolls the page until the control's top edge is `y` px from the top of the screen. */
+  async function putTopAt(control: Locator, y: number) {
+    await control.evaluate((el, target) => {
+      window.scrollBy(0, el.getBoundingClientRect().top - target);
+    }, y);
+    // Precondition, not the behaviour under test: a page too short to reach `y` fails here, not later.
+    await expect
+      .poll(async () => Math.abs(((await control.boundingBox()) ?? { y: -1e9 }).y - y), { message: `control top at ${y}px` })
+      .toBeLessThanOrEqual(2);
+  }
+
+  /** The one drawn copy of `text` inside `scope` lies fully inside the screen (the live region is 1 px, so it is skipped). */
+  async function expectDrawnInside(page: Page, scope: Locator, text: string) {
+    // The fix scrolls the message into view with a smooth scroll, so the box is polled until it settles.
+    const vp = page.viewportSize()!;
+    let state = 'pending';
+    await expect
+      .poll(
+        async () => {
+          const drawn = [];
+          for (const el of await scope.getByText(text).all()) {
+            const b = await el.boundingBox();
+            if (b && b.width > 1 && b.height > 1) drawn.push(b);
+          }
+          if (drawn.length !== 1) return `copies=${drawn.length}`;
+          const box = drawn[0]!;
+          state = box.y >= 0 && box.y + box.height <= vp.height ? 'inside' : `outside y=${box.y} bottom=${box.y + box.height}`;
+          return state;
+        },
+        { message: 'one drawn copy of the message, inside the viewport', timeout: 5000 },
+      )
+      .toBe('inside');
+  }
+
+  async function fillLinkForRefusal(bakka: Locator) {
+    const tomorrow = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    await bakka.getByLabel('Resmî destekler sayfası (https://)').fill('https://bakka.gov.tr/destekler/acik-destek-programlari');
+    await bakka.getByLabel('Son doğrulama tarihi (UTC)').fill(tomorrow);
+    await bakka.getByLabel(/HTTP 200 aldığımı/).check();
+  }
+
+  for (const vp of VIEWPORTS) {
+    test(`${vp.name}: a refused add, with the button at the bottom edge, shows its message inside the screen (NG-637 F-1)`, async ({ page }) => {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await drawWithAnkaraUnmapped(page);
+      const mevka = card(page, MEVKA);
+      await expectHydrated(mevka.getByLabel('Ajansa eklenecek il'));
+      await mevka.getByLabel('Ajansa eklenecek il').selectOption(ANKARA);
+      const add = mevka.getByRole('button', { name: 'İl ekle' });
+      await putTopAt(add, vp.height - BUTTON_HEIGHT);
+      await add.click();
+      await expect(mevka.getByRole('status')).toHaveText(ANKARA_TAKEN_MSG);
+      await expectDrawnInside(page, mevka, ANKARA_TAKEN_MSG);
+    });
+
+    test(`${vp.name}: a refused removal, with the button at the bottom edge, shows its message inside the screen (NG-637 F-1)`, async ({ page }) => {
+      const db = ownerDb();
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await signInAdmin(page);
+      await page.goto('/tr/admin/regional-programs');
+      const bakka = card(page, AGENCY);
+      await expectHydrated(bakka.getByRole('button', { name: `${PROVINCE} ilini ajanstan çıkar` }));
+      const other = await db.regionalProgram.findFirstOrThrow({ where: { abbreviation: OTHER_AGENCY }, select: { id: true } });
+      const bakkaRow = await db.regionalProgram.findUniqueOrThrow({ where: { agencyKey: AGENCY_KEY }, select: { id: true } });
+      await db.regionalProgramProvince.update({ where: { province: PROVINCE }, data: { programId: other.id } });
+      try {
+        await bakka.getByRole('button', { name: `${PROVINCE} ilini ajanstan çıkar` }).click();
+        const confirm = bakka.getByRole('button', { name: 'Eşlemeyi kaldır' });
+        await putTopAt(confirm, vp.height - BUTTON_HEIGHT);
+        await confirm.click();
+        await expect(bakka.getByRole('status')).toHaveText(REFUSED_REMOVE);
+        await expectDrawnInside(page, bakka, REFUSED_REMOVE);
+      } finally {
+        await db.regionalProgramProvince.update({ where: { province: PROVINCE }, data: { programId: bakkaRow.id } });
+      }
+    });
+
+    test(`${vp.name}: a refused link, with the button at the bottom edge, shows its message inside the screen (NG-637 F-1)`, async ({ page }) => {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await signInAdmin(page);
+      await page.goto('/tr/admin/regional-programs');
+      const bakka = card(page, AGENCY);
+      await expectHydrated(bakka.getByLabel('Resmî destekler sayfası (https://)'));
+      await fillLinkForRefusal(bakka);
+      const save = bakka.getByRole('button', { name: 'Bağlantıyı kaydet' });
+      await putTopAt(save, vp.height - BUTTON_HEIGHT);
+      await save.click();
+      await expect(bakka.getByRole('status')).toHaveText(LINK_TOO_NEW);
+      await expectDrawnInside(page, bakka, LINK_TOO_NEW);
+    });
+
+    test(`${vp.name}: an unpublish, with the button at the bottom edge, shows its message inside the screen (NG-637 F-1)`, async ({ page }) => {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await signInAdmin(page);
+      await page.goto('/tr/admin/regional-programs');
+      const bakka = card(page, AGENCY);
+      await expectHydrated(bakka.getByRole('button', { name: 'Yayından kaldır' }));
+      const unpublish = bakka.getByRole('button', { name: 'Yayından kaldır' });
+      await putTopAt(unpublish, vp.height - BUTTON_HEIGHT);
+      await unpublish.click();
+      await expect(bakka.getByRole('status')).toHaveText('BAKKA yayından kaldırıldı.');
+      await expectDrawnInside(page, bakka, 'BAKKA yayından kaldırıldı.');
+      // Put it back, so the next test starts from a published agency.
+      await bakka.getByRole('button', { name: 'Yayına al' }).click();
+      await expect(bakka.getByRole('status')).toHaveText('BAKKA yayında.');
+    });
+
+    test(`${vp.name}: a message already in view does not move the page or the focus (NG-637 F-1)`, async ({ page }) => {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await signInAdmin(page);
+      await page.goto('/tr/admin/regional-programs');
+      const bakka = card(page, AGENCY);
+      await expectHydrated(bakka.getByLabel('Resmî destekler sayfası (https://)'));
+      await fillLinkForRefusal(bakka);
+      const save = bakka.getByRole('button', { name: 'Bağlantıyı kaydet' });
+      await putTopAt(save, 300);
+      const before = await page.evaluate(() => window.scrollY);
+      await save.click();
+      await expect(bakka.getByRole('status')).toHaveText(LINK_TOO_NEW);
+      await expectDrawnInside(page, bakka, LINK_TOO_NEW);
+      // Two frames: a smooth scroll that was wrongly started would have moved the page by now.
+      await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+      expect(await page.evaluate(() => window.scrollY)).toBe(before);
+    });
+  }
+
+  test('390 px: the new message is brought into view with block nearest, smooth unless the user prefers reduced motion (NG-637 F-1)', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      const calls: unknown[] = [];
+      (window as unknown as { __siv: unknown[] }).__siv = calls;
+      const original = Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView = function (this: Element, arg?: boolean | ScrollIntoViewOptions) {
+        calls.push(arg);
+        return original.call(this, arg);
+      };
+    });
+    await signInAdmin(page);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/tr/admin/regional-programs');
+    const bakka = card(page, AGENCY);
+    await expectHydrated(bakka.getByLabel('Resmî destekler sayfası (https://)'));
+    await fillLinkForRefusal(bakka);
+    const save = bakka.getByRole('button', { name: 'Bağlantıyı kaydet' });
+    const lastNearest = async () =>
+      (await page.evaluate(() => (window as unknown as { __siv: unknown[] }).__siv))
+        .filter((c): c is { block: string; behavior: string } => typeof c === 'object' && c !== null && 'block' in c)
+        .filter((c) => c.block === 'nearest')
+        .at(-1);
+
+    await save.click();
+    await expect(bakka.getByRole('status')).toHaveText(LINK_TOO_NEW);
+    await expect.poll(lastNearest).toMatchObject({ block: 'nearest', behavior: 'auto' });
+
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await save.click();
+    await expect(bakka.getByRole('status')).toHaveText(LINK_TOO_NEW);
+    await expect.poll(lastNearest).toMatchObject({ block: 'nearest', behavior: 'smooth' });
+  });
+
+  test('bulk match: a new preview clears the refusal of the old one (NG-637 F-2)', async ({ page }) => {
+    const db = ownerDb();
+    await db.provinceLeadRoute.deleteMany({ where: { targetTenantId: TENANT_ID } });
+    // Karabük starts unrouted, so the preview fills it; another admin routes it after the preview: the plan is stale.
+    await db.provinceLeadRoute.deleteMany({ where: { province: 'Karabük' } });
+    await signInAdmin(page);
+    await page.goto('/tr/admin/lead-routes');
+    const bulk = page.getByTestId('bulk-route');
+    await expectHydrated(bulk.getByLabel('Kalkınma ajansı'));
+    await bulk.getByLabel('Kalkınma ajansı').selectOption({ label: 'BAKKA (3 il)' });
+    await bulk.getByLabel('Hedef danışmanlık kuruluşu').selectOption({ label: TENANT_NAME });
+    await bulk.getByRole('button', { name: 'Önizle' }).click();
+    // The count depends on the routes the run left behind, so only the button's presence is asserted here.
+    await expect(bulk.getByRole('button', { name: /Onayla:/ })).toBeVisible();
+
+    await db.provinceLeadRoute.create({ data: { province: 'Karabük', targetTenantId: ROUTED_TENANT_ID, active: true, updatedBy: ADMIN.userId } });
+    await bulk.getByRole('button', { name: /Onayla:/ }).click();
+    await expect(bulk.getByRole('status')).toHaveText(STALE_BULK);
+
+    // A fresh preview replaces the old refusal: the new preview and its approve button are there, the old text is not.
+    await bulk.getByRole('button', { name: 'Önizle' }).click();
+    await expect(bulk.getByRole('button', { name: /Onayla:/ })).toBeVisible();
+    await expect(bulk.getByText(STALE_BULK)).toHaveCount(0);
+    expect(await db.provinceLeadRoute.count({ where: { targetTenantId: TENANT_ID } })).toBe(0);
   });
 });

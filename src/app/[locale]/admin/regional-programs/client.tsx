@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useTransition } from 'react';
+import React, { useEffect, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { agencyLabel } from '@/lib/regional-programs/input';
@@ -102,6 +102,17 @@ function AgencyCard({
   const [declared, setDeclared] = useState(false);
   // NG-637 Ö-1: starts with the stored note, so a save that only changes the date sends it back unchanged.
   const [note, setNote] = useState(program.verificationNote ?? '');
+  // NG-637 F-1: the visible copy of the message, to bring it into view.
+  const feedbackRef = useRef<HTMLParagraphElement | null>(null);
+
+  // NG-637 F-1: a new message is scrolled into view with the least movement (block 'nearest'): a message that is
+  // already on screen does not move the page. Focus is not touched; the one live region is unchanged.
+  useEffect(() => {
+    const el = feedbackRef.current;
+    if (!feedback || !el) return;
+    const reduceMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+  }, [feedback]);
 
   const label = agencyLabel(program);
   const canPublish = program.officialUrl !== null && program.lastVerifiedAt !== null;
@@ -145,7 +156,7 @@ function AgencyCard({
   // end of the card (below) announces the text, so a screen reader reads each message once.
   const visibleFeedback = (section: Section) =>
     feedback?.section === section ? (
-      <p aria-hidden="true" className={`text-sm ${feedback.kind === 'error' ? 'font-medium text-bad' : 'text-ink-2'}`}>
+      <p ref={feedbackRef} aria-hidden="true" className={`text-sm ${feedback.kind === 'error' ? 'font-medium text-bad' : 'text-ink-2'}`}>
         {feedback.text}
       </p>
     ) : null;
