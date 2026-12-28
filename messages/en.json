@@ -2857,6 +2857,8 @@
     "loadingData": "Fetching live data...",
     "resultsCount": "Found {count} calls (Page {page})",
     "resultsCountUpTo": "At most {count} calls (Page {page}; calls past their deadline are removed)",
+    "resultsCountPartial": "Showing {count} calls (page {page}; the list is incomplete)",
+    "listPartialNote": "The list is incomplete: not every SEDIA page could be read, so the results are not complete. Reload the page to try again.",
     "windowNote": "Showing the first {count, number} results; narrow your search.",
     "translationPartial": "Continued in English: because of the translation quota, a length limit or a timeout, some text is shown in its original language.",
     "sortRelevanceReset": "Back to relevance order",

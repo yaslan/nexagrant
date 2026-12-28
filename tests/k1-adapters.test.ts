@@ -86,11 +86,11 @@ describe('SediaAdapter.normalizeResult', () => {
     expect(topic.callIdentifier).toBe('HORIZON-MSCA-2027-COFUND-01');
     expect(topic.status).toBe('FORTHCOMING');
 
-    // budgetOverview deadline dates win, normalized to 17:00 Brussels.
+    // budgetOverview deadline dates win: 17:00 Brussels, which is 15:00 UTC on 6 April (CEST) (NG-644).
     expect(topic.deadlines).toEqual([
-      { stage: 1, at: '2027-04-06T17:00:00.000Z', tz: 'Europe/Brussels' },
+      { stage: 1, at: '2027-04-06T15:00:00.000Z', tz: 'Europe/Brussels' },
     ]);
-    expect(topic.nextDeadlineAt).toBe('2027-04-06T17:00:00.000Z');
+    expect(topic.nextDeadlineAt).toBe('2027-04-06T15:00:00.000Z');
 
     expect(topic.isTwoStage).toBe(false);
     expect(topic.plannedOpeningDate).toBe('2026-12-08T00:00:00.000Z');
@@ -159,7 +159,9 @@ describe('SediaAdapter.normalizeResult', () => {
 
 describe('SediaAdapter.fetchSediaTopics', () => {
   it('returns ok with topics for a well-formed payload', async () => {
-    globalThis.fetch = mockFetchJson(sediaFixture()) as unknown as typeof fetch;
+    // The one-row read is the whole list here: NG-641 makes a list whose total is larger than the
+    // pages read `error` (truncation), so the fixture's total is set to the one row it holds.
+    globalThis.fetch = mockFetchJson({ ...sediaFixture(), totalResults: 1 }) as unknown as typeof fetch;
 
     const result = await new SediaAdapter().fetchSediaTopics({ maxPages: 1, pageSize: 1 });
 

@@ -165,6 +165,9 @@ export default function CallsPage({
   // True when `totalResults` is SEDIA's count and some of its rows may be dropped by the deadline
   // filter, so it is a ceiling, not the number of calls shown (NG-404 K2-2).
   const [totalIsUpperBound, setTotalIsUpperBound] = useState(false);
+  // NG-641 B2: the list is missing SEDIA pages (the route's `partial`). Its count is then only what was
+  // read, so the page says the list is incomplete instead of "at most N" or an exact total.
+  const [listPartial, setListPartial] = useState(false);
   // NG-486 B1: some texts of the list stayed English (quota, length limit, timeout), so the
   // page shows the "devamı İngilizce" note. Set with the rows, like the list itself.
   const [translationPartial, setTranslationPartial] = useState(false);
@@ -349,6 +352,7 @@ export default function CallsPage({
           setTopics(data.topics || []);
           setTotalResults(data.totalResults || 0);
           setTotalIsUpperBound(data.totalIsUpperBound === true);
+          setListPartial(data.partial === true);
           setTranslationPartial(data.translationPartial === true);
           setLoadFailure(null);
           // A page past the last one that has rows (a filter that shrank the list, or a `?page=`
@@ -746,9 +750,16 @@ export default function CallsPage({
               <span>{t('loadFailedShort')}</span>
             ) : (
               <span>
-                {totalIsUpperBound
-                  ? t('resultsCountUpTo', { count: totalResults, page })
-                  : t('resultsCount', { count: totalResults, page })}
+                {listPartial
+                  ? t('resultsCountPartial', { count: totalResults, page })
+                  : totalIsUpperBound
+                    ? t('resultsCountUpTo', { count: totalResults, page })
+                    : t('resultsCount', { count: totalResults, page })}
+                {listPartial && (
+                  <span data-testid="calls-partial-note" className="block">
+                    {t('listPartialNote')}
+                  </span>
+                )}
                 {pastWindow && (
                   <span data-testid="calls-window-note" className="block">
                     {t('windowNote', { count: SEDIA_RESULT_WINDOW })}

@@ -7,6 +7,9 @@
  */
 export const SEDIA_RESULT_WINDOW = 10_000;
 
+/** Topics per SEDIA page in a whole-list walk (the calls route and K1, NG-641). */
+export const SEDIA_PAGE_SIZE = 100;
+
 /**
  * Longest search text the calls page sends or the route forwards to SEDIA. Both read this one
  * constant, so the URL, the request and the cache key carry the same text. An uncapped `q` made

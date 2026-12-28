@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma, withTenant, type TenantTx } from '@/lib/db';
+import { CALL_CLOSE_TZ, brusselsDeadlineToIso } from '@/lib/call-deadline-time';
 import { errorMessage } from '@/lib/errors';
 import { logger } from '@/lib/logger';
 import { dispatchNotification } from '@/lib/notifications/preferences';
@@ -127,10 +128,42 @@ function normalize(field: TrackedTopicField, value: unknown): ChangeValue {
   }
 }
 
+/** The old wrong instant of a day-only deadline: `<day>T17:00:00.000Z` (17:00 UTC, not Brussels). */
+const LEGACY_CLOSE_AT = /^(\d{4}-\d{2}-\d{2})T17:00:00\.000Z$/;
+
+function isPlainRow(value: ChangeValue | undefined): value is { [key: string]: ChangeValue } {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * NG-644 B-1 — the one pattern the close-hour fix alone produces on an existing topic: each stored
+ * stage is the old `<day>T17:00:00.000Z` tagged Brussels, and each new stage is
+ * `brusselsDeadlineToIso(<day>)` for the same day, same stages in the same order. The first K1 run
+ * after the fix would otherwise record every call as changed and send its linked opportunities back
+ * to G0. Nothing wider: another day, another hour, another zone or another stage count is a change.
+ */
+function isLegacyCloseHourFix(from: ChangeValue, to: ChangeValue): boolean {
+  if (!Array.isArray(from) || !Array.isArray(to) || from.length === 0 || from.length !== to.length) return false;
+  for (let i = 0; i < from.length; i += 1) {
+    const f = from[i];
+    const t = to[i];
+    if (!isPlainRow(f) || !isPlainRow(t)) return false;
+    if (f.stage !== t.stage || f.tz !== CALL_CLOSE_TZ || t.tz !== CALL_CLOSE_TZ) return false;
+    const legacy = typeof f.at === 'string' ? LEGACY_CLOSE_AT.exec(f.at) : null;
+    if (!legacy) return false;
+    if (t.at !== brusselsDeadlineToIso(legacy[1]!)) return false;
+  }
+  return true;
+}
+
 /**
  * The tracked fields whose value changes when `after` is written over `before`. A field absent
  * from `after` (undefined) is not written, so it is not a change. Values are compared in canonical
  * form: key order, `Date` vs ISO string and bigint vs string do not count as changes.
+ *
+ * The write itself is not affected: the sync still writes the new deadline to the topic row; only
+ * the change record and the fan-out for that legacy-to-Brussels pattern are skipped
+ * ({@link isLegacyCloseHourFix}).
  */
 export function diffTopic(before: TopicSnapshot, after: TopicSnapshot): CallFieldChange[] {
   const out: CallFieldChange[] = [];
@@ -138,7 +171,9 @@ export function diffTopic(before: TopicSnapshot, after: TopicSnapshot): CallFiel
     if (after[field] === undefined) continue;
     const from = normalize(field, before[field]);
     const to = normalize(field, after[field]);
-    if (JSON.stringify(from) !== JSON.stringify(to)) out.push({ field, from, to });
+    if (JSON.stringify(from) === JSON.stringify(to)) continue;
+    if (field === 'deadlines' && isLegacyCloseHourFix(from, to)) continue;
+    out.push({ field, from, to });
   }
   return out;
 }

@@ -33,10 +33,11 @@ describe('SediaAdapter.normalizeResult — deadline stages', () => {
 
   it('one date repeated across 24 actions yields one "Son başvuru" stage, not 24', () => {
     const topic = adapter.normalizeResult(repeatedDateItem('single-stage', [DATE]), NOW);
+    // 17:00 Brussels on 23 Sept 2027 is CEST, so 15:00 UTC (NG-644: was 17:00 UTC).
     expect(topic.deadlines).toEqual([
-      { stage: 1, at: '2027-09-23T17:00:00.000Z', tz: 'Europe/Brussels' },
+      { stage: 1, at: '2027-09-23T15:00:00.000Z', tz: 'Europe/Brussels' },
     ]);
-    expect(topic.nextDeadlineAt).toBe('2027-09-23T17:00:00.000Z');
+    expect(topic.nextDeadlineAt).toBe('2027-09-23T15:00:00.000Z');
   });
 
   it('two-stage label comes from deadlineModel, not from the number of rows (single model stays single)', () => {
@@ -49,8 +50,9 @@ describe('SediaAdapter.normalizeResult — deadline stages', () => {
     const topic = adapter.normalizeResult(repeatedDateItem('two-stage', [DATE, second], 3), NOW);
     expect(topic.isTwoStage).toBe(true);
     expect(topic.deadlines.map((d) => d.stage)).toEqual([1, 2]);
-    expect(topic.deadlines[0]?.at).toBe('2027-09-23T17:00:00.000Z');
-    expect(topic.deadlines[1]?.at).toBe('2027-11-04T17:00:00.000Z');
+    // 23 Sept is CEST (15:00 UTC); 4 Nov is CET after the clocks went back (16:00 UTC) (NG-644).
+    expect(topic.deadlines[0]?.at).toBe('2027-09-23T15:00:00.000Z');
+    expect(topic.deadlines[1]?.at).toBe('2027-11-04T16:00:00.000Z');
   });
 
   it('a multi-date list without a two-stage model does not force the label', () => {
