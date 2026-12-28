@@ -1,0 +1,361 @@
+'use client';
+
+import React, { useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { agencyLabel } from '@/lib/regional-programs/input';
+import type { RegionalProgramView } from '@/lib/regional-programs/view';
+import {
+  addRegionalProvinceAction,
+  removeRegionalProvinceAction,
+  setRegionalLinkAction,
+  setRegionalPublishedAction,
+  type AdminError,
+  type AdminResult,
+} from './actions';
+
+const ERROR_KEY = {
+  program_not_found: 'error_program_not_found',
+  province_invalid: 'error_province_invalid',
+  province_already_mapped: 'error_province_already_mapped',
+  province_not_mapped: 'error_province_not_mapped',
+  invalid_url: 'error_invalid_url',
+  not_verified: 'error_not_verified',
+  tenant_not_found: 'error_tenant_not_found',
+  tenant_ineligible: 'error_tenant_ineligible',
+  invalid_input: 'error_invalid_input',
+  invalid_date: 'error_invalid_date',
+  future_date: 'error_future_date',
+} as const satisfies Record<AdminError, string>;
+
+type Feedback = { kind: 'ok' | 'error'; text: string };
+
+interface Props {
+  programs: RegionalProgramView[];
+  provinces: readonly string[];
+  unmapped: string[];
+  todayUtc: string;
+}
+
+/** UTC, `2026-12-28 04:33 UTC`: sunucu ve tarayıcıda aynı metin (hidrasyon uyuşmazlığı olmaz). */
+function formatUtc(d: Date | string | null): string | null {
+  if (!d) return null;
+  const date = typeof d === 'string' ? new Date(d) : d;
+  return `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+}
+
+function dateOnly(d: Date | string | null): string | null {
+  if (!d) return null;
+  const date = typeof d === 'string' ? new Date(d) : d;
+  return date.toISOString().slice(0, 10);
+}
+
+export default function RegionalProgramsClient({ programs, provinces, unmapped, todayUtc }: Props) {
+  const t = useTranslations('adminRegionalPrograms');
+  const ownerOf = new Map<string, RegionalProgramView>();
+  for (const p of programs) for (const prov of p.provinces) ownerOf.set(prov, p);
+  const mappedCount = provinces.length - unmapped.length;
+
+  return (
+    <div className="space-y-6">
+      <section aria-labelledby="rp-summary" className="space-y-2 rounded-xl border border-border bg-surface px-4 py-3">
+        <h2 id="rp-summary" className="sr-only">{t('summary_title')}</h2>
+        <p className="text-sm font-semibold text-ink" data-testid="rp-mapped-count">
+          {t('summary_mapped', { mapped: mappedCount, total: provinces.length })}
+        </p>
+        {unmapped.length === 0 ? (
+          <p className="text-sm text-ink-2">{t('summary_all_mapped')}</p>
+        ) : (
+          <p className="text-sm font-semibold text-bad" data-testid="rp-unmapped">
+            {t('summary_unmapped', { count: unmapped.length, names: unmapped.join(', ') })}
+          </p>
+        )}
+      </section>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        {programs.map((p) => (
+          <AgencyCard key={p.id} program={p} provinces={provinces} ownerOf={ownerOf} todayUtc={todayUtc} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AgencyCard({
+  program,
+  provinces,
+  ownerOf,
+  todayUtc,
+}: {
+  program: RegionalProgramView;
+  provinces: readonly string[];
+  ownerOf: Map<string, RegionalProgramView>;
+  todayUtc: string;
+}) {
+  const t = useTranslations('adminRegionalPrograms');
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [addValue, setAddValue] = useState('');
+  const [removeCandidate, setRemoveCandidate] = useState<string | null>(null);
+  const [url, setUrl] = useState(program.officialUrl ?? '');
+  const [verifiedDate, setVerifiedDate] = useState(dateOnly(program.lastVerifiedAt) ?? todayUtc);
+  const [declared, setDeclared] = useState(false);
+  const [note, setNote] = useState('');
+
+  const label = agencyLabel(program);
+  const canPublish = program.officialUrl !== null && program.lastVerifiedAt !== null;
+  const changedAt = formatUtc(program.updatedAt);
+  const lastVerified = dateOnly(program.lastVerifiedAt);
+
+  const programLabelById = (id: string): string | null => {
+    for (const other of ownerOf.values()) if (other.id === id) return agencyLabel(other);
+    return null;
+  };
+
+  const errorText = (res: Extract<AdminResult<unknown>, { ok: false }>, province?: string): string => {
+    if (res.error === 'province_already_mapped') {
+      const owner = res.programId ? programLabelById(res.programId) : null;
+      return t('error_province_already_mapped', { province: province ?? '', agency: owner ?? t('unknown_agency') });
+    }
+    return t(ERROR_KEY[res.error]);
+  };
+
+  const run = (fn: () => Promise<AdminResult<unknown>>, onOk: () => string, province?: string) => {
+    startTransition(async () => {
+      try {
+        const res = await fn();
+        if (res.ok) {
+          setFeedback({ kind: 'ok', text: onOk() });
+          router.refresh();
+        } else {
+          setFeedback({ kind: 'error', text: errorText(res, province) });
+        }
+      } catch {
+        setFeedback({ kind: 'error', text: t('error_generic') });
+      }
+    });
+  };
+
+  const addProvince = () => {
+    if (!addValue) return;
+    const province = addValue;
+    run(
+      () => addRegionalProvinceAction({ programId: program.id, province }),
+      () => {
+        setAddValue('');
+        return t('saved_province_added', { province, agency: label });
+      },
+      province
+    );
+  };
+
+  const confirmRemove = () => {
+    if (!removeCandidate) return;
+    const province = removeCandidate;
+    run(
+      () => removeRegionalProvinceAction({ province }),
+      () => {
+        setRemoveCandidate(null);
+        return t('saved_province_removed', { province, agency: label });
+      },
+      province
+    );
+  };
+
+  const saveLink = () => {
+    run(
+      () =>
+        setRegionalLinkAction({
+          programId: program.id,
+          officialUrl: url,
+          verifiedDate,
+          declaredHttpStatus: 200,
+          note: note.trim() === '' ? undefined : note,
+        }),
+      () => {
+        setDeclared(false);
+        setNote('');
+        return t('saved_link', { agency: label });
+      }
+    );
+  };
+
+  const togglePublished = () => {
+    const next = !program.published;
+    run(
+      () => setRegionalPublishedAction({ programId: program.id, published: next }),
+      () => (next ? t('saved_published', { agency: label }) : t('saved_unpublished', { agency: label }))
+    );
+  };
+
+  const addOptions = provinces.filter((p) => !program.provinces.includes(p));
+  const statusId = `rp-status-${program.id}`;
+
+  return (
+    <article aria-labelledby={`rp-agency-${program.id}`} className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-4" data-testid="rp-agency">
+      <header className="space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id={`rp-agency-${program.id}`} className="text-lg font-bold text-ink">{label}</h2>
+          <span className={program.published ? 'rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-white' : 'rounded-full border border-border px-2 py-0.5 text-xs font-semibold text-ink-2'}>
+            {program.published ? t('published_yes') : t('published_no')}
+          </span>
+        </div>
+        <p className="text-sm text-ink-2">{program.nameTr} · {program.nuts2Code}</p>
+        <p className="text-xs text-ink-2">
+          {t('last_change', {
+            by: program.updatedByName || (program.updatedBy ? t('unknown_actor') : t('never_changed')),
+            at: changedAt ?? t('never_changed'),
+          })}
+        </p>
+      </header>
+
+      <section aria-labelledby={`rp-provinces-${program.id}`} className="space-y-2">
+        <h3 id={`rp-provinces-${program.id}`} className="text-sm font-semibold text-ink">
+          {t('provinces_title', { count: program.provinces.length })}
+        </h3>
+        {program.provinces.length === 0 ? (
+          <p className="text-sm text-ink-2">{t('provinces_none')}</p>
+        ) : (
+          <ul className="flex flex-wrap gap-2" aria-label={t('provinces_title', { count: program.provinces.length })}>
+            {program.provinces.map((prov) => (
+              <li key={prov} className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-sm text-ink">
+                <span>{prov}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFeedback(null);
+                    setRemoveCandidate(prov);
+                  }}
+                  disabled={pending}
+                  aria-label={t('remove_label', { province: prov })}
+                  className="min-h-9 min-w-9 rounded px-1 text-ink-2 hover:text-bad disabled:opacity-50"
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {removeCandidate && (
+          <div role="group" aria-label={t('remove_group_label', { province: removeCandidate })} className="space-y-2 rounded-lg border border-bad bg-surface-hover p-3">
+            <p className="text-sm text-ink" data-testid="rp-remove-warning">
+              {t('remove_confirm', { province: removeCandidate, agency: label })}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={confirmRemove} disabled={pending} className="min-h-9 rounded-md bg-bad px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50">
+                {pending ? t('removing') : t('remove_confirm_button')}
+              </button>
+              <button type="button" onClick={() => setRemoveCandidate(null)} disabled={pending} className="min-h-9 rounded-md border border-border px-3 py-1.5 text-sm font-semibold text-ink-2 disabled:opacity-50">
+                {t('cancel')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm text-ink-2">
+            {t('add_select_label')}
+            <select
+              value={addValue}
+              onChange={(e) => setAddValue(e.target.value)}
+              disabled={pending}
+              className="min-h-9 w-full rounded-md border border-border bg-surface px-2 py-1.5 text-sm text-ink"
+            >
+              <option value="">{t('add_placeholder')}</option>
+              {addOptions.map((prov) => {
+                const owner = ownerOf.get(prov);
+                return owner ? (
+                  <option key={prov} value={prov} disabled>
+                    {t('add_mapped_elsewhere', { province: prov, agency: agencyLabel(owner) })}
+                  </option>
+                ) : (
+                  <option key={prov} value={prov}>{prov}</option>
+                );
+              })}
+            </select>
+          </label>
+          <button type="button" onClick={addProvince} disabled={pending || !addValue} className="min-h-9 rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50">
+            {pending && addValue ? t('adding') : t('add_button')}
+          </button>
+        </div>
+      </section>
+
+      <section aria-labelledby={`rp-link-${program.id}`} className="space-y-3 border-t border-border pt-3">
+        <h3 id={`rp-link-${program.id}`} className="text-sm font-semibold text-ink">{t('link_title')}</h3>
+        <p className="text-xs text-ink-2" data-testid="rp-verified">
+          {lastVerified && program.verifiedHttpStatus !== null
+            ? t('verified_line', { date: lastVerified, status: program.verifiedHttpStatus })
+            : t('never_verified')}
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="flex flex-col gap-1 text-sm text-ink-2 sm:col-span-2">
+            {t('link_url')}
+            <input
+              type="url"
+              inputMode="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              disabled={pending}
+              className="min-h-9 rounded-md border border-border bg-surface px-2 py-1.5 text-sm text-ink"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm text-ink-2">
+            {t('link_date')}
+            <input
+              type="date"
+              value={verifiedDate}
+              max={todayUtc}
+              onChange={(e) => setVerifiedDate(e.target.value)}
+              disabled={pending}
+              className="min-h-9 rounded-md border border-border bg-surface px-2 py-1.5 text-sm text-ink"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm text-ink-2">
+            {t('link_note')}
+            <input
+              type="text"
+              value={note}
+              maxLength={500}
+              onChange={(e) => setNote(e.target.value)}
+              disabled={pending}
+              className="min-h-9 rounded-md border border-border bg-surface px-2 py-1.5 text-sm text-ink"
+            />
+          </label>
+          <label className="flex items-start gap-2 text-sm text-ink sm:col-span-2">
+            <input type="checkbox" checked={declared} onChange={(e) => setDeclared(e.target.checked)} disabled={pending} className="mt-1 h-4 w-4" />
+            <span>{t('link_declared')}</span>
+          </label>
+        </div>
+        <button
+          type="button"
+          onClick={saveLink}
+          disabled={pending || !declared || url.trim() === '' || verifiedDate === ''}
+          className="min-h-9 rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
+        >
+          {pending ? t('saving') : t('link_save')}
+        </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={togglePublished}
+            disabled={pending || (!program.published && !canPublish)}
+            aria-describedby={!program.published && !canPublish ? statusId : undefined}
+            className="min-h-9 rounded-md border border-border px-3 py-1.5 text-sm font-semibold text-ink disabled:opacity-50"
+          >
+            {program.published ? t('unpublish') : t('publish')}
+          </button>
+          {!program.published && !canPublish && (
+            <span id={statusId} className="text-xs text-ink-2">{t('published_needs_link')}</span>
+          )}
+        </div>
+      </section>
+
+      <p role="status" aria-live="polite" className={`text-sm ${feedback?.kind === 'error' ? 'font-medium text-bad' : 'text-ink-2'}`}>
+        {feedback?.text}
+      </p>
+    </article>
+  );
+}
