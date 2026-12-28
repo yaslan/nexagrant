@@ -174,6 +174,21 @@ export function allowanceView(a: CallFitAllowance): { unlimited: true } | { unli
   return { unlimited: false, used: a.used, limit: a.limit, remaining: Math.max(0, a.remaining ?? a.limit - a.used) };
 }
 
+/**
+ * Which requirement stops this tenant from applying to an opened call, or null when none does. A blocked call
+ * keeps its score on the server, so the screen must say "cannot apply" before any number (NG-630 A-2).
+ */
+export function blockedKeyOf(status: string | undefined): 'country' | 'applicantType' | null {
+  if (status === 'country_not_eligible') return 'country';
+  if (status === 'applicant_type_not_eligible') return 'applicantType';
+  return null;
+}
+
+/** True when the month has no check left on a capped plan. Unlimited (`remaining: null`) is never exhausted. */
+export function isExhausted(remaining: number | null): boolean {
+  return remaining !== null && remaining <= 0;
+}
+
 /** Replaces one locked row with the opened row, keeping the list order and every other row as it was. */
 export function withOpenedRow(rows: readonly CallFitRow[], opened: CallFitRow): CallFitRow[] {
   return rows.map((row) => (row.identifier === opened.identifier ? opened : row));

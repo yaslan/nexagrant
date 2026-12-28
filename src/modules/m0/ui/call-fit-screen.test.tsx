@@ -271,3 +271,103 @@ describe('CallFitScreen: paging', () => {
     expect(net.posts()).toHaveLength(0);
   });
 });
+
+const openedRow = (identifier: string, title: string, extra: Record<string, unknown> = {}) => ({
+  ...lockedRow(identifier, title),
+  locked: false,
+  recommended: false,
+  status: 'scored',
+  score: 72.4,
+  criteria: [{ criterion: 'country', state: 'scored', points: 25, max: 25, code: 'ULKE_UYGUN' }],
+  ...extra,
+});
+
+describe('CallFitScreen: NG-630 review fixes', () => {
+  test('A-1: with no check left, a locked row has no open button and says the allowance is used up', async () => {
+    const net = stubFetch(() =>
+      json(200, listBody([lockedRow('A', 'Çağrı A')], { allowance: { limit: 3, used: 3, remaining: 0, renewsAt } })),
+    );
+    renderScreen();
+    const row = await screen.findByTestId('call-fit-row');
+    expect(within(row).queryByRole('button')).toBeNull();
+    expect(within(row).getByTestId('call-fit-exhausted').textContent).toMatch(/^Bu ay kontrol hakkınız bitti\. Haklar .+ tarihinde yenilenir\.$/);
+    expect(row.textContent).not.toContain('Kalan hak: 0');
+    expect(net.posts()).toHaveLength(0);
+  });
+
+  test('A-2: a blocked call says "cannot apply" before anything else and shows no score number', async () => {
+    stubFetch((url) => {
+      if (url.includes('/check')) {
+        return json(200, { charged: true, allowance: { ...cappedAllowance, used: 2, remaining: 1 }, item: openedRow('A', 'Çağrı A', { status: 'country_not_eligible', score: 90 }) });
+      }
+      return json(200, listBody([lockedRow('A', 'Çağrı A')]));
+    });
+    renderScreen();
+    fireEvent.click(await screen.findByRole('button', { name: /Çağrı A için/ }));
+    const blocked = await screen.findByTestId('call-fit-blocked');
+    expect(blocked.textContent).toBe('Bu çağrıya başvuramazsınız: ülke şartı uymuyor.');
+    const score = screen.getByTestId('call-fit-score');
+    expect(score.textContent).toBe('Uygun olmadığı için puan gösterilmez.');
+    expect(score.textContent).not.toMatch(/90/);
+    expect(blocked.compareDocumentPosition(score) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test('A-2: an applicant-type block gets its own sentence', async () => {
+    stubFetch((url) => {
+      if (url.includes('/check')) {
+        return json(200, { charged: true, allowance: cappedAllowance, item: openedRow('A', 'Çağrı A', { status: 'applicant_type_not_eligible', score: 60 }) });
+      }
+      return json(200, listBody([lockedRow('A', 'Çağrı A')]));
+    });
+    renderScreen();
+    fireEvent.click(await screen.findByRole('button', { name: /Çağrı A için/ }));
+    expect((await screen.findByTestId('call-fit-blocked')).textContent).toBe('Bu çağrıya başvuramazsınız: kurum türü şartı uymuyor.');
+  });
+
+  test('A-3: after a successful open, keyboard focus moves to the opened row heading (its button is gone)', async () => {
+    stubFetch((url) => {
+      if (url.includes('/check')) return json(200, { charged: true, allowance: { ...cappedAllowance, used: 2, remaining: 1 }, item: openedRow('A', 'Çağrı A') });
+      return json(200, listBody([lockedRow('A', 'Çağrı A'), lockedRow('B', 'Çağrı B')], { total: 2 }));
+    });
+    renderScreen();
+    fireEvent.click(await screen.findByRole('button', { name: /Çağrı A için/ }));
+    await screen.findByTestId('call-fit-score');
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('Çağrı A'));
+    expect(document.activeElement?.tagName).toBe('H2');
+  });
+
+  test('A-4: the notice also sits beside the opened row, hidden from assistive tech; the live region reads it once', async () => {
+    stubFetch((url) => {
+      if (url.includes('/check')) return json(200, { charged: true, allowance: { ...cappedAllowance, used: 2, remaining: 1 }, item: openedRow('A', 'Çағrı A') });
+      return json(200, listBody([lockedRow('A', 'Çağrı A')]));
+    });
+    renderScreen();
+    fireEvent.click(await screen.findByRole('button', { name: /Çağrı A için/ }));
+    const rowCopy = await screen.findByTestId('call-fit-row-notice');
+    expect(rowCopy.textContent).toBe('Bu açılış bu ayki 1 kontrol hakkınızı kullandı.');
+    expect(rowCopy.getAttribute('aria-hidden')).toBe('true');
+    const live = screen.getByTestId('call-fit-notice').closest('[role="status"]');
+    expect(live?.textContent).toBe('Bu açılış bu ayki 1 kontrol hakkınızı kullandı.');
+    expect(document.querySelectorAll('[aria-hidden="true"][data-testid="call-fit-row-notice"]')).toHaveLength(1);
+  });
+
+  test('A-5: a list page that was read before an opening finished does not take the allowance back', async () => {
+    let releasePage2: (r: Response) => void = () => {};
+    const staleAllowance = { limit: 3, used: 1, remaining: 2, renewsAt };
+    const freshAllowance = { limit: 3, used: 2, remaining: 1, renewsAt };
+    stubFetch((url) => {
+      if (url.includes('page=2')) return new Promise<Response>((resolve) => (releasePage2 = resolve));
+      if (url.includes('/check')) return json(200, { charged: true, allowance: freshAllowance, item: openedRow('A', 'Çağrı A') });
+      return json(200, listBody([lockedRow('A', 'Çağrı A')], { totalPages: 2, total: 2, allowance: staleAllowance }));
+    });
+    renderScreen();
+    await screen.findByTestId('call-fit-list');
+    fireEvent.click(screen.getByRole('button', { name: 'Daha fazla çağrı göster' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Çağrı A için/ }));
+    await waitFor(() => expect(screen.getByTestId('call-fit-allowance').textContent).toContain('2 / 3'));
+    releasePage2(json(200, listBody([lockedRow('B', 'Çağrı B')], { page: 2, totalPages: 2, total: 2, allowance: staleAllowance })));
+    await waitFor(() => expect(screen.getAllByTestId('call-fit-row')).toHaveLength(2));
+    expect(screen.getByTestId('call-fit-allowance').textContent).toContain('2 / 3');
+    expect(screen.getByTestId('call-fit-allowance').textContent).not.toContain('1 / 3');
+  });
+});

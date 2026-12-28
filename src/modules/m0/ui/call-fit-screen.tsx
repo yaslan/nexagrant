@@ -19,7 +19,9 @@ import { getWorkspaceRoute } from '@/lib/routes';
 import {
   allowanceView,
   appendPage,
+  blockedKeyOf,
   failureOf,
+  isExhausted,
   missingKeyOf,
   reasonKeyOf,
   scoreLabelOf,
@@ -84,9 +86,21 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [rowFailures, setRowFailures] = useState<Record<string, CallFitFailure>>({});
   const [notice, setNotice] = useState<'charged' | 'notCharged' | null>(null);
+  // The row whose check the notice is about; the notice also shows beside that row (NG-630 A-4).
+  const [lastOpenedId, setLastOpenedId] = useState<string | null>(null);
+  // Set after an opening so the opened row takes the keyboard focus (its button is gone) (NG-630 A-3).
+  const [focusId, setFocusId] = useState<string | null>(null);
   // Synchronous guards: a double click, or a render between two clicks, must not send a second POST.
   const openingRef = useRef<string | null>(null);
   const pagingRef = useRef(false);
+  // Counts every allowance a check answer carried. A list page read before the latest answer must not win (NG-630 A-5).
+  const allowanceEpochRef = useRef(0);
+
+  // Runs once per successful opening (focusId only changes then); a locked row never takes focus this way.
+  useEffect(() => {
+    if (focusId === null) return;
+    document.getElementById(`call-fit-${focusId}`)?.focus();
+  }, [focusId]);
 
   const applyFirst = useCallback((data: ListResponse) => {
     setRows(data.items);
@@ -129,6 +143,7 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
     pagingRef.current = true;
     setLoadingMore(true);
     setMoreFailure(null);
+    const epochAtStart = allowanceEpochRef.current;
     const result = await fetchListPage(page + 1);
     pagingRef.current = false;
     setLoadingMore(false);
@@ -140,7 +155,8 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
     setPage(result.body.page);
     setTotalPages(result.body.totalPages);
     setTotal(result.body.total);
-    setAllowance(result.body.allowance);
+    // An opening that finished while this page was on its way is newer than the allowance the page carries.
+    if (allowanceEpochRef.current === epochAtStart) setAllowance(result.body.allowance);
   }
 
   async function openCall(identifier: string) {
@@ -158,11 +174,15 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
       const body = await parseBody(res);
       if (!res.ok) {
         const failure = failureOf(res.status, body, res.headers.get('Retry-After'));
-        if (failure.allowance) setAllowance(failure.allowance);
+        if (failure.allowance) {
+          allowanceEpochRef.current += 1;
+          setAllowance(failure.allowance);
+        }
         setRowFailures((prev) => ({ ...prev, [identifier]: failure }));
         return;
       }
       const data = body as OpenResponse;
+      allowanceEpochRef.current += 1;
       setRows((prev) => withOpenedRow(prev, data.item));
       setAllowance(data.allowance);
       setRowFailures((prev) => {
@@ -170,6 +190,8 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
         delete next[identifier];
         return next;
       });
+      setLastOpenedId(identifier);
+      setFocusId(identifier);
       setNotice(data.charged ? 'charged' : 'notCharged');
     } catch {
       setRowFailures((prev) => ({ ...prev, [identifier]: { key: 'network' } }));
@@ -181,6 +203,11 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
 
   const renewsOf = (iso: string) => formatCallTime(iso, locale, RENEWS_ZONE, null)?.source ?? '';
   const view = allowance ? allowanceView(allowance) : null;
+  const remainingNow = view && !view.unlimited ? view.remaining : null;
+  // With no check left, a locked row says so instead of offering a button that would only fail (NG-630 A-1).
+  const exhaustedText =
+    allowance && isExhausted(remainingNow) ? t('exhausted', { date: renewsOf(allowance.renewsAt) }) : null;
+  const noticeText = notice ? t(`notice.${notice}`) : null;
 
   return (
     <section
@@ -213,11 +240,14 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
         </div>
       )}
 
-      {notice && (
-        <p role="status" data-testid="call-fit-notice" className="mt-4 text-sm text-ink-2">
-          {t(`notice.${notice}`)}
-        </p>
-      )}
+      {/* The live region stays in the DOM, so a new notice is announced once; the row copy is hidden from AT. */}
+      <div role="status" aria-live="polite">
+        {noticeText && (
+          <p data-testid="call-fit-notice" className="mt-4 text-sm text-ink-2">
+            {noticeText}
+          </p>
+        )}
+      </div>
 
       {loadingFirst && (
         <p role="status" className="mt-6 text-sm text-muted">
@@ -251,7 +281,9 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
                   opening={openingId === row.identifier}
                   busy={openingId !== null}
                   failure={rowFailures[row.identifier] ?? null}
-                  remaining={view && !view.unlimited ? view.remaining : null}
+                  remaining={remainingNow}
+                  exhaustedText={exhaustedText}
+                  rowNotice={lastOpenedId === row.identifier ? noticeText : null}
                   renewsOf={renewsOf}
                   onOpen={() => void openCall(row.identifier)}
                 />
@@ -284,6 +316,8 @@ function CallFitRowView({
   busy,
   failure,
   remaining,
+  exhaustedText,
+  rowNotice,
   renewsOf,
   onOpen,
 }: {
@@ -294,6 +328,8 @@ function CallFitRowView({
   busy: boolean;
   failure: CallFitFailure | null;
   remaining: number | null;
+  exhaustedText: string | null;
+  rowNotice: string | null;
   renewsOf: (iso: string) => string;
   onOpen: () => void;
 }) {
@@ -329,7 +365,7 @@ function CallFitRowView({
           <p className="break-all font-mono text-xs text-muted">{row.identifier}</p>
           {recommended}
         </div>
-        <h2 id={headingId} className="mt-1 break-words text-base font-semibold text-ink">
+        <h2 id={headingId} tabIndex={-1} className="mt-1 break-words text-base font-semibold text-ink">
           {row.title}
         </h2>
         <p className="mt-3 text-sm text-ink-2">
@@ -339,16 +375,24 @@ function CallFitRowView({
         {missing}
         <p className="mt-3 text-sm text-ink-2">{t('lockedBody')}</p>
         <div className="mt-3 flex flex-col items-start gap-2">
-          <button
-            type="button"
-            onClick={onOpen}
-            disabled={busy}
-            aria-label={t('openButtonFor', { title: row.title })}
-            className={buttonClass('primary')}
-          >
-            {opening ? t('openingButton') : t('openButton')}
-          </button>
-          {remaining !== null && <p className="text-xs text-muted">{t('openHint', { remaining })}</p>}
+          {exhaustedText ? (
+            <p data-testid="call-fit-exhausted" className="text-sm font-semibold text-ink-2">
+              {exhaustedText}
+            </p>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onOpen}
+                disabled={busy}
+                aria-label={t('openButtonFor', { title: row.title })}
+                className={buttonClass('primary')}
+              >
+                {opening ? t('openingButton') : t('openButton')}
+              </button>
+              {remaining !== null && <p className="text-xs text-muted">{t('openHint', { remaining })}</p>}
+            </>
+          )}
           {failure && (
             <p role="alert" className="text-sm text-rose-800">
               <FailureMessage failure={failure} renewsOf={renewsOf} />
@@ -360,6 +404,8 @@ function CallFitRowView({
   }
 
   const score = scoreLabelOf(row.score);
+  // A blocked call keeps its score on the server; here the "cannot apply" sentence comes first and no number is shown.
+  const blocked = blockedKeyOf(row.status);
   return (
     <article
       aria-labelledby={headingId}
@@ -371,15 +417,31 @@ function CallFitRowView({
         <p className="break-all font-mono text-xs text-muted">{row.identifier}</p>
         {recommended}
       </div>
-      <h2 id={headingId} className="mt-1 break-words text-base font-semibold text-ink">
+      <h2 id={headingId} tabIndex={-1} className="mt-1 break-words text-base font-semibold text-ink">
         {row.title}
       </h2>
+      {rowNotice && (
+        <p aria-hidden="true" data-testid="call-fit-row-notice" className="mt-2 text-sm text-ink-2">
+          {rowNotice}
+        </p>
+      )}
+      {blocked && (
+        <p data-testid="call-fit-blocked" className="mt-3 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800">
+          {t(blocked === 'country' ? 'blockedCountry' : 'blockedApplicantType')}
+        </p>
+      )}
       <dl className="mt-3 grid gap-3 text-sm text-ink-2 sm:grid-cols-2">
         <div>
           <dt className="font-semibold">{t('scoreLabel')}</dt>
           <dd data-testid="call-fit-score">
-            {score === null ? t('scoreUnknown') : t('scoreValue', { score })}{' '}
-            <span className="text-xs text-muted">· {t('internalLabel')}</span>
+            {blocked ? (
+              t('blockedScoreHidden')
+            ) : (
+              <>
+                {score === null ? t('scoreUnknown') : t('scoreValue', { score })}{' '}
+                <span className="text-xs text-muted">· {t('internalLabel')}</span>
+              </>
+            )}
           </dd>
         </div>
         <div>
