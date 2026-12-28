@@ -10,7 +10,7 @@
  * The payloads are synthetic but use the SEDIA `budgetOverview` shape the adapter parses.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createDbClient, prisma } from '@/lib/db';
+import { createDbClient } from '@/lib/db';
 import { SediaAdapter } from '@/lib/adapters/sedia';
 import { adapterOk, type BaseTopic } from '@/lib/adapters/schemas/common';
 import { syncK1Topics } from '@/lib/jobs/tasks/k1-daily-calls';
