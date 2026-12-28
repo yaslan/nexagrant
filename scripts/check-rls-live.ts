@@ -70,7 +70,7 @@ import {
 import { publicExecutableFunctions } from './public-execute';
 import { withRoleDdlLock } from './role-ddl-lock';
 import { isLockTimeout, retryLockTimeouts } from './lock-retry';
-import { claimProbeRole, PROBE_ROLE_PREFIX, sweepOrphanProbeRolesOrSkip } from './probe-role-sweep';
+import { claimProbeRole, isRunProbeRole, PROBE_ROLE_PREFIX, sweepOrphanProbeRolesOrSkip } from './probe-role-sweep';
 
 /**
  * NG-547: the probe role is cluster-wide, so each run gets its own name. A fixed name let one run drop
@@ -202,13 +202,19 @@ async function createProbeRole(admin: pg.Client, adminUrl: string): Promise<Meas
       // prisma/rls-app-role.sql, deliberately.
       await admin.query('SELECT set_config($1, $2, false)', ['fabrika.probe_password', password]);
       await admin.query(`DO $$
-        DECLARE pw text := current_setting('fabrika.probe_password', true);
+        DECLARE pw text := current_setting('fabrika.probe_password', true); rel record;
         BEGIN
           EXECUTE format(
             'CREATE ROLE ${PROBE_ROLE} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD %L', pw);
           EXECUTE format('GRANT CONNECT ON DATABASE %I TO ${PROBE_ROLE}', current_database());
           EXECUTE 'GRANT USAGE ON SCHEMA public TO ${PROBE_ROLE}';
-          EXECUTE 'GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO ${PROBE_ROLE}';
+          EXECUTE 'GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${PROBE_ROLE}';
+          -- NG-635: INSERT goes to base tables only. ALL TABLES also reaches views, and an INSERT grant on a
+          -- view (PublishedRegionalProgram) is not a privilege any measurement needs.
+          FOR rel IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') LOOP
+            EXECUTE format('GRANT INSERT ON public.%I TO %I', rel.relname, '${PROBE_ROLE}');
+          END LOOP;
           -- The system_scope policy calls these as the querying role; PUBLIC has
           -- no EXECUTE on them (revoke-api-role-function-execute.sql).
           IF to_regprocedure('public.system_scope_open(regclass)') IS NOT NULL THEN
@@ -1866,6 +1872,81 @@ const EXPERT_DIRECTORY_COLUMNS = [
   'roles',
 ] as const;
 
+/**
+ * NG-638 Ö-6 (NG-635): the public scorecard view `PublishedRegionalProgram` (add-regional-programs.sql).
+ * Its only reader is the public page, which runs as fabrika_app. Checked on the live database: it exists,
+ * is security_barrier and not updatable, has exactly the public columns, and its grants are SELECT for
+ * fabrika_app and nothing for PUBLIC, anon or authenticated (the owner keeps its own rights).
+ */
+const REGIONAL_PUBLIC_VIEW = 'PublishedRegionalProgram';
+const REGIONAL_PUBLIC_COLUMNS = ['abbreviation', 'agencyKey', 'lastVerifiedAt', 'nameEn', 'nameTr', 'nuts2Code', 'officialUrl', 'provinces'] as const;
+const REGIONAL_PUBLIC_NO_GRANT = ['PUBLIC', 'anon', 'authenticated'] as const;
+
+async function probeRegionalPublicView(m: pg.Client): Promise<{ failures: string[]; checks: string[] }> {
+  const failures: string[] = [];
+  const checks: string[] = [];
+  const p = 'NG-635 yayın görünümü';
+  const rel = `public.${quoteIdent(REGIONAL_PUBLIC_VIEW)}`;
+
+  const shape = (
+    await m.query<{ exists: boolean; barrier: boolean; updatable: string | null; cols: string[] | null }>(
+      `select to_regclass($1) is not null as exists,
+              coalesce((select 'security_barrier=true' = any(c.reloptions) from pg_class c where c.oid = to_regclass($1)), false) as barrier,
+              (select v.is_updatable from information_schema.views v where v.table_schema = 'public' and v.table_name = $2) as updatable,
+              (select array_agg(a.attname::text order by a.attname::text) from pg_attribute a
+                where a.attrelid = to_regclass($1) and a.attnum > 0 and not a.attisdropped) as cols`,
+      [rel, REGIONAL_PUBLIC_VIEW]
+    )
+  ).rows[0];
+  if (!shape?.exists) {
+    failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} görünümü YOK — ajans karnesi okunamaz (pnpm db:rls)`);
+    return { failures, checks };
+  }
+  const cols = [...(shape.cols ?? [])].sort();
+  const expected = [...REGIONAL_PUBLIC_COLUMNS];
+  if (JSON.stringify(cols) !== JSON.stringify(expected)) {
+    failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} sütunları {${cols.join(', ')}} — beklenen {${expected.join(', ')}}`);
+  } else {
+    checks.push(`${p}: ${REGIONAL_PUBLIC_VIEW} yalnız kamu sütunları (${cols.length})`);
+  }
+  if (!shape.barrier) failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} security_barrier değil`);
+  else checks.push(`${p}: ${REGIONAL_PUBLIC_VIEW} security_barrier`);
+  if (shape.updatable !== 'NO') failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} güncellenebilir (is_updatable=${shape.updatable})`);
+  else checks.push(`${p}: ${REGIONAL_PUBLIC_VIEW} güncellenemez`);
+
+  const grants = (
+    await m.query<{ who: string; priv: string }>(
+      `select case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee)::text end as who, a.privilege_type::text as priv
+         from pg_class c, aclexplode(c.relacl) a
+        where c.oid = to_regclass($1) and a.grantee <> c.relowner`,
+      [rel]
+    )
+  ).rows;
+  for (const who of REGIONAL_PUBLIC_NO_GRANT) {
+    const leaked = grants.filter((g) => g.who === who);
+    if (leaked.length > 0) failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} ${who} rolüne yetki verilmiş (${leaked.map((g) => g.priv).join(', ')})`);
+  }
+  const appRole = (await m.query<{ n: number }>(`select count(*)::int as n from pg_roles where rolname = 'fabrika_app'`)).rows[0]?.n ?? 0;
+  if (appRole === 1) {
+    const app = grants.filter((g) => g.who === 'fabrika_app').map((g) => g.priv).sort();
+    if (JSON.stringify(app) !== JSON.stringify(['SELECT'])) failures.push(`${p}: fabrika_app yetkileri [${app.join(', ')}] — beklenen yalnız SELECT`);
+    else checks.push(`${p}: fabrika_app yalnız SELECT`);
+  }
+  // A per-run probe role of another run in progress (rls_verify_probe_<pid>_<hex>) holds SELECT here and
+  // nothing else: not an unexpected owner. Any other role, or any other privilege on this view, still fails.
+  const privsByWho = new Map<string, Set<string>>();
+  for (const g of grants) {
+    if (g.who === 'fabrika_app' || (REGIONAL_PUBLIC_NO_GRANT as readonly string[]).includes(g.who)) continue;
+    privsByWho.set(g.who, (privsByWho.get(g.who) ?? new Set<string>()).add(g.priv));
+  }
+  const others = [...privsByWho].filter(([who, privs]) => {
+    const onlySelect = privs.size === 1 && privs.has('SELECT');
+    return !(isRunProbeRole(who) && onlySelect);
+  });
+  if (others.length > 0) failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} beklenmeyen yetki sahibi: ${others.map(([who]) => who).join(', ')}`);
+  return { failures, checks };
+}
+
 async function probeExpertDirectory(
   m: pg.Client,
   admin: pg.Client | null
@@ -2821,6 +2902,12 @@ async function main() {
       const probe = await probeSystemScopeTable(sys, spec, rlsOn.has(spec.table), rows, truth.client);
       failures.push(...probe.failures);
       checks.push(...probe.checks);
+    }
+    if (existing.has('RegionalProgram')) {
+      // NG-638 Ö-6: the public scorecard view is read by the app role; its grants are checked here.
+      const regionalView = await probeRegionalPublicView(sys);
+      failures.push(...regionalView.failures);
+      checks.push(...regionalView.checks);
     }
     if (existing.has(EXPERT_TABLE)) {
       const purposes = await probePurposeTables(sys, truth.client === measurer.client ? null : truth.client);

@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { systemDbClient, prisma } from '@/lib/db';
 import { withSystemScopeOn, type SystemTx } from '@/lib/system-scope';
 import { parseProvince } from '@/lib/readiness/share';
+import { requireActionId } from '@/lib/required-id';
 import { PROVINCE_ROUTE_AUDIT } from '@/core/contracts/lead-routing';
 import {
   REGIONAL_PROGRAM_AUDIT,
@@ -72,6 +73,18 @@ async function loadProgram(tx: SystemTx, programId: string): Promise<ProgramReco
   return tx.regionalProgram.findUnique({ where: { id: programId }, include: programInclude });
 }
 
+/**
+ * NG-638 Ö-5: locks the agency row before its current value is read. Two concurrent publish or link
+ * changes then run one after the other: the second reads what the first committed, so it writes one
+ * audit row (no-op when the state already matches) and its `from` value is not stale.
+ */
+async function lockProgramRow(tx: SystemTx, programId: string): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM "RegionalProgram" WHERE id = ${programId} FOR UPDATE`;
+}
+
+/** Raised inside the bulk transaction when a concurrent change invalidated what it read: the whole transaction rolls back. */
+class ConcurrentChangeError extends Error {}
+
 /** Bir ilin ajansa bağlanması. Bağlıysa açık hata (sessizce taşınmaz). */
 export async function addProvinceToProgram(
   input: AddProvinceInput,
@@ -121,7 +134,12 @@ export async function removeProvinceFromProgram(
     if (!mapping) return { ok: false, error: 'province_not_mapped' };
     const program = await loadProgram(tx, mapping.programId);
     if (!program) return { ok: false, error: 'program_not_found', programId: mapping.programId };
-    await tx.regionalProgramProvince.delete({ where: { province } });
+    // Conditional on the agency read above (NG-638 E-2): another admin may have moved this province
+    // between the read and this delete. Then the row is not ours and nothing is removed.
+    // The program id is the primary key of the row loadProgram just read; checked anyway so the where never loses it.
+    const programId = requireActionId(program.id, 'programId');
+    const removed = await tx.regionalProgramProvince.deleteMany({ where: { province, programId } });
+    if (removed.count === 0) return { ok: false, error: 'province_not_mapped' };
     await tx.regionalProgram.update({ where: { id: program.id }, data: { updatedBy: actorId } });
     await tx.auditEvent.create({
       data: {
@@ -151,6 +169,7 @@ export async function setRegionalProgramLink(
   if (!officialUrl) return { ok: false, error: 'invalid_url', programId: input.programId };
   if (!isVerifiedStatus(input.verifiedHttpStatus)) return { ok: false, error: 'not_verified', programId: input.programId };
   return withSystemScopeOn(db, 'platform-admin', 'regional-program.link', async (tx): Promise<RegionalProgramResult<RegionalProgramRow>> => {
+    await lockProgramRow(tx, input.programId);
     const before = await loadProgram(tx, input.programId);
     if (!before) return { ok: false, error: 'program_not_found', programId: input.programId };
     await tx.regionalProgram.update({
@@ -189,6 +208,7 @@ export async function setRegionalProgramPublished(
   db: typeof prisma = systemDbClient()
 ): Promise<RegionalProgramResult<RegionalProgramRow>> {
   return withSystemScopeOn(db, 'platform-admin', 'regional-program.publish', async (tx): Promise<RegionalProgramResult<RegionalProgramRow>> => {
+    await lockProgramRow(tx, input.programId);
     const before = await loadProgram(tx, input.programId);
     if (!before) return { ok: false, error: 'program_not_found', programId: input.programId };
     if (input.published && !canPublish(before)) return { ok: false, error: 'not_verified', programId: before.id };
@@ -220,45 +240,68 @@ export async function bulkRouteRegionalProgram(
   db: typeof prisma = systemDbClient()
 ): Promise<RegionalProgramResult<BulkRouteResult>> {
   if (typeof input.targetTenantId !== 'string' || input.targetTenantId.length === 0) return { ok: false, error: 'tenant_not_found' };
-  return withSystemScopeOn(db, 'platform-admin', 'regional-program.bulk-route', async (tx): Promise<RegionalProgramResult<BulkRouteResult>> => {
-    const program = await loadProgram(tx, input.programId);
-    if (!program) return { ok: false, error: 'program_not_found', programId: input.programId };
-    const provinces = program.provinces.map((p) => p.province);
-    const activeRows = () =>
-      tx.provinceLeadRoute.findMany({ where: { province: { in: provinces }, active: true }, select: { province: true, targetTenantId: true } });
+  try {
+    return await withSystemScopeOn(db, 'platform-admin', 'regional-program.bulk-route', async (tx): Promise<RegionalProgramResult<BulkRouteResult>> => {
+      const program = await loadProgram(tx, input.programId);
+      if (!program) return { ok: false, error: 'program_not_found', programId: input.programId };
+      const provinces = program.provinces.map((p) => p.province);
+      const activeRows = () =>
+        tx.provinceLeadRoute.findMany({ where: { province: { in: provinces }, active: true }, select: { province: true, targetTenantId: true } });
 
-    // Lock the target and every current target of these provinces before reading the verdict and the
-    // plan (see lockTenantRows in province-route.ts): a concurrent single set or M18 close then waits.
-    const seen = await activeRows();
-    await lockTenantRows(tx, [input.targetTenantId, ...seen.map((r) => r.targetTenantId)]);
-
-    const verdict = await eligibleTenant(tx, input.targetTenantId);
-    if (verdict !== 'ok') return { ok: false, error: verdict };
-
-    const active = (await activeRows()).map((r) => ({ province: r.province, tenantId: r.targetTenantId }));
-    const plan = planBulkRoute(provinces, active, input.targetTenantId, input.overwrite);
-    if (!input.apply) return { ok: true, value: { preview: plan.preview, applied: 0 } };
-
-    for (const w of plan.writes) {
-      if (w.fromTenantId === null) {
-        await tx.provinceLeadRoute.create({ data: { province: w.province, targetTenantId: input.targetTenantId, active: true, updatedBy: actorId } });
-      } else {
-        const row = await tx.provinceLeadRoute.findFirst({ where: { province: w.province, active: true }, select: { id: true } });
-        if (!row) throw new Error(`bulk route: active row for ${w.province} vanished under lock`);
-        await tx.provinceLeadRoute.update({ where: { id: row.id }, data: { targetTenantId: input.targetTenantId, updatedBy: actorId } });
+      // Lock the target and every current target of these provinces before reading the verdict and the
+      // plan (see lockTenantRows in province-route.ts): a concurrent single set or M18 close then waits.
+      // A target that appears only after a lock was taken is locked too, and the rows are read again,
+      // until every target the final read names is locked (the single set does one such step; this loops).
+      const locked = new Set<string>();
+      let current = await activeRows();
+      let wanted = [input.targetTenantId, ...current.map((r) => r.targetTenantId)];
+      for (;;) {
+        const missing = [...new Set(wanted)].filter((id) => !locked.has(id));
+        if (missing.length === 0) break;
+        await lockTenantRows(tx, missing);
+        for (const id of missing) locked.add(id);
+        current = await activeRows();
+        wanted = [input.targetTenantId, ...current.map((r) => r.targetTenantId)];
       }
-      await tx.auditEvent.create({
-        data: {
-          tenantId: null,
-          actorId,
-          type: w.fromTenantId === null ? PROVINCE_ROUTE_AUDIT.set : PROVINCE_ROUTE_AUDIT.moved,
-          target: w.province,
-          data: { province: w.province, fromTenantId: w.fromTenantId, toTenantId: input.targetTenantId, programId: program.id, agencyKey: program.agencyKey, source: 'regional-program-bulk' },
-        },
-      });
-    }
-    return { ok: true, value: { preview: plan.preview, applied: plan.writes.length } };
-  });
+
+      const verdict = await eligibleTenant(tx, input.targetTenantId);
+      if (verdict !== 'ok') return { ok: false, error: verdict };
+
+      const active = current.map((r) => ({ province: r.province, tenantId: r.targetTenantId }));
+      const plan = planBulkRoute(provinces, active, input.targetTenantId, input.overwrite);
+      if (!input.apply) return { ok: true, value: { preview: plan.preview, applied: 0 } };
+
+      for (const w of plan.writes) {
+        if (w.fromTenantId === null) {
+          // A concurrent active row for this province makes the insert fail with P2002 (mapped below).
+          await tx.provinceLeadRoute.create({ data: { province: w.province, targetTenantId: input.targetTenantId, active: true, updatedBy: actorId } });
+        } else {
+          // Conditional on the row the plan read (NG-638 Ö-1): a route closed meanwhile is not moved.
+          const province = requireActionId(w.province, 'province');
+          const fromTenantId = requireActionId(w.fromTenantId, 'fromTenantId');
+          const moved = await tx.provinceLeadRoute.updateMany({
+            where: { province, active: true, targetTenantId: fromTenantId },
+            data: { targetTenantId: input.targetTenantId, updatedBy: actorId },
+          });
+          if (moved.count !== 1) throw new ConcurrentChangeError(w.province);
+        }
+        await tx.auditEvent.create({
+          data: {
+            tenantId: null,
+            actorId,
+            type: w.fromTenantId === null ? PROVINCE_ROUTE_AUDIT.set : PROVINCE_ROUTE_AUDIT.moved,
+            target: w.province,
+            data: { province: w.province, fromTenantId: w.fromTenantId, toTenantId: input.targetTenantId, programId: program.id, agencyKey: program.agencyKey, source: 'regional-program-bulk' },
+          },
+        });
+      }
+      return { ok: true, value: { preview: plan.preview, applied: plan.writes.length } };
+    });
+  } catch (err) {
+    // Whole transaction rolled back by the throw: no route and no audit row of this run is kept.
+    if (err instanceof ConcurrentChangeError || isUniqueViolation(err)) return { ok: false, error: 'concurrent_change' };
+    throw err;
+  }
 }
 
 function isUniqueViolation(err: unknown): boolean {
