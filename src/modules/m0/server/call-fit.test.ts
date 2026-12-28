@@ -434,3 +434,16 @@ describe('missingInfo dictionary (NG-648 item 5, FE contract)', () => {
     expect(bad.state).toBe('unknown');
   });
 });
+
+describe('empty keyword profile (NG-654 B-1 regression)', () => {
+  it('does not throw; topic is unknown with PROFIL_ANAHTAR_YOK and missingInfo lists profile.keywords', () => {
+    const noKeywords = { ...profile, keywords: [] };
+    const { items } = scoreOpenCalls(noKeywords, [call({ identifier: 'EMPTY-KW', title: 'Sustainable tourism' })], NOW);
+    expect(items[0]?.missingInfo).toContain('profile.keywords');
+    expect(items[0]?.criteria.find((c) => c.criterion === 'topic')).toMatchObject({
+      state: 'unknown',
+      code: 'PROFIL_ANAHTAR_YOK',
+      points: 0,
+    });
+  });
+});

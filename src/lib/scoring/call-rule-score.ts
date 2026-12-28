@@ -39,11 +39,6 @@ export const CONFIDENT_WEIGHT = 50;
 
 export type CriterionState = 'scored' | 'unknown' | 'blocked';
 
-/**
- * Every code a criterion can carry (NG-648 N-1). A new code must be added here: the compiler then checks each
- * place that builds a result. Tables keyed by a subset of these codes (call-fit.ts MISSING_INFO_OF_CODE) are
- * still checked at run time only.
- */
 /** The codes of an unknown criterion (state 'unknown'). The only codes `missingInfo` can be built from. */
 export type UnknownCriterionCode =
   | 'PROFIL_ULKE_YOK'
