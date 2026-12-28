@@ -171,7 +171,11 @@ async function measure(
   );
   const boxClipped = box === null || box.y < 0 || box.y + box.height > vp.height;
   const submitClipped = sb === null || sb.y < 0 || sb.y + sb.height > vp.height || sb.x < 0 || sb.x + sb.width > vp.width;
-  const clipped = boxClipped || submitClipped || !submitIsHit || outOfView.length > 0;
+  // The action must also sit inside its own box: a button cut off by an overflow-hidden box is clipped even on screen.
+  const submitInBox =
+    sb !== null && box !== null &&
+    sb.x >= box.x && sb.y >= box.y && sb.x + sb.width <= box.x + box.width && sb.y + sb.height <= box.y + box.height;
+  const clipped = boxClipped || submitClipped || !submitInBox || !submitIsHit || outOfView.length > 0;
   const row: Row = {
     modal,
     viewport: `${vp.width}x${vp.height}`,
@@ -186,6 +190,7 @@ async function measure(
 
   expect(boxClipped, `${modal} @ ${row.viewport}: box outside the viewport`).toBe(false);
   expect(submitClipped, `${modal} @ ${row.viewport}: submit outside the viewport`).toBe(false);
+  expect(submitInBox, `${modal} @ ${row.viewport}: submit cut off by its own box`).toBe(true);
   expect(submitIsHit, `${modal} @ ${row.viewport}: submit is covered or clipped`).toBe(true);
   expect(outOfView, `${modal} @ ${row.viewport}: controls outside the viewport`).toEqual([]);
   if (opts.clickable ?? true) {
