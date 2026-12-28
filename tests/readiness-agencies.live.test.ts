@@ -79,4 +79,33 @@ describe.skipIf(!HAS_DB)('NG-636 scorecard agencies (live)', () => {
     expect(r.agency).toBeNull();
     expect(recommendationCount(r)).toBe(3);
   });
+
+  // NG-636 N-1: a registry read stuck behind a lock must give up AND free its pool connection.
+  // Before the fix the 3 s race only released the page: the stuck reads kept the shared pool, so an
+  // unrelated query failed with "timeout exceeded when trying to connect" while the lock was held.
+  test('a locked registry read gives up and leaves the shared pool free for unrelated queries', async () => {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const holder = admin.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`LOCK TABLE "RegionalProgram" IN ACCESS EXCLUSIVE MODE`;
+        await released;
+      },
+      { timeout: 60_000, maxWait: 10_000 },
+    );
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const started = Date.now();
+      // 12 page loads at once: more than the default pool size (10).
+      const loads = await Promise.all(Array.from({ length: 12 }, () => loadPublishedAgencies()));
+      expect(loads.every((list) => list.length === 0)).toBe(true);
+      expect(Date.now() - started).toBeLessThan(6_000);
+      // While the lock is still held, an unrelated query must still get a connection.
+      const unrelated = await prisma.$queryRaw<{ ok: number }[]>`SELECT 1 AS ok`;
+      expect(unrelated[0]?.ok).toBe(1);
+    } finally {
+      release();
+      await holder;
+    }
+  }, 60_000);
 });

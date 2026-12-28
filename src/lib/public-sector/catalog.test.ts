@@ -159,4 +159,14 @@ describe('matchesSediaTopic', () => {
     expect(matchesSediaTopic(p('new-european-bauhaus'), 'HORIZON-NEB-2026-01-REGEN-01')).toBe(true);
     expect(matchesSediaTopic(p('dut-partnership'), 'HORIZON-NEB-2026-01-REGEN-01')).toBe(false);
   });
+
+  // NG-636 B-1: Erasmus+ PCOOP calls with the -ENGO suffix are submitted by European NGOs only.
+  // No Turkish public body (agency, municipality, union) can apply to them, so no programme may claim them.
+  it('no programme claims an Erasmus+ PCOOP-ENGO call, for any kind of organisation', () => {
+    for (const id of ['ERASMUS-EDU-2027-PCOOP-ENGO', 'ERASMUS-YOUTH-2027-PCOOP-ENGO']) {
+      for (const programme of PUBLIC_SECTOR_PROGRAMMES) {
+        expect(matchesSediaTopic(programme, id), `${programme.key} ${id}`).toBe(false);
+      }
+    }
+  });
 });

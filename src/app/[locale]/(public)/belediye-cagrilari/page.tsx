@@ -356,6 +356,7 @@ export default async function BelediyeCagrilariPage({
                     href={p.officialUrl}
                     target="_blank"
                     rel="noopener noreferrer"
+                    aria-label={`${t('official_site')}: ${p.name[locale === 'tr' ? 'tr' : 'en']}`}
                     className="inline-block text-sm font-semibold text-accent-ink underline underline-offset-2"
                   >
                     {t('official_site')}
@@ -372,22 +373,27 @@ export default async function BelediyeCagrilariPage({
                   <h3 className="text-base font-bold text-ink">
                     {tReadiness('agency_title', { name: agencyName(a, locale) })}
                   </h3>
+                  {/* NG-636 N-3: the agency name leads each repeated summary row for screen readers. */}
                   <p className="text-sm leading-relaxed text-ink">
+                    <span className="sr-only">{agencyName(a, locale)}: </span>
                     {tReadiness('agency_text', {
                       count: a.provinces.length,
                       provinces: provinceList(a.provinces, locale),
                     })}
                   </p>
+                  <span className="sr-only">{agencyName(a, locale)}: </span>
                   <Badge className="bg-surface text-ink border-border">{tReadiness('agency_cofinancing')}</Badge>
                   <FitCheck
                     requirements={AGENCY_FIT_REQUIREMENTS}
                     readinessHref={readinessPath(locale)}
                     idPrefix={`fit-agency-${a.agencyKey}`}
+                    scope={t('fit.agency_scope', { provinces: provinceList(a.provinces, locale) })}
                   />
                   <a
                     href={a.officialUrl}
                     target="_blank"
                     rel="noopener noreferrer"
+                    aria-label={`${t('official_site')}: ${agencyName(a, locale)}`}
                     className="inline-block text-sm font-semibold text-accent-ink underline underline-offset-2"
                   >
                     {t('official_site')}

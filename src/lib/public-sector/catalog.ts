@@ -220,8 +220,11 @@ export const PUBLIC_SECTOR_PROGRAMMES: readonly PublicSectorProgramme[] = [
       tr: 'Erasmus+ KA2 — Küçük Ölçekli ve İşbirliği Ortaklıkları',
       en: 'Erasmus+ KA2 — Small-scale and Cooperation Partnerships',
     },
-    sourceKey: 'ERASMUS',
-    sediaTopicPattern: '^ERASMUS-(EDU|YOUTH)-\\d{4}-PCOOP',
+    // NG-636 B-1: the portal's PCOOP calls are `-PCOOP-ENGO` (European NGOs only). Public bodies
+    // apply through the Turkish National Agency, which is not on the portal, so there is no
+    // SEDIA source for this programme. `null` keeps it in "Portalda olmayan programlar".
+    sourceKey: null,
+    sediaTopicPattern: null,
     eligibleOrgTypes: [...LOCAL_BODIES, 'development_agency'],
     difficulty: 2,
     typicalGrantEur: { minCents: cents(30_000), maxCents: cents(400_000), currency: 'EUR' },
@@ -471,7 +474,7 @@ export const PUBLIC_SECTOR_PROGRAMMES: readonly PublicSectorProgramme[] = [
     turkeyEligibility: 'eligible',
     turkeyRegions: null,
     plainTr:
-      'Gençlik değişimleri, küçük ölçekli ortaklıklar ve belediye çalışanlarının yurt dışında eğitim alması gibi Erasmus+ projeleri Ankara’daki Ulusal Ajans üzerinden yürür. Başvuru Türkçe destekle yapılır, tutarlar faaliyet ve kişi sayısına göre hesaplanır. AB fonlarıyla ilk deneyim için en uygun yoldur.',
+      'Gençlik değişimleri, küçük ölçekli ortaklıklar ve belediye ile kalkınma ajansı çalışanlarının yurt dışında eğitim alması gibi Erasmus+ projeleri Ankara’daki Ulusal Ajans üzerinden yürür. Başvuru Türkçe destekle yapılır, tutarlar faaliyet ve kişi sayısına göre hesaplanır. AB fonlarıyla ilk deneyim için en uygun yoldur.',
     officialUrl: 'https://www.ua.gov.tr/',
     sourceNote: [
       {

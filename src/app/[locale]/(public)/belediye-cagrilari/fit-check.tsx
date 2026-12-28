@@ -21,10 +21,13 @@ export default function FitCheck({
   requirements,
   readinessHref,
   idPrefix,
+  scope,
 }: {
   requirements: FitRequirements;
   readinessHref: string;
   idPrefix: string;
+  /** Shown with every verdict when the answer only holds for some organisations (NG-636 N-2). */
+  scope?: string;
 }) {
   const t = useTranslations('publicSectorCalls');
   const [answers, setAnswers] = useState<Partial<Record<FitGap, boolean>>>({});
@@ -132,6 +135,7 @@ export default function FitCheck({
               {t('fit.readiness_link')}
             </a>
           )}
+          {result && scope && <p className="mt-2 text-xs text-muted" data-testid="fit-scope">{scope}</p>}
           {result && (
             <button
               type="button"
