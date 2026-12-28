@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import { errors, test, type Page } from '@playwright/test';
 
 /**
  * Where an e2e run is allowed to write its screenshots.
@@ -47,4 +48,30 @@ export function shotsDir(folder: string): string {
   const dir = `${shotsRoot()}/${folder}`;
   mkdirSync(dir, { recursive: true });
   return dir;
+}
+
+/** How long an evidence frame may wait for the browser. A normal one takes 0.1 to 0.8 s. */
+const EVIDENCE_SHOT_TIMEOUT_MS = 10_000;
+
+/**
+ * A full-page frame that is evidence only: nothing reads it back and no assertion
+ * depends on it.
+ *
+ * NG-645: `page.screenshot()` has no timeout of its own in the test runner. In three gate
+ * runs it logged "fonts loaded" and never returned, so a frame nobody checks used up the
+ * whole test timeout and the checks after it never ran. Freezing the browser's GPU process
+ * gives the same symptom (the page still answers, no frame comes); what stalled the browser
+ * in those runs is not known. Here the wait is bounded.
+ * A missing frame is reported (annotation + log line) and the test goes on to its
+ * assertions. Any other screenshot error still fails the test.
+ */
+export async function evidenceShot(page: Page, path: string): Promise<void> {
+  try {
+    await page.screenshot({ path, fullPage: true, timeout: EVIDENCE_SHOT_TIMEOUT_MS });
+  } catch (error) {
+    if (!(error instanceof errors.TimeoutError)) throw error;
+    const description = `${path}: the browser produced no frame in ${EVIDENCE_SHOT_TIMEOUT_MS} ms`;
+    test.info().annotations.push({ type: 'evidence-frame-missing', description });
+    console.warn(`[evidence] ${description}`);
+  }
 }

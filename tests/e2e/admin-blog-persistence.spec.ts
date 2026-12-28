@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { prisma } from '../../src/lib/db';
-import { shotsDir } from './fixtures/shots';
+import { evidenceShot, shotsDir } from './fixtures/shots';
 import { seedIdentity, cleanupIdentity, signInAs } from './fixtures/session';
 import { blogContentEditor, pasteInto } from './fixtures/rich-editor';
 
@@ -99,7 +99,7 @@ test.describe.serial('admin blog — a post outlives the process that wrote it',
     await expect(page.getByTestId('blog-success')).toHaveText('Blog yazısı kaydedildi.');
     await expect(page.getByTestId('blog-form-error')).toHaveCount(0);
     await expect(page.getByRole('cell', { name: new RegExp(SLUG) })).toBeVisible();
-    await page.screenshot({ path: `${SHOTS}/01-admin-saved.png`, fullPage: true });
+    await evidenceShot(page, `${SHOTS}/01-admin-saved.png`);
 
     // Read back by this test process, over its own connection.
     const row = await prisma.blogPost.findUnique({ where: { slug: SLUG } });
@@ -125,7 +125,7 @@ test.describe.serial('admin blog — a post outlives the process that wrote it',
     await expect(page.getByText(HOSTILE)).toBeVisible();
     await expect(page.locator('article img[src="x"]')).toHaveCount(0);
     expect(await page.evaluate(() => (window as unknown as { __blogXss?: number }).__blogXss)).toBeUndefined();
-    await page.screenshot({ path: `${SHOTS}/02-public-post.png`, fullPage: true });
+    await evidenceShot(page, `${SHOTS}/02-public-post.png`);
   });
 
   test('the same title again is refused with the slug_taken message, and nothing is added', async ({
@@ -144,7 +144,7 @@ test.describe.serial('admin blog — a post outlives the process that wrote it',
     await expect(errorMsg).toBeInViewport();
     await expect(errorMsg).toBeFocused();
     await expect(page.getByTestId('blog-success')).toHaveCount(0);
-    await page.screenshot({ path: `${SHOTS}/03-slug-taken.png`, fullPage: true });
+    await evidenceShot(page, `${SHOTS}/03-slug-taken.png`);
     expect(await prisma.blogPost.count({ where: { slug: { startsWith: SLUG } } })).toBe(1);
   });
 
