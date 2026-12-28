@@ -874,8 +874,10 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
       {/* ─── 5. UPLOAD MODAL (Presigned R2 Upload) ─── */}
       {showUploadModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-3xl p-6 sm:p-8 max-w-lg w-full shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between border-b border-border pb-3">
+          {/* NG-591 B-1: capped to the viewport (the NG-582/586 pattern): the header and the submit row stay on
+              screen, and the form fields scroll inside the body on short screens. */}
+          <div className="bg-surface border border-border rounded-3xl p-6 sm:p-8 max-w-lg w-full max-h-[calc(100dvh-2rem)] flex flex-col shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex shrink-0 items-center justify-between border-b border-border pb-3">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-xl bg-accent/15 text-accent flex items-center justify-center font-bold">
                   ☁️
@@ -895,7 +897,8 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
               </button>
             </div>
 
-            <form onSubmit={handlePresignedUploadSubmit} className="space-y-4">
+            <form onSubmit={handlePresignedUploadSubmit} className="flex min-h-0 flex-1 flex-col gap-4">
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
               {/* File Dropzone */}
               <div>
                 <label className="block text-xs font-bold text-ink mb-1">
@@ -1001,7 +1004,9 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
                 </div>
               )}
 
-              <div className="pt-2 flex items-center justify-end gap-3 border-t border-border">
+              </div>
+
+              <div className="shrink-0 pt-2 flex items-center justify-end gap-3 border-t border-border">
                 <button
                   type="button"
                   onClick={() => setShowUploadModal(false)}

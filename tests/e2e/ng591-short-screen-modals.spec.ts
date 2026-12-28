@@ -1,19 +1,26 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { prisma } from '../../src/lib/db';
+import { evidenceTenant } from './fixtures/evidence-tenant';
 import { shotsDir } from './fixtures/shots';
 import { expectHydrated } from './fixtures/hydration';
 import { cleanupIdentity, seedIdentity, signInAs } from './fixtures/session';
 
 /**
- * NG-591 — short-screen measurement of the modals flagged "Sorun olabilir" in NG-586.
+ * NG-591 — short-screen check of the modals flagged "Sorun olabilir" in NG-586, and of the evidence upload
+ * modal that was found to clip at 768×500 (B-1).
  *
- * Measures, for each reachable modal and each viewport (390x600, 768x500, 1440x800), whether any
- * visible button or the dialog box itself lies outside the visible viewport. Results are written to
- * test-artifacts/NG-591-evidence/measure-<MEASURE_TAG>.json (raw numbers; the report quotes them).
- * The assertions here only record the numbers; the verdict is taken from the JSON, not from a pass.
+ * For each modal and viewport (390×600, 768×500, 1440×800) the test fails when:
+ * - the expected action button is not visible, or is not the control the user would press (elementFromPoint),
+ * - the action button or the inner box lies outside the viewport, horizontally or vertically,
+ * - any other control in the box lies outside the viewport. Controls inside a body that scrolls on its own
+ *   are exempt: they are reached by scrolling, and the footer with the action button is not.
+ * A clickable action is also pressed in trial mode, so a clipped or covered button fails here too.
+ *
+ * Each measurement is written to <E2E_SHOTS_ROOT or test-artifacts>/NG-591-evidence/measure-<MEASURE_TAG>-<modal>-<WxH>.json
+ * (one file per modal and viewport, overwritten on every run, so nothing grows across runs).
  */
 
 const SHOTS = shotsDir('NG-591-evidence');
@@ -26,6 +33,7 @@ const VIEWPORTS = [
   { width: 768, height: 500 },
   { width: 1440, height: 800 },
 ] as const;
+const REFUSED_FILE = 'ng591-not-evidence.txt';
 
 const F = {
   tenantId: 'ng591-e2e-tenant',
@@ -39,14 +47,16 @@ const F = {
   memberName: 'NG591 Member',
 } as const;
 
+const evidence = evidenceTenant('ng591');
+
 type Row = {
   modal: string;
   viewport: string;
-  dialogTop: number | null;
-  dialogBottom: number | null;
+  box: { top: number; bottom: number } | null;
+  submit: { top: number; bottom: number; left: number; right: number } | null;
+  submitIsHit: boolean;
   outOfView: string[];
-  verdict: 'tasmiyor' | 'tasiyor' | 'bulunamadi';
-  note?: string;
+  verdict: 'tasmiyor' | 'tasiyor';
 };
 
 async function seed() {
@@ -113,39 +123,75 @@ async function signIn(page: Page) {
   await signInAs(page, { id: F.userId, email: F.email, name: F.name, role: 'TENANT_OWNER', tenantId: F.tenantId });
 }
 
-/** Records, for the open dialog, which visible controls lie outside the viewport. */
-async function measure(page: Page, modal: string, dialog: Locator) {
+/**
+ * Measures the open modal. `inner` is the box that is drawn (not a full-screen overlay), `submit` the action
+ * the user presses. The row is written before the assertions, so a failing viewport still leaves its numbers.
+ */
+async function measure(
+  page: Page,
+  modal: string,
+  inner: Locator,
+  submit: Locator,
+  opts: { clickable?: boolean } = {},
+) {
   const vp = page.viewportSize() ?? { width: 0, height: 0 };
-  const box = await dialog.boundingBox();
-  const outOfView = await dialog.locator('button, a, input, textarea, select, [role="button"]').evaluateAll(
-    (els, h) =>
-      els
-        .map((e) => {
-          const r = e.getBoundingClientRect();
-          const visible = r.width > 0 && r.height > 0;
-          const label = ((e as HTMLElement).innerText || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 40);
-          return visible && (r.top < 0 || r.bottom > h) ? `${label} [top=${Math.round(r.top)} bottom=${Math.round(r.bottom)}]` : null;
-        })
-        .filter((s): s is string => s !== null),
-    vp.height,
+  await expect(submit, `${modal}: the action button is visible`).toBeVisible();
+  // Scrolls only a body that scrolls on its own; a footer button that is out of the viewport stays out.
+  await submit.scrollIntoViewIfNeeded();
+
+  const box = await inner.boundingBox();
+  const sb = await submit.boundingBox();
+  const submitIsHit = await submit.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return hit !== null && (hit === el || el.contains(hit));
+  });
+  const outOfView = await inner.evaluate(
+    (root, a) => {
+      const inScrollBody = (el: Element) => {
+        for (let p = el.parentElement; p && p !== root; p = p.parentElement) {
+          const s = getComputedStyle(p);
+          if ((s.overflowY === 'auto' || s.overflowY === 'scroll') && p.scrollHeight > p.clientHeight) return true;
+        }
+        return false;
+      };
+      const out: string[] = [];
+      for (const el of Array.from(root.querySelectorAll(a.sel))) {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        if (inScrollBody(el)) continue;
+        if (r.top < 0 || r.left < 0 || r.bottom > a.vh || r.right > a.vw) {
+          const label = ((el as HTMLElement).innerText || el.getAttribute('aria-label') || el.tagName).trim().slice(0, 40);
+          out.push(`${label} [top=${Math.round(r.top)} bottom=${Math.round(r.bottom)} left=${Math.round(r.left)} right=${Math.round(r.right)}]`);
+        }
+      }
+      return out;
+    },
+    { sel: 'button, a, input, textarea, select, [role="button"]', vw: vp.width, vh: vp.height },
   );
-  const clipped = box !== null && (box.y < 0 || box.y + box.height > vp.height);
+  const boxClipped = box === null || box.y < 0 || box.y + box.height > vp.height;
+  const submitClipped = sb === null || sb.y < 0 || sb.y + sb.height > vp.height || sb.x < 0 || sb.x + sb.width > vp.width;
+  const clipped = boxClipped || submitClipped || !submitIsHit || outOfView.length > 0;
   const row: Row = {
     modal,
     viewport: `${vp.width}x${vp.height}`,
-    dialogTop: box ? Math.round(box.y) : null,
-    dialogBottom: box ? Math.round(box.y + box.height) : null,
+    box: box ? { top: Math.round(box.y), bottom: Math.round(box.y + box.height) } : null,
+    submit: sb ? { top: Math.round(sb.y), bottom: Math.round(sb.y + sb.height), left: Math.round(sb.x), right: Math.round(sb.x + sb.width) } : null,
+    submitIsHit,
     outOfView,
-    verdict: clipped || outOfView.length > 0 ? 'tasiyor' : 'tasmiyor',
+    verdict: clipped ? 'tasiyor' : 'tasmiyor',
   };
-  // Appended per row: a failing test must not lose the rows measured before it (workers hold separate memory).
-  const dir = join(process.cwd(), 'test-artifacts', 'NG-591-evidence');
-  mkdirSync(dir, { recursive: true });
-  appendFileSync(join(dir, `measure-${TAG}.ndjson`), JSON.stringify(row) + '\n');
+  writeFileSync(join(SHOTS, `measure-${TAG}-${modal}-${vp.width}x${vp.height}.json`), JSON.stringify(row, null, 2) + '\n');
   await page.screenshot({ path: join(SHOTS, `${TAG}-${modal}-${vp.width}x${vp.height}.png`) });
-  // Regression guard: no control or dialog box may leave the visible viewport on these short screens.
-  expect(row.outOfView, `${modal} @ ${row.viewport}: controls outside the viewport`).toEqual([]);
-  expect(row.verdict, `${modal} @ ${row.viewport}: dialog clipped`).toBe('tasmiyor');
+
+  expect(boxClipped, `${modal} @ ${row.viewport}: box outside the viewport`).toBe(false);
+  expect(submitClipped, `${modal} @ ${row.viewport}: submit outside the viewport`).toBe(false);
+  expect(submitIsHit, `${modal} @ ${row.viewport}: submit is covered or clipped`).toBe(true);
+  expect(outOfView, `${modal} @ ${row.viewport}: controls outside the viewport`).toEqual([]);
+  if (opts.clickable ?? true) {
+    // Trial press: Playwright scrolls, checks actionability and hit-testing, and does not click.
+    await submit.click({ trial: true });
+  }
   return row;
 }
 
@@ -159,9 +205,10 @@ for (const vp of VIEWPORTS) {
       const trigger = page.getByRole('button', { name: 'Hesabı Sil İsteği' });
       await expectHydrated(trigger);
       await trigger.click();
+      // The overlay is the role=dialog; the drawn box inside it is the max-w-md panel.
       const dialog = page.getByRole('dialog', { name: /Hesabınızı silmek/ });
       await expect(dialog).toBeVisible();
-      await measure(page, 'privacy-delete', dialog);
+      await measure(page, 'privacy-delete', dialog.locator('div.max-w-md'), dialog.getByRole('button', { name: 'Evet, Sil' }));
     });
 
     test('approvals new request', async ({ page }) => {
@@ -172,9 +219,31 @@ for (const vp of VIEWPORTS) {
       await add.click();
       const submit = page.getByTestId('approval-create-submit');
       await expect(submit).toBeVisible();
-      // This modal is a plain div (no role=dialog): its inner box is the max-w-lg panel holding the submit.
-      const dialog = page.locator('div.max-w-lg').filter({ has: submit });
-      await measure(page, 'approvals-new', dialog);
+      // This modal is a plain div (no role=dialog): its inner box is the nearest max-w-lg ancestor of the submit.
+      const inner = submit.locator('xpath=ancestor::div[contains(@class,"max-w-lg")][1]');
+      await measure(page, 'approvals-new', inner, submit, { clickable: await submit.isEnabled() });
+    });
+
+    test('approval reject modal', async ({ page }) => {
+      await signIn(page);
+      await page.goto(`/tr/${F.slug}/approvals`);
+      const reject = page.getByTestId(`reject-${PENDING_APPROVAL_ID}`);
+      await expectHydrated(reject);
+      await reject.click();
+      const inner = page.locator('div.max-w-md').filter({ has: page.locator('textarea') });
+      await expect(inner).toBeVisible();
+      await measure(page, 'approvals-reject', inner, inner.getByRole('button', { name: 'Reddi Kaydet' }), { clickable: false });
+    });
+
+    test('team member removal alertdialog', async ({ page }) => {
+      await signIn(page);
+      await page.goto(`/tr/${F.slug}/settings/members`);
+      const remove = page.locator(`button[aria-label*="${F.memberName}"]`).first();
+      await expectHydrated(remove);
+      await remove.click();
+      const dialog = page.getByRole('alertdialog');
+      await expect(dialog).toBeVisible();
+      await measure(page, 'team-remove', dialog, dialog.getByRole('button', { name: 'Evet, çıkar' }));
     });
 
     test('blog link and image dialogs', async ({ page }) => {
@@ -187,34 +256,48 @@ for (const vp of VIEWPORTS) {
       await toolbar.getByRole('button', { name: 'Bağlantı' }).click();
       const linkDialog = page.getByRole('dialog', { name: 'Bağlantı ekle' });
       await expect(linkDialog).toBeVisible();
-      await measure(page, 'blog-link', linkDialog);
+      await measure(page, 'blog-link', linkDialog, linkDialog.getByRole('button', { name: 'Uygula' }));
       await page.keyboard.press('Escape');
       await toolbar.getByRole('button', { name: 'Görsel' }).click();
       const imageDialog = page.getByRole('dialog', { name: 'Görsel ekle' });
       await expect(imageDialog).toBeVisible();
-      await measure(page, 'blog-image', imageDialog);
+      await measure(page, 'blog-image', imageDialog, imageDialog.getByRole('button', { name: 'Uygula' }));
     });
 
-    test('approval reject modal', async ({ page }) => {
-      await signIn(page);
-      await page.goto(`/tr/${F.slug}/approvals`);
-      const reject = page.getByTestId(`reject-${PENDING_APPROVAL_ID}`);
-      await expectHydrated(reject);
-      await reject.click();
-      const dialog = page.locator('div.max-w-md').filter({ has: page.locator('textarea') });
-      await expect(dialog).toBeVisible();
-      await measure(page, 'approvals-reject', dialog);
-    });
+    test.describe('evidence upload modal (B-1)', () => {
+      test.beforeAll(async () => {
+        await evidence.setup();
+      });
+      test.afterAll(async () => {
+        await evidence.teardown();
+      });
 
-    test('team member removal alertdialog', async ({ page }) => {
-      await signIn(page);
-      await page.goto(`/tr/${F.slug}/settings/members`);
-      const remove = page.locator(`button[aria-label*="${F.memberName}"]`).first();
-      await expectHydrated(remove);
-      await remove.click();
-      const dialog = page.getByRole('alertdialog');
-      await expect(dialog).toBeVisible();
-      await measure(page, 'team-remove', dialog);
+      async function openUpload(page: Page) {
+        await evidence.signIn(page);
+        await expectHydrated(page.getByRole('button', { name: /Yeni Belge Yükle/ }).first());
+        await page.getByRole('button', { name: /Yeni Belge Yükle/ }).first().click();
+        const submit = page.getByTestId('evidence-upload-submit');
+        await expect(submit).toBeVisible();
+        return { submit, inner: submit.locator('xpath=ancestor::div[contains(@class,"max-w-lg")][1]') };
+      }
+
+      test('first state: header and submit stay on screen', async ({ page }) => {
+        const { submit, inner } = await openUpload(page);
+        await measure(page, 'evidence-upload', inner, submit, { clickable: false });
+      });
+
+      test('refused file: the error appears and the header and submit still fit (real click)', async ({ page }) => {
+        const { submit, inner } = await openUpload(page);
+        await page.locator('input[type="file"]').setInputFiles({ name: REFUSED_FILE, mimeType: 'text/plain', buffer: Buffer.from('not evidence') });
+        await page.getByTestId('evidence-upload-category').selectOption('CAT-01');
+        await expect(submit).toBeEnabled();
+        await submit.click();
+        // The server refuses the type; the exact copy is not asserted, only that the error box is shown.
+        await expect(page.getByTestId('evidence-upload-error')).toBeVisible();
+        // The refusal writes nothing.
+        expect(await prisma.evidence.count({ where: { tenantId: evidence.tenantId, fileName: REFUSED_FILE } })).toBe(0);
+        await measure(page, 'evidence-upload-error', inner, submit, { clickable: true });
+      });
     });
   });
 }
