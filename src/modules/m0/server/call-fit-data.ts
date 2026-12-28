@@ -74,8 +74,11 @@ export function deadlineAtsOf(deadlines: unknown): Array<{ at: string; tz: strin
   return out;
 }
 
-/** Open calls (Topic.status OPEN, next deadline not passed) as scoring inputs, in identifier order. */
-export async function loadOpenCalls(now: Date): Promise<CallFitCall[]> {
+/**
+ * Open calls (Topic.status OPEN, next deadline not passed) as scoring inputs, in identifier order.
+ * With `identifier`, only that call (empty when it is not open): the check route scores one call.
+ */
+export async function loadOpenCalls(now: Date, identifier?: string): Promise<CallFitCall[]> {
   // NG-648 D-2: Prisma reads the topics and then their calls in two statements. A call deleted between
   // them (the tests delete a topic, then its call, in parallel) left `t.call` empty, and the route answered
   // 500 with `TypeError`. Both reads share one REPEATABLE READ snapshot, so a topic is seen only with its call.
@@ -84,6 +87,7 @@ export async function loadOpenCalls(now: Date): Promise<CallFitCall[]> {
       tx.topic.findMany({
         where: {
           status: 'OPEN',
+          ...(identifier === undefined ? {} : { identifier }),
           OR: [{ nextDeadlineAt: null }, { nextDeadlineAt: { gt: now } }],
         },
         orderBy: { identifier: 'asc' },

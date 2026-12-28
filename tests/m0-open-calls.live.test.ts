@@ -81,6 +81,8 @@ async function seedTenant(tag: string, country: string, profile: { keywords: str
     data: { name: `${RUN} ${tag}`, slug: `${RUN}-${tag}`, country, kind: 'ORGANIZATION', orgType: 'SME' },
     select: { id: true },
   });
+  // NG-629: a paid plan, so the list carries every reason (a free plan's rows are locked until opened).
+  await admin!.subscription.create({ data: { tenantId: t.id, planId: 'pro', status: 'ACTIVE' } });
   if (profile) {
     await admin!.tenantProfile.create({
       data: {

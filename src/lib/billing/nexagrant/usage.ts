@@ -20,13 +20,18 @@
  *                          NG-639: a tenant on a live platform plan (Basic and up, whoever put it
  *                          there) has no count: that plan sells AI by monthly credits, and
  *                          `generateCompletion` already refuses a call the credits do not cover.
- *   - eligibility_check  — the Ücretsiz Kontrol monthly allowance has no product route yet
- *                          (bindings.ts, NG_UNBOUND_FEATURES); `ngLimitAllows` is the decision it
- *                          will use, nothing counts it today.
+ *   - eligibility_check  — call-fit checks (M0) opened since 00:00 Istanbul on the 1st (NG-629). One
+ *                          check = the reasoned result of one call opened in the month; opening it
+ *                          again that month is free (`CallFitCheck`, unique per tenant, month, call).
+ *                          Enforced in `takeEligibilityCheck` under a per-tenant lock. A live
+ *                          platform plan above Discover has no count, like AI writing.
  *
- * K-584603 = A: a tenant without an `NgSubscription` row is not a NexaGrant tenant; nothing here
- * counts or refuses it — the platform's own limits (credits, seats) stand.
+ * K-584603 = A: a tenant without an `NgSubscription` row is not a NexaGrant tenant; seats and AI
+ * writing do not count or refuse it — the platform's own limits (credits, seats) stand. The
+ * exception is eligibility_check: the owner's rule is "free plan 3, paid plan unlimited" in both
+ * catalogues, so such a tenant on Discover gets the fallback plan's number.
  */
+import crypto from 'node:crypto';
 import type { TenantTx } from '@/lib/db';
 import { env } from '@/lib/env';
 import { getEntitlements } from '@/lib/billing';
@@ -36,7 +41,7 @@ import { requireActionId } from '@/lib/required-id';
 import { NG_PLAN_LIMIT_REACHED } from './codes';
 import { featureLimit, type NgFeatureLimit } from './entitlement';
 import type { NgFeatureKey } from './features';
-import { platformPlanMetersAi } from './platform-features';
+import { platformPlanGrants, platformPlanMetersAi } from './platform-features';
 import { readNgBillingState, type NgBillingState } from './repository';
 
 const ISTANBUL = 'Europe/Istanbul';
@@ -230,4 +235,87 @@ export async function assertNgSeatAvailable(
   const limit = featureLimit(state.entitlement, 'seats');
   const used = await countSeats(tx, tenantId, at, email);
   if (!ngLimitAllows(limit, used)) throw new NgPlanLimitError('seats', used, counterLimit(limit));
+}
+
+/** The monthly call-fit check allowance as a response carries it. `limit`/`remaining` null = unlimited. */
+export interface NgCheckAllowance {
+  limit: number | null;
+  used: number;
+  remaining: number | null;
+  /** 00:00 Istanbul on the 1st of the next month: the instant the allowance is full again. */
+  renewsAt: Date;
+}
+
+/** 00:00 Istanbul on the 1st of the month after the one `at` falls in. */
+export function istanbulNextMonthStart(at: Date): Date {
+  // The 1st plus 32 days is always inside the next month.
+  return istanbulMonthStart(new Date(istanbulMonthStart(at).getTime() + 32 * 24 * 60 * 60_000));
+}
+
+function checkAllowance(limit: NgFeatureLimit, used: number, at: Date): NgCheckAllowance {
+  const max = counterLimit(limit);
+  return { limit: max, used, remaining: max === null ? null : Math.max(0, max - used), renewsAt: istanbulNextMonthStart(at) };
+}
+
+/** The check limit in force: the NexaGrant plan's number, or none on a paid platform plan. */
+async function eligibilityCheckLimit(tx: TenantTx, tenantId: string, at: Date): Promise<NgFeatureLimit> {
+  const state = await readNgBillingState(tx, tenantId, at);
+  const limit = featureLimit(state.entitlement, 'eligibility_check');
+  if (limit.granted && limit.limit === null) return limit;
+  const paid = platformPlanGrants(await getEntitlements(tenantId, tx), 'eligibility_check');
+  return paid ? { granted: true, limit: null } : limit;
+}
+
+async function checksThisMonth(tx: TenantTx, tenantId: string, at: Date): Promise<Set<string>> {
+  const rows = await tx.callFitCheck.findMany({
+    where: { tenantId, monthStart: istanbulMonthStart(at) },
+    select: { topicIdentifier: true },
+  });
+  return new Set(rows.map((r) => r.topicIdentifier));
+}
+
+/** The allowance at `at` and the calls already opened this month. Reads only. */
+export async function readEligibilityChecks(
+  tx: TenantTx,
+  tenantId: string,
+  at: Date
+): Promise<{ allowance: NgCheckAllowance; opened: ReadonlySet<string> }> {
+  const limit = await eligibilityCheckLimit(tx, tenantId, at);
+  const opened = await checksThisMonth(tx, tenantId, at);
+  return { allowance: checkAllowance(limit, opened.size, at), opened };
+}
+
+export interface NgCheckResult {
+  /** False when this month's allowance is used up and the call was not opened before. */
+  allowed: boolean;
+  /** True only when this request used one check. */
+  charged: boolean;
+  allowance: NgCheckAllowance;
+}
+
+/**
+ * Opens one call's reasoned result for the month: free when the plan has no limit or the call is
+ * already open this month, one check otherwise, refused when none is left. The per-tenant lock is
+ * held to the end of the caller's transaction, so concurrent requests count one after another; keep
+ * that transaction short. The key is its own, so a check never waits on a running AI call.
+ */
+export async function takeEligibilityCheck(
+  tx: TenantTx,
+  tenantId: string,
+  topicIdentifier: string,
+  at: Date
+): Promise<NgCheckResult> {
+  const limit = await eligibilityCheckLimit(tx, tenantId, at);
+  if (!(limit.granted && limit.limit === null)) {
+    const key = crypto.createHash('sha256').update(`call-fit-check:${tenantId}`).digest().readBigInt64BE(0);
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${key})`;
+  }
+  const opened = await checksThisMonth(tx, tenantId, at);
+  const free = (limit.granted && limit.limit === null) || opened.has(topicIdentifier);
+  if (free) return { allowed: true, charged: false, allowance: checkAllowance(limit, opened.size, at) };
+  if (!ngLimitAllows(limit, opened.size)) {
+    return { allowed: false, charged: false, allowance: checkAllowance(limit, opened.size, at) };
+  }
+  await tx.callFitCheck.create({ data: { tenantId, monthStart: istanbulMonthStart(at), topicIdentifier } });
+  return { allowed: true, charged: true, allowance: checkAllowance(limit, opened.size + 1, at) };
 }
