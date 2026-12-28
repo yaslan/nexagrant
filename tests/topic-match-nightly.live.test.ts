@@ -33,7 +33,7 @@ const { rlsUrl: RLS_URL, ownerUrl: OWNER_URL } = await vi.hoisted(async () => {
   return { rlsUrl, ownerUrl };
 });
 
-import { createDbClient, prisma } from '@/lib/db';
+import { createDbClient, prisma, withTenant } from '@/lib/db';
 import {
   recomputeAllTopicMatches,
   recomputeTenantTopicMatches,
@@ -176,6 +176,36 @@ describe.skipIf(!HAS_DB)('K1 TopicMatch nightly recompute (live, fabrika_app)', 
   test('the same topic is eligible for an EU tenant', async () => {
     await recomputeTenantTopicMatches(T_DE, MINE);
     expect((await k1Rows(T_DE)).get(topicId('euOnly'))?.fitScore).toBe(100);
+  });
+
+  // NG-636: the pairs another run inserts between this run's findMany and its createMany were in no
+  // counter, so k1-embeddings.live saw 3 of 6 when this file's sweep overlapped it. The overlap is
+  // forced here: a full second run commits right after the first one has read "no rows yet".
+  test('pairs an overlapping run inserted first are still counted: created + updated + unchanged = scored', async () => {
+    await admin.topicMatch.deleteMany({ where: { tenantId: requireId(T_DE, 'tenantId') } });
+    let other: Awaited<ReturnType<typeof recomputeTenantTopicMatches>> | undefined;
+    const overlapped: typeof withTenant = (tenantId, callback, options) =>
+      withTenant(
+        tenantId,
+        (tx) => {
+          const topicMatch = new Proxy(tx.topicMatch, {
+            get(target, key) {
+              if (key !== 'findMany') return Reflect.get(target, key);
+              return async (args: Parameters<typeof target.findMany>[0]) => {
+                const rows = await target.findMany(args);
+                other ??= await recomputeTenantTopicMatches(T_DE, MINE);
+                return rows;
+              };
+            },
+          });
+          return callback(new Proxy(tx, { get: (target, key) => (key === 'topicMatch' ? topicMatch : Reflect.get(target, key)) }));
+        },
+        options,
+      );
+    const r = await recomputeTenantTopicMatches(T_DE, { ...MINE, runTenant: overlapped });
+    expect(other).toMatchObject({ scored: 4, created: 4 });
+    expect(r).toMatchObject({ scored: 4, created: 0, updated: 0, unchanged: 4 });
+    expect((await k1Rows(T_DE)).size).toBe(4);
   });
 
   test('is idempotent: a second run changes nothing and writes no second row or audit', async () => {

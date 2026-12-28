@@ -176,7 +176,9 @@ async function writePage(
   const { count } = fresh.length
     ? await tx.topicMatch.createMany({ data: fresh, skipDuplicates: true })
     : { count: 0 };
-  return { created: count, updated, unchanged };
+  // NG-636: a pair skipped as a duplicate was inserted by an overlapping run after the findMany above.
+  // This run did not write it, so it counts as unchanged; otherwise the counters fall short of `scored`.
+  return { created: count, updated, unchanged: unchanged + fresh.length - count };
 }
 
 /**

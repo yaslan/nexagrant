@@ -111,7 +111,8 @@ export async function lockTenantRows(tx: SystemTx, tenantIds: readonly string[])
   }
 }
 
-async function eligibleTenant(tx: SystemTx, tenantId: string): Promise<'ok' | 'tenant_not_found' | 'tenant_ineligible'> {
+/** Exported for the regional-program bulk route (NG-635): the same verdict, not a second copy. */
+export async function eligibleTenant(tx: SystemTx, tenantId: string): Promise<'ok' | 'tenant_not_found' | 'tenant_ineligible'> {
   const t = await tx.tenant.findFirst({ where: { id: tenantId }, select: targetSelect });
   if (!t) return 'tenant_not_found';
   return isIntakeTarget(t, t.moduleStates[0]?.status) ? 'ok' : 'tenant_ineligible';

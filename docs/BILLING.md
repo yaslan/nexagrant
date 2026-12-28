@@ -102,6 +102,19 @@ içindir; ödeme sağlayıcısına asla gönderilmez — gerekçesi katalog dosy
 > uydurulmadı, karara bırakıldı. Yetkilendirme tarafı çalışmaya devam ediyor:
 > `grantsModule` alanları planın üstüne modül eklemeyi sürdürüyor.
 
+**M18 eklentisi — `addon_m18` (NG-623, satış KAPALI).** Patron kararı 27.12.2026:
+M18 (müşteri satış hattı) ayrı ücretli eklenti olacak; bu, K-581676 = A'daki
+"asla satılmaz" hükmünün yerine geçer. Bugün yalnız sunucu tarafı var (seçenek C):
+- `AddOnCatalog` `addon_m18` satırı `grantsModule = 'M18'` taşır; tutar ve
+  `stripePriceId` **boş**. Fiyat, para birimi ve hedef kitle kararlaştırılmadı, uydurulmadı.
+  Boş Stripe fiyat kimliği yüzünden hiçbir Stripe kalemi bu satıra eşleşmez, `AddOn` satırı yazılmaz.
+- Aktif `addon_m18` `AddOn` satırı (ACTIVE abonelik) M18'i ON'da açar; iptal
+  (`endedAt`) kapatır, satır kalır. DEV/PILOT önizlemesi eklentiden bağımsız aynen sürer.
+- Satın alma ve iptal uçları YOK: bunlar satış yolu kararından sonra (A: Stripe
+  abonelik kalemi; B: tek seferlik ödeme) kurulur.
+- Abonelik senkronu kalem sırasına bağlı değildir (`extractPlanIdFromSubscription`
+  ve `extractAddOnsFromSubscription`, `slice(1)` yok).
+
 ### 1.2 KDV — alıcının ülkesine göre (patron kararı, 2026-09-08)
 
 Fiyatlar KDV hariçtir ve KDV **alıcının ülkesine** göre eklenir. Bunu tek bir
@@ -466,6 +479,7 @@ NexaGrant'ın kendi plan kataloğu Fabrika merdiveninden (§1) ayrıdır (K-5841
 \* Ücretsiz Kontrol'ün koltuk sayısı 06'da yazmıyor; NG-57'de 1 seçildi (açık nokta).
 
 - **Deneme:** 14 gün Profesyonel; kurum tipi `MUNICIPALITY` ise 30 gün. Kart istenmez. Bitince Ücretsiz Kontrol'e düşer (K-584180 = A).
+- **İki plan kaydı, tek kapı (NG-639):** Her kiracı kayıtta deneme satırı (`NgSubscription`) alır. Deneme bitince kapı, §1 merdivenindeki canlı plana (`getEntitlements`: Stripe, sözleşme, pilot ya da dahili atama) da bakar: çağrı arama Basic ve üstünde, ortak arama ve benzer projeler M1'i tam veren planda (Pro ve üstü ya da M1 eklentisi) açıktır. Sınırlı M1 (Discover, Basic, TTO Edition) bunları açmaz. Kural `src/lib/billing/nexagrant/platform-features.ts`'te. Aylık YZ yazım sayacı da canlı planda (Basic ve üstü) uygulanmaz; orada sınır planın aylık kredisidir. Koltuk sayacı bu kuralın dışındadır.
 - **Fiyat:** Hücreler TRY ve EUR, yıllık ve aylık olarak açıldı (K-584156 = A). **Tutar yok:** NG-57 kartı tutar üretmiyor, tutarlar mali müşavir onayını bekliyor. Tutarı NULL olan hücre satın alınamaz.
 - **Kararlaştırılmayanlar:** Para birimi seçim kuralı (NG-244 §3) ve TL ödeme sağlayıcısı (§3.3). Ödeme entegrasyonu NG-57 kapsamında değil.
 - **Başarı primi** bu katalogda yer almaz ve uygun maliyet olarak modellenmez (§5).

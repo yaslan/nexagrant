@@ -13,6 +13,7 @@ import {
 } from '../src/lib/billing/catalog';
 import { upsertPublicSectorPlans } from '../src/lib/billing/public-sector-plans';
 import { seedBlogPosts } from '../src/lib/blog-seed';
+import { seedRegionalPrograms } from './regional-programs-seed';
 import { rescoreOpportunityG0 } from '../src/lib/scoring/g0-compute';
 import { DEFAULT_CRITERIA } from '../src/modules/m6/types';
 import seedTenantWorkspace from './seed-tenant-workspace';
@@ -337,6 +338,10 @@ async function seedReferenceData() {
     { sku: 'addon_seat_team', name: 'Extra Seat (Team)', monthlyCents: 2900, oneTimeCents: null, currency: 'EUR', grantsModule: null, grantsSeats: 1, grantsCredits: 0, grantsWorkspaces: 0 },
     { sku: 'addon_seat_business', name: 'Extra Seat (Business)', monthlyCents: 3900, oneTimeCents: null, currency: 'EUR', grantsModule: null, grantsSeats: 1, grantsCredits: 0, grantsWorkspaces: 0 },
     { sku: 'addon_credits_250', name: '250 AI Credits', monthlyCents: null, oneTimeCents: 4900, currency: 'EUR', grantsModule: null, grantsSeats: 0, grantsCredits: 250, grantsWorkspaces: 0 },
+    // NG-623: M18 is a paid add-on in principle, but its SALE IS CLOSED. No price is decided, so
+    // both amounts and stripePriceId stay null: no Stripe item can match it, and no AddOn row is
+    // written. Do not fill a price here until the patron decides one.
+    { sku: 'addon_m18', name: 'Client Pipeline (M18)', monthlyCents: null, oneTimeCents: null, currency: 'EUR', grantsModule: 'M18', grantsSeats: 0, grantsCredits: 0, grantsWorkspaces: 0 },
   ];
 
   for (const a of addOns) {
@@ -422,6 +427,11 @@ async function seedReferenceData() {
   // including one an admin edited, is left as it is.
   const blog = await seedBlogPosts(prisma);
   console.log(`Blog posts seeded (${blog.inserted} inserted, ${blog.kept} already present).`);
+
+  // NG-635: 26 development agencies and their 81 provinces. Insert-only: an agency or a province
+  // mapping an admin already changed is left as it is (prisma/regional-programs-seed.ts).
+  const regional = await seedRegionalPrograms(prisma);
+  console.log(`Regional programs seeded (${regional.agenciesAdded} agencies added, ${regional.provincesAdded} provinces added, ${regional.provincesSkipped} kept as the admin set them).`);
 }
 
 /**

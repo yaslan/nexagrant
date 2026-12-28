@@ -305,6 +305,46 @@ export default function KanbanBoard({
 
   const closeModal = () => setSelectedOppId(null);
 
+  // Detail modal focus contract. It stays a positioned <div> inside its card (a native <dialog> would change
+  // the layout and drag behaviour there), so the focus is managed by hand: focus moves into the dialog on open,
+  // Tab wraps inside it (handleDetailKeyDown), and on close focus returns to the opener. When the opener was not
+  // focusable (a mouse click on the title leaves focus on <body>), focus goes to that card's expand button.
+  const DETAIL_FOCUSABLE =
+    'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+  const detailModalRef = useRef<HTMLDivElement>(null);
+  const detailOpenerRef = useRef<HTMLElement | null>(null);
+  const detailPrevIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prevId = detailPrevIdRef.current;
+    detailPrevIdRef.current = selectedOppId;
+    if (selectedOppId && !prevId) {
+      const active = document.activeElement;
+      detailOpenerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
+      detailModalRef.current?.querySelector<HTMLElement>(DETAIL_FOCUSABLE)?.focus();
+    } else if (!selectedOppId && prevId) {
+      const opener = detailOpenerRef.current;
+      const fallback = document.querySelector<HTMLElement>(`[data-testid="pipeline-card-expand-modal-${prevId}"]`);
+      (opener?.isConnected ? opener : fallback)?.focus();
+      detailOpenerRef.current = null;
+    }
+  }, [selectedOppId]);
+
+  const handleDetailKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Tab') return;
+    const focusable = Array.from(e.currentTarget.querySelectorAll<HTMLElement>(DETAIL_FOCUSABLE));
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (!first || !last) return;
+    const active = document.activeElement;
+    if (e.shiftKey && active === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -1051,10 +1091,12 @@ export default function KanbanBoard({
                       {/* ─── FULL-WINDOW STAGE-GATE TASK MODAL ─── */}
                       {isSelected && (
                         <div
+                          ref={detailModalRef}
                           role="dialog"
                           aria-modal="true"
                           aria-labelledby={`pipeline-modal-title-${opp.id}`}
                           data-testid={`pipeline-modal-${opp.id}`}
+                          onKeyDown={handleDetailKeyDown}
                           onClick={(e) => {
                             e.stopPropagation();
                             closeModal();

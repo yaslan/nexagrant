@@ -232,6 +232,14 @@ export function detectTwoStage(...texts: (string | undefined | null)[]): boolean
   return texts.some((t) => !!t && /two[-\s]?stage/i.test(t));
 }
 
+/**
+ * SEDIA's `multiple cut-off` deadline model: several rounds, each with its own deadline. Not the
+ * same as two-stage (one first-stage deadline, then a second stage), so it has its own detector.
+ */
+export function detectMultipleCutOff(...texts: (string | undefined | null)[]): boolean {
+  return texts.some((t) => !!t && /multiple[-\s]*cut[-\s]*off/i.test(t));
+}
+
 // ───────────────────────── age ─────────────────────────
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;

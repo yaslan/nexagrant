@@ -4,11 +4,13 @@
  * (`src/lib/rbac.ts`); there is no second decision path.
  */
 import type { TenantTx } from '@/lib/db';
+import { getEntitlements } from '@/lib/billing';
 import { can, SYSTEM_ROLE, type ActingRole, type Action } from '@/lib/rbac';
 import { isOpenToTenantMembers } from '@/lib/modules/state-machine';
 import type { ModuleId } from '@/lib/modules/types';
 import { grantedFeatures } from './entitlement';
 import type { NgFeatureKey } from './features';
+import { canPlatformPlanGrant, platformPlanGrants } from './platform-features';
 import { readNgBillingState, type NgBillingState } from './repository';
 
 /**
@@ -33,6 +35,9 @@ export interface NgActor {
  * Plan + module + role for a known billing state: `allowed`, `module_closed` (the module behind
  * the feature is not open) or `refused` (role or plan). The one place `can()` is asked with a
  * plan; `canUseNgFeature` and the route gate (gate.ts) both come through here.
+ *
+ * NG-639: a feature the NexaGrant plan does not grant is still granted when the tenant's platform
+ * plan sells it (platform-features.ts), whoever put the tenant on that plan.
  */
 export async function ngPlanDecision(
   tx: TenantTx,
@@ -53,7 +58,12 @@ export async function ngPlanDecision(
     });
     moduleOpen = row ? isOpenToTenantMembers(moduleId, row.status) : false;
   }
-  if (can(actor.role, action, { feature, grantedFeatures: grantedFeatures(state.entitlement), moduleOpen })) return 'allowed';
+  let granted = grantedFeatures(state.entitlement);
+  if (!granted.has(feature) && canPlatformPlanGrant(feature) && can(actor.role, action)) {
+    const platform = await getEntitlements(actor.tenantId, tx);
+    if (platformPlanGrants(platform, feature)) granted = new Set([...granted, feature]);
+  }
+  if (can(actor.role, action, { feature, grantedFeatures: granted, moduleOpen })) return 'allowed';
   return moduleOpen === false && can(actor.role, action) ? 'module_closed' : 'refused';
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getPublicSectorProgramme } from './catalog';
-import { assessFit, requiredChecks, type FitAnswers } from './fit';
+import { AGENCY_FIT_REQUIREMENTS, assessFit, requiredChecks, type FitAnswers } from './fit';
 
 const ALL_YES: FitAnswers = { hasPic: true, hasPartner: true, canCofinance: true };
 const ALL_NO: FitAnswers = { hasPic: false, hasPartner: false, canCofinance: false };
@@ -10,8 +10,8 @@ describe('requiredChecks', () => {
   it('asks only what the programme needs', () => {
     // HE mission: PIC + transnational partners, 0% co-financing for public bodies.
     expect(requiredChecks(p('cities-mission'))).toEqual(['pic', 'partner']);
-    // OKA: no PIC, no partners, rate unknown -> co-financing still asked.
-    expect(requiredChecks(p('oka-financial-support'))).toEqual(['cofinancing']);
+    // A development agency: no PIC, no partners, rate unknown -> co-financing still asked.
+    expect(requiredChecks(AGENCY_FIT_REQUIREMENTS)).toEqual(['cofinancing']);
   });
 });
 
@@ -34,7 +34,7 @@ describe('assessFit', () => {
   });
 
   it('unknown co-financing rate is treated as required, not as free', () => {
-    expect(assessFit(p('oka-financial-support'), { ...ALL_YES, canCofinance: false })).toEqual({
+    expect(assessFit(AGENCY_FIT_REQUIREMENTS, { ...ALL_YES, canCofinance: false })).toEqual({
       verdict: 'prepare',
       gaps: ['cofinancing'],
     });

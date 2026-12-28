@@ -1,6 +1,14 @@
 import { logger } from '../logger';
-import { dedupeDeadlineStages } from '../call-deadline-stages';
+import { dedupeDeadlineStages, pickNextDeadline } from '../call-deadline-stages';
+import { brusselsDeadlineToIso } from '../call-deadline-time';
+import { SEDIA_PAGE_SIZE } from '../calls-paging';
 import { createAdapterAlert, reportSchemaDrift } from './alerts';
+import {
+  isRetryableFetchError,
+  UpstreamHttpError,
+  withFetchRetry,
+  type FetchRetryOptions,
+} from './fetch-retry';
 import {
   type AdapterResult,
   adapterError,
@@ -8,6 +16,7 @@ import {
   computeAgeInDays,
   type Deadline,
   detectLumpSum,
+  detectMultipleCutOff,
   detectTwoStage,
   type Eligibility,
   errorMessage,
@@ -46,6 +55,15 @@ export const SEDIA_SOURCE = 'sedia';
 export const SEDIA_TIMEOUT_MS = 10_000;
 
 /**
+ * Pages the nightly K1 run reads: 1 300 topics (bugün ~1 065). A larger SEDIA total is reported as
+ * an incomplete list, never cut silently (NG-641).
+ */
+export const K1_SEDIA_MAX_PAGES = 13;
+
+/** Longest the K1 SEDIA walk may take, retries included (NG-641 §6). */
+export const K1_SEDIA_TOTAL_BUDGET_MS = 15 * 60_000;
+
+/**
  * Sort sent with every search. Without one SEDIA answers the same query in a
  * different order from one request to the next, so page 2 of one request and
  * page 3 of the next could repeat or skip topics (FO-42). `identifier` is a
@@ -55,7 +73,8 @@ export const SEDIA_TIMEOUT_MS = 10_000;
  */
 export const SEDIA_STABLE_SORT = { field: 'identifier', order: 'ASC' } as const;
 
-export interface SediaSearchOptions {
+/** `attempts` and `backoffMs` apply to each page; without them a page is tried once. */
+export interface SediaSearchOptions extends Pick<FetchRetryOptions, 'attempts' | 'backoffMs'> {
   text?: string;
   pageSize?: number;
   maxPages?: number;
@@ -82,6 +101,11 @@ export interface SediaSearchOptions {
   maxDetailFetches?: number;
   /** Per-page timeout; defaults to {@link SEDIA_TIMEOUT_MS}. */
   timeoutMs?: number;
+  /**
+   * Pages after the first read at most this many at a time (NG-641 B1). The first page still goes
+   * first, since its total sets how many pages there are. The default 1 reads one page after another.
+   */
+  concurrency?: number;
   /**
    * The caller's own deadline or cancellation. Once it fires, the page in
    * flight is abandoned and no further page is asked for.
@@ -146,14 +170,6 @@ function toArray(value: unknown): string[] {
   if (Array.isArray(value)) return value.filter((v): v is string => typeof v === 'string');
   if (typeof value === 'string') return [value];
   return [];
-}
-
-/** SEDIA sends `2027-04-06T00:00:00.000+0000` or a bare `2027-04-06`. */
-function toIsoDeadline(raw: string): string | null {
-  if (!raw) return null;
-  const withTime = raw.includes('T') ? raw : `${raw}T17:00:00Z`;
-  const d = new Date(withTime);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
 function toIsoDate(raw: string | undefined | null): string | null {
@@ -232,6 +248,7 @@ export class SediaAdapter {
     let plannedOpeningDate = toIsoDate(firstOf(meta.plannedOpeningDate) ?? firstOf(meta.startDate));
     let budgetPerProjectCents: number | undefined;
     let isTwoStage = detectTwoStage(firstOf(meta.deadlineModel));
+    let isMultipleCutOff = detectMultipleCutOff(firstOf(meta.deadlineModel));
 
     // budgetOverview carries the authoritative deadline dates (17:00 Brussels),
     // the deadline model and the per-year budget.
@@ -243,11 +260,12 @@ export class SediaAdapter {
           for (const actions of Object.values(parsed.data.budgetTopicActionMap ?? {})) {
             for (const act of actions) {
               if (detectTwoStage(act.deadlineModel)) isTwoStage = true;
+              if (detectMultipleCutOff(act.deadlineModel)) isMultipleCutOff = true;
               if (act.plannedOpeningDate && !plannedOpeningDate) {
                 plannedOpeningDate = toIsoDate(act.plannedOpeningDate);
               }
               for (const [idx, dStr] of (act.deadlineDates ?? []).entries()) {
-                const at = toIsoDeadline(dStr);
+                const at = brusselsDeadlineToIso(dStr);
                 if (at) deadlines.push({ stage: idx + 1, at, tz: 'Europe/Brussels' });
               }
               const budgets = Object.values(act.budgetYearMap ?? {}).map(
@@ -265,7 +283,7 @@ export class SediaAdapter {
 
     if (deadlines.length === 0) {
       for (const [idx, dStr] of toArray(meta.deadlineDate).entries()) {
-        const at = toIsoDeadline(dStr);
+        const at = brusselsDeadlineToIso(dStr);
         if (at) deadlines.push({ stage: idx + 1, at, tz: 'Europe/Brussels' });
       }
     }
@@ -273,7 +291,8 @@ export class SediaAdapter {
     // SEDIA repeats the same date once per budget action; one date is one stage row.
     // The two-stage flag comes only from the deadline model, never from the number of rows.
     const stages = dedupeDeadlineStages(deadlines);
-    const nextDeadlineAt = stages.length > 0 ? stages[0]!.at : null;
+    // NG-641: a multiple cut-off call stays open until its next round is past (pickNextDeadline).
+    const nextDeadlineAt = pickNextDeadline(stages, isMultipleCutOff, now);
 
     // The search payload already ships the topic description and the eligibility
     // conditions as HTML — no per-topic round-trip needed.
@@ -332,6 +351,9 @@ export class SediaAdapter {
       enrichFromTopicDetails = false,
       maxDetailFetches = 25,
       timeoutMs = SEDIA_TIMEOUT_MS,
+      concurrency = 1,
+      attempts,
+      backoffMs,
       signal,
     } = options;
 
@@ -346,126 +368,214 @@ export class SediaAdapter {
     }
 
     const queryObj = { bool: { must: mustConditions } };
+    const encodedText = encodeURIComponent(queryText);
 
     const topics: SediaTopic[] = [];
     const schemaDrift: string[] = [];
     const errors: string[] = [];
     const now = new Date();
     let totalResults = 0;
-    let pageNumber = startPage;
     let detailFetches = 0;
 
-    while (pageNumber < startPage + maxPages) {
-      if (signal?.aborted) {
-        errors.push(`Page ${pageNumber} not fetched: ${errorMessage(signal.reason)}`);
-        break;
+    interface PageRead {
+      rawResults: unknown[];
+      /** Undefined when the envelope did not match: the total is then unknown. */
+      totalResults?: number;
+      drift: string[];
+    }
+    /** `retryable` is false for a permanent 4xx: asking the same page again gets the same refusal (NG-644). */
+    type Outcome = { ok: true; read: PageRead } | { ok: false; message: string; retryable: boolean };
+
+    // One SEDIA page over HTTP, with retries and the envelope check. Throws on a transport or parse failure.
+    const fetchPage = async (pageNumber: number, pageSignal: AbortSignal | undefined): Promise<PageRead> => {
+      const searchUrl = `${this.baseUrl}?apiKey=${this.apiKey}&text=${encodedText}&pageSize=${pageSize}&pageNumber=${pageNumber}`;
+      const formData = new FormData();
+      formData.append(
+        'query',
+        new Blob([JSON.stringify(queryObj)], { type: 'application/json' }),
+        'query.json'
+      );
+      formData.append(
+        'sort',
+        new Blob([JSON.stringify(SEDIA_STABLE_SORT)], { type: 'application/json' }),
+        'sort.json'
+      );
+      formData.append(
+        'languages',
+        new Blob([JSON.stringify(languages)], { type: 'application/json' }),
+        'languages.json'
+      );
+
+      // A timeout ends up in the caller's catch like any other transport error: the pages already
+      // read are kept. The timeout is per try, so a retried page gets its full time again.
+      const data = await withFetchRetry(
+        `SediaAdapter page ${pageNumber}`,
+        async (): Promise<unknown> => {
+          const pageTimeout = AbortSignal.timeout(timeoutMs);
+          const response = await fetch(searchUrl, {
+            method: 'POST',
+            body: formData,
+            signal: pageSignal ? AbortSignal.any([pageTimeout, pageSignal]) : pageTimeout,
+          });
+          if (!response.ok) throw new UpstreamHttpError(response.status, response.statusText);
+          return response.json();
+        },
+        { attempts, backoffMs },
+        pageSignal
+      );
+
+      // Envelope check — a failure here is a real API contract change.
+      const envelope = SediaSearchEnvelopeSchema.safeParse(data);
+      const drift: string[] = [];
+      if (!envelope.success) {
+        drift.push(
+          `search envelope changed on page ${pageNumber}: ${envelope.error.issues
+            .slice(0, 3)
+            .map((i) => `${i.path.join('.') || '(root)'} ${i.message}`)
+            .join('; ')}`
+        );
       }
 
-      const encodedText = encodeURIComponent(queryText);
-      const searchUrl = `${this.baseUrl}?apiKey=${this.apiKey}&text=${encodedText}&pageSize=${pageSize}&pageNumber=${pageNumber}`;
+      const rawResults: unknown[] = envelope.success
+        ? envelope.data.results
+        : Array.isArray((data as { results?: unknown })?.results)
+          ? ((data as { results: unknown[] }).results)
+          : [];
 
+      return {
+        rawResults,
+        totalResults: envelope.success ? envelope.data.totalResults : undefined,
+        drift,
+      };
+    };
+
+    // One page, never throws: a failure comes back as the message the caller records.
+    const readOne = async (pageNumber: number, pageSignal: AbortSignal | undefined): Promise<Outcome> => {
+      if (pageSignal?.aborted) {
+        return {
+          ok: false,
+          message: `Page ${pageNumber} not fetched: ${errorMessage(pageSignal.reason)}`,
+          retryable: false,
+        };
+      }
       logger.info(`[SediaAdapter] Fetching page ${pageNumber}/${maxPages}, size=${pageSize}`);
-
       try {
-        const formData = new FormData();
-        formData.append(
-          'query',
-          new Blob([JSON.stringify(queryObj)], { type: 'application/json' }),
-          'query.json'
-        );
-        formData.append(
-          'sort',
-          new Blob([JSON.stringify(SEDIA_STABLE_SORT)], { type: 'application/json' }),
-          'sort.json'
-        );
-        formData.append(
-          'languages',
-          new Blob([JSON.stringify(languages)], { type: 'application/json' }),
-          'languages.json'
-        );
+        return { ok: true, read: await fetchPage(pageNumber, pageSignal) };
+      } catch (e) {
+        logger.error(`[SediaAdapter] Error on page ${pageNumber}:`, e);
+        return {
+          ok: false,
+          message: `Page ${pageNumber} fetch error: ${errorMessage(e)}`,
+          retryable: isRetryableFetchError(e),
+        };
+      }
+    };
 
-        // A timeout ends up in the catch below like any other transport error:
-        // pagination stops and the pages already read are returned.
-        const pageTimeout = AbortSignal.timeout(timeoutMs);
-        const response = await fetch(searchUrl, {
-          method: 'POST',
-          body: formData,
-          signal: signal ? AbortSignal.any([pageTimeout, signal]) : pageTimeout,
-        });
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
+    // Turns one page into topics, in page order. Returns false when the walk stops here (an empty page).
+    const takePage = async (pageNumber: number, read: PageRead): Promise<boolean> => {
+      schemaDrift.push(...read.drift);
+      // The total is the same on every page, so the first page read supplies it.
+      // With a startPage above 1 that is not page 1 (FO-42).
+      if (pageNumber === startPage && read.totalResults !== undefined) {
+        totalResults = read.totalResults;
+      }
 
-        const data: unknown = await response.json();
+      if (read.rawResults.length === 0) {
+        logger.info(`[SediaAdapter] No results on page ${pageNumber}, stopping pagination`);
+        return false;
+      }
 
-        // Envelope check — a failure here is a real API contract change.
-        const envelope = SediaSearchEnvelopeSchema.safeParse(data);
-        if (!envelope.success) {
+      for (const item of read.rawResults) {
+        const shape = SediaRawResultSchema.safeParse(item);
+        if (!shape.success) {
           schemaDrift.push(
-            `search envelope changed on page ${pageNumber}: ${envelope.error.issues
-              .slice(0, 3)
-              .map((i) => `${i.path.join('.') || '(root)'} ${i.message}`)
-              .join('; ')}`
+            `result missing required metadata: ${shape.error.issues
+              .slice(0, 2)
+              .map((i) => i.path.join('.'))
+              .join(', ')}`
           );
+          continue;
         }
 
-        const rawResults: unknown[] = envelope.success
-          ? envelope.data.results
-          : Array.isArray((data as { results?: unknown })?.results)
-            ? ((data as { results: unknown[] }).results)
-            : [];
+        try {
+          const topic = this.normalizeResult(shape.data as Record<string, unknown>, now);
 
-        // The total is the same on every page, so the first page read supplies it.
-        // With a startPage above 1 that is not page 1 (FO-42).
-        if (pageNumber === startPage && envelope.success) {
-          totalResults = envelope.data.totalResults;
+          if (
+            enrichFromTopicDetails &&
+            !topic.description &&
+            detailFetches < maxDetailFetches
+          ) {
+            detailFetches++;
+            const details = await this.fetchTopicDetails(topic.identifier);
+            if (details?.description) topic.description = details.description;
+            if (details?.eligibility?.restricted && !topic.eligibility.restricted) {
+              topic.eligibility = details.eligibility;
+            }
+          }
+
+          topics.push(topic);
+        } catch (itemErr) {
+          errors.push(`Topic normalize error: ${errorMessage(itemErr)}`);
         }
+      }
+      return true;
+    };
 
-        if (rawResults.length === 0) {
-          logger.info(`[SediaAdapter] No results on page ${pageNumber}, stopping pagination`);
-          break;
+    const first = await readOne(startPage, signal);
+    if (!first.ok) {
+      errors.push(first.message);
+    } else if ((await takePage(startPage, first.read)) && maxPages > 1) {
+      if (concurrency <= 1) {
+        // Sequential (K1): one page after another until an empty page, an error or maxPages.
+        for (let pageNumber = startPage + 1; pageNumber < startPage + maxPages; pageNumber++) {
+          const outcome = await readOne(pageNumber, signal);
+          if (!outcome.ok) {
+            errors.push(outcome.message);
+            break;
+          }
+          if (!(await takePage(pageNumber, outcome.read))) break;
         }
+      } else {
+        // Parallel (the calls route's whole walk, NG-641 B1, B3). The first page's total says how many pages
+        // exist, so the rest are asked for `concurrency` at a time. Results are still taken in page order,
+        // so a topic listed twice keeps the same winner as the sequential walk.
+        // A failed page is asked once more while the caller's signal (the request budget) allows it. A page
+        // that still fails is recorded under its own number and skipped; the readable pages around it are
+        // kept. Nothing in flight is cancelled by a failure: only the caller's signal stops a request.
+        const knownPages =
+          first.read.totalResults === undefined ? 0 : Math.ceil(first.read.totalResults / pageSize);
+        const lastPage = Math.min(startPage + maxPages - 1, startPage + knownPages - 1);
+        const pages: number[] = [];
+        for (let pageNumber = startPage + 1; pageNumber <= lastPage; pageNumber++) pages.push(pageNumber);
 
-        for (const item of rawResults) {
-          const shape = SediaRawResultSchema.safeParse(item);
-          if (!shape.success) {
-            schemaDrift.push(
-              `result missing required metadata: ${shape.error.issues
-                .slice(0, 2)
-                .map((i) => i.path.join('.'))
-                .join(', ')}`
-            );
+        const outcomes = new Map<number, Outcome>();
+        let next = 0;
+        const worker = async (): Promise<void> => {
+          while (next < pages.length) {
+            const pageNumber = pages[next++]!;
+            let outcome = await readOne(pageNumber, signal);
+            // A permanent 4xx is not asked again (NG-644); 408, 429 and 5xx / network errors are.
+            if (!outcome.ok && outcome.retryable && !signal?.aborted) {
+              outcome = await readOne(pageNumber, signal);
+            }
+            outcomes.set(pageNumber, outcome);
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(concurrency, pages.length) }, worker));
+
+        for (const pageNumber of pages) {
+          const outcome = outcomes.get(pageNumber);
+          if (!outcome) {
+            errors.push(`Page ${pageNumber} not fetched`);
             continue;
           }
-
-          try {
-            const topic = this.normalizeResult(shape.data as Record<string, unknown>, now);
-
-            if (
-              enrichFromTopicDetails &&
-              !topic.description &&
-              detailFetches < maxDetailFetches
-            ) {
-              detailFetches++;
-              const details = await this.fetchTopicDetails(topic.identifier);
-              if (details?.description) topic.description = details.description;
-              if (details?.eligibility?.restricted && !topic.eligibility.restricted) {
-                topic.eligibility = details.eligibility;
-              }
-            }
-
-            topics.push(topic);
-          } catch (itemErr) {
-            errors.push(`Topic normalize error: ${errorMessage(itemErr)}`);
+          if (!outcome.ok) {
+            errors.push(outcome.message);
+            continue;
           }
+          // An empty page is the end of the results: nothing after it is taken.
+          if (!(await takePage(pageNumber, outcome.read))) break;
         }
-
-        pageNumber++;
-      } catch (e) {
-        const msg = errorMessage(e);
-        logger.error(`[SediaAdapter] Error on page ${pageNumber}:`, e);
-        errors.push(`Page ${pageNumber} fetch error: ${msg}`);
-        break;
       }
     }
 
@@ -475,9 +585,7 @@ export class SediaAdapter {
       });
     }
 
-    logger.info(
-      `[SediaAdapter] Total fetched: ${topics.length} topics across ${pageNumber - startPage} pages`
-    );
+    logger.info(`[SediaAdapter] Total fetched: ${topics.length} topics from start page ${startPage}`);
 
     return { totalResults, pageNumber: startPage, pageSize, topics, schemaDrift, errors };
   }
@@ -560,18 +668,45 @@ export class SediaAdapter {
    * so a dead SEDIA never takes the daily job down with it.
    */
   async fetchSediaTopics(options: SediaSearchOptions = {}): Promise<AdapterResult<SediaTopic>> {
+    const pageSize = options.pageSize ?? SEDIA_PAGE_SIZE;
+    const maxPages = options.maxPages ?? K1_SEDIA_MAX_PAGES;
     try {
-      const result = await this.searchSedia({ pageSize: 100, maxPages: 13, ...options });
+      // The whole walk, retries included, has one deadline (NG-641); a caller's own signal still applies.
+      const walkSignal = AbortSignal.timeout(K1_SEDIA_TOTAL_BUDGET_MS);
+      const result = await this.searchSedia({
+        ...options,
+        pageSize,
+        maxPages,
+        signal: options.signal ? AbortSignal.any([walkSignal, options.signal]) : walkSignal,
+      });
 
       await reportSchemaDrift(SEDIA_SOURCE, result.schemaDrift);
 
-      // Pagination died before any topic came back → treat as a source failure.
-      if (result.topics.length === 0 && result.errors.length > 0) {
-        return adapterError<SediaTopic>(
-          SEDIA_SOURCE,
-          result.errors[0] ?? 'SEDIA returned no topics',
-          result.schemaDrift
-        );
+      // NG-641: a list that is not whole is never reported as ok. A page that failed, the walk's
+      // deadline, or more topics than the pages read all make it incomplete.
+      const readLimit = pageSize * maxPages;
+      const incomplete =
+        result.errors[0] ??
+        (result.totalResults > readLimit
+          ? `SEDIA lists ${result.totalResults} topics; only ${readLimit} were read`
+          : null);
+
+      // Nothing came back and the walk failed → a source failure, as before.
+      if (incomplete !== null && result.topics.length === 0) {
+        return adapterError<SediaTopic>(SEDIA_SOURCE, incomplete, result.schemaDrift);
+      }
+
+      // Topics read before the cut are kept (the job writes what came back), but the source is
+      // `error`: its alert stays open and resolveAlerts does not run for it (NG-641).
+      if (incomplete !== null) {
+        return {
+          status: 'error',
+          source: SEDIA_SOURCE,
+          topics: result.topics,
+          topicsProcessed: result.topics.length,
+          reason: `SEDIA list incomplete: ${incomplete}`,
+          schemaDrift: result.schemaDrift,
+        };
       }
 
       return adapterOk(SEDIA_SOURCE, result.topics, result.schemaDrift);

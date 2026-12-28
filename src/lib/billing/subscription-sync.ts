@@ -51,21 +51,33 @@ function mapStripeStatus(stripeStatus: string): SubStatus {
 }
 
 /**
- * Extracts plan ID from Stripe subscription by matching price IDs to Plan records
+ * The Stripe price ids carried by a subscription's items, in Stripe's order.
+ * Order is not meaningful: Stripe does not promise that the plan item comes first.
  */
-async function extractPlanIdFromSubscription(
+function subscriptionPriceIds(subscription: Stripe.Subscription): string[] {
+  return (subscription.items?.data ?? [])
+    .map((item) => (typeof item.price === 'string' ? undefined : item.price?.id))
+    .filter((id): id is string => Boolean(id));
+}
+
+/**
+ * Extracts plan ID from Stripe subscription by matching any item's price id to a
+ * Plan record. The plan is recognised by its price, not by its position: the plan
+ * item is not assumed to be first (TASK-NG-623, item-order independence).
+ */
+export async function extractPlanIdFromSubscription(
   subscription: Stripe.Subscription
 ): Promise<string> {
-  const mainItem = subscription.items?.data?.[0];
-  if (!mainItem?.price?.id) {
-    return 'free'; // Fallback for subscriptions without a main plan item
+  const priceIds = subscriptionPriceIds(subscription);
+  if (priceIds.length === 0) {
+    return 'free'; // Fallback for subscriptions without any priced item
   }
 
   const plan = await prisma.plan.findFirst({
     where: {
       OR: [
-        { stripePriceMonthly: mainItem.price.id },
-        { stripePriceYearly: mainItem.price.id },
+        { stripePriceMonthly: { in: priceIds } },
+        { stripePriceYearly: { in: priceIds } },
       ],
     },
   });
@@ -74,20 +86,16 @@ async function extractPlanIdFromSubscription(
 }
 
 /**
- * Extracts add-ons from Stripe subscription items (skipping the main plan item)
+ * Extracts add-ons from Stripe subscription items. An item is an add-on when its
+ * price is an `AddOnCatalog.stripePriceId`, wherever it sits in Stripe's item list;
+ * the plan item never matches the add-on catalogue, so it is skipped by the match
+ * itself rather than by position.
  */
-async function extractAddOnsFromSubscription(
+export async function extractAddOnsFromSubscription(
   subscription: Stripe.Subscription
 ): Promise<Array<{ sku: string; quantity: number; itemId: string }>> {
-  if (!subscription.items?.data || subscription.items.data.length <= 1) {
-    return [];
-  }
-
-  // Get all items except the main plan item (first item)
-  const addonItems = subscription.items.data.slice(1);
-  const priceIds = addonItems
-    .map((item) => (typeof item.price === 'string' ? undefined : item.price?.id))
-    .filter(Boolean) as string[];
+  const addonItems = subscription.items?.data ?? [];
+  const priceIds = subscriptionPriceIds(subscription);
 
   if (priceIds.length === 0) {
     return [];

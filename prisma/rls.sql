@@ -451,6 +451,13 @@ AS $fn$
               AND ((tbl = to_regclass('public."ProvinceLeadRoute"')) IS NOT TRUE
                    OR coalesce(current_setting('app.system_scope_purpose', true), '')
                         IN ('platform-admin', 'cross-tenant-job'))
+              -- NG-635: the development agencies and their provinces: the same two purposes as
+              -- ProvinceLeadRoute (the console and the retention/cross-tenant job; scripts/check-rls-live.ts
+              -- writes its read probe under cross-tenant-job).
+              AND (((tbl = to_regclass('public."RegionalProgram"')) IS NOT TRUE
+                    AND (tbl = to_regclass('public."RegionalProgramProvince"')) IS NOT TRUE)
+                   OR coalesce(current_setting('app.system_scope_purpose', true), '')
+                        IN ('platform-admin', 'cross-tenant-job'))
               -- NG-52/NG-188: expert-directory opens no table through this policy. Its
               -- one read is the view "ExpertDirectoryEntry" below (card columns of
               -- verified and visibility-consented rows of ExpertPreRegistration).
@@ -458,7 +465,7 @@ AS $fn$
 $fn$;
 
 COMMENT ON FUNCTION public.system_scope_open(regclass) IS
-  'system_scope RLS predicate: app.system_scope is on AND (caller holds the table owner''s privileges OR app.system_scope_token is this transaction''s seal from enter_system_scope). Purpose public-intake opens only ExpertPreRegistration, ExpertFounderCounter, ExpertPreRegAttempt and PublicLead (FO-52, FO-26, NG-175); purpose cookie-consent opens only CookieConsentRecord (NG-367); ExpertPreRegistration and ExpertPreRegAttempt open only for public-intake, platform-admin, platform-aggregate and cross-tenant-job (FO-92); PublicLead only for public-intake, platform-admin and cross-tenant-job (NG-175); ContactBlock only for subject-scoped, platform-admin and cross-tenant-job (NG-54); CookieConsentRecord only for cookie-consent, platform-admin and cross-tenant-job (NG-9, NG-367); ProvinceLeadRoute only for platform-admin and cross-tenant-job (NG-175); expert-directory opens nothing here (NG-52; its one read is the view ExpertDirectoryEntry, NG-188). TASK-MUOGMQK3JAH4Y.';
+  'system_scope RLS predicate: app.system_scope is on AND (caller holds the table owner''s privileges OR app.system_scope_token is this transaction''s seal from enter_system_scope). Purpose public-intake opens only ExpertPreRegistration, ExpertFounderCounter, ExpertPreRegAttempt and PublicLead (FO-52, FO-26, NG-175); purpose cookie-consent opens only CookieConsentRecord (NG-367); ExpertPreRegistration and ExpertPreRegAttempt open only for public-intake, platform-admin, platform-aggregate and cross-tenant-job (FO-92); PublicLead only for public-intake, platform-admin and cross-tenant-job (NG-175); ContactBlock only for subject-scoped, platform-admin and cross-tenant-job (NG-54); CookieConsentRecord only for cookie-consent, platform-admin and cross-tenant-job (NG-9, NG-367); ProvinceLeadRoute only for platform-admin and cross-tenant-job (NG-175); RegionalProgram and RegionalProgramProvince only for platform-admin and cross-tenant-job (NG-635); expert-directory opens nothing here (NG-52; its one read is the view ExpertDirectoryEntry, NG-188). TASK-MUOGMQK3JAH4Y.';
 -- ADR-0013 (decision, dev): fabrika_system is not the table owner, so the owner-only path above
 -- refuses its writes. The plan catalogue (Plan, PlanVersion, PlanFeature) is written by the
 -- platform console through withSystemScope('platform-admin') (src/lib/billing/plan-repository.ts).
@@ -666,6 +673,27 @@ BEGIN
     CREATE POLICY system_scope ON public."ProvinceLeadRoute"
       USING ((SELECT public.system_scope_open('"ProvinceLeadRoute"'::regclass)))
       WITH CHECK ((SELECT public.system_scope_open('"ProvinceLeadRoute"'::regclass)));
+  END IF;
+END $$;
+
+-- RegionalProgram / RegionalProgramProvince (NG-635): development agencies and their provinces.
+-- Platform data managed by the platform admin; no tenant reads it. Same policy as ProvinceLeadRoute.
+-- See prisma/migrations/add-regional-programs.sql. Guarded: older databases have no table yet.
+DO $$
+BEGIN
+  IF to_regclass('public."RegionalProgram"') IS NOT NULL THEN
+    ALTER TABLE public."RegionalProgram" ENABLE ROW LEVEL SECURITY;
+    DROP POLICY IF EXISTS system_scope ON public."RegionalProgram";
+    CREATE POLICY system_scope ON public."RegionalProgram"
+      USING ((SELECT public.system_scope_open('"RegionalProgram"'::regclass)))
+      WITH CHECK ((SELECT public.system_scope_open('"RegionalProgram"'::regclass)));
+  END IF;
+  IF to_regclass('public."RegionalProgramProvince"') IS NOT NULL THEN
+    ALTER TABLE public."RegionalProgramProvince" ENABLE ROW LEVEL SECURITY;
+    DROP POLICY IF EXISTS system_scope ON public."RegionalProgramProvince";
+    CREATE POLICY system_scope ON public."RegionalProgramProvince"
+      USING ((SELECT public.system_scope_open('"RegionalProgramProvince"'::regclass)))
+      WITH CHECK ((SELECT public.system_scope_open('"RegionalProgramProvince"'::regclass)));
   END IF;
 END $$;
 

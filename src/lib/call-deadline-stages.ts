@@ -7,6 +7,34 @@
  */
 export type DeadlineStage = { stage: number; at: string; tz: string };
 
+/**
+ * The deadline that decides whether a call is still open (NG-641).
+ *
+ * - Two-stage call: its first stage. Once that closes, no new application is taken.
+ * - `multiple cut-off` call (several rounds): the earliest round still ahead of `now`, so a round
+ *   that has passed does not hide the next one. When every round has passed, the last one.
+ * - Any other call: the first stage, as before.
+ *
+ * `stages` must be in chronological order (as `dedupeDeadlineStages` returns them). A deadline equal
+ * to `now` is still ahead, the same boundary `effectiveTopicStatus` uses.
+ */
+export function pickNextDeadline(
+  stages: readonly { at: string }[],
+  multipleCutOff: boolean,
+  now: Date,
+): string | null {
+  const first = stages[0];
+  if (!first) return null;
+  if (!multipleCutOff) return first.at;
+  // The earliest cut-off still ahead, whatever the order the stages came in.
+  let ahead: { at: string } | null = null;
+  for (const s of stages) {
+    if (new Date(s.at).getTime() < now.getTime()) continue;
+    if (ahead === null || new Date(s.at).getTime() < new Date(ahead.at).getTime()) ahead = s;
+  }
+  return (ahead ?? stages[stages.length - 1]!).at;
+}
+
 export function dedupeDeadlineStages<T extends { at: string; tz: string }>(
   deadlines: readonly T[]
 ): DeadlineStage[] {

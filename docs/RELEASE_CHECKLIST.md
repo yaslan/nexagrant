@@ -299,6 +299,21 @@ Yalnız `legacyClaims`'i kaldırıp kolonu bırakmak, eski worker kalmışsa tab
 
 **Cookie-consent sıra notu (NG-367, SEC NG-367 N-2):** `db:rls` ile uygulama dağıtımı aynı pencerede yapılır: önce migration'lar ve `pnpm db:rls`, sonra uygulama. Yeni kod `enter_system_scope('cookie-consent')` çağırır; `rls.sql` eskiyken bu amaç bilinmez ve `/api/cookie-consent` 500 döner, rıza kaydı yazılmaz (izole DB'de ölçüldü: POST 500, DB'de 0 satır). Ters yönde de bir pencere var: yeni `rls.sql` uygulandıktan sonra eski kod `public-intake` ile yazmayı dener ve `CookieConsentRecord` politikası bunu reddeder (ölçülmedi, politikadan çıkarım). Bu yüzden iki adım arasını kısa tutun. Dağıtımdan sonra `pnpm rls:verify --require-db` exit 0 ve `POST /api/cookie-consent` 201 görülmeden adımı kapatmayın.
 
+### 3.1a NG-635 bölgesel programlar — canlıda KOŞULMADI (yayın kararı bekliyor)
+
+Bu adım yalnız dev/izole DB'de doğrulandı. Canlıya ancak patron onayıyla, sırayla:
+
+1. `prisma/migrations/add-regional-programs.sql` — `apply-migrations.sh` zincirinde (apply-order.txt'te son satır). Eklemeli; yeni iki tablo ve bir salt okunur görünüm (`PublishedRegionalProgram`), mevcut veriye dokunmaz.
+2. `prisma/rls.sql` (`pnpm db:rls`) — iki tablonun `system_scope` politikası.
+3. Bölgesel program yükleme (yalnız 26 ajans + 81 il; eklemeli, yönetici değişikliğini ezmez). Komut, sahip rolüyle (`DATABASE_URL` = tablonun sahibi; uygulama rolü `fabrika_app` değil, çünkü `system_scope` politikası sahip yetkisini kabul eder):
+   ```bash
+   DATABASE_URL=<sahip rol> pnpm db:seed-regional-programs
+   ```
+   Beklenen son satır: `Regional programs seeded (26 agencies added, 81 provinces added, 0 kept as the admin set them).` İlk kurulumda; sonra koşulursa `0 agencies added`. Bu betik `prisma/seed.ts` (`pnpm db:seed`, `ops.sh seed`) DEĞİL: tam seed plan fiyatlarını, şablon adını ve blog yazılarını varsayılana çevirir. Canlıda tam seed yerine yalnız bu komut koşulur. Betik yalnız `RegionalProgram` ve `RegionalProgramProvince` yazar (NG-638 E-1 ölçümü: Plan, PlanVersion, ConceptTemplate ve blog satırları aynı kalır).
+4. Doğrulama (salt okuma): `SELECT count(*) FROM "RegionalProgram";` → 26; `SELECT count(*) FROM "RegionalProgramProvince";` → 81; `SELECT count(*) FROM "RegionalProgram" WHERE published;` → 26; `SELECT count(*) FROM "PublishedRegionalProgram";` → 26 (ilk kurulumda; yönetici yayından kaldırdıysa daha az).
+
+Geri alma: `add-regional-programs.down.sql` yalnız satır yokken çalışır; canlıda ajans satırları girildiyse önce dışa aktarılır.
+
 ### 3.2 Geri dönüş — HAZIR (2 not)
 
 - Her düz dosyanın yanında `<ad>.down.sql`, klasörlünün yanında `down.sql` vardır; **ters sırayla, her dosya için bir çağrı** uygulanır. Komut (sahip rolüyle, §3.1 adım 3 ile aynı rol):

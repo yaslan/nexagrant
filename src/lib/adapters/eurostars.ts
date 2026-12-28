@@ -1,5 +1,6 @@
 import { logger } from '../logger';
 import { createAdapterAlert, reportSchemaDrift } from './alerts';
+import { SOURCE_FETCH_TIMEOUT_MS, UpstreamHttpError, withFetchRetry, type FetchRetryOptions } from './fetch-retry';
 import {
   type AdapterResult,
   adapterError,
@@ -140,26 +141,22 @@ export class EurostarsAdapter {
    * Primary K1 entry point. Never throws — a blocked or restructured page comes
    * back as `{ status: 'error', reason, topicsProcessed: 0 }`.
    */
-  async fetchEurostarsTopics(): Promise<AdapterResult<EurostarsTopic>> {
+  async fetchEurostarsTopics(options: FetchRetryOptions = {}): Promise<AdapterResult<EurostarsTopic>> {
     try {
       logger.info('[EurostarsAdapter] Fetching Eurostars calls');
 
-      const response = await fetch(this.callsUrl, { headers: { 'User-Agent': 'NexaGrant/1.0' } });
-      if (!response.ok) {
-        const reason = `HTTP ${response.status}: ${response.statusText}`;
-        await createAdapterAlert(
-          EUROSTARS_SOURCE,
-          'error',
-          `Failed to fetch Eurostars calls: ${reason}`,
-          undefined,
-          // Same defect on both paths (a non-ok response and a thrown fetch),
-          // and the reason text is the only thing that moved between them.
-          `${EUROSTARS_SOURCE}:fetch-failed`
-        );
-        return adapterError<EurostarsTopic>(EUROSTARS_SOURCE, reason);
-      }
-
-      const html = await response.text();
+      const html = await withFetchRetry(
+        'EurostarsAdapter',
+        async () => {
+          const response = await fetch(this.callsUrl, {
+            headers: { 'User-Agent': 'NexaGrant/1.0' },
+            signal: AbortSignal.timeout(options.timeoutMs ?? SOURCE_FETCH_TIMEOUT_MS),
+          });
+          if (!response.ok) throw new UpstreamHttpError(response.status, response.statusText);
+          return response.text();
+        },
+        options
+      );
       const topics = this.parseCallsFromHtml(html);
       logger.info(`[EurostarsAdapter] Fetched ${topics.length} Eurostars calls`);
 

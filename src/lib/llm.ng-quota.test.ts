@@ -19,6 +19,8 @@ const h = vi.hoisted(() => ({
   sub: null as Record<string, unknown> | null,
   aiThisMonth: 0,
   balance: 100,
+  /** The live platform `Subscription` plan; null = none (Discover). */
+  platformPlanId: null as string | null,
   holds: new Map<string, Date>(),
   holdsTaken: 0,
 }));
@@ -37,6 +39,15 @@ vi.mock('@/lib/db', () => {
   const tx = {
     $executeRaw: async () => 0,
     ngSubscription: { findUnique: async () => h.sub },
+    tenant: {
+      findUnique: async () => ({
+        id: 't1',
+        subscription: h.platformPlanId
+          ? { planId: h.platformPlanId, status: 'ACTIVE', provider: 'internal', addOns: [], planVersion: null }
+          : null,
+        moduleStates: [],
+      }),
+    },
     ngPlan: {
       findUnique: async ({ where }: { where: { id: string } }) => PLANS[where.id] ?? null,
       findFirst: async () => PLANS['ng-free'],
@@ -95,7 +106,7 @@ const TRIAL = {
 };
 
 beforeEach(() => {
-  Object.assign(h, { fetches: 0, ledgerWrites: 0, sub: null, aiThisMonth: 0, balance: 100, holds: new Map(), holdsTaken: 0 });
+  Object.assign(h, { fetches: 0, ledgerWrites: 0, sub: null, aiThisMonth: 0, balance: 100, platformPlanId: null, holds: new Map(), holdsTaken: 0 });
   vi.stubGlobal('fetch', async () => {
     h.fetches += 1;
     return new Response(
@@ -128,6 +139,25 @@ describe('generateCompletion — NexaGrant monthly AI allowance (NG-250)', () =>
   test('after the trial (Ücretsiz Kontrol grants no AI) the first call is refused', async () => {
     h.sub = { ...TRIAL, trialEndsAt: new Date(Date.now() - 1000) };
     await expect(generateCompletion(base)).rejects.toBeInstanceOf(NgPlanLimitError);
+    expect(h.fetches).toBe(0);
+  });
+
+  test.each(['basic', 'pro', 'ultra'])('NG-639: on platform plan %s the count does not apply, trial over or running', async (planId) => {
+    h.platformPlanId = planId;
+    h.aiThisMonth = 10_000;
+    h.sub = { ...TRIAL, trialEndsAt: new Date(Date.now() - 1000) };
+    await generateCompletion(base);
+    h.sub = TRIAL;
+    await generateCompletion({ ...base, creditsReserved: true });
+    expect(h.fetches).toBe(2);
+    expect(h.holdsTaken).toBe(0);
+  });
+
+  test('NG-639: the platform plan’s credits still stop the call', async () => {
+    h.platformPlanId = 'ultra';
+    h.sub = { ...TRIAL, trialEndsAt: new Date(Date.now() - 1000) };
+    h.balance = 0;
+    await expect(generateCompletion(base)).rejects.toThrow('Insufficient AI credits');
     expect(h.fetches).toBe(0);
   });
 

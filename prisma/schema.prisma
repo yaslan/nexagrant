@@ -722,7 +722,7 @@ model Topic {
   isTwoStage     Boolean  @default(false)
   budgetPerProjectCents BigInt?
   numProjects    Int?
-  deadlines      Json     // [{stage:1, at:"2026-09-15T17:00:00Z", tz:"Europe/Brussels"}]
+  deadlines      Json     // [{stage:1, at:"2026-09-15T15:00:00Z", tz:"Europe/Brussels"}]  (17:00 Brussels CEST = 15:00 UTC; UTC stored, NG-644)
   nextDeadlineAt DateTime?
   eligibility    Json     @default("{}") // { restricted: "EU_EEA_CH_ONLY" | null, countriesExcluded: [] , notes }
   destination    String?
@@ -957,6 +957,45 @@ model ProvinceLeadRoute {
   updatedAt DateTime @updatedAt
   tenant    Tenant   @relation(fields: [targetTenantId], references: [id], onDelete: Cascade)
   @@index([targetTenantId])
+}
+
+/// NG-635: bölgesel program = kalkınma ajansı (26 kayıt). PLATFORM data, managed by the platform
+/// admin only (SYSTEM_WIDE + SYSTEM_SCOPE_POLICY in scripts/rls-models.ts, RLS system_scope).
+/// Kurallar DB'de: `published` ise `officialUrl` ve `lastVerifiedAt` dolu (CHECK) — migration
+/// prisma/migrations/add-regional-programs.sql. Sözleşme: src/core/contracts/regional-programs.ts.
+model RegionalProgram {
+  id                 String    @id @default(cuid())
+  /// Stable slug (seed key), e.g. `oka`. Never changes after creation.
+  agencyKey          String    @unique
+  nameTr             String
+  nameEn             String
+  /// Short name as the agency itself uses it; null when it has none (Zafer, Karacadağ).
+  abbreviation       String?
+  /// TR Düzey 2 region code, e.g. `TR83`. One agency per region.
+  nuts2Code          String    @unique
+  /// Resmî destekler sayfası (https). Required while published (DB CHECK).
+  officialUrl        String?
+  /// Last verification date (UTC). Required while published (DB CHECK).
+  lastVerifiedAt     DateTime?
+  verifiedHttpStatus Int?
+  verificationNote   String?
+  published          Boolean   @default(false)
+  /// User id of the platform admin who last changed it (null = seed).
+  updatedBy          String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  provinces          RegionalProgramProvince[]
+}
+
+/// NG-635: province -> agency. A province belongs to AT MOST ONE agency (UNIQUE on `province`).
+/// Spelled as TR_PROVINCES (DB CHECK, migration only).
+model RegionalProgramProvince {
+  id        String   @id @default(cuid())
+  province  String   @unique
+  programId String
+  createdAt DateTime @default(now())
+  program   RegionalProgram @relation(fields: [programId], references: [id], onDelete: Restrict)
+  @@index([programId])
 }
 
 /// FO-19 (TASK-MVBIXPP33UK1B): the public expert pre-registration. An expert

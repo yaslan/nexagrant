@@ -17,6 +17,19 @@ export const cagrilarCache = new TtlCache<SediaSearchResult>(
   CAGRILAR_CACHE_MAX_ENTRIES
 );
 
+/**
+ * The whole SEDIA walk for one filter (NG-641): every page of the matching topics, read once and
+ * then cut into pages here, so a page change does not ask SEDIA again. One walk is roughly ten
+ * times one page, so it has its own small cache: 200 walks would hold far more memory than the
+ * page cache ever did.
+ */
+export const CAGRILAR_WALK_CACHE_MAX_ENTRIES = 20;
+
+export const cagrilarWalkCache = new TtlCache<SediaSearchResult>(
+  CAGRILAR_CACHE_TTL_MS,
+  CAGRILAR_WALK_CACHE_MAX_ENTRIES
+);
+
 /** The parts of a search that decide what SEDIA returns. */
 export interface SearchKeyParts {
   text: string;

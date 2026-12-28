@@ -74,6 +74,9 @@ export const SYSTEM_WIDE: ReadonlySet<string> = new Set([
   // NG-167: province -> consultancy tenant map for readiness leads. Platform data managed by the platform
   // admin; its tenantId is a TARGET, not an owner. RLS on with system_scope only (SYSTEM_SCOPE_POLICY).
   'ProvinceLeadRoute',
+  // NG-635: development agencies (26) and their provinces (81). Platform data managed by the
+  // platform admin; no tenant. RLS on with system_scope only. See prisma/migrations/add-regional-programs.sql.
+  'RegionalProgram', 'RegionalProgramProvince',
   // NG-9: one row per saved cookie choice of an anonymous visitor (random visitor id, no
   // account, no tenant). RLS on with system_scope only (SYSTEM_SCOPE_POLICY).
   // See prisma/migrations/add-cookie-consent-record.sql.
@@ -104,7 +107,7 @@ export const PLATFORM_POLICY: ReadonlySet<string> = new Set([
  * K-562266 = A). Reachable only through withSystemScope(). tests/rls-coverage.test.ts
  * pins this set to the block in prisma/rls.sql.
  */
-export const SYSTEM_SCOPE_POLICY: ReadonlySet<string> = new Set(['ContactBlock', 'CookieConsentRecord', 'ExpertFounderCounter', 'ExpertPreRegistration', 'ExpertPreRegAttempt', 'ProvinceLeadRoute', 'PublicLead']);
+export const SYSTEM_SCOPE_POLICY: ReadonlySet<string> = new Set(['ContactBlock', 'CookieConsentRecord', 'ExpertFounderCounter', 'ExpertPreRegistration', 'ExpertPreRegAttempt', 'ProvinceLeadRoute', 'PublicLead', 'RegionalProgram', 'RegionalProgramProvince']);
 
 /**
  * NG-243 (NG-9 review Ö-1): the SYSTEM_SCOPE_POLICY tables an anonymous visitor writes. For the

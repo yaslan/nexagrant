@@ -9,6 +9,9 @@
  * Re-check the notes when a new work programme is adopted: country lists and
  * lump-sum options change yearly.
  *
+ * Regional development agencies are NOT here: they live in the database registry
+ * (`src/lib/regional-programs/store.ts`, `listPublishedRegionalPrograms`).
+ *
  * Consumers: the municipal call radar (`radar.ts`) and the funding-readiness
  * scorecard (`src/lib/readiness/`). Field names are a contract — add fields,
  * do not rename them.
@@ -98,6 +101,8 @@ export interface PublicSectorProgramme {
 }
 
 const ACCESSED = '2026-09-29';
+/** NG-636: applicant lists re-read for development agencies. */
+const ACCESSED_NG636 = '2026-12-28';
 
 const cents = (eur: number): number => eur * 100;
 
@@ -215,9 +220,12 @@ export const PUBLIC_SECTOR_PROGRAMMES: readonly PublicSectorProgramme[] = [
       tr: 'Erasmus+ KA2 — Küçük Ölçekli ve İşbirliği Ortaklıkları',
       en: 'Erasmus+ KA2 — Small-scale and Cooperation Partnerships',
     },
-    sourceKey: 'ERASMUS',
-    sediaTopicPattern: '^ERASMUS-(EDU|YOUTH)-\\d{4}-PCOOP',
-    eligibleOrgTypes: LOCAL_BODIES,
+    // NG-636 B-1: the portal's PCOOP calls are `-PCOOP-ENGO` (European NGOs only). Public bodies
+    // apply through the Turkish National Agency, which is not on the portal, so there is no
+    // SEDIA source for this programme. `null` keeps it in "Portalda olmayan programlar".
+    sourceKey: null,
+    sediaTopicPattern: null,
+    eligibleOrgTypes: [...LOCAL_BODIES, 'development_agency'],
     difficulty: 2,
     typicalGrantEur: { minCents: cents(30_000), maxCents: cents(400_000), currency: 'EUR' },
     cofinancingPct: null,
@@ -226,7 +234,7 @@ export const PUBLIC_SECTOR_PROGRAMMES: readonly PublicSectorProgramme[] = [
     turkeyEligibility: 'eligible',
     turkeyRegions: null,
     plainTr:
-      'Yetişkin eğitimi, gençlik ve okul konularında belediyelerin başka ülkelerdeki kurumlarla ortak proje yapmasını sağlar. Küçük ölçekli ortaklıkta 30.000 ya da 60.000 avroluk sabit hibe vardır ve iki ülkeden iki kurum yeterlidir. Başvurular Türkiye Ulusal Ajansı’na yapılır; bunun için PIC değil Kurum Kimlik Numarası (OID) gerekir.',
+      'Yetişkin eğitimi, gençlik ve okul konularında belediyelerin ve kalkınma ajanslarının başka ülkelerdeki kurumlarla ortak proje yapmasını sağlar. Küçük ölçekli ortaklıkta 30.000 ya da 60.000 avroluk sabit hibe vardır ve iki ülkeden iki kurum yeterlidir. Başvurular Türkiye Ulusal Ajansı’na yapılır; bunun için PIC değil Kurum Kimlik Numarası (OID) gerekir.',
     officialUrl: 'https://erasmus-plus.ec.europa.eu/programme-guide/part-b/key-action-2',
     sourceNote: [
       {
@@ -243,6 +251,11 @@ export const PUBLIC_SECTOR_PROGRAMMES: readonly PublicSectorProgramme[] = [
         url: 'https://ec.europa.eu/info/funding-tenders/opportunities/docs/2021-2027/erasmus/guidance/list-3rd-country-participation_erasmus_en.pdf',
         accessedAt: ACCESSED,
         note: 'List of participating countries (ERASMUS) V3.0 – 15.10.2025: Turkey participates (agreement signed November 2021, in force 01.01.2021).',
+      },
+      {
+        url: 'https://erasmus-plus.ec.europa.eu/programme-guide/part-b/key-action-2/small-scale-partnerships',
+        accessedAt: ACCESSED_NG636,
+        note: 'Opened to development agencies: "Any public or private organisation, established in an EU Member State or third country associated to the Programme" can participate and any participating organisation can be the applicant; examples name local, regional and national authorities. The cooperation partnerships page of the same guide says the same.',
       },
     ],
   },
@@ -452,7 +465,7 @@ export const PUBLIC_SECTOR_PROGRAMMES: readonly PublicSectorProgramme[] = [
     },
     sourceKey: null,
     sediaTopicPattern: null,
-    eligibleOrgTypes: ['municipality', 'metropolitan', 'union_of_municipalities'],
+    eligibleOrgTypes: [...LOCAL_BODIES, 'development_agency'],
     difficulty: 1,
     typicalGrantEur: null,
     cofinancingPct: null,
@@ -461,7 +474,7 @@ export const PUBLIC_SECTOR_PROGRAMMES: readonly PublicSectorProgramme[] = [
     turkeyEligibility: 'eligible',
     turkeyRegions: null,
     plainTr:
-      'Belediye çalışanlarının yurt dışında eğitim alması, gençlik değişimleri ve küçük ortaklıklar gibi Erasmus+ projeleri Ankara’daki Ulusal Ajans üzerinden yürür. Başvuru Türkçe destekle yapılır, tutarlar faaliyet ve kişi sayısına göre hesaplanır. AB fonlarıyla ilk deneyim için en uygun yoldur.',
+      'Gençlik değişimleri, küçük ölçekli ortaklıklar ve belediye ile kalkınma ajansı çalışanlarının yurt dışında eğitim alması gibi Erasmus+ projeleri Ankara’daki Ulusal Ajans üzerinden yürür. Başvuru Türkçe destekle yapılır, tutarlar faaliyet ve kişi sayısına göre hesaplanır. AB fonlarıyla ilk deneyim için en uygun yoldur.',
     officialUrl: 'https://www.ua.gov.tr/',
     sourceNote: [
       {
@@ -469,32 +482,15 @@ export const PUBLIC_SECTOR_PROGRAMMES: readonly PublicSectorProgramme[] = [
         accessedAt: ACCESSED,
         note: 'Turkey participates in Erasmus+ (V3.0 – 15.10.2025). Grant amounts are unit-cost based per activity; no single range stated.',
       },
-    ],
-  },
-  {
-    key: 'oka-financial-support',
-    name: {
-      tr: 'Orta Karadeniz Kalkınma Ajansı (OKA) Mali Destek Programları',
-      en: 'Central Black Sea Development Agency (OKA) Financial Support Programmes',
-    },
-    sourceKey: null,
-    sediaTopicPattern: null,
-    eligibleOrgTypes: ['municipality', 'metropolitan', 'union_of_municipalities'],
-    difficulty: 1,
-    typicalGrantEur: null,
-    cofinancingPct: null,
-    needsPic: false,
-    needsPartners: 'none',
-    turkeyEligibility: 'eligible',
-    turkeyRegions: ['Amasya', 'Çorum', 'Samsun', 'Tokat'],
-    plainTr:
-      'Samsun, Amasya, Çorum ve Tokat’taki belediyelerin ve mahalli idare birliklerinin başvurabildiği ulusal hibe programlarıdır. Tutarlar Türk lirası ile ve her program için ayrı belirlenir; destek oranı ve eş finansman programın başvuru rehberinde yazar. Başvurular KAYS sistemi üzerinden yapılır.',
-    officialUrl: 'https://oka.gov.tr/destekler',
-    sourceNote: [
       {
-        url: 'https://oka.gov.tr/destekler/basvurabileceklerim',
-        accessedAt: ACCESSED,
-        note: 'OKA support pages: local governments (il özel idareleri, belediye başkanlıkları) and mahalli idare birlikleri listed as eligible applicants; amounts in TRY and rates vary per programme (e.g. one programme up to 90%); applications via KAYS; implementation area Amasya, Çorum, Samsun, Tokat.',
+        url: 'https://erasmus-plus.ec.europa.eu/programme-guide/part-b/key-action-1/youth-exchanges',
+        accessedAt: ACCESSED_NG636,
+        note: 'Opened to development agencies: eligible participating organisations of Youth Exchanges include "a public body at local, regional, national level"; applications go to the National Agency of the applicant\'s country.',
+      },
+      {
+        url: 'https://erasmus-plus.ec.europa.eu/programme-guide/part-b/key-action-2/small-scale-partnerships',
+        accessedAt: ACCESSED_NG636,
+        note: 'Small-scale partnerships in school, vocational and adult education and youth are open to "any public or private organisation" and are submitted to the National Agency.',
       },
     ],
   },

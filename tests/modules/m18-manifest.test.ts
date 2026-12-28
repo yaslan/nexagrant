@@ -38,9 +38,10 @@ describe('M18 client-pipeline manifest', () => {
     expect(decideModuleAccess('M18', 'OFF', [], owner).reason).toBe('MODULE_OFF');
   });
 
-  it('is sold by no plan and no add-on, so plan-based enabling refuses it', () => {
+  it('is sold by no plan; its add-on sku is named but not for sale (NG-623)', () => {
     expect(m18Manifest.planTiers).toEqual([]);
-    expect(m18Manifest.addOnSku ?? null).toBeNull();
+    expect(m18Manifest.addOnSku).toBe('addon_m18');
+    expect(m18Manifest.addonPurchasable).toBe(false);
     expect(plansGrantingModule('M18')).toEqual([]);
     expect(canEnable('M18', [], 'ultra').allowed).toBe(false);
   });

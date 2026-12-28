@@ -48,11 +48,14 @@ vi.mock('@/lib/calls-topic-trl', async (importOriginal) => ({
 }));
 
 import { GET, CAGRILAR_PER_USER_PER_MINUTE } from '@/app/api/cagrilar/route';
-import { cagrilarCache } from '@/lib/cagrilar-cache';
+import { cagrilarCache, cagrilarWalkCache } from '@/lib/cagrilar-cache';
 import { CALLS_SEARCH_MAX_LENGTH } from '@/lib/calls-paging';
 
 // Each case starts with no remembered answers, so one case's search is never another's.
-beforeEach(() => cagrilarCache.clear());
+beforeEach(() => {
+  cagrilarCache.clear();
+  cagrilarWalkCache.clear();
+});
 
 const TOPIC = {
   identifier: 'HORIZON-CL5-2027-03-D5-06',
@@ -66,13 +69,25 @@ function get(query = '') {
   return GET(new NextRequest(`http://localhost/api/cagrilar${query}`));
 }
 
+/** A SEDIA walk of `n` open topics (NG-641: the route reads the whole list, then pages it). */
+function walkOf(n: number) {
+  const topics = Array.from({ length: n }, (_, i) => ({
+    ...TOPIC,
+    identifier: `HORIZON-T-${String(i + 1).padStart(3, '0')}`,
+  }));
+  return { totalResults: n, pageNumber: 1, pageSize: 100, topics, schemaDrift: [], errors: [] };
+}
+
+/** The walk the route asks SEDIA for: every page, from page 1, at SEDIA's page size. */
+const WALK_CALL = { startPage: 1, pageSize: 100, maxPages: 100 };
+
 let testNo = 0;
 
 beforeEach(() => {
   mocks.session.ok = true;
   // A user per test, so the per-user limit below never leaks between tests.
   mocks.session.userId = `u-${++testNo}`;
-  mocks.searchSedia.mockReset().mockResolvedValue({ totalResults: 1, pageNumber: 1, pageSize: 20, topics: [TOPIC], errors: [] });
+  mocks.searchSedia.mockReset().mockResolvedValue({ totalResults: 1, pageNumber: 1, pageSize: 20, topics: [TOPIC], schemaDrift: [], errors: [] });
   mocks.translate.mockClear();
   mocks.topicUpsert.mockReset().mockResolvedValue({});
   mocks.lookupTopicTrl.mockReset().mockResolvedValue(new Map());
@@ -100,25 +115,32 @@ describe('/api/cagrilar hardening', () => {
     expect(mocks.searchSedia).not.toHaveBeenCalled();
   });
 
-  test('a member gets 200 and limit=1000 is clamped to 50 per SEDIA page', async () => {
+  test('a member gets 200 and limit=1000 is clamped to 50 per page', async () => {
     const res = await get('?limit=1000&lang=tr');
     expect(res.status).toBe(200);
     expect(mocks.searchSedia).toHaveBeenCalledTimes(1);
-    expect(mocks.searchSedia.mock.calls[0]![0]).toMatchObject({ pageSize: 50, startPage: 1, maxPages: 1 });
+    expect(mocks.searchSedia.mock.calls[0]![0]).toMatchObject(WALK_CALL);
+    expect(await res.json()).toMatchObject({ pageSize: 50 });
   });
 
-  // FO-42: the UI sends ?page and the route used to read page 1 five times over.
-  // Each request now asks SEDIA for exactly the page it was given.
-  test('?page=2 asks SEDIA for page 2 only and returns that page', async () => {
+  // FO-42 / NG-641: the route reads the whole matching list once, then cuts the asked page from it.
+  test('?page=2 returns the second slice of the whole list, from one SEDIA walk', async () => {
+    mocks.searchSedia.mockResolvedValue(walkOf(45));
     const res = await get('?page=2&limit=20&lang=en');
     expect(res.status).toBe(200);
     expect(mocks.searchSedia).toHaveBeenCalledTimes(1);
-    expect(mocks.searchSedia.mock.calls[0]![0]).toMatchObject({ startPage: 2, pageSize: 20, maxPages: 1 });
+    expect(mocks.searchSedia.mock.calls[0]![0]).toMatchObject(WALK_CALL);
+    const body = await res.json();
+    expect(body.totalResults).toBe(45);
+    expect(body.totalIsUpperBound).toBe(false);
+    expect(body.topics.map((t: { identifier: string }) => t.identifier)).toEqual(
+      Array.from({ length: 20 }, (_, i) => `HORIZON-T-${String(i + 21).padStart(3, '0')}`)
+    );
   });
 
-  test('without ?page the first page is read', async () => {
+  test('without ?page the first page is cut from the walk', async () => {
     await get('?lang=en');
-    expect(mocks.searchSedia.mock.calls[0]![0]).toMatchObject({ startPage: 1, maxPages: 1 });
+    expect(mocks.searchSedia.mock.calls[0]![0]).toMatchObject(WALK_CALL);
   });
 
   // Spellings of a number that z.coerce.number() used to take: one page, many URLs.
@@ -133,10 +155,11 @@ describe('/api/cagrilar hardening', () => {
   );
 
   // FO-42 QA: the top of the range was only tested from the outside (1001).
-  test('page=1000 is the last accepted page number', async () => {
+  test('page=1000 is the last accepted page number and is cut from the walk (empty past the end)', async () => {
     const res = await get('?page=1000&limit=10&lang=en');
     expect(res.status).toBe(200);
-    expect(mocks.searchSedia.mock.calls[0]![0]).toMatchObject({ startPage: 1000, pageSize: 10 });
+    expect(mocks.searchSedia.mock.calls[0]![0]).toMatchObject(WALK_CALL);
+    expect(await res.json()).toMatchObject({ success: true, topics: [], pageNumber: 1000 });
   });
 
   // SEDIA answers 200 with totalResults 0 past its 10 000-hit window; the page
@@ -155,23 +178,15 @@ describe('/api/cagrilar hardening', () => {
   test('page=200 limit=50 (the last offset inside the window) is read', async () => {
     const res = await get('?page=200&limit=50&lang=en');
     expect(res.status).toBe(200);
-    expect(mocks.searchSedia.mock.calls[0]![0]).toMatchObject({ startPage: 200, pageSize: 50 });
+    expect(mocks.searchSedia.mock.calls[0]![0]).toMatchObject(WALK_CALL);
   });
 
-  // Past the last page SEDIA answers an empty list with the true total. That is
-  // "no more calls", not an error: 200, empty topics, total kept.
+  // Past the last page the walk is the whole list: 200, empty topics, the real total kept.
   test('a page beyond the last one is 200 with an empty list and the real total', async () => {
-    mocks.searchSedia.mockResolvedValue({
-      totalResults: 1012,
-      pageNumber: 52,
-      pageSize: 20,
-      topics: [],
-      schemaDrift: [],
-      errors: [],
-    });
+    mocks.searchSedia.mockResolvedValue(walkOf(45));
     const res = await get('?page=52&limit=20&lang=en');
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ success: true, totalResults: 1012, topics: [], pageNumber: 52 });
+    expect(await res.json()).toMatchObject({ success: true, totalResults: 45, topics: [], pageNumber: 52 });
   });
 
   // İNCELEME-70 D-1 (TASK-MUNVVMJDEO932): the lower bound had no test, so a
@@ -180,7 +195,8 @@ describe('/api/cagrilar hardening', () => {
     const res = await get(`?limit=${limit}&lang=en`);
     expect(res.status).toBe(200);
     expect(mocks.searchSedia).toHaveBeenCalledTimes(1);
-    expect(mocks.searchSedia.mock.calls[0]![0]).toMatchObject({ pageSize: 1, maxPages: 1 });
+    expect(mocks.searchSedia.mock.calls[0]![0]).toMatchObject(WALK_CALL);
+    expect(await res.json()).toMatchObject({ pageSize: 1 });
   });
 
   test('a non-numeric limit is a 400 before any outbound call', async () => {

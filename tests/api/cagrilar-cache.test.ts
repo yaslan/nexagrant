@@ -33,7 +33,7 @@ vi.mock('@/lib/calls-topic-trl', async (importOriginal) => ({
 }));
 
 import { GET } from '@/app/api/cagrilar/route';
-import { cagrilarCache } from '@/lib/cagrilar-cache';
+import { cagrilarCache, cagrilarWalkCache } from '@/lib/cagrilar-cache';
 
 const TOPIC = {
   identifier: 'HORIZON-CL5-2027-03-D5-06',
@@ -56,7 +56,7 @@ function get(query: string) {
 }
 
 beforeEach(() => {
-  cagrilarCache.clear();
+  cagrilarCache.clear(); cagrilarWalkCache.clear();
   mocks.searchSedia.mockReset();
   mocks.translate.mockReset();
   mocks.translate.mockImplementation(async (topics: unknown[]) => ({ items: topics, untranslated: 0 }));

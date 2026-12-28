@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { analytics } from '@/lib/analytics';
 import { PUBLIC_SECTOR_PROGRAMMES } from '@/lib/public-sector/catalog';
+import { agencyName, provinceList, type ReadinessAgency } from '@/lib/readiness/agency';
 import {
   ANSWER_VALUES,
   READINESS_DIMENSIONS,
@@ -14,6 +15,7 @@ import {
 } from '@/lib/readiness/questions';
 import {
   READINESS_ORG_TYPES,
+  recommendationCount,
   scoreReadiness,
   type ReadinessOrgType,
   type ReadinessResult,
@@ -39,6 +41,8 @@ interface ReadinessCheckProps {
     answers: ReadinessAnswers;
     province: TrProvince | null;
   } | null;
+  /** Published development agencies; empty when the registry could not be read. */
+  agencies: readonly ReadinessAgency[];
 }
 
 const STEP_COUNT = READINESS_DIMENSIONS.length;
@@ -50,7 +54,7 @@ const focusRing =
 const primaryButton = `inline-flex min-h-11 items-center justify-center rounded-lg bg-accent-strong px-5 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 ${focusRing}`;
 const secondaryButton = `inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-surface px-5 py-2.5 text-sm font-semibold text-ink transition hover:bg-surface-hover ${focusRing}`;
 
-export default function ReadinessCheck({ locale, shared }: ReadinessCheckProps) {
+export default function ReadinessCheck({ locale, shared, agencies }: ReadinessCheckProps) {
   const t = useTranslations('readiness');
   const [phase, setPhase] = useState<Phase>(shared ? { kind: 'result' } : { kind: 'intro' });
   const [orgType, setOrgType] = useState<ReadinessOrgType | null>(shared?.orgType ?? null);
@@ -73,8 +77,8 @@ export default function ReadinessCheck({ locale, shared }: ReadinessCheckProps) 
   }, [phase]);
 
   const result = useMemo<ReadinessResult | null>(
-    () => (phase.kind === 'result' && orgType ? scoreReadiness(answers, orgType, { province }) : null),
-    [phase.kind, orgType, answers, province],
+    () => (phase.kind === 'result' && orgType ? scoreReadiness(answers, orgType, { province, agencies }) : null),
+    [phase.kind, orgType, answers, province, agencies],
   );
 
   function start() {
@@ -109,7 +113,7 @@ export default function ReadinessCheck({ locale, shared }: ReadinessCheckProps) 
     if (!orgType) return;
     const query = buildShareQuery(orgType, answers, province);
     if (query) window.history.replaceState(null, '', `${readinessPath(locale)}?${query}`);
-    const scored = scoreReadiness(answers, orgType, { province });
+    const scored = scoreReadiness(answers, orgType, { province, agencies });
     // No PII: org type is a closed category, the rest are numbers.
     analytics.track('readiness_completed', {
       orgType,
@@ -405,6 +409,8 @@ function ResultView({
   const programmes = result.recommended
     .map((key) => PUBLIC_SECTOR_PROGRAMMES.find((p) => p.key === key))
     .filter((p): p is (typeof PUBLIC_SECTOR_PROGRAMMES)[number] => p !== undefined);
+  const { agency } = result;
+  const suggestionCount = recommendationCount(result);
 
   async function copy() {
     try {
@@ -497,16 +503,43 @@ function ResultView({
 
       <section aria-labelledby="rec-heading">
         <h2 id="rec-heading" className="font-heading text-xl font-semibold text-ink">
-          {t('recommended_title')}
+          {t('recommended_title', { count: suggestionCount })}
         </h2>
-        {programmes.length === 0 ? (
+        {suggestionCount === 0 ? (
           <p className="mt-3 text-sm text-ink-2">{t('recommended_empty')}</p>
         ) : (
-          <ol className="mt-3 grid gap-3">
+          <ol className="mt-3 grid gap-3" data-testid="readiness-suggestions">
+            {agency && (
+              <li
+                className="rounded-xl border border-border bg-surface p-4"
+                data-testid="readiness-agency"
+                data-agency={agency.agencyKey}
+              >
+                <h3 className="text-base font-semibold text-ink">
+                  <span className="mr-1 text-muted">1.</span>
+                  {t('agency_title', { name: agencyName(agency, locale) })}
+                </h3>
+                <p className="mt-1 text-sm leading-relaxed text-ink">
+                  {t('agency_text', {
+                    count: agency.provinces.length,
+                    provinces: provinceList(agency.provinces, locale),
+                  })}
+                </p>
+                <p className="mt-2 text-xs text-muted">{t('agency_cofinancing')}</p>
+                <a
+                  href={agency.officialUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`mt-2 inline-block text-sm font-semibold text-accent-ink underline underline-offset-2 ${focusRing}`}
+                >
+                  {t('official_page')}
+                </a>
+              </li>
+            )}
             {programmes.map((p, i) => (
               <li key={p.key} className="rounded-xl border border-border bg-surface p-4">
                 <h3 className="text-base font-semibold text-ink">
-                  <span className="mr-1 text-muted">{i + 1}.</span>
+                  <span className="mr-1 text-muted">{i + (agency ? 2 : 1)}.</span>
                   {locale === 'tr' ? p.name.tr : p.name.en}
                 </h3>
                 {locale === 'tr' && <p className="mt-1 text-sm leading-relaxed text-ink">{p.plainTr}</p>}

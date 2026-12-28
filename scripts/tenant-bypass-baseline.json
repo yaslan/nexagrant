@@ -1004,6 +1004,60 @@
       "kind": "system-scope",
       "class": "cross-tenant-job",
       "reason": "releaseStaleRuns(), run every 15 minutes by the m17-stale-runs cron (FO-317): finds every tenant's InterregAnalysis still ANALYZING with updatedAt older than STALE_CLAIM_MS (a run whose process died), releases its credit reservation with releaseAiReservation under that tenant's credit lock and marks it FAILED. The WHERE clause is a status and a date and the tenant set is whatever it matches, so no single tenant exists to hand withTenant; InterregAnalysis and CreditLedger are FORCE RLS, so an unscoped scan under fabrika_app would match 0 rows and report success while every reservation stayed. It writes only the refund row and the status; it never reads a document text."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/regional-programs/store.ts",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@addProvinceToProgram#regional-program.province.add~ee442390ac43097f",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Adds one province to an agency. Province spelling is checked by parseProvince before the write; the owner check, the create and the stamp of updatedBy/updatedAt on that one RegionalProgram row share the transaction. NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/regional-programs/store.ts",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@listRegionalPrograms#regional-program.list~26d3048a0dadd836",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Lists the 26 agencies with their provinces for the admin console (read only). NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/regional-programs/store.ts",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@setRegionalProgramLink#regional-program.link~8bc8760d22ef5ce1",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Locks the agency row (lockProgramRow, NG-638 Ö-5) so that concurrent link changes serialize, then sets the official link and audits from/to with the value read under that lock. The link is set after the admin verified it (HTTP 200 check in the caller). NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/regional-programs/store.ts",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@setRegionalProgramPublished#regional-program.publish~eb57a73bf2a50153",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Locks the agency row (lockProgramRow, NG-638 Ö-5) so that concurrent publish/unpublish calls serialize and write one audit row per real change; publishing needs a verified link and date (canPublish). NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/regional-programs/store.ts",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@removeProvinceFromProgram#regional-program.province.remove~d9e1af26f174fb3a",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Removes one province mapping, stamps updatedBy/updatedAt on the agency it belonged to and writes the AuditEvent, all in one transaction. The agency id is the primary key of the row just read and is checked with requireActionId before the where. The delete is conditional on that agency (deleteMany with province and programId, NG-638 E-2): a removal that lost a race to another admin deletes nothing and returns province_not_mapped. NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/regional-programs/store.ts",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@bulkRouteRegionalProgram#regional-program.bulk-route~ad0adcf38281a260",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Routes every province of an agency to one eligible consultancy tenant (ProvinceLeadRoute, the same map as NG-167). Locks the target and every current source tenant row (lockTenantRows, NG-638 Ö-4) and re-reads the active routes until the set is stable; each move is conditional on the source tenant it was planned from (updateMany with count check, NG-638 Ö-1), and a unique race is reported as concurrent_change (NG-638 Ö-2). The province and the source tenant are checked with requireActionId before the where. NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
     }
   ]
 }

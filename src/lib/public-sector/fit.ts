@@ -30,6 +30,18 @@ export type FitRequirements = Pick<
 >;
 
 /**
+ * A development agency's support programmes (database registry, NG-636): national grants, so no
+ * PIC, and one applicant is enough (Proje ve Faaliyet Destekleme Yönetmeliği art. 10(1): "tek
+ * başına"). The support rate is set per call, so co-financing stays unknown and is asked.
+ */
+export const AGENCY_FIT_REQUIREMENTS: FitRequirements = {
+  needsPic: false,
+  needsPartners: 'none',
+  cofinancingPct: null,
+  turkeyEligibility: 'eligible',
+};
+
+/**
  * Which of the three answers does this programme actually need?
  * A `null` co-financing rate means the source did not state one, so the
  * question is still asked — assuming "no co-financing" would tell an
