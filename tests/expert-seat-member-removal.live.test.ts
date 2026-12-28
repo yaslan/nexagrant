@@ -20,8 +20,9 @@ import type { TenantTx } from '@/lib/db';
  *  - a member without seats: the removal writes no seat audit row;
  *  - the orphan listing: a live seat whose holder has no EXPERT membership comes back isActiveExpert=false;
  *  - the one-time cleanup (revoke-orphan-expert-seats.sql): closes orphan live rows only, keeps a
- *    live EXPERT's row, and a second run changes nothing. Run inside a transaction that is rolled
- *    back, so the shared test database keeps its other rows.
+ *    live EXPERT's row, and a second run changes nothing in this file's tenant, also when another
+ *    connection commits a new orphan elsewhere in between (NG-633). Run inside a transaction that is
+ *    rolled back, so the shared test database keeps its other rows.
  *
  * `.live`: needs the docker-compose Postgres, `pnpm db:setup` and `pnpm db:rls-role`.
  */
@@ -225,16 +226,31 @@ describe('the one-time cleanup (revoke-orphan-expert-seats.sql)', () => {
       select: { id: true },
     });
 
+    // NG-633: another suite can commit an orphan between the two runs (expert-self-rls.live demotes a
+    // seated EXPERT), and the whole-table UPDATE then rightly closes it. Committed here on purpose, from
+    // another connection, so the race is part of every run.
+    const lateOrphan = await person(b.tenantId, 'MEMBER', 'cleanup-late-orphan');
+
     let first = -1;
     let second = -1;
+    let afterFirst: unknown[] = [];
+    let afterSecond: unknown[] = [];
     let closedOrphan: { revokedAt: Date | null; revokedById: string | null } | undefined;
     let keptLive: { revokedAt: Date | null } | undefined;
     // Roll the whole run back: other suites share this database.
     const ROLLBACK = 'rollback-cleanup';
     await expect(
       admin!.$transaction(async (tx) => {
+        // ctid is the row version: any UPDATE moves it, even one that writes the same now() again.
+        const ownRows = () =>
+          tx.$queryRaw<unknown[]>`SELECT id, ctid::text AS version, "revokedAt" FROM "ExpertAssignment" WHERE "tenantId" = ${a.tenantId} ORDER BY id`;
         first = await tx.$executeRawUnsafe(sql);
+        afterFirst = await ownRows();
+        await admin!.expertAssignment.create({
+          data: { tenantId: b.tenantId, userId: lateOrphan.userId, callId: b.callId, assignedById: b.owner.userId },
+        });
         second = await tx.$executeRawUnsafe(sql);
+        afterSecond = await ownRows();
         closedOrphan = await tx.expertAssignment.findUnique({ where: { id: orphanSeat.id }, select: { revokedAt: true, revokedById: true } }) ?? undefined;
         keptLive = (await tx.expertAssignment.findUnique({ where: { id: liveSeat.id }, select: { revokedAt: true } })) ?? undefined;
         throw new Error(ROLLBACK);
@@ -242,7 +258,10 @@ describe('the one-time cleanup (revoke-orphan-expert-seats.sql)', () => {
     ).rejects.toThrow(ROLLBACK);
 
     expect(first).toBeGreaterThanOrEqual(1);
-    expect(second).toBe(0);
+    // The late orphan was really there for the second run; nothing it had already settled was touched.
+    expect(second).toBeGreaterThanOrEqual(1);
+    expect(afterFirst.length).toBeGreaterThanOrEqual(2);
+    expect(afterSecond).toEqual(afterFirst);
     expect(closedOrphan?.revokedAt).toBeInstanceOf(Date);
     expect(closedOrphan?.revokedById).toBeNull();
     expect(keptLive?.revokedAt).toBeNull();

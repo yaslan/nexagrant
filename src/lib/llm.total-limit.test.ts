@@ -192,10 +192,12 @@ describe('the total limit is armed on every reserved call (NG-510)', () => {
 describe('a slow answer is cut at the limit and its reservation is given back (NG-510)', () => {
   it('a trickling body is aborted at the deadline: one refund of the same reservation, no settle, no usage row', async () => {
     vi.stubGlobal('fetch', trickleFetch(20));
-    const started = Date.now();
+    // Monotonic: the limit runs on a Node timer. Date.now() follows the wall clock, which the host steps while a gate
+    // runs (NG-633: +2.9 s about every 35 s on WSL, read here as 3334 ms).
+    const started = performance.now();
 
     const error = await generateCompletion({ ...baseOptions, deadlineAt: Date.now() + 400 }).catch((e: unknown) => e);
-    const elapsedMs = Date.now() - started;
+    const elapsedMs = performance.now() - started;
 
     expect(error).toBeInstanceOf(Error);
     // Cut at about the deadline, not after the provider finished (which never happens here).
