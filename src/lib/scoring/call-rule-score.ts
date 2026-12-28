@@ -39,13 +39,38 @@ export const CONFIDENT_WEIGHT = 50;
 
 export type CriterionState = 'scored' | 'unknown' | 'blocked';
 
+/**
+ * Every code a criterion can carry (NG-648 N-1). A new code must be added here: the compiler then checks each
+ * place that builds a result. Tables keyed by a subset of these codes (call-fit.ts MISSING_INFO_OF_CODE) are
+ * still checked at run time only.
+ */
+export type CriterionCode =
+  | 'PROFIL_ULKE_YOK'
+  | 'KISIT_KAYDI_YOK'
+  | 'ULKE_UYGUN'
+  | 'ULKE_UYGUN_DEGIL'
+  | 'KAYIT_YOK'
+  | 'PROFIL_KURUM_YOK'
+  | 'KURUM_TURU_UYGUN'
+  | 'KURUM_TURU_UYGUN_DEGIL'
+  | 'PROFIL_TRL_YOK'
+  | 'TRL_BILINMIYOR'
+  | 'TRL_UYUMLU'
+  | 'TRL_UYUMSUZ'
+  | 'PROFIL_ANAHTAR_YOK'
+  | 'KONU_ORTUSMUYOR'
+  | 'KONU_ORTUSUYOR'
+  | 'KONU_KISMEN'
+  | 'KONU_BASLIKTA'
+  | 'KONU_ACIKLAMADA';
+
 export interface CriterionResult {
   criterion: RuleCriterion;
   state: CriterionState;
   points: number;
   max: number;
   /** Stable code, e.g. ULKE_UYGUN, KISIT_KAYDI_YOK. */
-  code: string;
+  code: CriterionCode;
 }
 
 export interface RuleProfile {
@@ -145,7 +170,7 @@ function termInText(foldedText: string, foldedTerm: string): boolean {
 const foldedGlossaryMemo = new WeakMap<object, Map<string, string[]>>();
 
 /** Glossary keys and values folded the same way as the text, so "Yapay Zeka" and "yapay zeka" meet. */
-export function foldedGlossary(glossary: RuleScoreOptions['glossary']): Map<string, string[]> {
+export function foldedGlossary(glossary: RuleScoreOptions['glossary']): ReadonlyMap<string, readonly string[]> {
   if (!glossary) return new Map<string, string[]>();
   const memo = foldedGlossaryMemo.get(glossary);
   if (memo) return memo;
@@ -167,7 +192,7 @@ function callText(call: RuleCall): string {
 const result = (
   criterion: RuleCriterion,
   state: CriterionState,
-  code: string,
+  code: CriterionCode,
   points = 0,
 ): CriterionResult => ({ criterion, state, points, max: RULE_WEIGHTS[criterion], code });
 

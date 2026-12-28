@@ -135,7 +135,9 @@ const STATUS_OF_BLOCK: Record<string, CallFitStatus> = {
  * NG-648 item 5: the one dictionary for `missingInfo` (the FE contract). Every code an unknown criterion
  * can carry (src/lib/scoring/call-rule-score.ts) maps to one dotted name. Before NG-648 three of them went
  * out raw (`KISIT_KAYDI_YOK`, `KAYIT_YOK`, and the profile codes) and one was dotted (`call.trl`). The old
- * codes are listed in docs/agent-results/NG-648-coe-gnd.md. Typed: a new unknown code fails the build here.
+ * codes are listed in docs/agent-results/NG-648-coe-gnd.md. The codes are typed (CriterionCode): a code that
+ * is not in that union fails the build. A code that IS in CriterionCode but has no entry in the table below is
+ * NOT caught by the compiler: missingInfoOf throws at run time, and the route answers 500 (NG-648 N-1).
  */
 export type MissingInfo =
   | 'call.eligibleCountries'

@@ -259,9 +259,14 @@ describe('GET /api/m0/open-calls under load (live, real HTTP, NG-648)', () => {
       expect(first.status).toBe(200);
       expect(second.status).toBe(200);
       expect(cheapRes.status).toBe(400);
+      // The catalogue is shared with the other live suites, which insert and delete their own OPEN topics while
+      // this run reads. So: this run's rows must all be in the loaded list (counted by their RUN prefix, not by the
+      // catalogue size), and the HTTP total can only be at least that many.
+      const ownRows = calls.filter((c) => c.identifier.startsWith(RUN)).length;
+      expect(ownRows).toBe(topicCount);
       const total = first.body.total as number;
-      expect(total).toBe(topicCount);
-      expect(second.body.total).toBe(total);
+      expect(total).toBeGreaterThanOrEqual(topicCount);
+      const page2Total = second.body.total as number;
       const pageHash = createHash('sha256')
         .update(JSON.stringify(second.body.items))
         .digest('hex');
@@ -277,6 +282,8 @@ describe('GET /api/m0/open-calls under load (live, real HTTP, NG-648)', () => {
         loop_max_ms: Math.round(monitor.max / 1e6),
         loop_p99_ms: Math.round(monitor.percentile(99) / 1e6),
         total,
+        page2_total: page2Total,
+        own_rows: ownRows,
         totalPages: first.body.totalPages as number,
         recommendedCount: first.body.recommendedCount as number,
         page2_sha256: pageHash,
@@ -299,14 +306,28 @@ describe('GET /api/m0/open-calls under load (live, real HTTP, NG-648)', () => {
         b_ms: Math.max(...runs.map((x) => Number(x.b_ms))),
       },
       distinct_page2_hashes: new Set(runs.map((x) => x.page2_sha256)).size,
+      snapshots: new Set(runs.map((x) => `${x.total}/${x.page2_total}`)).size,
     };
+    // Same snapshot, same page: the hashes are compared per snapshot (the pair of totals the run saw), not across
+    // runs that saw different catalogues. The other suites change the catalogue at most twice during these runs, so
+    // at least two runs share a snapshot and the check is not empty.
+    const bySnapshot = new Map<string, { hashes: Set<unknown>; runs: number }>();
+    for (const x of runs) {
+      const key = `${x.total}/${x.page2_total}`;
+      const g = bySnapshot.get(key) ?? { hashes: new Set<unknown>(), runs: 0 };
+      g.hashes.add(x.page2_sha256);
+      g.runs += 1;
+      bySnapshot.set(key, g);
+    }
+    const largestSnapshot = Math.max(...[...bySnapshot.values()].map((g) => g.runs));
     console.log(`NG648_PERF ${JSON.stringify(summary)}`);
     if (LABEL) {
       const dir = join(dirname(fileURLToPath(import.meta.url)), '../scripts/m0-measure/results-ng648');
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, `live-${LABEL}.json`), JSON.stringify({ label: LABEL, summary, runs }, null, 2));
     }
-    // Stable input, stable output: the same page 2 in every run.
-    expect(summary.distinct_page2_hashes).toBe(1);
+    // Stable input, stable output: within one snapshot, the same page 2 in every run that saw it.
+    expect(largestSnapshot).toBeGreaterThanOrEqual(2);
+    for (const g of bySnapshot.values()) expect(g.hashes.size).toBe(1);
   }, 600_000);
 });
