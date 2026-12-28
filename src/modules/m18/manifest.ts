@@ -3,13 +3,14 @@ import { ModuleManifest } from '@/lib/modules/types';
 // NG-143 (M18-F1), plan FO-265 option B: HibeLead's client-sales features rebuilt as a NexaGrant
 // module, not copied. F1 shipped the data layer; NG-135 (M18-F3) adds the screens.
 //
-// Not sold: `planTiers` is empty and `addOnSku` is null, and M18 is deliberately NOT in the
-// billing catalogue's ALL_MODULE_IDS (that list is the Ultra grant). Patron decision K-581676 = A:
-// M18 moves from "Yakında" to `beta`, open only to tenants whose ModuleState is `dev` or `pilot`.
-// It is never sold. The rule lives in src/lib/modules/state-machine.ts (`isUnsoldBeta`,
-// `isStaffPreviewStatus`) and is applied by `decideModuleAccess`: for an unsold beta module the
-// plan check is skipped at DEV/PILOT, and OFF/ON close as MODULE_OFF, never PLAN_UPGRADE_REQUIRED,
-// so the module is not listed in `upgradeModules`. Do not add it to billing or `planTiers`.
+// Not sold by a plan: `planTiers` is empty, and M18 is deliberately NOT in the billing catalogue's
+// ALL_MODULE_IDS (that list is the Ultra grant). Patron decision K-581676 = A: M18 is `beta`, open
+// to tenants whose ModuleState is `dev` or `pilot`. The rule lives in src/lib/modules/state-machine.ts
+// (`isUnsoldBeta`, `isStaffPreviewStatus`) and is applied by `decideModuleAccess`.
+// Patron decision (27.12.2026, NG-623): M18 is a separate paid add-on, `addon_m18`. Its sale is
+// CLOSED: `AddOnCatalog.stripePriceId` and the prices are empty, so no Stripe item can match it and
+// no AddOn row is written. Purchase and cancel endpoints are not built yet (option C, sync and read
+// only). Until a price is decided, nothing sells it; an AddOn row granting M18 opens it at ON.
 // Tests: tests/modules/m18-beta-access.test.ts.
 // "Client pipeline" is a consultancy's sales line over its own clients (Deal, DealStage). It is
 // NOT the applicant pipeline (M5 Opportunity G0–G4) and ServiceQuote is not Proposal (M5).
@@ -26,7 +27,7 @@ export const m18Manifest: ModuleManifest = {
   requires: [],
   recommends: ['M9', 'M16'],
   planTiers: [],
-  addOnSku: null,
+  addOnSku: 'addon_m18',
   routes: [
     { path: 'musteri-hatti' },
     { path: 'musteri-hatti/duplicates' },

@@ -243,17 +243,18 @@ export function canAccessStatus(
 }
 
 /**
- * A `beta` module the catalogue does not sell: `planTiers` is empty and `addOnSku`
- * is null, so no plan can ever grant it. Such a module is a staff/pilot preview
- * only (NG-135, patron K-581676): see `isStaffPreviewStatus`.
+ * A `beta` module no plan sells: `planTiers` is empty, so no plan grants it. Such a
+ * module is a staff/pilot preview at DEV and PILOT (NG-135, patron K-581676): see
+ * `isStaffPreviewStatus`.
+ *
+ * `addOnSku` does not decide this. An add-on can name the module (NG-623, a sale
+ * path not yet open) without making it sold: at DEV and PILOT the preview stays
+ * open exactly as before, and at ON the module opens only for a tenant whose
+ * subscription grants it through that add-on (`decideModuleAccess`).
  */
 export function isUnsoldBeta(moduleId: ModuleId): boolean {
   const manifest = getManifest(moduleId);
-  return (
-    manifest?.statusBadge === 'beta' &&
-    manifest.planTiers.length === 0 &&
-    (manifest.addOnSku ?? null) === null
-  );
+  return manifest?.statusBadge === 'beta' && manifest.planTiers.length === 0;
 }
 
 /**

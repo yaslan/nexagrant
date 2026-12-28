@@ -102,6 +102,19 @@ içindir; ödeme sağlayıcısına asla gönderilmez — gerekçesi katalog dosy
 > uydurulmadı, karara bırakıldı. Yetkilendirme tarafı çalışmaya devam ediyor:
 > `grantsModule` alanları planın üstüne modül eklemeyi sürdürüyor.
 
+**M18 eklentisi — `addon_m18` (NG-623, satış KAPALI).** Patron kararı 27.12.2026:
+M18 (müşteri satış hattı) ayrı ücretli eklenti olacak; bu, K-581676 = A'daki
+"asla satılmaz" hükmünün yerine geçer. Bugün yalnız sunucu tarafı var (seçenek C):
+- `AddOnCatalog` `addon_m18` satırı `grantsModule = 'M18'` taşır; tutar ve
+  `stripePriceId` **boş**. Fiyat, para birimi ve hedef kitle kararlaştırılmadı, uydurulmadı.
+  Boş Stripe fiyat kimliği yüzünden hiçbir Stripe kalemi bu satıra eşleşmez, `AddOn` satırı yazılmaz.
+- Aktif `addon_m18` `AddOn` satırı (ACTIVE abonelik) M18'i ON'da açar; iptal
+  (`endedAt`) kapatır, satır kalır. DEV/PILOT önizlemesi eklentiden bağımsız aynen sürer.
+- Satın alma ve iptal uçları YOK: bunlar satış yolu kararından sonra (A: Stripe
+  abonelik kalemi; B: tek seferlik ödeme) kurulur.
+- Abonelik senkronu kalem sırasına bağlı değildir (`extractPlanIdFromSubscription`
+  ve `extractAddOnsFromSubscription`, `slice(1)` yok).
+
 ### 1.2 KDV — alıcının ülkesine göre (patron kararı, 2026-09-08)
 
 Fiyatlar KDV hariçtir ve KDV **alıcının ülkesine** göre eklenir. Bunu tek bir
