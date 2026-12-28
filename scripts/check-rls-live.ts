@@ -1866,6 +1866,71 @@ const EXPERT_DIRECTORY_COLUMNS = [
   'roles',
 ] as const;
 
+/**
+ * NG-638 Ö-6 (NG-635): the public scorecard view `PublishedRegionalProgram` (add-regional-programs.sql).
+ * Its only reader is the public page, which runs as fabrika_app. Checked on the live database: it exists,
+ * is security_barrier and not updatable, has exactly the public columns, and its grants are SELECT for
+ * fabrika_app and nothing for PUBLIC, anon or authenticated (the owner keeps its own rights).
+ */
+const REGIONAL_PUBLIC_VIEW = 'PublishedRegionalProgram';
+const REGIONAL_PUBLIC_COLUMNS = ['abbreviation', 'agencyKey', 'lastVerifiedAt', 'nameEn', 'nameTr', 'nuts2Code', 'officialUrl', 'provinces'] as const;
+const REGIONAL_PUBLIC_NO_GRANT = ['PUBLIC', 'anon', 'authenticated'] as const;
+
+async function probeRegionalPublicView(m: pg.Client): Promise<{ failures: string[]; checks: string[] }> {
+  const failures: string[] = [];
+  const checks: string[] = [];
+  const p = 'NG-635 yayın görünümü';
+  const rel = `public.${quoteIdent(REGIONAL_PUBLIC_VIEW)}`;
+
+  const shape = (
+    await m.query<{ exists: boolean; barrier: boolean; updatable: string | null; cols: string[] | null }>(
+      `select to_regclass($1) is not null as exists,
+              coalesce((select 'security_barrier=true' = any(c.reloptions) from pg_class c where c.oid = to_regclass($1)), false) as barrier,
+              (select v.is_updatable from information_schema.views v where v.table_schema = 'public' and v.table_name = $2) as updatable,
+              (select array_agg(a.attname::text order by a.attname::text) from pg_attribute a
+                where a.attrelid = to_regclass($1) and a.attnum > 0 and not a.attisdropped) as cols`,
+      [rel, REGIONAL_PUBLIC_VIEW]
+    )
+  ).rows[0];
+  if (!shape?.exists) {
+    failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} görünümü YOK — ajans karnesi okunamaz (pnpm db:rls)`);
+    return { failures, checks };
+  }
+  const cols = [...(shape.cols ?? [])].sort();
+  const expected = [...REGIONAL_PUBLIC_COLUMNS];
+  if (JSON.stringify(cols) !== JSON.stringify(expected)) {
+    failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} sütunları {${cols.join(', ')}} — beklenen {${expected.join(', ')}}`);
+  } else {
+    checks.push(`${p}: ${REGIONAL_PUBLIC_VIEW} yalnız kamu sütunları (${cols.length})`);
+  }
+  if (!shape.barrier) failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} security_barrier değil`);
+  else checks.push(`${p}: ${REGIONAL_PUBLIC_VIEW} security_barrier`);
+  if (shape.updatable !== 'NO') failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} güncellenebilir (is_updatable=${shape.updatable})`);
+  else checks.push(`${p}: ${REGIONAL_PUBLIC_VIEW} güncellenemez`);
+
+  const grants = (
+    await m.query<{ who: string; priv: string }>(
+      `select case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee)::text end as who, a.privilege_type::text as priv
+         from pg_class c, aclexplode(c.relacl) a
+        where c.oid = to_regclass($1) and a.grantee <> c.relowner`,
+      [rel]
+    )
+  ).rows;
+  for (const who of REGIONAL_PUBLIC_NO_GRANT) {
+    const leaked = grants.filter((g) => g.who === who);
+    if (leaked.length > 0) failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} ${who} rolüne yetki verilmiş (${leaked.map((g) => g.priv).join(', ')})`);
+  }
+  const appRole = (await m.query<{ n: number }>(`select count(*)::int as n from pg_roles where rolname = 'fabrika_app'`)).rows[0]?.n ?? 0;
+  if (appRole === 1) {
+    const app = grants.filter((g) => g.who === 'fabrika_app').map((g) => g.priv).sort();
+    if (JSON.stringify(app) !== JSON.stringify(['SELECT'])) failures.push(`${p}: fabrika_app yetkileri [${app.join(', ')}] — beklenen yalnız SELECT`);
+    else checks.push(`${p}: fabrika_app yalnız SELECT`);
+  }
+  const others = grants.filter((g) => g.who !== 'fabrika_app' && !(REGIONAL_PUBLIC_NO_GRANT as readonly string[]).includes(g.who));
+  if (others.length > 0) failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} beklenmeyen yetki sahibi: ${[...new Set(others.map((g) => g.who))].join(', ')}`);
+  return { failures, checks };
+}
+
 async function probeExpertDirectory(
   m: pg.Client,
   admin: pg.Client | null
@@ -2821,6 +2886,12 @@ async function main() {
       const probe = await probeSystemScopeTable(sys, spec, rlsOn.has(spec.table), rows, truth.client);
       failures.push(...probe.failures);
       checks.push(...probe.checks);
+    }
+    if (existing.has('RegionalProgram')) {
+      // NG-638 Ö-6: the public scorecard view is read by the app role; its grants are checked here.
+      const regionalView = await probeRegionalPublicView(sys);
+      failures.push(...regionalView.failures);
+      checks.push(...regionalView.checks);
     }
     if (existing.has(EXPERT_TABLE)) {
       const purposes = await probePurposeTables(sys, truth.client === measurer.client ? null : truth.client);

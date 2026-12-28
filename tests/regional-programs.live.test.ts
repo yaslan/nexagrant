@@ -24,6 +24,7 @@ const { rlsUrl: RLS_URL, ownerUrl: OWNER_URL } = await vi.hoisted(async () => {
   return { rlsUrl, ownerUrl };
 });
 
+import type { Prisma } from '@prisma/client';
 import { PROVINCE_ROUTE_AUDIT } from '@/core/contracts/lead-routing';
 import { REGIONAL_PROGRAM_AUDIT } from '@/core/contracts/regional-programs';
 import { createDbClient, prisma } from '@/lib/db';
@@ -55,6 +56,9 @@ const ACTOR = `admin-ng635-${RUN}`;
 const FIXTURE_NUTS2 = `TRZ${RUN.slice(0, 1).toUpperCase()}`;
 const SEEDED_NUTS2 = `TRY${RUN.slice(0, 1).toUpperCase()}`;
 const FIXTURE_KEY = `ng635-${RUN}`;
+/** A second fixture agency, the "other admin's" target in the removal race (NG-638 E-2). */
+const OTHER_KEY = `ng635-other-${RUN}`;
+const OTHER_NUTS2 = `TRX${RUN.slice(0, 1).toUpperCase()}`;
 /** An agency the seed does not know, handed to seedRegionalPrograms() as its own list. */
 const SEEDED_KEY = `ng635-seeded-${RUN}`;
 const seededAgency = (provinces: readonly string[]): SeedAgency => ({
@@ -97,7 +101,7 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
     await admin.auditEvent.deleteMany({ where: { actorId: ACTOR } });
     await admin.provinceLeadRoute.deleteMany({ where: { province: { in: [...BORROWED] } } });
     await admin.regionalProgramProvince.deleteMany({ where: { province: { in: [...BORROWED] } } });
-    await admin.regionalProgram.deleteMany({ where: { agencyKey: { in: [FIXTURE_KEY, SEEDED_KEY] } } });
+    await admin.regionalProgram.deleteMany({ where: { agencyKey: { in: [FIXTURE_KEY, SEEDED_KEY, OTHER_KEY] } } });
     await admin.tenant.deleteMany({ where: { slug: { startsWith: `ng635-` } } });
     // Put back by hand: the seed no longer gives an existing agency a province (that is the fix under test).
     await admin.regionalProgramProvince.createMany({ data: borrowedFrom });
@@ -341,4 +345,166 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
     const bolu = await admin.regionalProgramProvince.findUniqueOrThrow({ where: { province: BORROWED[0] } });
     expect(bolu.programId).toBe(fixtureId);
   });
+
+  // NG-638 (review of PR 686). The races below are deterministic: `raceAgainst` keeps one transaction open
+  // at the point where it has changed (or locked) a row, starts the racing call, and commits only after the
+  // racer had time to reach that row. Without the fix under test the racer does not wait and writes over it.
+  test('the seed rerun leaves an admin-changed link and publish state as they are (NG-638 Ö-3)', async () => {
+    const istka = await admin.regionalProgram.findUniqueOrThrow({ where: { agencyKey: 'istka' } });
+    const changedUrl = 'https://istka.org.tr/yonetici-degisikligi';
+    await admin.regionalProgram.update({ where: { id: istka.id }, data: { officialUrl: changedUrl, published: false } });
+    try {
+      expect(await seedRegionalPrograms(admin)).toEqual({ agenciesAdded: 0, provincesAdded: 0, provincesSkipped: 0 });
+      const after = await admin.regionalProgram.findUniqueOrThrow({ where: { agencyKey: 'istka' } });
+      expect(after.officialUrl).toBe(changedUrl);
+      expect(after.published).toBe(false);
+    } finally {
+      await admin.regionalProgram.update({ where: { id: istka.id }, data: { officialUrl: istka.officialUrl, published: istka.published } });
+    }
+  });
+
+  test('bulk route waits for an M18 close of its target and then refuses it (NG-638 Ö-4: tenant lock)', async () => {
+    const closing = await admin.tenant.create({
+      data: { ...M18_PILOT, name: `ng635-c-${RUN}`, slug: `ng635-c-${RUN}`, country: 'TR', orgType: 'CONSULTANCY', kind: 'ORGANIZATION' },
+    });
+    // Fixture state: Bolu is mapped and routed to T.a. The bulk asks to move it to `closing`.
+    await admin.provinceLeadRoute.deleteMany({ where: { province: { in: [...BORROWED] } } });
+    await admin.provinceLeadRoute.create({ data: { province: BORROWED[0], targetTenantId: T.a, active: true, updatedBy: ACTOR } });
+    const movesBefore = await auditOf(PROVINCE_ROUTE_AUDIT.moved, BORROWED[0]);
+    const res = await raceAgainst(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${closing.id} FOR UPDATE`;
+        await tx.moduleState.updateMany({ where: { tenantId: closing.id, moduleId: 'M18' }, data: { status: 'OFF' } });
+      },
+      () => bulkRouteRegionalProgram({ programId: fixtureId, targetTenantId: closing.id, overwrite: true, apply: true }, ACTOR)
+    );
+    expect(res).toEqual({ ok: false, error: 'tenant_ineligible' });
+    expect(await admin.provinceLeadRoute.count({ where: { targetTenantId: closing.id } })).toBe(0);
+    expect(await auditOf(PROVINCE_ROUTE_AUDIT.moved, BORROWED[0])).toHaveLength(movesBefore.length);
+  });
+
+  test('a province moved by another admin between the read and the delete is not removed (NG-638 E-2)', async () => {
+    const other = await admin.regionalProgram.create({
+      data: { agencyKey: OTHER_KEY, nameTr: `Diğer ${RUN}`, nameEn: `Other ${RUN}`, abbreviation: null, nuts2Code: OTHER_NUTS2, updatedBy: ACTOR },
+    });
+    const province = BORROWED[1];
+    await admin.regionalProgramProvince.upsert({ where: { province }, update: { programId: fixtureId }, create: { province, programId: fixtureId } });
+    const removedBefore = await auditOf(REGIONAL_PROGRAM_AUDIT.provinceRemoved, FIXTURE_KEY);
+    const res = await raceAgainst(
+      (tx) => tx.regionalProgramProvince.update({ where: { province }, data: { programId: other.id } }).then(() => undefined),
+      () => removeProvinceFromProgram({ province }, ACTOR)
+    );
+    expect(res).toEqual({ ok: false, error: 'province_not_mapped' });
+    // The other admin's mapping survives, and nothing was audited as removed from the fixture agency.
+    expect((await admin.regionalProgramProvince.findUniqueOrThrow({ where: { province } })).programId).toBe(other.id);
+    expect(await auditOf(REGIONAL_PROGRAM_AUDIT.provinceRemoved, FIXTURE_KEY)).toHaveLength(removedBefore.length);
+  });
+
+  test('two removals of one province at once: one passes, the other is province_not_mapped, not a raw error (NG-638 E-2)', async () => {
+    const province = BORROWED[1];
+    await admin.regionalProgramProvince.upsert({ where: { province }, update: { programId: fixtureId }, create: { province, programId: fixtureId } });
+    const removedBefore = await auditOf(REGIONAL_PROGRAM_AUDIT.provinceRemoved, FIXTURE_KEY);
+    const results = await Promise.all([removeProvinceFromProgram({ province }, ACTOR), removeProvinceFromProgram({ province }, ACTOR)]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.filter((r) => !r.ok)).toEqual([{ ok: false, error: 'province_not_mapped' }]);
+    expect(await admin.regionalProgramProvince.findUnique({ where: { province } })).toBeNull();
+    expect(await auditOf(REGIONAL_PROGRAM_AUDIT.provinceRemoved, FIXTURE_KEY)).toHaveLength(removedBefore.length + 1);
+  });
+
+  test('bulk route: a route closed meanwhile is not reported as moved; the whole run is undone (NG-638 Ö-1)', async () => {
+    // Sinop: mapped to the fixture, routed to T.b, which the bulk moves to T.a. Another admin closes the route first.
+    const province = BORROWED[1];
+    await admin.regionalProgramProvince.upsert({ where: { province }, update: { programId: fixtureId }, create: { province, programId: fixtureId } });
+    await admin.provinceLeadRoute.updateMany({ where: { province, active: true }, data: { active: false } });
+    await admin.provinceLeadRoute.create({ data: { province, targetTenantId: T.b, active: true, updatedBy: ACTOR } });
+    const movedBefore = await auditOf(PROVINCE_ROUTE_AUDIT.moved, province);
+    const res = await raceAgainst(
+      (tx) => tx.provinceLeadRoute.updateMany({ where: { province, active: true }, data: { active: false } }).then(() => undefined),
+      () => bulkRouteRegionalProgram({ programId: fixtureId, targetTenantId: T.a, overwrite: true, apply: true }, ACTOR)
+    );
+    expect(res).toEqual({ ok: false, error: 'concurrent_change' });
+    const route = await admin.provinceLeadRoute.findFirstOrThrow({ where: { province }, orderBy: { updatedAt: 'desc' } });
+    expect(route).toMatchObject({ active: false, targetTenantId: T.b });
+    expect(await auditOf(PROVINCE_ROUTE_AUDIT.moved, province)).toHaveLength(movedBefore.length);
+  });
+
+  test('bulk route: an empty province taken by another route meanwhile gives concurrent_change, not a raw P2002 (NG-638 Ö-2)', async () => {
+    const province = BORROWED[1];
+    // Sinop: mapped to the fixture, no active route (the test above closed it). The other admin inserts an active route first.
+    await admin.regionalProgramProvince.upsert({ where: { province }, update: { programId: fixtureId }, create: { province, programId: fixtureId } });
+    await admin.provinceLeadRoute.updateMany({ where: { province, active: true }, data: { active: false } });
+    const setBefore = await auditOf(PROVINCE_ROUTE_AUDIT.set, province);
+    const res = await raceAgainst(
+      (tx) => tx.provinceLeadRoute.create({ data: { province, targetTenantId: T.b, active: true, updatedBy: ACTOR } }).then(() => undefined),
+      () => bulkRouteRegionalProgram({ programId: fixtureId, targetTenantId: T.a, overwrite: false, apply: true }, ACTOR)
+    );
+    expect(res).toEqual({ ok: false, error: 'concurrent_change' });
+    expect(await admin.provinceLeadRoute.findMany({ where: { province, active: true } })).toMatchObject([{ targetTenantId: T.b }]);
+    expect(await auditOf(PROVINCE_ROUTE_AUDIT.set, province)).toHaveLength(setBefore.length);
+  });
+
+  test('two concurrent unpublish calls write one audit row (NG-638 Ö-5)', async () => {
+    await setRegionalProgramLink({ programId: fixtureId, officialUrl: 'https://x.gov.tr/destek', verifiedAt: NOW, verifiedHttpStatus: 200 }, ACTOR);
+    expect(await setRegionalProgramPublished({ programId: fixtureId, published: true }, ACTOR)).toMatchObject({ ok: true });
+    const before = await auditOf(REGIONAL_PROGRAM_AUDIT.publishedChanged, FIXTURE_KEY);
+    const results = await raceAgainst(
+      lockProgramRowInTx(fixtureId),
+      () => Promise.all([setRegionalProgramPublished({ programId: fixtureId, published: false }, ACTOR), setRegionalProgramPublished({ programId: fixtureId, published: false }, ACTOR)])
+    );
+    expect(results.every((r) => r.ok)).toBe(true);
+    expect((await admin.regionalProgram.findUniqueOrThrow({ where: { id: fixtureId } })).published).toBe(false);
+    expect((await auditOf(REGIONAL_PROGRAM_AUDIT.publishedChanged, FIXTURE_KEY)).length - before.length).toBe(1);
+  });
+
+  test('two concurrent link changes: the second audit row records the value the first one wrote (NG-638 Ö-5)', async () => {
+    const first = 'https://x.gov.tr/ng635-a';
+    const second = 'https://x.gov.tr/ng635-b';
+    const before = await auditOf(REGIONAL_PROGRAM_AUDIT.linkChanged, FIXTURE_KEY);
+    await raceAgainst(
+      lockProgramRowInTx(fixtureId),
+      () =>
+        Promise.all([
+          setRegionalProgramLink({ programId: fixtureId, officialUrl: first, verifiedAt: NOW, verifiedHttpStatus: 200 }, ACTOR),
+          setRegionalProgramLink({ programId: fixtureId, officialUrl: second, verifiedAt: NOW, verifiedHttpStatus: 200 }, ACTOR),
+        ])
+    );
+    const added = (await auditOf(REGIONAL_PROGRAM_AUDIT.linkChanged, FIXTURE_KEY)).filter((r) => !before.some((b) => b.id === r.id));
+    const links = added.map((r) => r.data as { from: { officialUrl: string | null }; to: { officialUrl: string } });
+    expect(links).toHaveLength(2);
+    // Exactly one row starts from the value before the race (set by the publish test); the other starts from the value the first wrote.
+    const beforeRace = 'https://x.gov.tr/destek';
+    expect(links.filter((l) => l.from.officialUrl === beforeRace)).toHaveLength(1);
+    const writer = links.find((l) => l.from.officialUrl === beforeRace);
+    const next = links.find((l) => l !== writer);
+    expect(next?.from.officialUrl).toBe(writer?.to.officialUrl);
+  });
 });
+
+type AdminTx = Prisma.TransactionClient;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Holds an agency row lock (the state a concurrent admin write would have) for the race that follows. */
+function lockProgramRowInTx(programId: string): (tx: AdminTx) => Promise<void> {
+  return async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "RegionalProgram" WHERE id = ${programId} FOR UPDATE`;
+  };
+}
+
+/**
+ * Runs `hold` in an open transaction, starts `race` while that transaction has not committed, lets the
+ * race reach the locked or changed row, then commits `hold`. The sleeps only give the racer time to arrive.
+ */
+async function raceAgainst<T>(hold: (tx: AdminTx) => Promise<void>, race: () => Promise<T>): Promise<T> {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const holder = admin.$transaction(async (tx) => {
+    await hold(tx);
+    await gate;
+  });
+  await sleep(300);
+  const pending = race();
+  await sleep(300);
+  release();
+  await holder;
+  return pending;
+}
