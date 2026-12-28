@@ -123,6 +123,50 @@ async function signIn(page: Page) {
   await signInAs(page, { id: F.userId, email: F.email, name: F.name, role: 'TENANT_OWNER', tenantId: F.tenantId });
 }
 
+type Rect = { x: number; y: number; width: number; height: number };
+
+function intersect(a: Rect, b: Rect): Rect {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  const right = Math.min(a.x + a.width, b.x + b.width);
+  const bottom = Math.min(a.y + a.height, b.y + b.height);
+  return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
+}
+
+/**
+ * The whole box of `target` must be on screen AND inside every ancestor that clips its overflow (a scroll body,
+ * overflow-hidden box). toBeVisible alone does not see clipping, so the visible part is intersected with each clip.
+ * The test does not scroll: a message the user has to scroll to reach is a failure.
+ */
+async function expectFullyInView(page: Page, target: Locator, label: string) {
+  const box = await target.boundingBox();
+  expect(box, `${label}: has a box`).not.toBeNull();
+  const vp = page.viewportSize() ?? { width: 0, height: 0 };
+  const full = box as Rect;
+  let visible = intersect(full, { x: 0, y: 0, width: vp.width, height: vp.height });
+  const clips: Rect[] = await target.evaluate((el) => {
+    const out: { x: number; y: number; width: number; height: number }[] = [];
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const s = getComputedStyle(p);
+      const clipsY = s.overflowY !== 'visible';
+      const clipsX = s.overflowX !== 'visible';
+      if (clipsX || clipsY) {
+        const r = p.getBoundingClientRect();
+        out.push({ x: r.x, y: r.y, width: r.width, height: r.height });
+      }
+      // A position:fixed overlay is not clipped by the ancestors above it (no transform/filter on them), so stop here.
+      if (s.position === 'fixed') break;
+    }
+    return out;
+  });
+  for (const c of clips) visible = intersect(visible, c);
+  const shown = `${label} @ ${vp.width}x${vp.height}: full=${JSON.stringify(full)} visible=${JSON.stringify(visible)}`;
+  expect(visible.width, `${shown} (width)`).toBeGreaterThanOrEqual(full.width - 0.5);
+  expect(visible.height, `${shown} (height)`).toBeGreaterThanOrEqual(full.height - 0.5);
+  expect(full.y, `${shown} (top on screen)`).toBeGreaterThanOrEqual(0);
+  expect(full.y + full.height, `${shown} (bottom on screen)`).toBeLessThanOrEqual(vp.height);
+}
+
 /**
  * Measures the open modal. `inner` is the box that is drawn (not a full-screen overlay), `submit` the action
  * the user presses. The row is written before the assertions, so a failing viewport still leaves its numbers.
@@ -298,7 +342,13 @@ for (const vp of VIEWPORTS) {
         await expect(submit).toBeEnabled();
         await submit.click();
         // The server refuses the type; the exact copy is not asserted, only that the error box is shown.
-        await expect(page.getByTestId('evidence-upload-error')).toBeVisible();
+        const errorBox = page.getByTestId('evidence-upload-error');
+        await expect(errorBox).toBeVisible();
+        // The error box itself must be fully on screen, not only partly, and not hidden by the scroll body.
+        await expectFullyInView(page, errorBox, 'evidence-upload-error');
+        // The form body keeps its own scroll area on short screens (the fields stay reachable).
+        const body = submit.locator('xpath=ancestor::form[1]/div[contains(@class,"overflow-y-auto")]');
+        expect(await body.evaluate((el) => getComputedStyle(el).overflowY), 'form body scrolls').toBe('auto');
         // The refusal writes nothing.
         expect(await prisma.evidence.count({ where: { tenantId: evidence.tenantId, fileName: REFUSED_FILE } })).toBe(0);
         await measure(page, 'evidence-upload-error', inner, submit, { clickable: true });

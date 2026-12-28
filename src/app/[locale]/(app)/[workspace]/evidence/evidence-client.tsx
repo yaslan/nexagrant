@@ -982,16 +982,6 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
                 </div>
               </div>
 
-              {uploadError && (
-                <div
-                  role="alert"
-                  data-testid="evidence-upload-error"
-                  className="text-xs rounded-xl p-3 border border-amber-200 bg-amber-50 text-amber-900"
-                >
-                  {uploadError}
-                </div>
-              )}
-
               {isUploading && (
                 <div className="space-y-1.5 pt-1">
                   <div className="flex justify-between text-[11px] font-bold text-accent">
@@ -1005,6 +995,17 @@ export default function EvidenceClient({ initialData, locale = 'tr', canEdit = f
               )}
 
               </div>
+
+              {/* NG-591 B-2: outside the scroll body, so the error stays on screen above the submit row on short screens. */}
+              {uploadError && (
+                <div
+                  role="alert"
+                  data-testid="evidence-upload-error"
+                  className="shrink-0 text-xs rounded-xl p-3 border border-amber-200 bg-amber-50 text-amber-900"
+                >
+                  {uploadError}
+                </div>
+              )}
 
               <div className="shrink-0 pt-2 flex items-center justify-end gap-3 border-t border-border">
                 <button
