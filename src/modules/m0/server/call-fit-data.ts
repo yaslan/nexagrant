@@ -76,23 +76,30 @@ export function deadlineAtsOf(deadlines: unknown): Array<{ at: string; tz: strin
 
 /** Open calls (Topic.status OPEN, next deadline not passed) as scoring inputs, in identifier order. */
 export async function loadOpenCalls(now: Date): Promise<CallFitCall[]> {
-  const topics = await prisma.topic.findMany({
-    where: {
-      status: 'OPEN',
-      OR: [{ nextDeadlineAt: null }, { nextDeadlineAt: { gt: now } }],
-    },
-    orderBy: { identifier: 'asc' },
-    select: {
-      identifier: true,
-      title: true,
-      keywords: true,
-      description: true,
-      eligibility: true,
-      trl: true,
-      deadlines: true,
-      call: { select: { title: true, eligibleApplicantTypes: true } },
-    },
-  });
+  // NG-648 D-2: Prisma reads the topics and then their calls in two statements. A call deleted between
+  // them (the tests delete a topic, then its call, in parallel) left `t.call` empty, and the route answered
+  // 500 with `TypeError`. Both reads share one REPEATABLE READ snapshot, so a topic is seen only with its call.
+  const topics = await prisma.$transaction(
+    (tx) =>
+      tx.topic.findMany({
+        where: {
+          status: 'OPEN',
+          OR: [{ nextDeadlineAt: null }, { nextDeadlineAt: { gt: now } }],
+        },
+        orderBy: { identifier: 'asc' },
+        select: {
+          identifier: true,
+          title: true,
+          keywords: true,
+          description: true,
+          eligibility: true,
+          trl: true,
+          deadlines: true,
+          call: { select: { title: true, eligibleApplicantTypes: true } },
+        },
+      }),
+    { isolationLevel: 'RepeatableRead' },
+  );
   return topics.map((t) => {
     const deadlines = deadlineAtsOf(t.deadlines);
     return {

@@ -17,7 +17,7 @@
  * The design was written in scripts/m0-measure/CRITERIA-2.md before any v2 run.
  */
 
-import { foldTerm, normalizeKeywordList, scoreCallForProfile, RULE_WEIGHTS, CONFIDENT_WEIGHT,
+import { foldedGlossary, foldTerm, normalizeKeywordList, scoreCallForProfile, RULE_WEIGHTS, CONFIDENT_WEIGHT,
   type CriterionResult, type RuleCall, type RuleProfile, type RuleScoreOptions } from '@/lib/scoring/call-rule-score';
 
 export const CALL_RULE_SCORE_V2_VERSION = 'call-rule-2';
@@ -58,15 +58,6 @@ const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\
 function termInText(foldedText: string, foldedTerm: string): boolean {
   if (!foldedTerm) return false;
   return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(foldedTerm)}`, 'u').test(foldedText);
-}
-
-function foldedGlossary(glossary: RuleScoreOptions['glossary']): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  for (const [key, terms] of Object.entries(glossary ?? {})) {
-    const k = foldTerm(key);
-    out.set(k, [...(out.get(k) ?? []), ...terms.map(foldTerm).filter(Boolean)]);
-  }
-  return out;
 }
 
 /** Points for the topic criterion under v2 (pure, exported for tests). */
@@ -110,7 +101,7 @@ export function scoreCallForProfileV2(
 
   const topicPoints = keywords.length === 0 ? 0 : topicPointsV2(titleHits.length, bodyHits.length);
   const criteria: CriterionResult[] = base.criteria.map((c) =>
-    c.criterion === 'topic'
+    c.criterion === 'topic' && c.state !== 'unknown'
       ? {
           ...c,
           points: topicPoints,

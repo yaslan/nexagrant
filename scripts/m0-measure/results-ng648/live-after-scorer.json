@@ -1,0 +1,97 @@
+{
+  "label": "after-scorer",
+  "summary": {
+    "calls": 1064,
+    "runs": 5,
+    "median": {
+      "db_ms": 23,
+      "score_ms": 156,
+      "a1_ms": 185,
+      "a2_ms": 181,
+      "b_ms": 181,
+      "loop_max_ms": 170
+    },
+    "worst": {
+      "loop_max_ms": 190,
+      "b_ms": 211
+    },
+    "distinct_page2_hashes": 1
+  },
+  "runs": [
+    {
+      "run": 1,
+      "db_ms": 45,
+      "score_ms": 170,
+      "scored_items": 1064,
+      "a1_ms": 607,
+      "a2_ms": 180,
+      "b_ms": 180,
+      "loop_max_ms": 170,
+      "loop_p99_ms": 9,
+      "total": 1064,
+      "totalPages": 54,
+      "recommendedCount": 59,
+      "page2_sha256": "06f1f9c383fbc042a3f7cd3f1f11c8fbf536837a90eab00353a7bafee5434aac"
+    },
+    {
+      "run": 2,
+      "db_ms": 26,
+      "score_ms": 164,
+      "scored_items": 1064,
+      "a1_ms": 185,
+      "a2_ms": 193,
+      "b_ms": 192,
+      "loop_max_ms": 166,
+      "loop_p99_ms": 166,
+      "total": 1064,
+      "totalPages": 54,
+      "recommendedCount": 59,
+      "page2_sha256": "06f1f9c383fbc042a3f7cd3f1f11c8fbf536837a90eab00353a7bafee5434aac"
+    },
+    {
+      "run": 3,
+      "db_ms": 23,
+      "score_ms": 156,
+      "scored_items": 1064,
+      "a1_ms": 185,
+      "a2_ms": 212,
+      "b_ms": 211,
+      "loop_max_ms": 190,
+      "loop_p99_ms": 190,
+      "total": 1064,
+      "totalPages": 54,
+      "recommendedCount": 59,
+      "page2_sha256": "06f1f9c383fbc042a3f7cd3f1f11c8fbf536837a90eab00353a7bafee5434aac"
+    },
+    {
+      "run": 4,
+      "db_ms": 21,
+      "score_ms": 152,
+      "scored_items": 1064,
+      "a1_ms": 180,
+      "a2_ms": 175,
+      "b_ms": 175,
+      "loop_max_ms": 158,
+      "loop_p99_ms": 158,
+      "total": 1064,
+      "totalPages": 54,
+      "recommendedCount": 59,
+      "page2_sha256": "06f1f9c383fbc042a3f7cd3f1f11c8fbf536837a90eab00353a7bafee5434aac"
+    },
+    {
+      "run": 5,
+      "db_ms": 19,
+      "score_ms": 155,
+      "scored_items": 1064,
+      "a1_ms": 191,
+      "a2_ms": 181,
+      "b_ms": 181,
+      "loop_max_ms": 171,
+      "loop_p99_ms": 171,
+      "total": 1064,
+      "totalPages": 54,
+      "recommendedCount": 59,
+      "page2_sha256": "06f1f9c383fbc042a3f7cd3f1f11c8fbf536837a90eab00353a7bafee5434aac"
+    }
+  ]
+}

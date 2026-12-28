@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import type { CriterionResult } from '@/lib/scoring/call-rule-score';
 import type { RuleCallV2 } from '@/lib/scoring/call-rule-score-v2';
 import { callSummaryEnabled } from '@/lib/calls/call-summary-gate';
 import {
   type CallFitCall,
+  missingInfoOf,
   pageOf,
   parsePaging,
   profileGate,
@@ -328,6 +330,21 @@ describe('pageOf / parsePaging', () => {
     expect(pageOf([1, 2], 9, 2).items).toEqual([]);
   });
 
+  // NG-648 D-1: the live walk runs at pageSize 50 and may never reach a page boundary, so the boundary is
+  // pinned here, without a database: walking pages 1..4 of 20 rows at pageSize 5 must give every row once.
+  it('walking pages 1..4 of 20 rows at pageSize 5 gives every row once, in order', () => {
+    const all = Array.from({ length: 20 }, (_, i) => `T-${String(i).padStart(2, '0')}`);
+    expect(all.length).toBeGreaterThanOrEqual(20);
+    const walked: string[] = [];
+    for (let p = 1; p <= 4; p++) {
+      const page = pageOf(all, p, 5);
+      expect(page.items).toHaveLength(5);
+      walked.push(...page.items);
+    }
+    expect(walked).toEqual(all);
+    expect(new Set(walked).size).toBe(20);
+  });
+
   it('accepts plain positive integers only', () => {
     expect(parsePaging('2', '10')).toEqual({ ok: true, page: 2, pageSize: 10 });
     expect(parsePaging(null, null)).toEqual({ ok: true, page: 1, pageSize: 20 });
@@ -374,5 +391,59 @@ describe('shape helpers (Json columns)', () => {
 describe('AI call summary gate (M0:call-summary)', () => {
   it('is off while the price is pending the owner approval', () => {
     expect(callSummaryEnabled()).toBe(false);
+  });
+});
+
+describe('missingInfo dictionary (NG-648 item 5, FE contract)', () => {
+  it('maps every unknown-criterion code to one dotted name', () => {
+    expect({
+      PROFIL_ULKE_YOK: missingInfoOf('PROFIL_ULKE_YOK'),
+      KISIT_KAYDI_YOK: missingInfoOf('KISIT_KAYDI_YOK'),
+      KAYIT_YOK: missingInfoOf('KAYIT_YOK'),
+      PROFIL_KURUM_YOK: missingInfoOf('PROFIL_KURUM_YOK'),
+      PROFIL_TRL_YOK: missingInfoOf('PROFIL_TRL_YOK'),
+      TRL_BILINMIYOR: missingInfoOf('TRL_BILINMIYOR'),
+      PROFIL_ANAHTAR_YOK: missingInfoOf('PROFIL_ANAHTAR_YOK'),
+    }).toEqual({
+      PROFIL_ULKE_YOK: 'profile.country',
+      KISIT_KAYDI_YOK: 'call.eligibleCountries',
+      KAYIT_YOK: 'call.eligibleApplicantTypes',
+      PROFIL_KURUM_YOK: 'profile.orgType',
+      PROFIL_TRL_YOK: 'profile.trlRange',
+      TRL_BILINMIYOR: 'call.trl',
+      PROFIL_ANAHTAR_YOK: 'profile.keywords',
+    });
+  });
+
+  it('refuses a code outside the table instead of passing it through raw', () => {
+    // NG-654: the parameter is UnknownCriterionCode, so this literal is a compile error. The run-time guard is
+    // still checked here with the value an untyped source (e.g. JSON) could pass in.
+    // @ts-expect-error NOT_A_CODE is not an UnknownCriterionCode (negative type test)
+    expect(() => missingInfoOf('NOT_A_CODE')).toThrow(/no missingInfo entry/);
+  });
+
+  it('does not let a known-criterion code into an unknown result (NG-654 negative type test)', () => {
+    // @ts-expect-error ULKE_UYGUN is a scored code, not an UnknownCriterionCode (negative type test)
+    const bad: CriterionResult = {
+      criterion: 'country',
+      state: 'unknown',
+      points: 0,
+      max: 25,
+      code: 'ULKE_UYGUN',
+    };
+    expect(bad.state).toBe('unknown');
+  });
+});
+
+describe('empty keyword profile (NG-654 B-1 regression)', () => {
+  it('does not throw; topic is unknown with PROFIL_ANAHTAR_YOK and missingInfo lists profile.keywords', () => {
+    const noKeywords = { ...profile, keywords: [] };
+    const { items } = scoreOpenCalls(noKeywords, [call({ identifier: 'EMPTY-KW', title: 'Sustainable tourism' })], NOW);
+    expect(items[0]?.missingInfo).toContain('profile.keywords');
+    expect(items[0]?.criteria.find((c) => c.criterion === 'topic')).toMatchObject({
+      state: 'unknown',
+      code: 'PROFIL_ANAHTAR_YOK',
+      points: 0,
+    });
   });
 });

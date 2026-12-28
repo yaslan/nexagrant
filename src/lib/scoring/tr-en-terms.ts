@@ -208,3 +208,8 @@ export const TR_EN_TERMS: Readonly<Record<string, readonly string[]>> = {
   'güvenlik': ['security'],
   'sınır': ['border', 'borders'],
 };
+
+// NG-648 N-2: the folded glossary is memoised by the identity of this object (call-rule-score.ts foldedGlossary),
+// so a change after load would leave a stale fold behind. Frozen at run time, not only by the type above.
+for (const terms of Object.values(TR_EN_TERMS)) Object.freeze(terms);
+Object.freeze(TR_EN_TERMS);

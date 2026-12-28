@@ -9,7 +9,7 @@
  */
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import type { PrismaClient } from '@prisma/client';
 import { createDbClient } from '@/lib/db';
@@ -24,7 +24,7 @@ const RUN = `ng628-${Date.now().toString(36)}`;
 const PROGRAMME = 'NG628-PROG';
 
 /** The per-request identity and module state, set by each test before it calls the server. */
-const ctx = vi.hoisted(() => ({ tenantId: '', role: 'MEMBER', moduleOpen: true }));
+const ctx = vi.hoisted(() => ({ tenantId: '', role: 'MEMBER', moduleOpen: true, userSuffix: 'user' }));
 
 vi.mock('@/lib/db', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/lib/db')>();
@@ -46,7 +46,7 @@ vi.mock('@/lib/tenant', async (importOriginal) => {
     ...real,
     requireTenantApi: async () => ({
       ok: true,
-      scope: { tenantId: ctx.tenantId, userId: `${RUN}-user`, role: ctx.role },
+      scope: { tenantId: ctx.tenantId, userId: `${RUN}-${ctx.userSuffix}`, role: ctx.role },
     }),
   };
 });
@@ -146,7 +146,12 @@ function handle(req: http.IncomingMessage, res: http.ServerResponse) {
   import('@/app/api/m0/open-calls/route').then(async ({ GET }) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const response = await GET(new NextRequest(url, { method: req.method ?? 'GET' }));
-    res.writeHead(response.status, { 'content-type': response.headers.get('content-type') ?? 'application/json' });
+    // Every header the route set (Retry-After on 429 included); content-length is recomputed for the re-read body.
+    const headers: Record<string, string> = {};
+    response.headers.forEach((value, key) => {
+      if (key !== 'content-length') headers[key] = value;
+    });
+    res.writeHead(response.status, headers);
     res.end(await response.text());
   }).catch((e: unknown) => {
     res.writeHead(500, { 'content-type': 'text/plain' });
@@ -222,6 +227,15 @@ const guard = () => {
 };
 
 describe('GET /api/m0/open-calls (live, real HTTP)', () => {
+  // NG-648 B-1: the page limit is per user and per minute, and every test here reads the
+  // same database as the perf suite. Each test gets a user of its own, so no test inherits
+  // the requests of another one (the earlier shared user hit 429 on page 25 of the walk).
+  let userSeq = 0;
+  beforeEach(() => {
+    userSeq += 1;
+    ctx.userSuffix = `t${userSeq}`;
+  });
+
   test('module M0 closed → 403 MODULE_OFF and no call read', async () => {
     if (guard()) return;
     ctx.moduleOpen = false;
@@ -273,17 +287,23 @@ describe('GET /api/m0/open-calls (live, real HTTP)', () => {
     // NG-634 Ö-1: each attempt takes its own snapshot: `total` and `totalPages` come from that attempt's
     // page 1, and every later page must report the same `total`. A topic added by another suite and kept
     // is then part of the snapshot; only a change during the walk forces another attempt.
+    // NG-648: the page limit is per user and per minute (route.ts, 30 requests). Each attempt walks as a user of its
+    // own, so the limit of the requests above does not cut the walk, and it takes pageSize 50 (the maximum): one
+    // walk costs totalPages requests, which fits 30 up to 1500 open calls. A 429 here fails the status check below.
     let all: Item[] = [];
     let walkTotal = -1;
     let stable = false;
     for (let attempt = 1; attempt <= 5 && !stable; attempt++) {
-      const head = await getJson(ids.a, '?page=1&pageSize=10');
+      ctx.userSuffix = `walk-${attempt}`;
+      const head = await getJson(ids.a, '?page=1&pageSize=50');
+      expect(head.status, `attempt ${attempt}, page 1`).toBe(200);
       walkTotal = head.body.total as number;
       const pages = head.body.totalPages as number;
       all = [...(head.body.items as Item[])];
       stable = true;
       for (let p = 2; p <= pages; p++) {
-        const r = await getJson(ids.a, `?page=${p}&pageSize=10`);
+        const r = await getJson(ids.a, `?page=${p}&pageSize=50`);
+        expect(r.status, `attempt ${attempt}, page ${p}`).toBe(200);
         if (r.body.total !== walkTotal) stable = false;
         all.push(...(r.body.items as Item[]));
       }
@@ -349,4 +369,25 @@ describe('GET /api/m0/open-calls (live, real HTTP)', () => {
     const credit = await admin!.creditLedger.count({ where: { tenantId: { in: tenants } } });
     expect({ ai, credit }).toEqual({ ai: 0, credit: 0 });
   });
+
+  test('rate limit: the 31st page request in a minute → 429 with Retry-After; another user is not affected', async () => {
+    if (guard()) return;
+    ctx.userSuffix = 'limit-user';
+    try {
+      for (let i = 1; i <= 30; i += 1) {
+        const r = await getJson(ids.a, '?page=1&pageSize=5');
+        expect(r.status, `request ${i}`).toBe(200);
+      }
+      const res = await fetch(`${base}/api/m0/open-calls?page=1&pageSize=5`);
+      expect(res.status).toBe(429);
+      expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(0);
+      expect(await res.json()).toEqual({ success: false, error: 'rate_limited' });
+
+      ctx.userSuffix = 'other-user';
+      const other = await getJson(ids.a, '?page=1&pageSize=5');
+      expect(other.status).toBe(200);
+    } finally {
+      ctx.userSuffix = 'user';
+    }
+  }, 120_000);
 });
