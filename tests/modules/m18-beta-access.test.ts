@@ -19,12 +19,43 @@ const member = { role: Role.MEMBER, isPlatformAdmin: false };
 const PAYING: string[] = ['M1', 'M2', 'M5', 'M9'];
 
 describe('M18 beta access (unsold, staff/pilot preview)', () => {
-  it('is beta and sold by nothing', () => {
+  it('is beta and sold by no plan (its add-on sale is closed, NG-623)', () => {
     expect(m18Manifest.statusBadge).toBe('beta');
     expect(m18Manifest.planTiers).toEqual([]);
-    expect(m18Manifest.addOnSku ?? null).toBeNull();
+    expect(m18Manifest.addOnSku).toBe('addon_m18');
+    expect(m18Manifest.addonPurchasable).toBe(false);
     expect(isUnsoldBeta('M18')).toBe(true);
     expect(plansGrantingModule('M18')).toEqual([]);
+  });
+
+  it('an add-on grant opens M18 at ON, and only for the tenant holding it (NG-623)', () => {
+    const granted = [...PAYING, 'M18'];
+    expect(decideModuleAccess('M18', 'ON', granted, owner).allowed).toBe(true);
+    expect(decideModuleAccess('M18', 'ON', granted, member).allowed).toBe(true);
+    // Without the grant ON stays closed, as before.
+    expect(decideModuleAccess('M18', 'ON', PAYING, owner)).toMatchObject({
+      allowed: false,
+      reason: 'MODULE_OFF',
+    });
+    // OFF stays closed even with the grant: the switch decides, not the entitlement.
+    expect(decideModuleAccess('M18', 'OFF', granted, owner)).toMatchObject({
+      allowed: false,
+      reason: 'MODULE_OFF',
+    });
+  });
+
+  it('the add-on grant does not change DEV and PILOT (the staff/pilot preview is unchanged)', () => {
+    const granted = [...PAYING, 'M18'];
+    expect(decideModuleAccess('M18', 'DEV', granted, staff).allowed).toBe(true);
+    expect(decideModuleAccess('M18', 'DEV', granted, owner)).toMatchObject({
+      allowed: false,
+      reason: 'DEV_INTERNAL_ONLY',
+    });
+    expect(decideModuleAccess('M18', 'PILOT', granted, owner).allowed).toBe(true);
+    expect(decideModuleAccess('M18', 'PILOT', granted, member)).toMatchObject({
+      allowed: false,
+      reason: 'PILOT_MANAGERS_ONLY',
+    });
   });
 
   it('dev is open to staff', () => {

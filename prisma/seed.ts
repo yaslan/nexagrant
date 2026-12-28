@@ -338,6 +338,10 @@ async function seedReferenceData() {
     { sku: 'addon_seat_team', name: 'Extra Seat (Team)', monthlyCents: 2900, oneTimeCents: null, currency: 'EUR', grantsModule: null, grantsSeats: 1, grantsCredits: 0, grantsWorkspaces: 0 },
     { sku: 'addon_seat_business', name: 'Extra Seat (Business)', monthlyCents: 3900, oneTimeCents: null, currency: 'EUR', grantsModule: null, grantsSeats: 1, grantsCredits: 0, grantsWorkspaces: 0 },
     { sku: 'addon_credits_250', name: '250 AI Credits', monthlyCents: null, oneTimeCents: 4900, currency: 'EUR', grantsModule: null, grantsSeats: 0, grantsCredits: 250, grantsWorkspaces: 0 },
+    // NG-623: M18 is a paid add-on in principle, but its SALE IS CLOSED. No price is decided, so
+    // both amounts and stripePriceId stay null: no Stripe item can match it, and no AddOn row is
+    // written. Do not fill a price here until the patron decides one.
+    { sku: 'addon_m18', name: 'Client Pipeline (M18)', monthlyCents: null, oneTimeCents: null, currency: 'EUR', grantsModule: 'M18', grantsSeats: 0, grantsCredits: 0, grantsWorkspaces: 0 },
   ];
 
   for (const a of addOns) {

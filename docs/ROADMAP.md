@@ -406,7 +406,9 @@ Patron kararı: HibeLead (`project_leed`) FonBridge içinde **yeni modül** olur
 - [ ] F7 outreach dizileri + teklif PDF (opsiyonel)
 - [ ] F8 uçtan uca e2e + gate + RLS incelemesi
 
-Açık (FO-265): **K1** hedef kitle (yalnız CONSULTANCY/AGENCY mı), **K2** fiyat (`addon_m18` ya da plan içi — M18 bu yüzden `ALL_MODULE_IDS`/Ultra'ya eklenmedi), **K3** hazırlık testi, **K4** kapsam birimi (F1 kiracı düzeyiyle kuruldu), **K5** outreach MVP'de mi, **K6** `project_leed`'in geleceği (13.11.2026'da klasör diskte yok; yalnız DB volume'u duruyor).
+**NG-623 (27.12.2026, patron: M18 ayrı ücretli eklenti; satış KAPALI).** Sunucu tarafı (seçenek C): `addon_m18` kataloğu (fiyat ve `stripePriceId` boş), kalem sırasından bağımsız sync, aktif eklenti M18'i ON'da açar, iptal kapatır. Satın alma/iptal uçları YOK; satış yolu (A: Stripe kalemi / B: tek seferlik ödeme) ve fiyat kararı bekliyor. Ayrıntı `docs/BILLING.md` §1.1.
+
+Açık (FO-265): **K1** hedef kitle (yalnız CONSULTANCY/AGENCY mı), **K2** fiyat ve satış yolu (`addon_m18` ya da plan içi; eklenti kararı verildi, fiyat ve satış yolu bekliyor — M18 bu yüzden `ALL_MODULE_IDS`/Ultra'ya eklenmedi), **K3** hazırlık testi, **K4** kapsam birimi (F1 kiracı düzeyiyle kuruldu), **K5** outreach MVP'de mi, **K6** `project_leed`'in geleceği (13.11.2026'da klasör diskte yok; yalnız DB volume'u duruyor).
 
 ## Açık kararlar (yanıtlanmadan varsayılmaz)
 
