@@ -1,5 +1,4 @@
 import { logger } from '../logger';
-import { verifiedCloseFor } from '../call-deadline-time';
 import { createAdapterAlert, reportSchemaDrift } from './alerts';
 import { SOURCE_FETCH_TIMEOUT_MS, UpstreamHttpError, withFetchRetry, type FetchRetryOptions } from './fetch-retry';
 import {
@@ -53,11 +52,8 @@ export class EurostarsAdapter {
       const [, day, month, year, callNumber] = match;
       if (!day || !month || !year || !callNumber) continue;
 
+      const deadlineAt = parseLongDate(day, month, year);
       const identifier = `EUROSTARS-CALL-${callNumber}`;
-      // The card names the day only; a day whose closing time the call text states (NG-647) uses that time.
-      const dayAt = parseLongDate(day, month, year);
-      const verified = dayAt ? verifiedCloseFor(identifier, dayAt.slice(0, 10)) : null;
-      const deadlineAt = verified ? verified.at : dayAt;
       const topic = this.buildTopic({ identifier, deadlineAt, now });
       if (topic) byIdentifier.set(identifier, topic);
     }
