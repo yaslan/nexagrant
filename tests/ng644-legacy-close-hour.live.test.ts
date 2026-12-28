@@ -15,6 +15,7 @@ import { SediaAdapter } from '@/lib/adapters/sedia';
 import { adapterOk, type BaseTopic } from '@/lib/adapters/schemas/common';
 import { syncK1Topics } from '@/lib/jobs/tasks/k1-daily-calls';
 import { suiteHasDatabase } from './helpers/database-availability';
+import { presentIds, requireId } from './helpers/teardown-guard';
 
 const SUITE = 'ng644-legacy-close-hour.live';
 const HAS_DB = await suiteHasDatabase(SUITE);
@@ -106,10 +107,10 @@ describe.skipIf(!HAS_DB)('NG-644 B-1: the first K1 run after the fix (live, real
     await admin.notification.deleteMany({ where: { tenantId } });
     await admin.opportunity.deleteMany({ where: { tenantId } });
     await admin.workspace.deleteMany({ where: { tenantId } });
-    await admin.topic.deleteMany({ where: { identifier: { in: Object.values(ID) } } });
+    await admin.topic.deleteMany({ where: { identifier: { in: presentIds(Object.values(ID)) } } });
     await admin.membership.deleteMany({ where: { tenantId } });
     await admin.tenant.deleteMany({ where: { id: tenantId } });
-    await admin.user.deleteMany({ where: { id: ownerId } });
+    await admin.user.deleteMany({ where: { id: requireId(ownerId, 'ownerId') } });
     await admin.$disconnect();
   });
 
