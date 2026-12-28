@@ -50,7 +50,7 @@ const PLANS: Record<string, { id: string; tier: string; sortOrder: number; sella
 };
 const FEATURES: Record<string, string[]> = {
   'ng-free': ['org_profile', 'eligibility_check', 'call_search', 'seats'],
-  'ng-pro': ['org_profile', 'eligibility_check', 'call_search', 'partner_search', 'similar_projects', 'seats'],
+  'ng-pro': ['org_profile', 'eligibility_check', 'call_search', 'call_api', 'partner_search', 'similar_projects', 'seats'],
 };
 
 vi.mock('@/lib/db', async (importOriginal) => {
