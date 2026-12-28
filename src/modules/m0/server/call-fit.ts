@@ -128,6 +128,23 @@ export interface CallFitItem {
   bodyHits: string[];
 }
 
+/**
+ * NG-629: a list row as the route sends it. On a plan with a monthly check limit, a call not opened
+ * this month goes out `locked`: what it is, whether it is recommended and which information is missing
+ * (NG-634: a recommendation is never shown without that), but not the verdict, the score or the
+ * reasons. POST /api/m0/open-calls/check opens it.
+ */
+export type CallFitListItem =
+  | (CallFitItem & { locked: false })
+  | (Pick<CallFitItem, 'identifier' | 'title' | 'recommended' | 'deadline' | 'deadlineTz' | 'missingInfo'> & { locked: true });
+
+/** Built field by field, so a field added to CallFitItem stays out of a locked row until it is listed here. */
+export function listItemOf(item: CallFitItem, open: boolean): CallFitListItem {
+  if (open) return { ...item, locked: false };
+  const { identifier, title, recommended, deadline, deadlineTz, missingInfo } = item;
+  return { identifier, title, recommended, deadline, deadlineTz, missingInfo, locked: true };
+}
+
 const STATUS_OF_BLOCK: Record<string, CallFitStatus> = {
   ULKE_UYGUN_DEGIL: 'country_not_eligible',
   KURUM_TURU_UYGUN_DEGIL: 'applicant_type_not_eligible',

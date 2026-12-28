@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { asRole, can } from '@/lib/rbac';
+import { ngGateResponse } from '@/lib/billing/nexagrant/route-gate';
+import { readEligibilityChecks } from '@/lib/billing/nexagrant/usage';
+import { withTenant } from '@/lib/db';
 import { requireTenantApi } from '@/lib/tenant';
-import { assertModuleAccess, ModuleAccessError } from '@/lib/modules/access';
 import { loadOpenCalls, loadTenantProfile } from '@/modules/m0/server/call-fit-data';
+import { callFitRefusal, profileRefusal, rateLimited } from '@/modules/m0/server/http';
 import {
+  listItemOf,
   pageOf,
   parsePaging,
   profileGate,
@@ -23,36 +26,26 @@ const limiter = new UserWindowLimiter(M0_OPEN_CALLS_PER_USER_PER_MINUTE);
 
 /**
  * GET /api/m0/open-calls?page=1&pageSize=20 — the open calls scored for the signed-in tenant's profile
- * (NG-628 Faz B). Read only; nothing is stored. Contract: docs/agent-results/NG-628-coe-gnd-5.md §FE.
+ * (NG-628 Faz B). Read only; nothing is stored. Contract: docs/agent-results/NG-629-coe-gnd.md §FE.
  *
- * Order of refusal: session (401) → module M0 (403, `assertModuleAccess`) → role (403) → rate limit (429)
- * → paging (400) → profile (409 profile_empty / profile_incomplete). Calls are read only after the profile passes.
+ * NG-629: on a plan with a monthly check limit, a call not opened this month is sent `locked` (no verdict,
+ * score or reasons; `listItemOf`). Reading the list never uses a check; POST ./check does.
+ *
+ * Order of refusal: session (401) → module M0 (403, `assertModuleAccess`) → role (403) → plan (403
+ * `ngGateResponse`) → rate limit (429) → paging (400) → profile (409 profile_empty / profile_incomplete). Calls are read only after the profile passes.
  * M0 is "Yakında" today, so the module gate refuses every request with 403 until the owner opens it.
  */
 export async function GET(request: NextRequest) {
   const tenant = await requireTenantApi();
   if (!tenant.ok) return tenant.response;
 
-  try {
-    await assertModuleAccess('M0');
-  } catch (error) {
-    if (error instanceof ModuleAccessError) {
-      return NextResponse.json({ error: 'forbidden', code: error.reason, module: error.moduleId }, { status: 403 });
-    }
-    throw error;
-  }
-
-  if (!can(asRole(tenant.scope.role), 'search_calls')) {
-    return NextResponse.json({ error: 'forbidden', code: 'ROLE' }, { status: 403 });
-  }
+  const refused =
+    (await callFitRefusal(tenant.scope.role)) ??
+    (await ngGateResponse(tenant.scope, 'search_calls', 'eligibility_check'));
+  if (refused) return refused;
 
   const retryAfter = limiter.take(tenant.scope.userId);
-  if (retryAfter !== null) {
-    return NextResponse.json(
-      { success: false, error: 'rate_limited' },
-      { status: 429, headers: { 'Retry-After': String(retryAfter) } },
-    );
-  }
+  if (retryAfter !== null) return rateLimited(retryAfter);
 
   const url = new URL(request.url);
   const paging = parsePaging(url.searchParams.get('page'), url.searchParams.get('pageSize'));
@@ -62,17 +55,14 @@ export async function GET(request: NextRequest) {
 
   const profileInput = await loadTenantProfile(tenant.scope.tenantId);
   const gate = profileGate(profileInput);
-  if (!gate.ok) {
-    if (gate.status === 'profile_incomplete') {
-      return NextResponse.json({ error: 'profile_incomplete', missing: gate.missing }, { status: 409 });
-    }
-    return NextResponse.json({ error: 'profile_empty' }, { status: 409 });
-  }
+  if (!gate.ok) return profileRefusal(gate);
 
   const now = new Date();
   const calls = await loadOpenCalls(now);
   const { items, recommendedCount } = scoreOpenCalls(gate.profile, calls, now.toISOString());
   const page = pageOf(items, paging.page, paging.pageSize);
+  const { tenantId } = tenant.scope;
+  const { allowance, opened } = await withTenant(tenantId, (tx) => readEligibilityChecks(tx, tenantId, now));
 
   return NextResponse.json({
     asOf: now.toISOString(),
@@ -83,6 +73,7 @@ export async function GET(request: NextRequest) {
     pageSize: page.pageSize,
     total: page.total,
     totalPages: page.totalPages,
-    items: page.items,
+    allowance,
+    items: page.items.map((item) => listItemOf(item, allowance.limit === null || opened.has(item.identifier))),
   });
 }
