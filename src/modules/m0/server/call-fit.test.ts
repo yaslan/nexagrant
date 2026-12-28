@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest';
 import type { RuleCallV2 } from '@/lib/scoring/call-rule-score-v2';
 import { callSummaryEnabled } from '@/lib/calls/call-summary-gate';
 import {
+  type CallFitCall,
   pageOf,
   parsePaging,
   profileGate,
   scoreOpenCalls,
   unknownKeywords,
 } from '@/modules/m0/server/call-fit';
-import { deadlineAtsOf, eligibleCountriesOf } from '@/modules/m0/server/call-fit-data';
+import { deadlineAtsOf, eligibilityOf, eligibleCountriesOf } from '@/modules/m0/server/call-fit-data';
 
 const NOW = '2026-12-27T17:56:00.000Z';
 
@@ -26,7 +27,7 @@ const profile = {
   keywords: ['turizm'],
 };
 
-const call = (over: Partial<RuleCallV2> & Pick<RuleCallV2, 'identifier' | 'title'>): RuleCallV2 => ({
+const call = (over: Partial<CallFitCall> & Pick<RuleCallV2, 'identifier' | 'title'>): CallFitCall => ({
   keywords: [],
   description: null,
   callTitle: null,
@@ -158,6 +159,110 @@ describe('scoreOpenCalls', () => {
     expect(items[0]?.recommended).toBe(true);
   });
 
+  it('NG-634 B-1: a topic-matching call the tenant country is excluded from scores 50+ and is never recommended', () => {
+    // Country blocked: known 25+40+20 = 85, earned 40+20 = 60, score 71. Over the threshold, still blocked.
+    const { items, recommendedCount } = scoreOpenCalls({ ...profile, keywords: ['turizm', 'seyahat'] }, [
+      call({ identifier: 'COUNTRY-BLOCK', title: 'Turizm ve seyahat yolları', eligibleCountries: ['DE'], trl: 5 }),
+    ], NOW);
+    expect(items[0]?.status).toBe('country_not_eligible');
+    expect(items[0]?.score).toBeGreaterThanOrEqual(50);
+    expect(items[0]?.recommended).toBe(false);
+    expect(recommendedCount).toBe(0);
+  });
+
+  it('NG-634 B-1: a topic-matching call the tenant applicant type is not named in scores 50+ and is never recommended', () => {
+    // Applicant type blocked: known 25+15+40+20 = 100, earned 25+40+20 = 85, score 85. Over the threshold, still blocked.
+    const { items, recommendedCount } = scoreOpenCalls({ ...profile, keywords: ['turizm', 'seyahat'] }, [
+      call({
+        identifier: 'TYPE-BLOCK',
+        title: 'Turizm ve seyahat yolları',
+        eligibleCountries: ['TR'],
+        eligibleApplicantTypes: ['UNIVERSITY'],
+        trl: 5,
+      }),
+    ], NOW);
+    expect(items[0]?.status).toBe('applicant_type_not_eligible');
+    expect(items[0]?.score).toBeGreaterThanOrEqual(50);
+    expect(items[0]?.recommended).toBe(false);
+    expect(recommendedCount).toBe(0);
+  });
+
+  it('NG-634 Ö-1: a topic-matching scored call with a score of 40-49 is listed but not recommended', () => {
+    // Country and applicant type unknown; TRL 5 inside [4,7] (20 of 20); one keyword in the body only (7 of 40).
+    // Known 40 + 20 = 60, earned 7 + 20 = 27: score 45.
+    const { items } = scoreOpenCalls(profile, [
+      call({ identifier: 'MID-45', title: 'Yeni yollar', description: 'Turizm alanında', eligibleCountries: null, trl: 5 }),
+    ], NOW);
+    expect(items[0]?.status).toBe('scored');
+    expect(items[0]?.score).toBe(45);
+    expect(items[0]?.recommended).toBe(false);
+  });
+
+  it('NG-634 O-1: a call excluding the tenant country by countriesExcluded is blocked, not recommended', () => {
+    const { items } = scoreOpenCalls({ ...profile, keywords: ['turizm', 'seyahat'] }, [
+      call({
+        identifier: 'EXCL-TR',
+        title: 'Turizm ve seyahat yolları',
+        eligibleCountries: null,
+        trl: 5,
+        eligibility: { countriesExcluded: ['TR'], restricted: null },
+      }),
+    ], NOW);
+    expect(items[0]?.status).toBe('country_not_eligible');
+    expect(items[0]?.recommended).toBe(false);
+    expect(items[0]?.criteria.find((c) => c.criterion === 'country')).toMatchObject({ state: 'blocked', code: 'ULKE_UYGUN_DEGIL' });
+  });
+
+  it('NG-634 O-1: a call restricted to EU/EEA/CH only blocks a Turkish tenant, and admits a German one', () => {
+    const restricted = call({
+      identifier: 'EU-ONLY',
+      title: 'Turizm ve seyahat yolları',
+      eligibleCountries: null,
+      trl: 5,
+      eligibility: { restricted: 'EU_EEA_CH_ONLY', countriesExcluded: [] },
+    });
+    const tr = scoreOpenCalls({ ...profile, keywords: ['turizm', 'seyahat'] }, [restricted], NOW).items[0];
+    expect(tr).toMatchObject({ status: 'country_not_eligible', recommended: false });
+    const de = scoreOpenCalls({ ...profile, country: 'DE', keywords: ['turizm', 'seyahat'] }, [restricted], NOW).items[0];
+    expect(de).toMatchObject({ status: 'scored', recommended: true, score: 100 });
+    expect(de?.countedCriteria).toContain('country');
+  });
+
+  it('NG-634 O-1: no country information is unknown, never a block', () => {
+    const { items } = scoreOpenCalls({ ...profile, keywords: ['turizm', 'seyahat'] }, [
+      call({
+        identifier: 'NO-COUNTRY-INFO',
+        title: 'Turizm ve seyahat yolları',
+        eligibleCountries: null,
+        trl: 5,
+        eligibility: { restricted: null, countriesExcluded: [] },
+      }),
+    ], NOW);
+    expect(items[0]?.status).toBe('scored');
+    expect(items[0]?.unknownCriteria).toContain('country');
+    expect(items[0]?.recommended).toBe(true);
+  });
+
+  it('NG-634 O-2: the deadline keeps the timezone of its own row (TÜBİTAK Istanbul, SEDIA Brussels)', () => {
+    const { items } = scoreOpenCalls(profile, [
+      call({
+        identifier: 'TR-DEADLINE',
+        title: 'Tourism call',
+        deadlineAts: ['2027-09-01T17:00:00.000Z'],
+        deadlines: [{ at: '2027-09-01T17:00:00.000Z', tz: 'Europe/Istanbul' }],
+      }),
+      call({
+        identifier: 'SEDIA-DEADLINE',
+        title: 'Tourism call',
+        deadlineAts: ['2027-09-01T17:00:00.000Z'],
+        deadlines: [{ at: '2027-09-01T17:00:00.000Z', tz: 'Europe/Brussels' }],
+      }),
+    ], NOW);
+    const byId = Object.fromEntries(items.map((i) => [i.identifier, i]));
+    expect(byId['TR-DEADLINE']?.deadlineTz).toBe('Europe/Istanbul');
+    expect(byId['SEDIA-DEADLINE']?.deadlineTz).toBe('Europe/Brussels');
+  });
+
   it('a call with no keyword hit is not recommended even when country and TRL fit', () => {
     const { items } = scoreOpenCalls(profile, [call({ identifier: 'NO-HIT', title: 'Energy storage' })], NOW);
     expect(items[0]?.recommended).toBe(false);
@@ -211,9 +316,28 @@ describe('shape helpers (Json columns)', () => {
     expect(eligibleCountriesOf(null)).toBeNull();
   });
 
-  it('deadlineAtsOf reads each entry.at and ignores the rest', () => {
-    expect(deadlineAtsOf([{ stage: 1, at: NOW }, { stage: 2 }, 'x'])).toEqual([NOW]);
+  it('deadlineAtsOf keeps each entry.at with the tz of its own row, and ignores the rest', () => {
+    expect(
+      deadlineAtsOf([
+        { stage: 1, at: NOW, tz: 'Europe/Istanbul' },
+        { stage: 2, at: NOW, tz: 'Europe/Brussels' },
+        { stage: 3 },
+        'x',
+      ]),
+    ).toEqual([
+      { at: NOW, tz: 'Europe/Istanbul' },
+      { at: NOW, tz: 'Europe/Brussels' },
+    ]);
     expect(deadlineAtsOf({})).toEqual([]);
+  });
+
+  it('eligibilityOf reads countriesExcluded and restricted; nothing recorded is null', () => {
+    expect(eligibilityOf({ countriesExcluded: ['TR', 4, ''], restricted: 'EU_EEA_CH_ONLY' })).toEqual({
+      countriesExcluded: ['TR'],
+      restricted: 'EU_EEA_CH_ONLY',
+    });
+    expect(eligibilityOf({ eligibleCountries: ['TR'] })).toBeNull();
+    expect(eligibilityOf(null)).toBeNull();
   });
 });
 

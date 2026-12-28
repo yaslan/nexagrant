@@ -15,6 +15,7 @@ import type { PrismaClient } from '@prisma/client';
 import { createDbClient } from '@/lib/db';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
+import { presentIds } from './helpers/teardown-guard';
 
 const SUITE = 'm0-open-calls.live';
 const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
@@ -106,6 +107,7 @@ async function seedCalls(): Promise<void> {
   const topic = (identifier: string, title: string, o: {
     status?: 'OPEN' | 'CLOSED';
     countries?: string[];
+    excluded?: string[];
     trl?: number | null;
     next?: string;
   }) =>
@@ -116,7 +118,7 @@ async function seedCalls(): Promise<void> {
         title,
         status: o.status ?? 'OPEN',
         keywords: [],
-        eligibility: { eligibleCountries: o.countries ?? ['TR'] },
+        eligibility: { eligibleCountries: o.countries ?? ['TR'], countriesExcluded: o.excluded ?? [] },
         trl: o.trl === undefined ? 5 : o.trl,
         deadlines: [{ stage: 1, at: o.next ?? future, tz: 'Europe/Brussels' }],
         nextDeadlineAt: new Date(o.next ?? future),
@@ -127,6 +129,8 @@ async function seedCalls(): Promise<void> {
   for (let i = 0; i < 8; i++) jobs.push(topic(`${RUN}-D${i}`, `Disaster management pathway ${i}`, {}));
   for (let i = 0; i < 3; i++) jobs.push(topic(`${RUN}-X${i}`, `Tourism in Germany ${i}`, { countries: ['DE'] }));
   for (let i = 0; i < 2; i++) jobs.push(topic(`${RUN}-U${i}`, `Tourism heritage ${i}`, { trl: null }));
+  // NG-634 O-1: listed for TR, but TR is on the exclusion list: blocked, never recommended.
+  jobs.push(topic(`${RUN}-E0`, 'Tourism excluded for Turkey', { excluded: ['TR'] }));
   jobs.push(topic(`${RUN}-C0`, 'Tourism closed call', { status: 'CLOSED' }));
   jobs.push(topic(`${RUN}-P0`, 'Tourism expired call', { next: past }));
   await Promise.all(jobs);
@@ -193,10 +197,13 @@ afterAll(async () => {
   await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
   // Topics are shared (no tenantId): remove this run's rows so other specs that
   // read "the first OPEN topics" (e.g. ng582 pipeline suggestions) do not see them.
-  if (admin && ready) {
+  // Ö-4: the tenants this run created go too (their profiles cascade). A setup that failed half way
+  // still gets its rows removed: presentIds drops the ids never assigned, and an empty list matches nothing.
+  if (admin) {
     await admin.topic.deleteMany({ where: { identifier: { startsWith: RUN } } });
     await admin.call.deleteMany({ where: { callIdentifier: `${RUN}-CALL` } });
     await admin.programme.deleteMany({ where: { id: PROGRAMME } });
+    await admin.tenant.deleteMany({ where: { id: { in: presentIds([ids.a, ids.b, ids.noProfile, ids.incomplete]) } } });
   }
   await rls?.$disconnect();
   await admin?.$disconnect();
@@ -253,11 +260,20 @@ describe('GET /api/m0/open-calls (live, real HTTP)', () => {
     expect(first.body.recommendedCount).toBeGreaterThanOrEqual(12);
     expect(first.body.unknownKeywords).toEqual(['zeytinyağı']);
 
+    // The open-call catalogue is shared by every live suite on this database, and
+    // other suites insert OPEN topics while this one pages through. A walk that sees
+    // a different `total` on any page is not one snapshot, so it is taken again.
     const pages = first.body.totalPages as number;
-    const all: Item[] = [];
-    for (let p = 1; p <= pages; p++) {
-      const r = await getJson(ids.a, `?page=${p}&pageSize=10`);
-      all.push(...(r.body.items as Item[]));
+    let all: Item[] = [];
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      all = [];
+      let stable = true;
+      for (let p = 1; p <= pages; p++) {
+        const r = await getJson(ids.a, `?page=${p}&pageSize=10`);
+        if (r.body.total !== total) stable = false;
+        all.push(...(r.body.items as Item[]));
+      }
+      if (stable) break;
     }
     expect(all).toHaveLength(total);
     expect(new Set(all.map((i) => i.identifier)).size).toBe(total);
@@ -278,6 +294,9 @@ describe('GET /api/m0/open-calls (live, real HTTP)', () => {
     // NG-634: an unknown TRL no longer hides a topic match; the answer carries what is missing.
     expect(u?.recommended).toBe(true);
     expect(u?.missingInfo).toContain('call.trl');
+    // NG-634 O-1: the exclusion list of the call is read through the rule of the G0 gate.
+    const e = all.find((i) => i.identifier === `${RUN}-E0`);
+    expect(e).toMatchObject({ status: 'country_not_eligible', recommended: false });
     expect(all.find((i) => i.identifier.startsWith(`${RUN}-C`))).toBeUndefined();
     expect(all.find((i) => i.identifier.startsWith(`${RUN}-P`))).toBeUndefined();
   });

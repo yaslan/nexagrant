@@ -5,13 +5,20 @@
  * loader (./call-fit-data.ts) call these. Nothing is written: the score is computed per request and
  * is never stored in TopicMatch (that row belongs to G0) or anywhere else.
  */
-import { type CriterionResult, foldTerm, type RuleProfile } from '@/lib/scoring/call-rule-score';
+import {
+  CONFIDENT_WEIGHT,
+  type CriterionResult,
+  foldTerm,
+  RULE_WEIGHTS,
+  type RuleProfile,
+} from '@/lib/scoring/call-rule-score';
 import {
   compareRuleScoresV2,
   type RuleCallV2,
   type RuleScoreV2,
   scoreCallForProfileV2,
 } from '@/lib/scoring/call-rule-score-v2';
+import { isCountryEligible } from '@/lib/scoring/g0-features';
 import { TR_EN_TERMS } from '@/lib/scoring/tr-en-terms';
 
 export const CALL_FIT_TIMEZONE = 'Europe/Brussels';
@@ -138,6 +145,61 @@ function statusOf(score: RuleScoreV2): CallFitStatus {
   return 'scored';
 }
 
+/** The call's own eligibility fields as stored on `Topic.eligibility` (see call-fit-data.ts). */
+export interface CallEligibility {
+  restricted: string | null;
+  countriesExcluded: string[];
+}
+
+/** A call as the M0 score reads it: the rule-score input plus its eligibility and deadlines with their tz. */
+export interface CallFitCall extends RuleCallV2 {
+  eligibility?: CallEligibility | null;
+  /** `Topic.deadlines` entries, each with the timezone of its own row. */
+  deadlines?: readonly { at: string; tz: string }[];
+}
+
+/**
+ * NG-634 O-1: the country rule of the shared scorer reads only `eligibleCountries`. A call can also
+ * exclude a country (`countriesExcluded`) or be restricted to EU/EEA/CH (`restricted`); `isCountryEligible`
+ * (the G0 gate's rule) decides those. Applied only when the tenant country is known and the call records
+ * such a rule: no country or no rule is "unknown", never a block. An explicit `eligibleCountries` list
+ * already decided by the scorer is kept.
+ */
+function withEligibilityVerdict(profile: RuleProfile, call: CallFitCall, raw: RuleScoreV2): RuleScoreV2 {
+  const rule = call.eligibility;
+  if (!profile.country || !rule) return raw;
+  const hasRule = rule.countriesExcluded.length > 0 || (rule.restricted ?? '').trim() !== '';
+  if (!hasRule) return raw;
+  const current = raw.criteria.find((c) => c.criterion === 'country');
+  if (!current) return raw;
+  const eligible = isCountryEligible(profile.country, rule).eligible;
+  if (eligible && current.state !== 'unknown') return raw;
+  if (!eligible && current.state === 'blocked') return raw;
+  const country: CriterionResult = eligible
+    ? { criterion: 'country', state: 'scored', points: RULE_WEIGHTS.country, max: RULE_WEIGHTS.country, code: 'ULKE_UYGUN' }
+    : { criterion: 'country', state: 'blocked', points: 0, max: RULE_WEIGHTS.country, code: 'ULKE_UYGUN_DEGIL' };
+  const criteria = raw.criteria.map((c) => (c.criterion === 'country' ? country : c));
+  const known = criteria.filter((c) => c.state !== 'unknown');
+  const knownWeight = known.reduce((sum, c) => sum + c.max, 0);
+  const earned = criteria.reduce((sum, c) => sum + c.points, 0);
+  const blockReasons = criteria.filter((c) => c.state === 'blocked').map((c) => c.code);
+  return {
+    ...raw,
+    criteria,
+    knownWeight,
+    score: knownWeight === 0 ? null : Math.round((earned / knownWeight) * 100),
+    confident: knownWeight >= CONFIDENT_WEIGHT,
+    blocked: blockReasons.length > 0,
+    blockReasons,
+  };
+}
+
+/** The deadline's timezone: the row of the nearest upcoming deadline; the Brussels default for rows without one. */
+function timezoneOfNearest(deadlines: CallFitCall['deadlines'], nearest: string | null): string {
+  if (!nearest) return CALL_FIT_TIMEZONE;
+  return deadlines?.find((d) => d.at === nearest)?.tz ?? CALL_FIT_TIMEZONE;
+}
+
 /**
  * Scores every call for the profile and returns the list in display order: recommendations first
  * (not blocked, topic hit, score >= CALL_FIT_RECOMMEND_MIN_SCORE), then everything else in the same ranking.
@@ -145,17 +207,17 @@ function statusOf(score: RuleScoreV2): CallFitStatus {
  */
 export function scoreOpenCalls(
   profile: RuleProfile,
-  calls: readonly RuleCallV2[],
+  calls: readonly CallFitCall[],
   now: string,
 ): { items: CallFitItem[]; recommendedCount: number } {
   const scored = calls.map((call) => {
-    const raw = scoreCallForProfileV2(profile, call, now, { glossary: TR_EN_TERMS });
+    const raw = withEligibilityVerdict(profile, call, scoreCallForProfileV2(profile, call, now, { glossary: TR_EN_TERMS }));
     const status = statusOf(raw);
     // A call with no keyword hit is not a recommendation, even when country and TRL fit: the topic is
     // what the tenant asked for. The score itself is unchanged; this only decides the badge and order.
+    // NG-634 Ö-3: "blocked" comes from the scorer's own block reasons, not from the status text.
     const topicHit = raw.titleHits.length + raw.bodyHits.length > 0;
-    const blocked = status === 'country_not_eligible' || status === 'applicant_type_not_eligible';
-    const recommended = !blocked && topicHit && (raw.score ?? 0) >= CALL_FIT_RECOMMEND_MIN_SCORE;
+    const recommended = !raw.blocked && topicHit && (raw.score ?? 0) >= CALL_FIT_RECOMMEND_MIN_SCORE;
     const unknown = raw.criteria.filter((c) => c.state === 'unknown');
     const item: CallFitItem = {
       identifier: call.identifier,
@@ -164,7 +226,7 @@ export function scoreOpenCalls(
       score: raw.score,
       recommended,
       deadline: raw.nearestUpcoming,
-      deadlineTz: CALL_FIT_TIMEZONE,
+      deadlineTz: timezoneOfNearest(call.deadlines, raw.nearestUpcoming),
       criteria: raw.criteria.map((c) => ({
         criterion: c.criterion,
         state: c.state,

@@ -13,8 +13,13 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CALL_FIT_RECOMMEND_MIN_SCORE, scoreOpenCalls, type CallFitItem } from '@/modules/m0/server/call-fit';
-import type { RuleCallV2 } from '@/lib/scoring/call-rule-score-v2';
+import {
+  CALL_FIT_RECOMMEND_MIN_SCORE,
+  CALL_FIT_TIMEZONE,
+  type CallFitCall,
+  scoreOpenCalls,
+  type CallFitItem,
+} from '@/modules/m0/server/call-fit';
 
 import type { RuleProfile } from '@/lib/scoring/call-rule-score';
 
@@ -32,7 +37,7 @@ interface Snapshot {
     callTitle?: string;
     keywords: unknown[];
     description?: string | null;
-    eligibility?: { eligibleCountries?: string[] | null } | null;
+    eligibility?: { eligibleCountries?: string[] | null; countriesExcluded?: string[] | null; restricted?: string | null } | null;
     trl?: number | null;
     deadlines?: Array<{ stage: number; at: string; tz: string }>;
   }>;
@@ -78,17 +83,26 @@ for (const t of snapshot.topics) {
   pool.push(t);
 }
 
-const calls: RuleCallV2[] = pool.map((t) => ({
-  identifier: t.identifier,
-  title: t.title,
-  callTitle: t.callTitle ?? null,
-  keywords: t.keywords,
-  description: t.description ?? null,
-  eligibleCountries: t.eligibility?.eligibleCountries ?? null,
-  eligibleApplicantTypes: [],
-  trl: t.trl ?? null,
-  deadlineAts: (t.deadlines ?? []).map((d) => d.at),
-}));
+// Same shape as the production loader (call-fit-data.ts): eligibility = countriesExcluded / restricted
+// when the row records them (null otherwise), deadlines keep the tz of their own row.
+const calls: CallFitCall[] = pool.map((t) => {
+  const excluded = (t.eligibility?.countriesExcluded ?? []).filter((c) => typeof c === 'string' && c.length > 0);
+  const restricted = t.eligibility?.restricted?.trim() ? t.eligibility.restricted : null;
+  const deadlines = (t.deadlines ?? []).map((d) => ({ at: d.at, tz: d.tz || CALL_FIT_TIMEZONE }));
+  return {
+    identifier: t.identifier,
+    title: t.title,
+    callTitle: t.callTitle ?? null,
+    keywords: t.keywords,
+    description: t.description ?? null,
+    eligibleCountries: t.eligibility?.eligibleCountries ?? null,
+    eligibility: excluded.length === 0 && restricted === null ? null : { restricted, countriesExcluded: excluded },
+    eligibleApplicantTypes: [],
+    trl: t.trl ?? null,
+    deadlineAts: deadlines.map((d) => d.at),
+    deadlines,
+  };
+});
 
 const profileFile: ProfileFile = {
   profiles: [

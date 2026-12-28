@@ -6,8 +6,12 @@
  * calls search does, filtered to open calls.
  */
 import { prisma, withTenant } from '@/lib/db';
-import type { RuleCallV2 } from '@/lib/scoring/call-rule-score-v2';
-import type { TenantProfileInput } from '@/modules/m0/server/call-fit';
+import {
+  CALL_FIT_TIMEZONE,
+  type CallEligibility,
+  type CallFitCall,
+  type TenantProfileInput,
+} from '@/modules/m0/server/call-fit';
 
 export async function loadTenantProfile(tenantId: string): Promise<TenantProfileInput | null> {
   return withTenant(tenantId, async (tx) => {
@@ -38,16 +42,40 @@ export function eligibleCountriesOf(eligibility: unknown): string[] | null {
   return countries.length > 0 ? countries : null;
 }
 
-/** The `at` of each `Topic.deadlines` entry ([{stage, at, tz}]); anything else is ignored. */
-export function deadlineAtsOf(deadlines: unknown): string[] {
+/**
+ * `Topic.eligibility` fields the country rule reads beyond `eligibleCountries`: the exclusion list and the
+ * `restricted` label. Null when the row records neither (then the country stays unknown, never a block).
+ */
+export function eligibilityOf(eligibility: unknown): CallEligibility | null {
+  if (typeof eligibility !== 'object' || eligibility === null) return null;
+  const row = eligibility as { restricted?: unknown; countriesExcluded?: unknown };
+  const countriesExcluded = Array.isArray(row.countriesExcluded)
+    ? row.countriesExcluded.filter((c): c is string => typeof c === 'string' && c.length > 0)
+    : [];
+  const restricted = typeof row.restricted === 'string' && row.restricted.trim() !== '' ? row.restricted : null;
+  if (countriesExcluded.length === 0 && restricted === null) return null;
+  return { restricted, countriesExcluded };
+}
+
+/**
+ * Each `Topic.deadlines` entry ([{stage, at, tz}]) as `{ at, tz }`, with the timezone of its own row.
+ * An entry without a timezone (rows written before the tz field) gets the Brussels default; entries
+ * without an `at` are ignored.
+ */
+export function deadlineAtsOf(deadlines: unknown): Array<{ at: string; tz: string }> {
   if (!Array.isArray(deadlines)) return [];
-  return deadlines
-    .map((d) => (typeof d === 'object' && d !== null ? (d as { at?: unknown }).at : undefined))
-    .filter((at): at is string => typeof at === 'string');
+  const out: Array<{ at: string; tz: string }> = [];
+  for (const d of deadlines) {
+    if (typeof d !== 'object' || d === null) continue;
+    const { at, tz } = d as { at?: unknown; tz?: unknown };
+    if (typeof at !== 'string') continue;
+    out.push({ at, tz: typeof tz === 'string' && tz.length > 0 ? tz : CALL_FIT_TIMEZONE });
+  }
+  return out;
 }
 
 /** Open calls (Topic.status OPEN, next deadline not passed) as scoring inputs, in identifier order. */
-export async function loadOpenCalls(now: Date): Promise<RuleCallV2[]> {
+export async function loadOpenCalls(now: Date): Promise<CallFitCall[]> {
   const topics = await prisma.topic.findMany({
     where: {
       status: 'OPEN',
@@ -65,15 +93,20 @@ export async function loadOpenCalls(now: Date): Promise<RuleCallV2[]> {
       call: { select: { title: true, eligibleApplicantTypes: true } },
     },
   });
-  return topics.map((t) => ({
-    identifier: t.identifier,
-    title: t.title,
-    callTitle: t.call.title,
-    keywords: t.keywords,
-    description: t.description,
-    eligibleCountries: eligibleCountriesOf(t.eligibility),
-    eligibleApplicantTypes: t.call.eligibleApplicantTypes,
-    trl: t.trl,
-    deadlineAts: deadlineAtsOf(t.deadlines),
-  }));
+  return topics.map((t) => {
+    const deadlines = deadlineAtsOf(t.deadlines);
+    return {
+      identifier: t.identifier,
+      title: t.title,
+      callTitle: t.call.title,
+      keywords: t.keywords,
+      description: t.description,
+      eligibleCountries: eligibleCountriesOf(t.eligibility),
+      eligibility: eligibilityOf(t.eligibility),
+      eligibleApplicantTypes: t.call.eligibleApplicantTypes,
+      trl: t.trl,
+      deadlineAts: deadlines.map((d) => d.at),
+      deadlines,
+    };
+  });
 }
