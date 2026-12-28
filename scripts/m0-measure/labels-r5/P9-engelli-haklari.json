@@ -1,0 +1,12 @@
+{
+  "profile": "P9-engelli-haklari",
+  "labelledBy": "coe-gnd, whole pool read by title + description head (5. tur), blind to scores and v2 code",
+  "pool": "474 active unique calls (fixtures/sedia-open-full-2026-12-27.json)",
+  "rule": "relevant = engelli kişilerin hakları, engellilik, zihinsel/gelişimsel engel, bağımsız yaşam, engelli kişilere yönelik sağlık/istihdam. Genel erişilebilir ulaşım ya da genel çeşitlilik (engel odağı yoksa) = ilgisiz.",
+  "relevant": [
+    "CERV-2027-EQUAL-DISA",
+    "EU4H-2027-SANTE-01-PJ-01",
+    "HORIZON-CL2-2027-01-TRANSFO-07",
+    "HORIZON-HLTH-2027-01-STAYHLTH-01"
+  ]
+}

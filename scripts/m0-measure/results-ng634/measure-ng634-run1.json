@@ -1,0 +1,558 @@
+{
+  "task": "NG-634",
+  "rule": {
+    "recommended": "status scored && topic hit && score >= CALL_FIT_RECOMMEND_MIN_SCORE",
+    "threshold": 50
+  },
+  "snapshot": {
+    "fetchedAt": "2026-12-27T17:56:11.324Z",
+    "rawCount": 1065,
+    "sha256": "13bfe3ff7e5f5b9ab6ba53da72a73fc09bdeeda2739dd4e3798f244fb3978ddc"
+  },
+  "pool": {
+    "count": 474,
+    "duplicates": 1,
+    "expiredRemoved": 590,
+    "noDeadline": 0
+  },
+  "rows": [
+    {
+      "sensitivityTrlUnknownAllowed": 36,
+      "sensitivityRelevant": 26,
+      "profile": "P1-universite",
+      "label": "Üniversite (yapay zekâ / sağlık)",
+      "lang": "tr",
+      "keywords": [
+        "yapay zeka",
+        "makine öğrenmesi",
+        "sağlık",
+        "dijital sağlık",
+        "veri bilimi",
+        "biyomedikal"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 71,
+      "relevantInPool": 71,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    },
+    {
+      "sensitivityTrlUnknownAllowed": 33,
+      "sensitivityRelevant": 25,
+      "profile": "P1-universite",
+      "label": "Üniversite (yapay zekâ / sağlık)",
+      "lang": "en",
+      "keywords": [
+        "artificial intelligence",
+        "machine learning",
+        "health",
+        "digital health",
+        "data science",
+        "biomedical"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 71,
+      "relevantInPool": 71,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    },
+    {
+      "sensitivityTrlUnknownAllowed": 11,
+      "sensitivityRelevant": 9,
+      "profile": "P2-kobi",
+      "label": "KOBİ (yenilenebilir enerji)",
+      "lang": "tr",
+      "keywords": [
+        "yenilenebilir enerji",
+        "güneş enerjisi",
+        "enerji verimliliği",
+        "rüzgâr enerjisi",
+        "akıllı şebeke"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 25,
+      "relevantInPool": 25,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    },
+    {
+      "sensitivityTrlUnknownAllowed": 11,
+      "sensitivityRelevant": 9,
+      "profile": "P2-kobi",
+      "label": "KOBİ (yenilenebilir enerji)",
+      "lang": "en",
+      "keywords": [
+        "renewable energy",
+        "solar",
+        "energy efficiency",
+        "wind energy",
+        "smart grid"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 25,
+      "relevantInPool": 25,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    },
+    {
+      "sensitivityTrlUnknownAllowed": 26,
+      "sensitivityRelevant": 20,
+      "profile": "P3-belediye",
+      "label": "Belediye (iklim / şehir)",
+      "lang": "tr",
+      "keywords": [
+        "iklim",
+        "kentsel",
+        "sürdürülebilir şehirler",
+        "belediye",
+        "yeşil altyapı"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 39,
+      "relevantInPool": 39,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    },
+    {
+      "sensitivityTrlUnknownAllowed": 25,
+      "sensitivityRelevant": 20,
+      "profile": "P3-belediye",
+      "label": "Belediye (iklim / şehir)",
+      "lang": "en",
+      "keywords": [
+        "climate",
+        "urban",
+        "sustainable cities",
+        "municipality",
+        "green infrastructure"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 39,
+      "relevantInPool": 39,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    },
+    {
+      "sensitivityTrlUnknownAllowed": 12,
+      "sensitivityRelevant": 11,
+      "profile": "P4-tarim-kooperatif",
+      "label": "Tarım / gıda kooperatifi",
+      "lang": "tr",
+      "keywords": [
+        "tarım",
+        "gıda güvenliği",
+        "organik tarım",
+        "tarımsal üretim",
+        "su tasarrufu",
+        "hasat sonrası kayıp"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 30,
+      "relevantInPool": 30,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    },
+    {
+      "sensitivityTrlUnknownAllowed": 6,
+      "sensitivityRelevant": 6,
+      "profile": "P4-tarim-kooperatif",
+      "label": "Tarım / gıda kooperatifi",
+      "lang": "en",
+      "keywords": [
+        "agriculture",
+        "food safety",
+        "organic farming",
+        "agricultural production",
+        "water saving",
+        "post-harvest losses"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 30,
+      "relevantInPool": 30,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    },
+    {
+      "sensitivityTrlUnknownAllowed": 9,
+      "sensitivityRelevant": 9,
+      "profile": "P5-kultur-dernek",
+      "label": "Kültür-sanat derneği",
+      "lang": "tr",
+      "keywords": [
+        "kültür mirası",
+        "sanat eğitimi",
+        "dijital müze",
+        "yaratıcı endüstriler",
+        "festival",
+        "kültürel çeşitlilik"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 26,
+      "relevantInPool": 26,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    },
+    {
+      "sensitivityTrlUnknownAllowed": 5,
+      "sensitivityRelevant": 5,
+      "profile": "P5-kultur-dernek",
+      "label": "Kültür-sanat derneği",
+      "lang": "en",
+      "keywords": [
+        "cultural heritage",
+        "arts education",
+        "digital museum",
+        "creative industries",
+        "festival",
+        "cultural diversity"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 26,
+      "relevantInPool": 26,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    },
+    {
+      "sensitivityTrlUnknownAllowed": 5,
+      "sensitivityRelevant": 4,
+      "profile": "P6-lojistik-kobi",
+      "label": "Ulaşım / lojistik KOBİ",
+      "lang": "tr",
+      "keywords": [
+        "lojistik",
+        "toplu taşıma",
+        "tedarik zinciri",
+        "sürdürülebilir ulaşım",
+        "depo otomasyonu",
+        "elektrikli araç"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 18,
+      "relevantInPool": 18,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    },
+    {
+      "sensitivityTrlUnknownAllowed": 4,
+      "sensitivityRelevant": 3,
+      "profile": "P6-lojistik-kobi",
+      "label": "Ulaşım / lojistik KOBİ",
+      "lang": "en",
+      "keywords": [
+        "logistics",
+        "public transport",
+        "supply chain",
+        "sustainable transport",
+        "warehouse automation",
+        "electric vehicle"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 18,
+      "relevantInPool": 18,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    },
+    {
+      "sensitivityTrlUnknownAllowed": 2,
+      "sensitivityRelevant": 2,
+      "profile": "P7-turizm-isletme",
+      "label": "Turizm işletmesi (KOBİ)",
+      "lang": "tr",
+      "keywords": [
+        "turizm",
+        "sürdürülebilir turizm",
+        "kültürel turizm",
+        "kıyı turizmi",
+        "konaklama",
+        "destinasyon yönetimi"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 2,
+      "relevantInPool": 2,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    },
+    {
+      "sensitivityTrlUnknownAllowed": 2,
+      "sensitivityRelevant": 2,
+      "profile": "P7-turizm-isletme",
+      "label": "Turizm işletmesi (KOBİ)",
+      "lang": "en",
+      "keywords": [
+        "tourism",
+        "sustainable tourism",
+        "cultural tourism",
+        "coastal tourism",
+        "accommodation",
+        "destination management"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 2,
+      "relevantInPool": 2,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    },
+    {
+      "sensitivityTrlUnknownAllowed": 8,
+      "sensitivityRelevant": 4,
+      "profile": "P8-afet-yonetimi",
+      "label": "Afet ve kriz yönetimi (kamu)",
+      "lang": "tr",
+      "keywords": [
+        "afet yönetimi",
+        "afet hazırlığı",
+        "acil durum",
+        "afet direnci",
+        "erken uyarı",
+        "kriz yönetimi"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 4,
+      "relevantInPool": 4,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    },
+    {
+      "sensitivityTrlUnknownAllowed": 8,
+      "sensitivityRelevant": 4,
+      "profile": "P8-afet-yonetimi",
+      "label": "Afet ve kriz yönetimi (kamu)",
+      "lang": "en",
+      "keywords": [
+        "disaster management",
+        "disaster preparedness",
+        "emergency",
+        "disaster resilience",
+        "early warning",
+        "crisis management"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 4,
+      "relevantInPool": 4,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    },
+    {
+      "sensitivityTrlUnknownAllowed": 3,
+      "sensitivityRelevant": 2,
+      "profile": "P9-engelli-haklari",
+      "label": "Engelli hakları derneği",
+      "lang": "tr",
+      "keywords": [
+        "engelli hakları",
+        "erişilebilirlik",
+        "engelli bireyler",
+        "kapsayıcı eğitim",
+        "zihinsel engel",
+        "bağımsız yaşam"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 4,
+      "relevantInPool": 4,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    },
+    {
+      "sensitivityTrlUnknownAllowed": 3,
+      "sensitivityRelevant": 3,
+      "profile": "P9-engelli-haklari",
+      "label": "Engelli hakları derneği",
+      "lang": "en",
+      "keywords": [
+        "disability rights",
+        "accessibility",
+        "persons with disabilities",
+        "inclusive education",
+        "intellectual disability",
+        "independent living"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 4,
+      "relevantInPool": 4,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 0,
+      "newRelevantRecommended": 0,
+      "newPrecision": null,
+      "newRecallOfRelevantInPool": 0
+    }
+  ],
+  "newRecommendedDetail": {
+    "P1-universite-tr": [],
+    "P1-universite-en": [],
+    "P2-kobi-tr": [],
+    "P2-kobi-en": [],
+    "P3-belediye-tr": [],
+    "P3-belediye-en": [],
+    "P4-tarim-kooperatif-tr": [],
+    "P4-tarim-kooperatif-en": [],
+    "P5-kultur-dernek-tr": [],
+    "P5-kultur-dernek-en": [],
+    "P6-lojistik-kobi-tr": [],
+    "P6-lojistik-kobi-en": [],
+    "P7-turizm-isletme-tr": [],
+    "P7-turizm-isletme-en": [],
+    "P8-afet-yonetimi-tr": [],
+    "P8-afet-yonetimi-en": [],
+    "P9-engelli-haklari-tr": [],
+    "P9-engelli-haklari-en": []
+  }
+}

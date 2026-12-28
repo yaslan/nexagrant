@@ -1,0 +1,10 @@
+version=v2 glossary=none
+pool=474 duplicates=1 expiredRemoved=590 noDeadline=0
+known country=16 applicantType=0 trl=0
+sha256=f3160444b184f74b8c6ae5e68cd6623c44c0b5ca714d284cba526dccc9e2d878
+P1-universite    tr relevantTop10=1/10 top10Mean=0 median=0 gap=0 scored=474 passed=false
+P1-universite    en relevantTop10=10/10 top10Mean=79.1 median=0 gap=79.1 scored=474 passed=true
+P2-kobi          tr relevantTop10=0/10 top10Mean=0 median=0 gap=0 scored=474 passed=false
+P2-kobi          en relevantTop10=8/10 top10Mean=55.1 median=0 gap=55.1 scored=474 passed=true
+P3-belediye      tr relevantTop10=0/10 top10Mean=0 median=0 gap=0 scored=474 passed=false
+P3-belediye      en relevantTop10=10/10 top10Mean=68 median=0 gap=68 scored=474 passed=true

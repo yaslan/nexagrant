@@ -1,0 +1,28 @@
+{
+  "profile": "P3-belediye",
+  "labelledBy": "coe-gnd, title-only, before scoring",
+  "indices": [
+    4,
+    7,
+    11,
+    19,
+    52,
+    209,
+    216,
+    217,
+    237,
+    269
+  ],
+  "relevant": [
+    "CEF-T-2021-AFIFCOEN-WORKS-ZE",
+    "CEF-T-2021-AFIFGEN-WORKS-ZE",
+    "CERV-2023-CITIZENS-TOWN-TT",
+    "CERV-2027-CITIZENS-TOWN-NT",
+    "DIGITAL-2023-CLOUD-AI-04-DEVELOPCITI",
+    "HORIZON-BRIDGING-2027-01-10",
+    "HORIZON-BRIDGING-2027-04-03",
+    "HORIZON-BRIDGING-2027-04-08",
+    "HORIZON-CL2-2024-HERITAGE-01-01",
+    "HORIZON-CL2-2027-01-TRANSFO-01"
+  ]
+}

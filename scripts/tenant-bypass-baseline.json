@@ -1026,11 +1026,11 @@
     {
       "check": "D",
       "file": "src/lib/regional-programs/store.ts",
-      "subject": "system-scope:platform-admin/withSystemScopeOn@setRegionalProgramLink#regional-program.link~8bc8760d22ef5ce1",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@setRegionalProgramLink#regional-program.link~27fdca7cd719393b",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
-      "reason": "Locks the agency row (lockProgramRow, NG-638 Ö-5) so that concurrent link changes serialize, then sets the official link and audits from/to with the value read under that lock. The link is set after the admin verified it (HTTP 200 check in the caller). NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
+      "reason": "Locks the agency row (lockProgramRow, NG-638 Ö-5) so that concurrent link changes serialize, then sets the official link and audits from/to with the value read under that lock. A verificationNote that is undefined keeps the stored note; null clears it on purpose (NG-637 Ö-1), and the note is part of the audit from/to. The link is set after the admin verified it (HTTP 200 check in the caller). NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
     },
     {
       "check": "D",
@@ -1044,20 +1044,29 @@
     {
       "check": "D",
       "file": "src/lib/regional-programs/store.ts",
-      "subject": "system-scope:platform-admin/withSystemScopeOn@removeProvinceFromProgram#regional-program.province.remove~d9e1af26f174fb3a",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@removeProvinceFromProgram#regional-program.province.remove~ca51504d4713a014",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
-      "reason": "Removes one province mapping, stamps updatedBy/updatedAt on the agency it belonged to and writes the AuditEvent, all in one transaction. The agency id is the primary key of the row just read and is checked with requireActionId before the where. The delete is conditional on that agency (deleteMany with province and programId, NG-638 E-2): a removal that lost a race to another admin deletes nothing and returns province_not_mapped. NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
+      "reason": "Removes one province mapping from the agency named by programId (NG-637 E-1). The delete is conditional on that agency, in the same transaction as the read: a province moved to another agency since the page was drawn is not removed and the call returns province_not_mapped. Stamps updatedBy/updatedAt on that agency and writes the AuditEvent, all in one transaction. The agency id is the primary key of the row just read and is checked with requireActionId before the where. NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
     },
     {
       "check": "D",
       "file": "src/lib/regional-programs/store.ts",
-      "subject": "system-scope:platform-admin/withSystemScopeOn@bulkRouteRegionalProgram#regional-program.bulk-route~ad0adcf38281a260",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@bulkRouteRegionalProgram#regional-program.bulk-route~39b4ab494fcc82d6",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
-      "reason": "Routes every province of an agency to one eligible consultancy tenant (ProvinceLeadRoute, the same map as NG-167). Locks the target and every current source tenant row (lockTenantRows, NG-638 Ö-4) and re-reads the active routes until the set is stable; each move is conditional on the source tenant it was planned from (updateMany with count check, NG-638 Ö-1), and a unique race is reported as concurrent_change (NG-638 Ö-2). The province and the source tenant are checked with requireActionId before the where. NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
+      "reason": "Routes every province of an agency to one eligible consultancy tenant (ProvinceLeadRoute, the same map as NG-167). Locks the target and every current source tenant row (lockTenantRows, NG-638 Ö-4) and re-reads the active routes until the set is stable. When the admin approved a preview, the plan computed under the lock is compared with it; a different plan returns concurrent_change before anything is written (NG-637 Ö-2). Each move is conditional on the source tenant it was planned from (updateMany with count check, NG-638 Ö-1), and a unique race is reported as concurrent_change (NG-638 Ö-2). The province and the source tenant are checked with requireActionId before the where. NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/regional-programs/view.ts",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@loadRegionalProgramView#regional-program.actor-names~1996e8ba49ff2519",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Platform-admin regional-program screen (NG-637): resolves the display name of the admin who last changed each listed agency (updatedBy). Reads only User id and name for those ids; no tenant rows are read. Only reached after requirePlatformAdmin() in the page and in every action."
     }
   ]
 }

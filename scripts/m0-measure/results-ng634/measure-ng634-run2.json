@@ -1,0 +1,1794 @@
+{
+  "task": "NG-634",
+  "rule": {
+    "recommended": "not blocked && topic hit && score >= CALL_FIT_RECOMMEND_MIN_SCORE",
+    "threshold": 50
+  },
+  "snapshot": {
+    "fetchedAt": "2026-12-27T17:56:11.324Z",
+    "rawCount": 1065,
+    "sha256": "13bfe3ff7e5f5b9ab6ba53da72a73fc09bdeeda2739dd4e3798f244fb3978ddc"
+  },
+  "pool": {
+    "count": 474,
+    "duplicates": 1,
+    "expiredRemoved": 590,
+    "noDeadline": 0
+  },
+  "rows": [
+    {
+      "profile": "P1-universite",
+      "label": "Üniversite (yapay zekâ / sağlık)",
+      "lang": "tr",
+      "keywords": [
+        "yapay zeka",
+        "makine öğrenmesi",
+        "sağlık",
+        "dijital sağlık",
+        "veri bilimi",
+        "biyomedikal"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 71,
+      "relevantInPool": 71,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 36,
+      "newRelevantRecommended": 26,
+      "newPrecision": 0.722,
+      "newRecallOfRelevantInPool": 0.366
+    },
+    {
+      "profile": "P1-universite",
+      "label": "Üniversite (yapay zekâ / sağlık)",
+      "lang": "en",
+      "keywords": [
+        "artificial intelligence",
+        "machine learning",
+        "health",
+        "digital health",
+        "data science",
+        "biomedical"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 71,
+      "relevantInPool": 71,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 33,
+      "newRelevantRecommended": 25,
+      "newPrecision": 0.758,
+      "newRecallOfRelevantInPool": 0.352
+    },
+    {
+      "profile": "P2-kobi",
+      "label": "KOBİ (yenilenebilir enerji)",
+      "lang": "tr",
+      "keywords": [
+        "yenilenebilir enerji",
+        "güneş enerjisi",
+        "enerji verimliliği",
+        "rüzgâr enerjisi",
+        "akıllı şebeke"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 25,
+      "relevantInPool": 25,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 11,
+      "newRelevantRecommended": 9,
+      "newPrecision": 0.818,
+      "newRecallOfRelevantInPool": 0.36
+    },
+    {
+      "profile": "P2-kobi",
+      "label": "KOBİ (yenilenebilir enerji)",
+      "lang": "en",
+      "keywords": [
+        "renewable energy",
+        "solar",
+        "energy efficiency",
+        "wind energy",
+        "smart grid"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 25,
+      "relevantInPool": 25,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 11,
+      "newRelevantRecommended": 9,
+      "newPrecision": 0.818,
+      "newRecallOfRelevantInPool": 0.36
+    },
+    {
+      "profile": "P3-belediye",
+      "label": "Belediye (iklim / şehir)",
+      "lang": "tr",
+      "keywords": [
+        "iklim",
+        "kentsel",
+        "sürdürülebilir şehirler",
+        "belediye",
+        "yeşil altyapı"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 39,
+      "relevantInPool": 39,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 26,
+      "newRelevantRecommended": 20,
+      "newPrecision": 0.769,
+      "newRecallOfRelevantInPool": 0.513
+    },
+    {
+      "profile": "P3-belediye",
+      "label": "Belediye (iklim / şehir)",
+      "lang": "en",
+      "keywords": [
+        "climate",
+        "urban",
+        "sustainable cities",
+        "municipality",
+        "green infrastructure"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 39,
+      "relevantInPool": 39,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 25,
+      "newRelevantRecommended": 20,
+      "newPrecision": 0.8,
+      "newRecallOfRelevantInPool": 0.513
+    },
+    {
+      "profile": "P4-tarim-kooperatif",
+      "label": "Tarım / gıda kooperatifi",
+      "lang": "tr",
+      "keywords": [
+        "tarım",
+        "gıda güvenliği",
+        "organik tarım",
+        "tarımsal üretim",
+        "su tasarrufu",
+        "hasat sonrası kayıp"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 30,
+      "relevantInPool": 30,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 12,
+      "newRelevantRecommended": 11,
+      "newPrecision": 0.917,
+      "newRecallOfRelevantInPool": 0.367
+    },
+    {
+      "profile": "P4-tarim-kooperatif",
+      "label": "Tarım / gıda kooperatifi",
+      "lang": "en",
+      "keywords": [
+        "agriculture",
+        "food safety",
+        "organic farming",
+        "agricultural production",
+        "water saving",
+        "post-harvest losses"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 30,
+      "relevantInPool": 30,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 6,
+      "newRelevantRecommended": 6,
+      "newPrecision": 1,
+      "newRecallOfRelevantInPool": 0.2
+    },
+    {
+      "profile": "P5-kultur-dernek",
+      "label": "Kültür-sanat derneği",
+      "lang": "tr",
+      "keywords": [
+        "kültür mirası",
+        "sanat eğitimi",
+        "dijital müze",
+        "yaratıcı endüstriler",
+        "festival",
+        "kültürel çeşitlilik"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 26,
+      "relevantInPool": 26,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 9,
+      "newRelevantRecommended": 9,
+      "newPrecision": 1,
+      "newRecallOfRelevantInPool": 0.346
+    },
+    {
+      "profile": "P5-kultur-dernek",
+      "label": "Kültür-sanat derneği",
+      "lang": "en",
+      "keywords": [
+        "cultural heritage",
+        "arts education",
+        "digital museum",
+        "creative industries",
+        "festival",
+        "cultural diversity"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 26,
+      "relevantInPool": 26,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 5,
+      "newRelevantRecommended": 5,
+      "newPrecision": 1,
+      "newRecallOfRelevantInPool": 0.192
+    },
+    {
+      "profile": "P6-lojistik-kobi",
+      "label": "Ulaşım / lojistik KOBİ",
+      "lang": "tr",
+      "keywords": [
+        "lojistik",
+        "toplu taşıma",
+        "tedarik zinciri",
+        "sürdürülebilir ulaşım",
+        "depo otomasyonu",
+        "elektrikli araç"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 18,
+      "relevantInPool": 18,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 5,
+      "newRelevantRecommended": 4,
+      "newPrecision": 0.8,
+      "newRecallOfRelevantInPool": 0.222
+    },
+    {
+      "profile": "P6-lojistik-kobi",
+      "label": "Ulaşım / lojistik KOBİ",
+      "lang": "en",
+      "keywords": [
+        "logistics",
+        "public transport",
+        "supply chain",
+        "sustainable transport",
+        "warehouse automation",
+        "electric vehicle"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 18,
+      "relevantInPool": 18,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 4,
+      "newRelevantRecommended": 3,
+      "newPrecision": 0.75,
+      "newRecallOfRelevantInPool": 0.167
+    },
+    {
+      "profile": "P7-turizm-isletme",
+      "label": "Turizm işletmesi (KOBİ)",
+      "lang": "tr",
+      "keywords": [
+        "turizm",
+        "sürdürülebilir turizm",
+        "kültürel turizm",
+        "kıyı turizmi",
+        "konaklama",
+        "destinasyon yönetimi"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 2,
+      "relevantInPool": 2,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 2,
+      "newRelevantRecommended": 2,
+      "newPrecision": 1,
+      "newRecallOfRelevantInPool": 1
+    },
+    {
+      "profile": "P7-turizm-isletme",
+      "label": "Turizm işletmesi (KOBİ)",
+      "lang": "en",
+      "keywords": [
+        "tourism",
+        "sustainable tourism",
+        "cultural tourism",
+        "coastal tourism",
+        "accommodation",
+        "destination management"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 2,
+      "relevantInPool": 2,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 2,
+      "newRelevantRecommended": 2,
+      "newPrecision": 1,
+      "newRecallOfRelevantInPool": 1
+    },
+    {
+      "profile": "P8-afet-yonetimi",
+      "label": "Afet ve kriz yönetimi (kamu)",
+      "lang": "tr",
+      "keywords": [
+        "afet yönetimi",
+        "afet hazırlığı",
+        "acil durum",
+        "afet direnci",
+        "erken uyarı",
+        "kriz yönetimi"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 4,
+      "relevantInPool": 4,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 8,
+      "newRelevantRecommended": 4,
+      "newPrecision": 0.5,
+      "newRecallOfRelevantInPool": 1
+    },
+    {
+      "profile": "P8-afet-yonetimi",
+      "label": "Afet ve kriz yönetimi (kamu)",
+      "lang": "en",
+      "keywords": [
+        "disaster management",
+        "disaster preparedness",
+        "emergency",
+        "disaster resilience",
+        "early warning",
+        "crisis management"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 4,
+      "relevantInPool": 4,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 8,
+      "newRelevantRecommended": 4,
+      "newPrecision": 0.5,
+      "newRecallOfRelevantInPool": 1
+    },
+    {
+      "profile": "P9-engelli-haklari",
+      "label": "Engelli hakları derneği",
+      "lang": "tr",
+      "keywords": [
+        "engelli hakları",
+        "erişilebilirlik",
+        "engelli bireyler",
+        "kapsayıcı eğitim",
+        "zihinsel engel",
+        "bağımsız yaşam"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 4,
+      "relevantInPool": 4,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 3,
+      "newRelevantRecommended": 2,
+      "newPrecision": 0.667,
+      "newRecallOfRelevantInPool": 0.5
+    },
+    {
+      "profile": "P9-engelli-haklari",
+      "label": "Engelli hakları derneği",
+      "lang": "en",
+      "keywords": [
+        "disability rights",
+        "accessibility",
+        "persons with disabilities",
+        "inclusive education",
+        "intellectual disability",
+        "independent living"
+      ],
+      "pool": 474,
+      "scored": 0,
+      "byStatus": {
+        "call_trl_unknown": 458,
+        "country_not_eligible": 16
+      },
+      "relevantTotal": 4,
+      "relevantInPool": 4,
+      "oldRecommended": 0,
+      "oldRelevantRecommended": 0,
+      "newRecommended": 3,
+      "newRelevantRecommended": 3,
+      "newPrecision": 1,
+      "newRecallOfRelevantInPool": 0.75
+    }
+  ],
+  "newRecommendedDetail": {
+    "P1-universite-tr": [
+      {
+        "identifier": "HORIZON-JU-EUROHPC-2026-QML-07-01",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "EU4H-2027-SANTE-01-PJ-08",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "EU4H-2027-SANTE-01-PJ-09",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-HLTH-2027-03-TOOL-08",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-HLTH-2027-02-DISEASE-01-two-stage",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "EU4H-2027-SANTE-01-PJ-01",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "EU4H-2027-SANTE-01-PJ-02",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "EU4H-2027-SANTE-01-PJ-06",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "EU4H-2027-SANTE-01-PJ-07",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "EU4H-2027-SANTE-01-PJ-10",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL3-2027-02-CS-ECCC-01",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-01-CLIMA-02",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "EU4H-2027-SANTE-OG",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-HLTH-2027-01-ENVHLTH-MISSCLIMA-03",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "ERASMUS-EDU-2027-POL-EXP-T02-AI",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-FARM2FORK-01-two-stage",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-05-SOIL-03-two-stage",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-05-SOIL-04-two-stage",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-05-SOIL-05-two-stage",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-05-SOIL-06-two-stage",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-02-CANCER-04",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-02-CANCER-05",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-NATURE-2027-03-01",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-01-BIODIV-07",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-DEMOCRACY-04",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-HERITAGE-04",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-TRANSFO-05",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-FARM2FORK-03",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-NEB-2027-01-REGEN-02",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-BRIDGING-2027-01-13",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-HLTH-2027-01-CARE-02",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-HLTH-2027-01-ENVHLTH-02",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-INFRA-2027-SERV-01-02",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-HLTH-2027-03-TOOL-04",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-01-BIODIV-04",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-CLIMATE-01",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      }
+    ],
+    "P1-universite-en": [
+      {
+        "identifier": "EU4H-2027-SANTE-01-PJ-08",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "EU4H-2027-SANTE-01-PJ-09",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-HLTH-2027-03-TOOL-08",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-JU-EUROHPC-2026-QML-07-01",
+        "score": 83,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-HLTH-2027-02-DISEASE-01-two-stage",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "EU4H-2027-SANTE-01-PJ-01",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "EU4H-2027-SANTE-01-PJ-02",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "EU4H-2027-SANTE-01-PJ-06",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "EU4H-2027-SANTE-01-PJ-07",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "EU4H-2027-SANTE-01-PJ-10",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL3-2027-02-CS-ECCC-01",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-01-CLIMA-02",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "EU4H-2027-SANTE-OG",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-HLTH-2027-01-ENVHLTH-MISSCLIMA-03",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "ERASMUS-EDU-2027-POL-EXP-T02-AI",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-FARM2FORK-01-two-stage",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-05-SOIL-03-two-stage",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-05-SOIL-04-two-stage",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-05-SOIL-05-two-stage",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-05-SOIL-06-two-stage",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-02-CANCER-04",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-02-CANCER-05",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-NATURE-2027-03-01",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-01-BIODIV-07",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-DEMOCRACY-04",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-HERITAGE-04",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-TRANSFO-05",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-FARM2FORK-03",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-NEB-2027-01-REGEN-02",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-BRIDGING-2027-01-13",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-HLTH-2027-01-CARE-02",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-INFRA-2027-SERV-01-02",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-HLTH-2027-03-TOOL-04",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      }
+    ],
+    "P2-kobi-tr": [
+      {
+        "identifier": "HORIZON-CL5-2027-02-D3-07",
+        "score": 83,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-03-D5-14",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-BRIDGING-2027-04-11",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL4-2027-04-DATA-09",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-02-D3-10",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-02-D3-15",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL4-2027-02-MAT-PROD-32-two-stage",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-BRIDGING-2027-01-12",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "LIFE-2027-CET-ENERCOMFACILITY",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-07-CLIMA-CIT-CCRI-02",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-04-CIT-01",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      }
+    ],
+    "P2-kobi-en": [
+      {
+        "identifier": "HORIZON-CL5-2027-02-D3-07",
+        "score": 83,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-03-D5-14",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-BRIDGING-2027-04-11",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL4-2027-04-DATA-09",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-02-D3-10",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-02-D3-15",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL4-2027-02-MAT-PROD-32-two-stage",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-BRIDGING-2027-01-12",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "LIFE-2027-CET-ENERCOMFACILITY",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-07-CLIMA-CIT-CCRI-02",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-04-CIT-01",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      }
+    ],
+    "P3-belediye-tr": [
+      {
+        "identifier": "HORIZON-BRIDGING-2027-04-03",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-HLTH-2027-01-ENVHLTH-MISSCLIMA-03",
+        "score": 68,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-01-CIRCBIO-02-two-stage",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-NEB-2027-02-NEB-SOIL-01",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-07-CLIMA-CIT-CCRI-02",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-07-CLIMA-CIT-NEB-01",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-TRANSFO-01",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-COMMUNITIES-02",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-06-D6-08",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-04-CIT-01",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-04-CIT-03",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-BRIDGING-2027-04-08",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-BRIDGING-2027-04-11",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-NATURE-2027-04-01",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-HLTH-2027-01-ENVHLTH-02",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-01-D1-07",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-01-D1-09",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-01-D1-10",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-01-D1-11",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-01-D1-13",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-FARM2FORK-02-two-stage",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-03-D5-08",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CID-2027-01-02",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-01-CLIMA-01",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-01-CLIMA-02",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-01-CIRCBIO-06",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      }
+    ],
+    "P3-belediye-en": [
+      {
+        "identifier": "HORIZON-BRIDGING-2027-04-03",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-01-CIRCBIO-02-two-stage",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-NEB-2027-02-NEB-SOIL-01",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-07-CLIMA-CIT-CCRI-02",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-07-CLIMA-CIT-NEB-01",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-TRANSFO-01",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-COMMUNITIES-02",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-06-D6-08",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-04-CIT-01",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-04-CIT-03",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-BRIDGING-2027-04-08",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-BRIDGING-2027-04-11",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-NATURE-2027-04-01",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-HLTH-2027-01-ENVHLTH-02",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-HLTH-2027-01-ENVHLTH-MISSCLIMA-03",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-01-D1-07",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-01-D1-09",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-01-D1-10",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-01-D1-11",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-01-D1-13",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-FARM2FORK-02-two-stage",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-03-D5-08",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CID-2027-01-02",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-01-CLIMA-01",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-01-CLIMA-02",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      }
+    ],
+    "P4-tarim-kooperatif-tr": [
+      {
+        "identifier": "HORIZON-CL6-2027-02-FARM2FORK-04",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-FARM2FORK-02-two-stage",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-05-SOIL-05-two-stage",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-03-GOVERNANCE-02",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-FARM2FORK-01",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "IMCAP-2027-INFOME",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-03-GOVERNANCE-06",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-01-ZEROPOLLUTION-03",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-CLIMATE-02",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-CLIMATE-03",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-FARM2FORK-01-two-stage",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-01-CIRCBIO-07",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      }
+    ],
+    "P4-tarim-kooperatif-en": [
+      {
+        "identifier": "HORIZON-CL6-2027-02-FARM2FORK-02-two-stage",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-FARM2FORK-01",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-FARM2FORK-04",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-03-GOVERNANCE-06",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-01-ZEROPOLLUTION-03",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-CLIMATE-02",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      }
+    ],
+    "P5-kultur-dernek-tr": [
+      {
+        "identifier": "HORIZON-CL2-2027-02-HERITAGE-09-two-stage",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-HERITAGE-04",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-HERITAGE-07",
+        "score": 83,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-HERITAGE-05",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-HERITAGE-08",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "CREA-MEDIA-2027-FEST",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "CREA-CULT-2027-LIT",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "CREA-CROSS-2027-INNOVLAB",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-HERITAGE-02",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      }
+    ],
+    "P5-kultur-dernek-en": [
+      {
+        "identifier": "HORIZON-CL2-2027-02-HERITAGE-09-two-stage",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-HERITAGE-04",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-HERITAGE-07",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-HERITAGE-08",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "CREA-MEDIA-2027-FEST",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      }
+    ],
+    "P6-lojistik-kobi-tr": [
+      {
+        "identifier": "HORIZON-CL5-2027-03-D5-03",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-04-CIT-03",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-03-OCEAN-02",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-CLIMATE-02",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-04-CIT-CCRI-04",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      }
+    ],
+    "P6-lojistik-kobi-en": [
+      {
+        "identifier": "HORIZON-MISS-2027-04-CIT-03",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-03-OCEAN-02",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-CLIMATE-02",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-MISS-2027-04-CIT-CCRI-04",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      }
+    ],
+    "P7-turizm-isletme-tr": [
+      {
+        "identifier": "HORIZON-MISS-2027-03-OCEAN-04",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-HERITAGE-06",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      }
+    ],
+    "P7-turizm-isletme-en": [
+      {
+        "identifier": "HORIZON-MISS-2027-03-OCEAN-04",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-HERITAGE-06",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      }
+    ],
+    "P8-afet-yonetimi-tr": [
+      {
+        "identifier": "HORIZON-CL3-2027-01-DRS-02",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL3-2027-01-DRS-03",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "UCPM-2027-RESPONSE-IBA",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "PPPA-SPORT-2026-EMERGENCY-YOUTH",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-CLIMATE-01-two-stage",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-03-GOVERNANCE-01",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL3-2027-01-DRS-01",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL3-2027-01-DRS-04",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      }
+    ],
+    "P8-afet-yonetimi-en": [
+      {
+        "identifier": "HORIZON-CL3-2027-01-DRS-02",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL3-2027-01-DRS-03",
+        "score": 100,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "UCPM-2027-RESPONSE-IBA",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "PPPA-SPORT-2026-EMERGENCY-YOUTH",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-02-CLIMATE-01-two-stage",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL6-2027-03-GOVERNANCE-01",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL3-2027-01-DRS-01",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL3-2027-01-DRS-04",
+        "score": 50,
+        "relevant": true,
+        "titleOrBodyHit": true
+      }
+    ],
+    "P9-engelli-haklari-tr": [
+      {
+        "identifier": "HORIZON-HLTH-2027-01-STAYHLTH-01",
+        "score": 83,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "CERV-2027-EQUAL-DISA",
+        "score": 83,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL5-2027-06-D6-08",
+        "score": 50,
+        "relevant": false,
+        "titleOrBodyHit": true
+      }
+    ],
+    "P9-engelli-haklari-en": [
+      {
+        "identifier": "CERV-2027-EQUAL-DISA",
+        "score": 83,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-HLTH-2027-01-STAYHLTH-01",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      },
+      {
+        "identifier": "HORIZON-CL2-2027-01-TRANSFO-07",
+        "score": 68,
+        "relevant": true,
+        "titleOrBodyHit": true
+      }
+    ]
+  }
+}

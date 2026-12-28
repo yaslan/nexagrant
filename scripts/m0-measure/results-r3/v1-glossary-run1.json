@@ -1,0 +1,2039 @@
+{
+  "version": "call-rule-1",
+  "glossary": "tr-en-terms",
+  "snapshot": {
+    "fetchedAt": "2026-12-27T17:56:11.324Z",
+    "rawCount": 1065,
+    "sha256": "3fe324e049617d3a0341a005e58f66e6193905707df26bfce9ce8b9722833658"
+  },
+  "pool": {
+    "count": 474,
+    "duplicates": 1,
+    "expiredRemoved": 590,
+    "noDeadline": 0
+  },
+  "knownCounts": {
+    "country": 16,
+    "applicantType": 0,
+    "trl": 0
+  },
+  "profilesSha256": "e4e6394072ce10c305ef5c97699b493f613a948969febed84b8b96b398381741",
+  "criteria": {
+    "topN": 10,
+    "minRelevantTop10": 7,
+    "minGap": 20
+  },
+  "runs": [
+    {
+      "version": "v1",
+      "profile": "P1-universite",
+      "label": "Üniversite (yapay zekâ / sağlık)",
+      "lang": "tr",
+      "keywords": [
+        "yapay zeka",
+        "makine öğrenmesi",
+        "sağlık",
+        "dijital sağlık",
+        "veri bilimi",
+        "biyomedikal"
+      ],
+      "relevantTotal": 71,
+      "relevantInPool": 71,
+      "relevantTop10": 7,
+      "top10MeanScore": 100,
+      "medianScore": 0,
+      "gap": 100,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": true,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "EU4H-2027-SANTE-01-PJ-08",
+          "title": "Call for proposals for Artificial Intelligence for smart European Health Data Space compliance support (DG SANTE) - DI-g-26-24",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "yapay zeka",
+            "saglik"
+          ],
+          "bodyHits": [
+            "dijital saglik"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-24T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "HORIZON-BRIDGING-2027-01-13",
+          "title": "EU Frontier AI Initiative: Advanced Scaling Frameworks for High-Performance AI Models (RIA) - Apply AI",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "yapay zeka",
+            "makine ogrenmesi",
+            "saglik"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-16T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "HORIZON-CL6-2027-01-BIODIV-04",
+          "title": "Living Labs for the eradication and/or management of invasive alien species",
+          "score": 100,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "yapay zeka",
+            "makine ogrenmesi",
+            "saglik"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-22T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "HORIZON-CL6-2027-02-CLIMATE-01",
+          "title": "Governance, sustainable development and international politics of a future ice-free Arctic",
+          "score": 100,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "yapay zeka",
+            "makine ogrenmesi",
+            "saglik"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "HORIZON-HLTH-2027-01-CARE-02",
+          "title": "Personalised approaches to reduce risks from Adverse Drug Reactions due to administration of multiple medications",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "yapay zeka",
+            "saglik",
+            "biyomedikal"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-17T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "HORIZON-HLTH-2027-01-ENVHLTH-02",
+          "title": "Integrating climate-related exposures into the human exposome and characterising its changes in response to climate change",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "yapay zeka",
+            "makine ogrenmesi",
+            "saglik"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-17T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "HORIZON-HLTH-2027-03-TOOL-04",
+          "title": "Virtual Human Twins (VHTs) for integrated clinical decision support in prevention and diagnosis",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "yapay zeka",
+            "makine ogrenmesi",
+            "saglik",
+            "biyomedikal"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-16T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "HORIZON-HLTH-2027-03-TOOL-08",
+          "title": "Towards the next generation of frontier Artificial Intelligence models for healthcare",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "yapay zeka",
+            "saglik"
+          ],
+          "bodyHits": [
+            "makine ogrenmesi",
+            "biyomedikal"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-16T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "HORIZON-INFRA-2027-SERV-01-02",
+          "title": "Access to research infrastructure services to enable R&I addressing EU priorities and emerging challenges",
+          "score": 100,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "yapay zeka",
+            "saglik",
+            "biyomedikal"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-06-15T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "HORIZON-JU-EUROHPC-2026-QML-07-01",
+          "title": "Quantum Machine Learning",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "yapay zeka",
+            "makine ogrenmesi"
+          ],
+          "bodyHits": [
+            "saglik"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-28T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "rank": 11,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-AI4SME",
+          "title": "Strengthening cybersecurity capacities of European SMEs  with cybersecure AI-powered solutions",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "yapay zeka",
+            "makine ogrenmesi"
+          ]
+        },
+        {
+          "rank": 12,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-CYBERAI",
+          "title": "Cybersecure tools, technologies and services relying on AI",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "yapay zeka",
+            "makine ogrenmesi"
+          ]
+        },
+        {
+          "rank": 14,
+          "identifier": "EU4H-2027-SANTE-01-PJ-01",
+          "title": "Call for proposals to support action for addressing health inequalities in people with intellectual and developmental disabilities across the EU, focusing on cardiovascular health (DG SANTE) - DP-g-26-09",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [
+            "saglik"
+          ],
+          "bodyHits": [
+            "yapay zeka"
+          ]
+        },
+        {
+          "rank": 15,
+          "identifier": "EU4H-2027-SANTE-01-PJ-02",
+          "title": "Call for proposals to address the broader impacts of social media on health and well-being, focusing on the mental health of children and young people (DG SANTE) - DP-g-26-10",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [
+            "saglik"
+          ],
+          "bodyHits": [
+            "dijital saglik"
+          ]
+        },
+        {
+          "rank": 16,
+          "identifier": "EU4H-2027-SANTE-01-PJ-06",
+          "title": "Call for proposals to facilitate the use of emerging AI tools in primary care and the required health workforce skills (DG SANTE) - HS-g-26-16",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [
+            "saglik"
+          ],
+          "bodyHits": [
+            "dijital saglik"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "v1",
+      "profile": "P1-universite",
+      "label": "Üniversite (yapay zekâ / sağlık)",
+      "lang": "en",
+      "keywords": [
+        "artificial intelligence",
+        "machine learning",
+        "health",
+        "digital health",
+        "data science",
+        "biomedical"
+      ],
+      "relevantTotal": 71,
+      "relevantInPool": 71,
+      "relevantTop10": 8,
+      "top10MeanScore": 90.4,
+      "medianScore": 0,
+      "gap": 90.4,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": true,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "EU4H-2027-SANTE-01-PJ-08",
+          "title": "Call for proposals for Artificial Intelligence for smart European Health Data Space compliance support (DG SANTE) - DI-g-26-24",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "artificial intelligence",
+            "health"
+          ],
+          "bodyHits": [
+            "digital health"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-24T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "HORIZON-BRIDGING-2027-01-13",
+          "title": "EU Frontier AI Initiative: Advanced Scaling Frameworks for High-Performance AI Models (RIA) - Apply AI",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "artificial intelligence",
+            "machine learning",
+            "health"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-16T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "HORIZON-HLTH-2027-01-CARE-02",
+          "title": "Personalised approaches to reduce risks from Adverse Drug Reactions due to administration of multiple medications",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "artificial intelligence",
+            "health",
+            "biomedical"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-17T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "HORIZON-HLTH-2027-03-TOOL-04",
+          "title": "Virtual Human Twins (VHTs) for integrated clinical decision support in prevention and diagnosis",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "artificial intelligence",
+            "machine learning",
+            "health",
+            "biomedical"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-16T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "HORIZON-HLTH-2027-03-TOOL-08",
+          "title": "Towards the next generation of frontier Artificial Intelligence models for healthcare",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "artificial intelligence",
+            "health"
+          ],
+          "bodyHits": [
+            "machine learning",
+            "biomedical"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-16T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "HORIZON-INFRA-2027-SERV-01-02",
+          "title": "Access to research infrastructure services to enable R&I addressing EU priorities and emerging challenges",
+          "score": 100,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "artificial intelligence",
+            "health",
+            "biomedical"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-06-15T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "HORIZON-JU-EUROHPC-2026-QML-07-01",
+          "title": "Quantum Machine Learning",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "machine learning"
+          ],
+          "bodyHits": [
+            "artificial intelligence",
+            "health"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-28T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-AI4SME",
+          "title": "Strengthening cybersecurity capacities of European SMEs  with cybersecure AI-powered solutions",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "artificial intelligence",
+            "machine learning"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-CYBERAI",
+          "title": "Cybersecure tools, technologies and services relying on AI",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "artificial intelligence",
+            "machine learning"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "DIGITAL-ECCC-2027-DEPLOY-CYBER-11-DUALUSE",
+          "title": "Dual-use technologies",
+          "score": 68,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "artificial intelligence",
+            "health"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-01-14T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "rank": 11,
+          "identifier": "EU4H-2027-SANTE-01-PJ-01",
+          "title": "Call for proposals to support action for addressing health inequalities in people with intellectual and developmental disabilities across the EU, focusing on cardiovascular health (DG SANTE) - DP-g-26-09",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [
+            "health"
+          ],
+          "bodyHits": [
+            "artificial intelligence"
+          ]
+        },
+        {
+          "rank": 12,
+          "identifier": "EU4H-2027-SANTE-01-PJ-02",
+          "title": "Call for proposals to address the broader impacts of social media on health and well-being, focusing on the mental health of children and young people (DG SANTE) - DP-g-26-10",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [
+            "health"
+          ],
+          "bodyHits": [
+            "digital health"
+          ]
+        },
+        {
+          "rank": 13,
+          "identifier": "EU4H-2027-SANTE-01-PJ-06",
+          "title": "Call for proposals to facilitate the use of emerging AI tools in primary care and the required health workforce skills (DG SANTE) - HS-g-26-16",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [
+            "health"
+          ],
+          "bodyHits": [
+            "digital health"
+          ]
+        },
+        {
+          "rank": 14,
+          "identifier": "EU4H-2027-SANTE-01-PJ-07",
+          "title": "Call for proposals for European Health Data Space Readiness Package for secondary use of health data (DG SANTE) - DI-g-26-23",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [
+            "health"
+          ],
+          "bodyHits": [
+            "digital health"
+          ]
+        },
+        {
+          "rank": 15,
+          "identifier": "EU4H-2027-SANTE-01-PJ-09",
+          "title": "Call for proposals for advancing Artificial Intelligence in healthcare through local performance assessment (DG SANTE) - DI-g-26-25",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [
+            "artificial intelligence",
+            "health"
+          ],
+          "bodyHits": []
+        }
+      ]
+    },
+    {
+      "version": "v1",
+      "profile": "P2-kobi",
+      "label": "KOBİ (yenilenebilir enerji)",
+      "lang": "tr",
+      "keywords": [
+        "yenilenebilir enerji",
+        "güneş enerjisi",
+        "enerji verimliliği",
+        "rüzgâr enerjisi",
+        "akıllı şebeke"
+      ],
+      "relevantTotal": 25,
+      "relevantInPool": 25,
+      "relevantTop10": 7,
+      "top10MeanScore": 87.2,
+      "medianScore": 0,
+      "gap": 87.2,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": true,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "HORIZON-BRIDGING-2027-01-12",
+          "title": "Large-Scale piloting of next-generation AI-driven digital platforms for a more affordable, secure and sustainable European energy system (IA) - Apply AI",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "yenilenebilir enerji",
+            "enerji verimliligi",
+            "akilli sebeke"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-16T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "HORIZON-CL4-2027-02-MAT-PROD-32-two-stage",
+          "title": "Efficient energy input from renewable sources and energy management in the process industries (IA) (Processes4Planet and Innovative Advanced Materials for the EU partnerships)",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "yenilenebilir enerji",
+            "gunes enerjisi",
+            "enerji verimliligi"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-02T17:00:00.000Z",
+            "2027-09-02T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "HORIZON-CL5-2027-02-D3-07",
+          "title": "Concentrated solar thermal systems for decarbonising industrial processes",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "gunes enerjisi"
+          ],
+          "bodyHits": [
+            "yenilenebilir enerji",
+            "enerji verimliligi"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-03-31T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "HORIZON-MISS-2027-04-CIT-01",
+          "title": "Innovative microgrids for improved energy system integration and efficiency in urban contexts",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "yenilenebilir enerji",
+            "gunes enerjisi",
+            "enerji verimliligi"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-10-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "HORIZON-MISS-2027-07-CLIMA-CIT-CCRI-02",
+          "title": "Deploying innovative wastewater management, treatment and valorisation solutions in European cities and regions in the context of climate change",
+          "score": 100,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "yenilenebilir enerji",
+            "gunes enerjisi",
+            "enerji verimliligi"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-22T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "LIFE-2027-CET-ENERCOMFACILITY",
+          "title": "European Energy Communities Facility",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "yenilenebilir enerji",
+            "gunes enerjisi",
+            "enerji verimliligi"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-03-02T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "ERASMUS-EDU-2027-CBHE-CROSS-REGIONAL",
+          "title": "Capacity Building in Higher Education: Cross-Regional",
+          "score": 68,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "yenilenebilir enerji",
+            "enerji verimliligi"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-09T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "HORIZON-BRIDGING-2027-06-02",
+          "title": "Valorising Horizon project results via innovation ecosystems",
+          "score": 68,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "yenilenebilir enerji",
+            "enerji verimliligi"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-16T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "HORIZON-CL5-2027-02-D3-08",
+          "title": "Co-funding Strategic Energy Technology (SET) Plan renewable fuel value chains at EU, national, regional, and local level",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "yenilenebilir enerji",
+            "gunes enerjisi"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-03-31T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "HORIZON-CL5-2027-03-D5-14",
+          "title": "Onboard renewable energy solutions and energy saving measures to reduce the fuel consumption of ships by at least 55% (ZEWT Partnership)",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "yenilenebilir enerji"
+          ],
+          "bodyHits": [
+            "enerji verimliligi"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-04-14T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "rank": 25,
+          "identifier": "HORIZON-CL4-2027-04-DATA-09",
+          "title": "Energy efficiency and sustainability of AI data processing in Data Centres (IA)",
+          "score": 33,
+          "blocked": false,
+          "titleHits": [
+            "enerji verimliligi"
+          ],
+          "bodyHits": []
+        },
+        {
+          "rank": 29,
+          "identifier": "HORIZON-CL5-2027-02-D3-10",
+          "title": "Renewable Energy Valleys in Africa to increase energy security and energy access in Africa",
+          "score": 33,
+          "blocked": false,
+          "titleHits": [
+            "yenilenebilir enerji"
+          ],
+          "bodyHits": []
+        },
+        {
+          "rank": 30,
+          "identifier": "HORIZON-CL5-2027-02-D3-15",
+          "title": "Production technologies for solar photovoltaics beyond the state-of-the-art (EUPI-PV Partnership)",
+          "score": 33,
+          "blocked": false,
+          "titleHits": [
+            "gunes enerjisi"
+          ],
+          "bodyHits": []
+        },
+        {
+          "rank": 32,
+          "identifier": "HORIZON-CL5-2027-02-D3-33",
+          "title": "Support to the SET Plan stakeholders’ groups in geothermal energy",
+          "score": 33,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "yenilenebilir enerji"
+          ]
+        },
+        {
+          "rank": 37,
+          "identifier": "HORIZON-CL5-2027-05-D4-06",
+          "title": "Thermal energy optimisation and waste heat recovery of high energy demand IT rooms in buildings or small edge data centres",
+          "score": 33,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "enerji verimliligi"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "v1",
+      "profile": "P2-kobi",
+      "label": "KOBİ (yenilenebilir enerji)",
+      "lang": "en",
+      "keywords": [
+        "renewable energy",
+        "solar",
+        "energy efficiency",
+        "wind energy",
+        "smart grid"
+      ],
+      "relevantTotal": 25,
+      "relevantInPool": 25,
+      "relevantTop10": 7,
+      "top10MeanScore": 87.2,
+      "medianScore": 0,
+      "gap": 87.2,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": true,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "HORIZON-BRIDGING-2027-01-12",
+          "title": "Large-Scale piloting of next-generation AI-driven digital platforms for a more affordable, secure and sustainable European energy system (IA) - Apply AI",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "renewable energy",
+            "energy efficiency",
+            "smart grid"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-16T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "HORIZON-CL4-2027-02-MAT-PROD-32-two-stage",
+          "title": "Efficient energy input from renewable sources and energy management in the process industries (IA) (Processes4Planet and Innovative Advanced Materials for the EU partnerships)",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "renewable energy",
+            "solar",
+            "energy efficiency"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-02T17:00:00.000Z",
+            "2027-09-02T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "HORIZON-CL5-2027-02-D3-07",
+          "title": "Concentrated solar thermal systems for decarbonising industrial processes",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "solar"
+          ],
+          "bodyHits": [
+            "renewable energy",
+            "energy efficiency"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-03-31T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "HORIZON-MISS-2027-04-CIT-01",
+          "title": "Innovative microgrids for improved energy system integration and efficiency in urban contexts",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "renewable energy",
+            "solar",
+            "energy efficiency"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-10-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "HORIZON-MISS-2027-07-CLIMA-CIT-CCRI-02",
+          "title": "Deploying innovative wastewater management, treatment and valorisation solutions in European cities and regions in the context of climate change",
+          "score": 100,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "renewable energy",
+            "solar",
+            "energy efficiency"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-22T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "LIFE-2027-CET-ENERCOMFACILITY",
+          "title": "European Energy Communities Facility",
+          "score": 100,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "renewable energy",
+            "solar",
+            "energy efficiency"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-03-02T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "ERASMUS-EDU-2027-CBHE-CROSS-REGIONAL",
+          "title": "Capacity Building in Higher Education: Cross-Regional",
+          "score": 68,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "renewable energy",
+            "energy efficiency"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-09T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "HORIZON-BRIDGING-2027-06-02",
+          "title": "Valorising Horizon project results via innovation ecosystems",
+          "score": 68,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "renewable energy",
+            "energy efficiency"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-16T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "HORIZON-CL5-2027-02-D3-08",
+          "title": "Co-funding Strategic Energy Technology (SET) Plan renewable fuel value chains at EU, national, regional, and local level",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "renewable energy",
+            "solar"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-03-31T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "HORIZON-CL5-2027-03-D5-14",
+          "title": "Onboard renewable energy solutions and energy saving measures to reduce the fuel consumption of ships by at least 55% (ZEWT Partnership)",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "renewable energy"
+          ],
+          "bodyHits": [
+            "energy efficiency"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-04-14T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "rank": 25,
+          "identifier": "HORIZON-CL4-2027-04-DATA-09",
+          "title": "Energy efficiency and sustainability of AI data processing in Data Centres (IA)",
+          "score": 33,
+          "blocked": false,
+          "titleHits": [
+            "energy efficiency"
+          ],
+          "bodyHits": []
+        },
+        {
+          "rank": 29,
+          "identifier": "HORIZON-CL5-2027-02-D3-10",
+          "title": "Renewable Energy Valleys in Africa to increase energy security and energy access in Africa",
+          "score": 33,
+          "blocked": false,
+          "titleHits": [
+            "renewable energy"
+          ],
+          "bodyHits": []
+        },
+        {
+          "rank": 30,
+          "identifier": "HORIZON-CL5-2027-02-D3-15",
+          "title": "Production technologies for solar photovoltaics beyond the state-of-the-art (EUPI-PV Partnership)",
+          "score": 33,
+          "blocked": false,
+          "titleHits": [
+            "solar"
+          ],
+          "bodyHits": []
+        },
+        {
+          "rank": 32,
+          "identifier": "HORIZON-CL5-2027-02-D3-33",
+          "title": "Support to the SET Plan stakeholders’ groups in geothermal energy",
+          "score": 33,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "renewable energy"
+          ]
+        },
+        {
+          "rank": 37,
+          "identifier": "HORIZON-CL5-2027-05-D4-06",
+          "title": "Thermal energy optimisation and waste heat recovery of high energy demand IT rooms in buildings or small edge data centres",
+          "score": 33,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "energy efficiency"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "v1",
+      "profile": "P3-belediye",
+      "label": "Belediye (iklim / şehir)",
+      "lang": "tr",
+      "keywords": [
+        "iklim",
+        "kentsel",
+        "sürdürülebilir şehirler",
+        "belediye",
+        "yeşil altyapı"
+      ],
+      "relevantTotal": 39,
+      "relevantInPool": 39,
+      "relevantTop10": 4,
+      "top10MeanScore": 71.2,
+      "medianScore": 0,
+      "gap": 71.2,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": false,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "HORIZON-CL6-2027-01-CIRCBIO-06",
+          "title": "Towards a Europe of Bioeconomy Places",
+          "score": 100,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "iklim",
+            "kentsel",
+            "belediye"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-22T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "ERASMUS-EDU-2027-CBHE-CROSS-REGIONAL",
+          "title": "Capacity Building in Higher Education: Cross-Regional",
+          "score": 68,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "iklim",
+            "kentsel"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-09T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "ERASMUS-EDU-2027-CBHE-REGION-2",
+          "title": "Capacity Building in Higher Education: Neighbourhood East",
+          "score": 68,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "iklim",
+            "kentsel"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-09T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "ERASMUS-EDU-2027-CBHE-REGION-3",
+          "title": "Capacity Building in Higher Education: South Mediterranean",
+          "score": 68,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "iklim",
+            "kentsel"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-09T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "HORIZON-BRIDGING-2027-04-03",
+          "title": "Bringing innovative climate preparedness and resilience solutions closer to the market",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "iklim"
+          ],
+          "bodyHits": [
+            "kentsel"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-16T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "HORIZON-CL2-2027-01-HERITAGE-06",
+          "title": "Future-proofing sustainable cultural tourism",
+          "score": 68,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "iklim",
+            "kentsel"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "HORIZON-CL2-2027-01-TRANSFO-01",
+          "title": "Impact of access to nature-positive environments in promoting social cohesion and reducing inequalities in urban and peri-urban settings",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "kentsel"
+          ],
+          "bodyHits": [
+            "iklim"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "HORIZON-CL5-2027-02-D3-10",
+          "title": "Renewable Energy Valleys in Africa to increase energy security and energy access in Africa",
+          "score": 68,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "iklim",
+            "kentsel"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-03-31T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "HORIZON-CL5-2027-03-D5-20",
+          "title": "Assessing the effect of airport operations on air quality and noise in nearby communities",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "iklim",
+            "kentsel"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-04-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "HORIZON-CL5-2027-06-D6-08",
+          "title": "Enhancing Mobility for All: affordable, reliable, and accessible multimodal transport for inclusive rural and urban connectivity – Societal Readiness pilot",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "kentsel"
+          ],
+          "bodyHits": [
+            "iklim"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-10-07T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "rank": 12,
+          "identifier": "HORIZON-CL6-2027-01-CIRCBIO-01-two-stage",
+          "title": "Deploying circular systemic solutions through living labs in cities and regions (Circular Cities and Regions Initiative topic)",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "iklim",
+            "kentsel"
+          ]
+        },
+        {
+          "rank": 13,
+          "identifier": "HORIZON-CL6-2027-01-CIRCBIO-02-two-stage",
+          "title": "Open topic: Using the Circular Cities and Regions Initiative to strengthen urban manufacturing in support of the Clean Industrial Deal",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [
+            "kentsel"
+          ],
+          "bodyHits": [
+            "iklim"
+          ]
+        },
+        {
+          "rank": 16,
+          "identifier": "HORIZON-CL6-2027-01-ZEROPOLLUTION-02",
+          "title": "Developing effective air quality planning strategies through innovative multi-scale modelling",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "iklim",
+            "kentsel"
+          ]
+        },
+        {
+          "rank": 17,
+          "identifier": "HORIZON-CL6-2027-02-CLIMATE-01-two-stage",
+          "title": "Open topic: Innovative solutions for the European Water Resilience Strategy",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "iklim",
+            "kentsel"
+          ]
+        },
+        {
+          "rank": 19,
+          "identifier": "HORIZON-CL6-2027-02-COMMUNITIES-02",
+          "title": "Empowering local urban food systems entrepreneurship and innovation",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [
+            "kentsel"
+          ],
+          "bodyHits": [
+            "iklim"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "v1",
+      "profile": "P3-belediye",
+      "label": "Belediye (iklim / şehir)",
+      "lang": "en",
+      "keywords": [
+        "climate",
+        "urban",
+        "sustainable cities",
+        "municipality",
+        "green infrastructure"
+      ],
+      "relevantTotal": 39,
+      "relevantInPool": 39,
+      "relevantTop10": 4,
+      "top10MeanScore": 68,
+      "medianScore": 0,
+      "gap": 68,
+      "scoredCalls": 474,
+      "blockedInTop10": 0,
+      "passed": false,
+      "top10": [
+        {
+          "rank": 1,
+          "identifier": "ERASMUS-EDU-2027-CBHE-CROSS-REGIONAL",
+          "title": "Capacity Building in Higher Education: Cross-Regional",
+          "score": 68,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "climate",
+            "urban"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-09T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 2,
+          "identifier": "ERASMUS-EDU-2027-CBHE-REGION-2",
+          "title": "Capacity Building in Higher Education: Neighbourhood East",
+          "score": 68,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "climate",
+            "urban"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-09T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 3,
+          "identifier": "ERASMUS-EDU-2027-CBHE-REGION-3",
+          "title": "Capacity Building in Higher Education: South Mediterranean",
+          "score": 68,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "climate",
+            "urban"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-09T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 4,
+          "identifier": "HORIZON-BRIDGING-2027-04-03",
+          "title": "Bringing innovative climate preparedness and resilience solutions closer to the market",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "climate"
+          ],
+          "bodyHits": [
+            "urban"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-02-16T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 5,
+          "identifier": "HORIZON-CL2-2027-01-HERITAGE-06",
+          "title": "Future-proofing sustainable cultural tourism",
+          "score": 68,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "climate",
+            "urban"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 6,
+          "identifier": "HORIZON-CL2-2027-01-TRANSFO-01",
+          "title": "Impact of access to nature-positive environments in promoting social cohesion and reducing inequalities in urban and peri-urban settings",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "urban"
+          ],
+          "bodyHits": [
+            "climate"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-23T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 7,
+          "identifier": "HORIZON-CL5-2027-02-D3-10",
+          "title": "Renewable Energy Valleys in Africa to increase energy security and energy access in Africa",
+          "score": 68,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "climate",
+            "urban"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-03-31T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 8,
+          "identifier": "HORIZON-CL5-2027-03-D5-20",
+          "title": "Assessing the effect of airport operations on air quality and noise in nearby communities",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "climate",
+            "urban"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-04-14T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 9,
+          "identifier": "HORIZON-CL5-2027-06-D6-08",
+          "title": "Enhancing Mobility for All: affordable, reliable, and accessible multimodal transport for inclusive rural and urban connectivity – Societal Readiness pilot",
+          "score": 68,
+          "relevant": true,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [
+            "urban"
+          ],
+          "bodyHits": [
+            "climate"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-10-07T17:00:00.000Z"
+          ]
+        },
+        {
+          "rank": 10,
+          "identifier": "HORIZON-CL6-2027-01-BIODIV-01",
+          "title": "Integrating Remote Sensing and in-situ observations of Biodiversity, towards a fully interoperable observation and data framework",
+          "score": 68,
+          "relevant": false,
+          "blocked": false,
+          "blockReasons": [],
+          "unknownCriteria": [
+            "country",
+            "applicantType",
+            "trl"
+          ],
+          "titleHits": [],
+          "bodyHits": [
+            "climate",
+            "urban"
+          ],
+          "knownWeight": 40,
+          "confident": false,
+          "deadlines": [
+            "2027-09-22T17:00:00.000Z"
+          ]
+        }
+      ],
+      "missedRelevant": [
+        {
+          "rank": 11,
+          "identifier": "HORIZON-CL6-2027-01-CIRCBIO-01-two-stage",
+          "title": "Deploying circular systemic solutions through living labs in cities and regions (Circular Cities and Regions Initiative topic)",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "climate",
+            "urban"
+          ]
+        },
+        {
+          "rank": 12,
+          "identifier": "HORIZON-CL6-2027-01-CIRCBIO-02-two-stage",
+          "title": "Open topic: Using the Circular Cities and Regions Initiative to strengthen urban manufacturing in support of the Clean Industrial Deal",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [
+            "urban"
+          ],
+          "bodyHits": [
+            "climate"
+          ]
+        },
+        {
+          "rank": 15,
+          "identifier": "HORIZON-CL6-2027-01-ZEROPOLLUTION-02",
+          "title": "Developing effective air quality planning strategies through innovative multi-scale modelling",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "climate",
+            "urban"
+          ]
+        },
+        {
+          "rank": 16,
+          "identifier": "HORIZON-CL6-2027-02-CLIMATE-01-two-stage",
+          "title": "Open topic: Innovative solutions for the European Water Resilience Strategy",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [],
+          "bodyHits": [
+            "climate",
+            "urban"
+          ]
+        },
+        {
+          "rank": 18,
+          "identifier": "HORIZON-CL6-2027-02-COMMUNITIES-02",
+          "title": "Empowering local urban food systems entrepreneurship and innovation",
+          "score": 68,
+          "blocked": false,
+          "titleHits": [
+            "urban"
+          ],
+          "bodyHits": [
+            "climate"
+          ]
+        }
+      ]
+    }
+  ]
+}

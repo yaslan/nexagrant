@@ -91,12 +91,18 @@ function startProbe(pauseFile: string): Promise<{ status: number | null; out: st
   });
 }
 
-async function waitForFile(path: string, timeoutMs: number): Promise<void> {
+/**
+ * Waits for `path`. Returns 'exited' at once when `exited()` turns true first: the probe ended
+ * before it wrote the file, so waiting out the timeout would only hold the locks for nothing.
+ */
+async function waitForFile(path: string, timeoutMs: number, exited: () => boolean): Promise<'ready' | 'exited'> {
   const deadline = Date.now() + timeoutMs;
   while (!existsSync(path)) {
+    if (exited()) return 'exited';
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${path}`);
     await sleep(50);
   }
+  return 'ready';
 }
 
 describe.skipIf(!HAS_DB)('NG-584: ' + SUITE, () => {
@@ -135,11 +141,24 @@ describe.skipIf(!HAS_DB)('NG-584: ' + SUITE, () => {
   it('keeps the positive read green when the sampled tenant rows are deleted after the pick', async () => {
     const pauseFile = join(workDir, 'pause');
     const probe = startProbe(pauseFile);
+    // Set when the probe process ends, whatever the reason: a probe that exits before the pick
+    // stage never writes pick.ready, and the wait below must notice that at once.
+    const state: { ended: boolean } = { ended: false };
+    probe.then(
+      () => (state.ended = true),
+      () => (state.ended = true)
+    );
 
     // This test races the pick, not the snapshot: release the snapshot stage at once (the probe
     // waits at it whenever the seam is set), then pause only at the pick stage.
     writeFileSync(`${pauseFile}.snapshot.go`, '');
-    await waitForFile(`${pauseFile}.pick.ready`, PAUSE_WAIT_MS);
+    const outcome = await waitForFile(`${pauseFile}.pick.ready`, PAUSE_WAIT_MS, () => state.ended);
+    if (outcome === 'exited') {
+      const early = await probe;
+      expect.fail(
+        `rls:verify exited (status ${early.status}) before the pick stage; no pick.ready was written.\n${early.out.slice(-2000)}`
+      );
+    }
     const sample = JSON.parse(readFileSync(`${pauseFile}.pick.ready`, 'utf8')) as { table: string; tenantId: string } | null;
     expect(sample, 'the probe picked a sample table').not.toBeNull();
     expect(sample, 'precondition: the forced sample is the race table for tenant A').toMatchObject({
