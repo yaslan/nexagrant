@@ -11,10 +11,11 @@ import tr from '../../messages/tr.json';
  * The badge used to be a static green "SEDIA Canlı API Bağlantısı Etkin" whatever happened, and
  * every failed `/api/cagrilar` request showed one sentence blaming the EU portal, including a
  * 429 from our own per-user limiter and a 400 for a bad parameter. The badge now follows the
- * last request and each failure has its own sentence.
+ * last request and each failure has its own sentence. Red is for SEDIA or the network alone
+ * (NG-639): our own 4xx and a plan refusal get a neutral badge.
  *
  * `/api/cagrilar` is answered by `page.route`, so each status is produced exactly. The real
- * route is not exercised here; the report covers that with a live run against a blocked SEDIA.
+ * route is not exercised here (tests/e2e/ng639-plan-feature-lock.spec.ts asks it); the report covers that with a live run against a blocked SEDIA.
  */
 
 const SHOTS = shotsDir('TASK-MUSBZX8ROL52A-screenshots');
@@ -120,7 +121,8 @@ test.describe('calls page — SEDIA badge and error text follow the real request
     await stubCalls(page, status(429, { success: false, error: 'rate_limited' }, { 'Retry-After': '42' }));
     await openCalls(page);
 
-    await expect(badge(page)).toHaveAttribute('data-state', 'failed', { timeout: 30_000 });
+    await expect(badge(page)).toHaveAttribute('data-state', 'notShown', { timeout: 30_000 });
+    await expect(badge(page)).toHaveText(T.callListNotShown);
     await expect(loadError(page)).toHaveText(T.loadErrors.rateLimited.replace('{seconds}', '42'));
     await expect(loadError(page)).not.toContainText('SEDIA');
     await page.screenshot({ path: `${SHOTS}/03-error-429.png` });
@@ -130,7 +132,8 @@ test.describe('calls page — SEDIA badge and error text follow the real request
     await stubCalls(page, status(400, { success: false, error: 'invalid_limit' }));
     await openCalls(page);
 
-    await expect(badge(page)).toHaveAttribute('data-state', 'failed', { timeout: 30_000 });
+    await expect(badge(page)).toHaveAttribute('data-state', 'notShown', { timeout: 30_000 });
+    await expect(badge(page)).toHaveText(T.callListNotShown);
     await expect(loadError(page)).toHaveText(T.loadErrors.badRequest);
     await expect(loadError(page)).not.toContainText('SEDIA');
     await page.screenshot({ path: `${SHOTS}/04-error-400.png` });

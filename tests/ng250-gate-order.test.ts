@@ -22,7 +22,11 @@ const h = vi.hoisted(() => ({
   role: 'TENANT_OWNER',
   m1Status: 'ON' as string | null,
   sub: null as Record<string, unknown> | null,
-  platform: { planId: 'ultra', allowedModules: ['M1', 'M2', 'M3', 'M5'] } as { planId: string; allowedModules: string[] },
+  platform: { planId: 'ultra', allowedModules: ['M1', 'M2', 'M3', 'M5'] } as {
+    planId: string;
+    allowedModules: string[];
+    moduleLimits?: Record<string, { partnerSearchPerMonth?: number; readOnly?: boolean }>;
+  },
   calls: { reads: 0, quota: 0 },
 }));
 
@@ -170,10 +174,24 @@ describe('NG-250 r7: a closed module answers as the module door, before the plan
 describe('NG-250 r7: the plan gate answers only the caller both doors let on, before any read', () => {
   it.each(ROUTES)('%s — TENANT_OWNER, trial ended → NG_FEATURE_NOT_IN_PLAN, nothing read, no quota unit', async (_p, call) => {
     h.sub = ENDED;
+    // Discover's limited M1: the module door lets the caller on, the platform plan does not sell
+    // partner search (NG-639), so the plan gate is the one that refuses.
+    h.platform = {
+      planId: 'free',
+      allowedModules: ['M1', 'M5'],
+      moduleLimits: { M1: { partnerSearchPerMonth: 10, readOnly: true } },
+    };
     const res = await call();
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ error: 'Forbidden', code: 'NG_FEATURE_NOT_IN_PLAN', feature: 'partner_search' });
     expect(h.calls).toEqual({ reads: 0, quota: 0 });
+  });
+
+  it.each(ROUTES)('%s — TENANT_OWNER, trial ended, platform plan Ultra → 200 (NG-639)', async (_p, call) => {
+    h.sub = ENDED;
+    const res = await call();
+    expect(res.status).toBe(200);
+    expect(h.calls.reads).toBeGreaterThan(0);
   });
 
   it.each(ROUTES)('%s — TENANT_OWNER, trial running → 200 (control)', async (_p, call) => {

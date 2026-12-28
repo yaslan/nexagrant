@@ -17,6 +17,7 @@ import 'dotenv/config';
 import { SediaAdapter } from '../src/lib/adapters/sedia';
 import { EurostarsAdapter } from '../src/lib/adapters/eurostars';
 import { TubitakAdapter } from '../src/lib/adapters/tubitak';
+import { K1_FETCH_RETRY } from '../src/lib/adapters/fetch-retry';
 import type { AdapterResult, BaseTopic } from '../src/lib/adapters/schemas/common';
 import { syncK1Topics } from '../src/lib/jobs/tasks/k1-daily-calls';
 
@@ -34,9 +35,9 @@ async function main() {
 
   const started = Date.now();
   const [sedia, eurostars, tubitak] = await Promise.all([
-    new SediaAdapter().fetchSediaTopics(maxPages ? { maxPages } : {}),
-    new EurostarsAdapter().fetchEurostarsTopics(),
-    new TubitakAdapter().fetchTubitakTopics(),
+    new SediaAdapter().fetchSediaTopics({ ...K1_FETCH_RETRY, ...(maxPages ? { maxPages } : {}) }),
+    new EurostarsAdapter().fetchEurostarsTopics(K1_FETCH_RETRY),
+    new TubitakAdapter().fetchTubitakTopics(K1_FETCH_RETRY),
   ]);
   const fetchMs = Date.now() - started;
 
