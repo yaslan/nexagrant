@@ -36,3 +36,27 @@ export function parseLongDate(day: string, month: string, year: string): string 
   );
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
+
+/**
+ * One call entered by hand from an official notice (NG-652, option E).
+ *
+ * The deadline must carry an explicit clock time AND an offset (or `Z`): the
+ * scraper's 17:00Z guess is not allowed here, so a missing hour is a rejected
+ * entry, never an invented one. `sourceUrl` must be the official page the
+ * operator copied the dates from, over https.
+ */
+export const ManualEurostarsCallSchema = z.object({
+  callNumber: z.number().int().positive(),
+  deadlineAt: z
+    .string()
+    .regex(
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/,
+      'deadlineAt must be ISO-8601 with an explicit time and offset, e.g. 2026-09-10T14:00:00+02:00'
+    )
+    .refine((v) => !Number.isNaN(Date.parse(v)), 'deadlineAt is not a valid date'),
+  sourceUrl: z
+    .string()
+    .url()
+    .refine((u) => u.startsWith('https://'), 'sourceUrl must be https'),
+});
+export type ManualEurostarsCall = z.infer<typeof ManualEurostarsCallSchema>;

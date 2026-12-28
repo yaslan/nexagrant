@@ -142,6 +142,7 @@ pnpm jobs:enqueue -- agency-monthly-report --period 2026-11   # bir işi elle ku
 - `JOBS_CRON_ENABLED` boşsa üretim dışında açıktır; `false` cron'ları kapatır, elle eklenenler yine koşar.
 - Aynı veritabanına birden çok işçi bağlanabilir; her cron tıkı yine bir kez koşar.
 - Bazı işlerin doğrudan betiği de var: `pnpm jobs:k1`, `pnpm jobs:k2 -- --month 2026-09`, `pnpm jobs:partner-search`.
+- Eurostars kaynağı engelli olduğunda (NG-652) çağrılar elle girilir: resmî duyurudan `callNumber`, `deadlineAt` (saat ve ofsetiyle, örn. `2026-09-10T14:00:00+02:00`) ve `sourceUrl` (https) ile bir JSON dizisi hazırlayın; `pnpm jobs:eurostars-manual -- --file scripts/eurostars-manual.example.json --dry-run` önce doğrular, sonra `--dry-run`'sız koşun. Dosyada tek bir hatalı kayıt varsa hiçbir şey yazılmaz.
 
 ### Elle kurulmuş fabrika-postgres'i compose'a devretme
 
