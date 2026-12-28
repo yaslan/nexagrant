@@ -86,8 +86,11 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [rowFailures, setRowFailures] = useState<Record<string, CallFitFailure>>({});
   // One live notice for an opening: what happened and how many checks are left (NG-630 E-1). `remaining` is null when unlimited.
-  const [notice, setNotice] = useState<{ kind: 'charged' | 'notCharged'; remaining: number | null } | null>(null);
+  // `opened` is used after a network error when a later list read shows the row open: whether a check was used is not known then, so no charge is claimed.
+  const [notice, setNotice] = useState<{ kind: 'charged' | 'notCharged' | 'opened'; remaining: number | null } | null>(null);
   const renewalRef = useRef(false);
+  // A month rollover that came while an opening was in flight; the opening runs the refresh when it ends (NG-630 Ö-B).
+  const renewalDueRef = useRef(false);
   // The row whose check the notice is about; the notice also shows beside that row (NG-630 A-4).
   const [lastOpenedId, setLastOpenedId] = useState<string | null>(null);
   // Set after an opening so the opened row takes the keyboard focus (its button is gone) (NG-630 A-3).
@@ -141,14 +144,27 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
   }, [applyFirst]);
 
   // The month can roll over while the page stays open: once `renewsAt` has passed, one GET of the list when the
-  // tab or window is back. No polling, no POST (NG-630 Ö-1).
+  // tab or window is back. No polling, no POST (NG-630 Ö-1). The list goes back to page 1 (accepted).
   const renewsAt = allowance?.renewsAt ?? null;
   const refreshAfterRenewal = useCallback(async () => {
     if (renewalRef.current) return;
+    if (openingRef.current !== null) {
+      renewalDueRef.current = true;
+      return;
+    }
     renewalRef.current = true;
-    const result = await fetchListPage(1);
+    // Two reads at most. If an opening finished while a read was on its way, that read may hold the allowance from
+    // before the opening, so it is dropped and the list is read once more.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const epoch = allowanceEpochRef.current;
+      const result = await fetchListPage(1);
+      if (!result.ok) break;
+      if (allowanceEpochRef.current === epoch) {
+        applyFirst(result.body);
+        break;
+      }
+    }
     renewalRef.current = false;
-    if (result.ok) applyFirst(result.body);
   }, [applyFirst]);
 
   useEffect(() => {
@@ -156,6 +172,8 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
     const onBack = () => {
       if (document.visibilityState !== 'visible') return;
       if (Date.parse(renewsAt) > Date.now()) return;
+      // Only these two events trigger it. A tab that stays focused across midnight of renewsAt is not re-read
+      // until the user comes back to it: no timer by design (NG-630 Ö-C).
       void refreshAfterRenewal();
     };
     window.addEventListener('focus', onBack);
@@ -167,14 +185,32 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
   }, [renewsAt, refreshAfterRenewal]);
 
   // After a network error the server may already have written the opening. One GET of page 1 brings the allowance
-  // and that row up to date. The POST is never sent again, and the row's failure message stays (NG-630 notes a).
+  // and that row up to date. The POST is never sent again. If the row now reads open, its failure message goes and
+  // the notice says it is open (NG-630 Ö-A). If it is still locked or the GET fails, the message stays. A read that
+  // was on its way when another opening finished is dropped and read once more (NG-630 Ö-B).
   async function refreshAfterUnknownOpening(identifier: string) {
-    const result = await fetchListPage(1);
-    if (!result.ok) return;
-    const fresh = result.body.items.find((row) => row.identifier === identifier);
-    allowanceEpochRef.current += 1;
-    setAllowance(result.body.allowance);
-    if (fresh) setRows((prev) => withOpenedRow(prev, fresh));
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const epoch = allowanceEpochRef.current;
+      const result = await fetchListPage(1);
+      if (!result.ok) return;
+      if (allowanceEpochRef.current !== epoch) continue;
+      const fresh = result.body.items.find((row) => row.identifier === identifier);
+      allowanceEpochRef.current += 1;
+      setAllowance(result.body.allowance);
+      if (fresh) setRows((prev) => withOpenedRow(prev, fresh));
+      if (fresh && !fresh.locked) {
+        setRowFailures((prev) => {
+          const next = { ...prev };
+          delete next[identifier];
+          return next;
+        });
+        setLastOpenedId(identifier);
+        setFocusId(identifier);
+        const left = allowanceView(result.body.allowance);
+        setNotice({ kind: 'opened', remaining: left.unlimited ? null : left.remaining });
+      }
+      return;
+    }
   }
 
   async function loadMore() {
@@ -239,6 +275,10 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
     } finally {
       openingRef.current = null;
       setOpeningId(null);
+      if (renewalDueRef.current) {
+        renewalDueRef.current = false;
+        void refreshAfterRenewal();
+      }
     }
   }
 

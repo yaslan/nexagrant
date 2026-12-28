@@ -2681,7 +2681,9 @@
       "charged": "Bu açılış bu ayki 1 kontrol hakkınızı kullandı.",
       "notCharged": "Bu çağrı bu ay zaten açıldığı için hak kullanılmadı.",
       "chargedRemaining": "Bu açılış bu ayki 1 kontrol hakkınızı kullandı. Kalan hak: {remaining}.",
-      "notChargedRemaining": "Bu çağrı bu ay zaten açıldığı için hak kullanılmadı. Kalan hak: {remaining}."
+      "notChargedRemaining": "Bu çağrı bu ay zaten açıldığı için hak kullanılmadı. Kalan hak: {remaining}.",
+      "opened": "Çağrı açıldı.",
+      "openedRemaining": "Çağrı açıldı. Kalan hak: {remaining}."
     },
     "error": {
       "listTitle": "Çağrı listesi yüklenemedi.",

@@ -2681,7 +2681,9 @@
       "charged": "This opening used one of this month's checks.",
       "notCharged": "No check was used: this call was already opened this month.",
       "chargedRemaining": "This opening used one of this month's checks. Checks left: {remaining}.",
-      "notChargedRemaining": "No check was used: this call was already opened this month. Checks left: {remaining}."
+      "notChargedRemaining": "No check was used: this call was already opened this month. Checks left: {remaining}.",
+      "opened": "The call is open.",
+      "openedRemaining": "The call is open. Checks left: {remaining}."
     },
     "error": {
       "listTitle": "The call list could not be loaded.",
