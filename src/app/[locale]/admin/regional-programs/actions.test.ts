@@ -40,7 +40,7 @@ describe('regional-programs admin actions', () => {
     auth.requirePlatformAdmin.mockRejectedValue(new Error('PLATFORM_ADMIN_REQUIRED'));
     await expect(listRegionalProgramsAction()).rejects.toThrow('PLATFORM_ADMIN_REQUIRED');
     await expect(addRegionalProvinceAction({ programId: 'rp_1', province: 'Rize' })).rejects.toThrow();
-    await expect(removeRegionalProvinceAction({ province: 'Rize' })).rejects.toThrow();
+    await expect(removeRegionalProvinceAction({ programId: 'rp_1', province: 'Rize' })).rejects.toThrow();
     await expect(setRegionalLinkAction(link)).rejects.toThrow();
     await expect(setRegionalPublishedAction({ programId: 'rp_1', published: true })).rejects.toThrow();
     await expect(bulkRouteRegionalProgramAction({ programId: 'rp_1', targetTenantId: 't', overwrite: false, apply: true })).rejects.toThrow();
@@ -51,11 +51,12 @@ describe('regional-programs admin actions', () => {
   test('add and remove pass the admin id as actor; malformed input never reaches the store', async () => {
     await addRegionalProvinceAction({ programId: 'rp_1', province: 'Rize' });
     expect(store.addProvinceToProgram).toHaveBeenCalledWith({ programId: 'rp_1', province: 'Rize' }, 'admin_1');
-    await removeRegionalProvinceAction({ province: 'Rize' });
-    expect(store.removeProvinceFromProgram).toHaveBeenCalledWith({ province: 'Rize' }, 'admin_1');
+    await removeRegionalProvinceAction({ programId: 'rp_1', province: 'Rize' });
+    expect(store.removeProvinceFromProgram).toHaveBeenCalledWith({ programId: 'rp_1', province: 'Rize' }, 'admin_1');
 
     expect(await addRegionalProvinceAction({ programId: '', province: 'Rize' })).toEqual({ ok: false, error: 'invalid_input' });
-    expect(await removeRegionalProvinceAction({ province: 5 })).toEqual({ ok: false, error: 'invalid_input' });
+    expect(await removeRegionalProvinceAction({ province: 'Rize' })).toEqual({ ok: false, error: 'invalid_input' });
+    expect(await removeRegionalProvinceAction({ programId: 'rp_1', province: 5 })).toEqual({ ok: false, error: 'invalid_input' });
     expect(store.addProvinceToProgram).toHaveBeenCalledTimes(1);
     expect(store.removeProvinceFromProgram).toHaveBeenCalledTimes(1);
   });
@@ -68,10 +69,21 @@ describe('regional-programs admin actions', () => {
         officialUrl: link.officialUrl,
         verifiedAt: new Date(Date.UTC(2026, 11, 28)),
         verifiedHttpStatus: 200,
-        verificationNote: null,
+        // No note in the request: the store keeps the stored note (NG-637 Ö-1). The page always sends one.
+        verificationNote: undefined,
       },
       'admin_1'
     );
+  });
+
+  test('the note is sent as typed: an empty note clears it, an omitted note is left for the store to keep (NG-637 Ö-1)', async () => {
+    await setRegionalLinkAction({ ...link, note: '  Yeni not  ' });
+    expect(store.setRegionalProgramLink).toHaveBeenLastCalledWith(expect.objectContaining({ verificationNote: 'Yeni not' }), 'admin_1');
+    await setRegionalLinkAction({ ...link, note: '' });
+    expect(store.setRegionalProgramLink).toHaveBeenLastCalledWith(expect.objectContaining({ verificationNote: null }), 'admin_1');
+    await setRegionalLinkAction(link);
+    const [sent] = store.setRegionalProgramLink.mock.lastCall as unknown as [{ verificationNote?: unknown }];
+    expect(sent.verificationNote).toBeUndefined();
   });
 
   test('a future verification date is refused on the server, before the store', async () => {
@@ -104,5 +116,23 @@ describe('regional-programs admin actions', () => {
       error: 'invalid_input',
     });
     expect(store.bulkRouteRegionalProgram).toHaveBeenCalledTimes(1);
+  });
+
+  test('bulk apply must carry the previewed plan; the plan is validated and handed to the store for comparison only (NG-637 Ö-2)', async () => {
+    const shown = { empty: ['Zonguldak'], alreadyRouted: [{ province: 'Bartın', tenantId: 't_b', same: false }] };
+    expect(await bulkRouteRegionalProgramAction({ programId: 'rp_1', targetTenantId: 't_1', overwrite: true, apply: true })).toEqual({
+      ok: false,
+      error: 'invalid_input',
+    });
+    expect(
+      await bulkRouteRegionalProgramAction({ programId: 'rp_1', targetTenantId: 't_1', overwrite: true, apply: true, expected: { empty: [5], alreadyRouted: [] } })
+    ).toEqual({ ok: false, error: 'invalid_input' });
+    expect(store.bulkRouteRegionalProgram).not.toHaveBeenCalled();
+
+    await bulkRouteRegionalProgramAction({ programId: 'rp_1', targetTenantId: 't_1', overwrite: true, apply: true, expected: shown });
+    expect(store.bulkRouteRegionalProgram).toHaveBeenCalledWith(
+      { programId: 'rp_1', targetTenantId: 't_1', overwrite: true, apply: true, expected: shown },
+      'admin_1'
+    );
   });
 });

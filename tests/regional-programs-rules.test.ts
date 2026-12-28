@@ -1,9 +1,39 @@
 import { describe, expect, test } from 'vitest';
 import { REGIONAL_PROGRAM_SEED } from '../prisma/regional-programs-seed';
 import { TR_PROVINCES } from '@/lib/readiness/provinces';
-import { canPublish, isVerifiedStatus, planBulkRoute, validateOfficialUrl } from '@/lib/regional-programs/rules';
+import { canPublish, isVerifiedStatus, isWriteConflict, planBulkRoute, samePreview, validateOfficialUrl } from '@/lib/regional-programs/rules';
 
 /** NG-635: pure rules and the seed data invariants (no database). */
+
+describe('isWriteConflict (NG-637 N-2)', () => {
+  test('the measured Prisma P2034 deadlock error is a write conflict', () => {
+    expect(isWriteConflict({ name: 'PrismaClientKnownRequestError', code: 'P2034', meta: { driverAdapterError: { cause: { originalCode: '40P01' } } } })).toBe(true);
+  });
+
+  test('other errors, unique violations included, are not write conflicts', () => {
+    expect(isWriteConflict({ code: 'P2002' })).toBe(false);
+    expect(isWriteConflict(new Error('boom'))).toBe(false);
+    expect(isWriteConflict(null)).toBe(false);
+  });
+});
+
+describe('samePreview (NG-637 Ö-2)', () => {
+  const shown = { empty: ['Bolu', 'Zonguldak'], alreadyRouted: [{ province: 'Bartın', tenantId: 't_b', same: false }] };
+
+  test('the same plan in another order is the same plan', () => {
+    expect(samePreview(shown, { empty: ['Zonguldak', 'Bolu'], alreadyRouted: [...shown.alreadyRouted] })).toBe(true);
+  });
+
+  test('a province that got a route since the preview makes the plan different', () => {
+    const moved = { empty: ['Bolu'], alreadyRouted: [{ province: 'Bartın', tenantId: 't_b', same: false }, { province: 'Zonguldak', tenantId: 't_c', same: false }] };
+    expect(samePreview(shown, moved)).toBe(false);
+  });
+
+  test('a route moved to another consultancy, or to the target itself, is a different plan', () => {
+    expect(samePreview(shown, { empty: shown.empty, alreadyRouted: [{ province: 'Bartın', tenantId: 't_x', same: false }] })).toBe(false);
+    expect(samePreview(shown, { empty: shown.empty, alreadyRouted: [{ province: 'Bartın', tenantId: 't_b', same: true }] })).toBe(false);
+  });
+});
 
 describe('validateOfficialUrl', () => {
   test('accepts an https address and returns its normalised form', () => {

@@ -49,9 +49,18 @@ export default function BulkRouteForm({ programs, tenants }: { programs: BulkPro
   const run = (apply: boolean) => {
     startTransition(async () => {
       try {
-        const res = await bulkRouteRegionalProgramAction({ programId, targetTenantId: tenantId, overwrite, apply });
+        // NG-637 Ö-2: the apply sends the plan on screen; the server compares it with the plan it computes.
+        const res = await bulkRouteRegionalProgramAction({
+          programId,
+          targetTenantId: tenantId,
+          overwrite,
+          apply,
+          ...(apply && preview ? { expected: preview } : {}),
+        });
         if (!res.ok) {
           setFeedback({ kind: 'error', text: t(res.error === 'invalid_input' ? 'bulk_error_invalid' : res.error === 'tenant_ineligible' ? 'bulk_error_tenant_ineligible' : res.error === 'tenant_not_found' ? 'bulk_error_tenant_not_found' : res.error === 'concurrent_change' ? 'bulk_error_concurrent_change' : 'bulk_error_program') });
+          // NG-637 N-3: after a failure the shown preview is stale; it is dropped together with its approve button.
+          setPreview(null);
           return;
         }
         if (apply) {
@@ -62,6 +71,7 @@ export default function BulkRouteForm({ programs, tenants }: { programs: BulkPro
           setPreview(res.value.preview);
         }
       } catch {
+        setPreview(null);
         setFeedback({ kind: 'error', text: t('bulk_error_generic') });
       }
     });

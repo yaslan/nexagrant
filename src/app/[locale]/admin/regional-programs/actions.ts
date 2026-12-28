@@ -26,7 +26,7 @@ const idSchema = z.string().min(1).max(64);
 const provinceSchema = z.string().min(1).max(40);
 
 const addSchema = z.object({ programId: idSchema, province: provinceSchema });
-const removeSchema = z.object({ province: provinceSchema });
+const removeSchema = z.object({ programId: idSchema, province: provinceSchema });
 const linkSchema = z.object({
   programId: idSchema,
   officialUrl: z.string().trim().min(1).max(2048),
@@ -36,7 +36,20 @@ const linkSchema = z.object({
   note: z.string().trim().max(500).optional(),
 });
 const publishSchema = z.object({ programId: idSchema, published: z.boolean() });
-const bulkSchema = z.object({ programId: idSchema, targetTenantId: idSchema, overwrite: z.boolean(), apply: z.boolean() });
+/** Onaylanan önizleme (NG-637 Ö-2): ekranda gösterilen iller ve o anki yönlendirme sahipleri. */
+const previewSchema = z.object({
+  empty: z.array(provinceSchema).max(81),
+  alreadyRouted: z.array(z.object({ province: provinceSchema, tenantId: idSchema, same: z.boolean() })).max(81),
+});
+const bulkSchema = z
+  .object({ programId: idSchema, targetTenantId: idSchema, overwrite: z.boolean(), apply: z.boolean(), expected: previewSchema.optional() })
+  .refine((v) => !v.apply || v.expected !== undefined, { message: 'expected_required', path: ['expected'] });
+
+/** Not alanı (NG-637 Ö-1): gönderilmediyse undefined (mevcut korunur); boşsa null (bilerek silinir). */
+function noteOf(note: string | undefined): string | null | undefined {
+  if (note === undefined) return undefined;
+  return note === '' ? null : note;
+}
 
 export async function listRegionalProgramsAction(): Promise<RegionalProgramView[]> {
   await requirePlatformAdmin();
@@ -69,7 +82,7 @@ export async function setRegionalLinkAction(input: unknown): Promise<AdminResult
       officialUrl: parsed.data.officialUrl,
       verifiedAt: date.date,
       verifiedHttpStatus: parsed.data.declaredHttpStatus,
-      verificationNote: parsed.data.note ?? null,
+      verificationNote: noteOf(parsed.data.note),
     },
     userId
   );

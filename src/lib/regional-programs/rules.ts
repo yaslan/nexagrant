@@ -34,6 +34,18 @@ export function isVerifiedStatus(status: number): boolean {
   return status === VERIFIED_HTTP_STATUS;
 }
 
+/** İki önizleme aynı mı? Sıra önemsiz; il, hedef ve durum karşılaştırılır (NG-637 Ö-2). */
+export function samePreview(a: BulkRoutePreview, b: BulkRoutePreview): boolean {
+  const norm = (p: BulkRoutePreview) =>
+    JSON.stringify({
+      empty: [...p.empty].sort(),
+      alreadyRouted: p.alreadyRouted
+        .map((r) => ({ province: r.province, tenantId: r.tenantId, same: r.same }))
+        .sort((x, y) => (x.province < y.province ? -1 : x.province > y.province ? 1 : 0)),
+    });
+  return norm(a) === norm(b);
+}
+
 export interface ActiveRouteRef {
   province: string;
   tenantId: string;
@@ -72,4 +84,13 @@ export function planBulkRoute(
     if (overwrite && !same) writes.push({ province, fromTenantId: current });
   }
   return { preview: { empty, alreadyRouted }, writes };
+}
+
+/**
+ * Prisma reports a deadlock (Postgres 40P01) or a serialization conflict as P2034 "write conflict or deadlock".
+ * The transaction is rolled back, so nothing was written; it is a concurrent change (NG-637 N-2, measured:
+ * code P2034, driverAdapterError.cause.originalCode 40P01, kind TransactionWriteConflict).
+ */
+export function isWriteConflict(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'P2034';
 }

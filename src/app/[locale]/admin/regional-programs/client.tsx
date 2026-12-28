@@ -48,6 +48,7 @@ export default function RegionalProgramsClient({ programs, provinces, unmapped, 
   const t = useTranslations('adminRegionalPrograms');
   const ownerOf = new Map<string, RegionalProgramView>();
   for (const p of programs) for (const prov of p.provinces) ownerOf.set(prov, p);
+  const programById = new Map<string, RegionalProgramView>(programs.map((p) => [p.id, p]));
   const mappedCount = provinces.length - unmapped.length;
 
   return (
@@ -68,7 +69,7 @@ export default function RegionalProgramsClient({ programs, provinces, unmapped, 
 
       <div className="grid gap-4 md:grid-cols-2">
         {programs.map((p) => (
-          <AgencyCard key={p.id} program={p} provinces={provinces} ownerOf={ownerOf} todayUtc={todayUtc} />
+          <AgencyCard key={p.id} program={p} provinces={provinces} ownerOf={ownerOf} programById={programById} todayUtc={todayUtc} />
         ))}
       </div>
     </div>
@@ -79,11 +80,13 @@ function AgencyCard({
   program,
   provinces,
   ownerOf,
+  programById,
   todayUtc,
 }: {
   program: RegionalProgramView;
   provinces: readonly string[];
   ownerOf: Map<string, RegionalProgramView>;
+  programById: Map<string, RegionalProgramView>;
   todayUtc: string;
 }) {
   const t = useTranslations('adminRegionalPrograms');
@@ -95,16 +98,18 @@ function AgencyCard({
   const [url, setUrl] = useState(program.officialUrl ?? '');
   const [verifiedDate, setVerifiedDate] = useState(dateOnly(program.lastVerifiedAt) ?? todayUtc);
   const [declared, setDeclared] = useState(false);
-  const [note, setNote] = useState('');
+  // NG-637 Ö-1: starts with the stored note, so a save that only changes the date sends it back unchanged.
+  const [note, setNote] = useState(program.verificationNote ?? '');
 
   const label = agencyLabel(program);
   const canPublish = program.officialUrl !== null && program.lastVerifiedAt !== null;
   const changedAt = formatUtc(program.updatedAt);
   const lastVerified = dateOnly(program.lastVerifiedAt);
 
+  // NG-637 N-4: any agency of the list, also one with no province (ownerOf only knows agencies that have one).
   const programLabelById = (id: string): string | null => {
-    for (const other of ownerOf.values()) if (other.id === id) return agencyLabel(other);
-    return null;
+    const other = programById.get(id);
+    return other ? agencyLabel(other) : null;
   };
 
   const errorText = (res: Extract<AdminResult<unknown>, { ok: false }>, province?: string): string => {
@@ -148,7 +153,7 @@ function AgencyCard({
     if (!removeCandidate) return;
     const province = removeCandidate;
     run(
-      () => removeRegionalProvinceAction({ province }),
+      () => removeRegionalProvinceAction({ programId: program.id, province }),
       () => {
         setRemoveCandidate(null);
         return t('saved_province_removed', { province, agency: label });
@@ -158,18 +163,13 @@ function AgencyCard({
   };
 
   const saveLink = () => {
+    // Emptying the note field is how a note is cleared on purpose; the server keeps nothing it was not sent.
+    const sent = note.trim();
     run(
-      () =>
-        setRegionalLinkAction({
-          programId: program.id,
-          officialUrl: url,
-          verifiedDate,
-          declaredHttpStatus: 200,
-          note: note.trim() === '' ? undefined : note,
-        }),
+      () => setRegionalLinkAction({ programId: program.id, officialUrl: url, verifiedDate, declaredHttpStatus: 200, note: sent }),
       () => {
         setDeclared(false);
-        setNote('');
+        setNote(sent);
         return t('saved_link', { agency: label });
       }
     );
