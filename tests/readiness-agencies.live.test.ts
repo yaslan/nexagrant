@@ -44,7 +44,7 @@ else if (RLS_URL && !HAS_DB) skipOrFailInCi(SUITE, 'Postgres is unreachable');
 if (HAS_DB) await assertRlsSubjectRole(prisma, SUITE);
 
 /** tests/regional-programs.live.test.ts borrows these two from their agency while it runs. */
-const BORROWED_ELSEWHERE = ['Bolu', 'Sinop'];
+const BORROWED_ELSEWHERE = ['Kocaeli', 'Balıkesir'];
 const answers: ReadinessAnswers = Object.fromEntries(READINESS_QUESTIONS.map((q) => [q.id, 2 as const]));
 class Rollback extends Error {}
 

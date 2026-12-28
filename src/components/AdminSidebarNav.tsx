@@ -22,7 +22,8 @@ import {
   Route,
   Users,
   BarChart3,
-  Database
+  Database,
+  Landmark
 } from 'lucide-react';
 import type { ModuleCounts } from '@/lib/modules/registry';
 
@@ -130,6 +131,15 @@ export default function AdminSidebarNav({ locale, moduleCounts }: AdminSidebarNa
       desc: tPartnerSearch('navDesc'),
       icon: Network,
       badge: 'PS',
+    },
+    {
+      // NG-637: the 26 development agencies, their provinces and public support links.
+      key: 'regional-programs',
+      href: `/${locale}/admin/regional-programs`,
+      label: t('regionalProgramsLabel'),
+      desc: t('regionalProgramsDesc'),
+      icon: Landmark,
+      badge: 'RP',
     },
     {
       // NG-457: the import console the consortium "Aday Bul" message sends a platform admin to.

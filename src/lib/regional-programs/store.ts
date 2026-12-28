@@ -17,13 +17,14 @@ import {
   type SetPublishedInput,
 } from '@/core/contracts/regional-programs';
 import { eligibleTenant, lockTenantRows } from '@/lib/leads/province-route';
-import { canPublish, isVerifiedStatus, planBulkRoute, validateOfficialUrl } from './rules';
+import { canPublish, isVerifiedStatus, isWriteConflict, planBulkRoute, samePreview, validateOfficialUrl } from './rules';
 
 /**
  * NG-635 — bölgesel programlar (kalkınma ajansları) ve il eşlemesi. Platform verisi: her erişim
  * `withSystemScopeOn('platform-admin')` içinde (tablonun tek RLS politikası `system_scope`).
  * Çağıran `requirePlatformAdmin()` geçmiş olmalı. Her değişiklik, denetim satırıyla AYNI işlemde
- * yazılır (eski ve yeni değer). Denetim satırı yalnız ajans/il/kiracı kimlikleri taşır, kişisel veri yok.
+ * yazılır (eski ve yeni değer). Denetim satırı ajans/il/kiracı kimliklerinin yanında doğrulama notunu da taşır:
+ * not serbest metindir (yönetici yazar, en çok 500 karakter), bu yüzden kişisel veri girilmemeli; sistem denetlemez.
  */
 
 type ProgramRecord = Prisma.RegionalProgramGetPayload<{ include: { provinces: { select: { province: true } } } }>;
@@ -130,13 +131,11 @@ export async function removeProvinceFromProgram(
   const province = parseProvince(input.province);
   if (!province) return { ok: false, error: 'province_invalid' };
   return withSystemScopeOn(db, 'platform-admin', 'regional-program.province.remove', async (tx): Promise<RegionalProgramResult<RegionalProgramRow>> => {
-    const mapping = await tx.regionalProgramProvince.findUnique({ where: { province }, select: { programId: true } });
-    if (!mapping) return { ok: false, error: 'province_not_mapped' };
-    const program = await loadProgram(tx, mapping.programId);
-    if (!program) return { ok: false, error: 'program_not_found', programId: mapping.programId };
-    // Conditional on the agency read above (NG-638 E-2): another admin may have moved this province
-    // between the read and this delete. Then the row is not ours and nothing is removed.
-    // The program id is the primary key of the row loadProgram just read; checked anyway so the where never loses it.
+    const program = await loadProgram(tx, input.programId);
+    if (!program) return { ok: false, error: 'program_not_found', programId: input.programId };
+    // NG-637 E-1: the admin named this agency. A province moved to another agency since the page was drawn is not
+    // removed from it: the delete is conditional on the named agency, in this same transaction (a concurrent move
+    // makes it wait, then count 0). The program id is the primary key of the row loadProgram just read.
     const programId = requireActionId(program.id, 'programId');
     const removed = await tx.regionalProgramProvince.deleteMany({ where: { province, programId } });
     if (removed.count === 0) return { ok: false, error: 'province_not_mapped' };
@@ -172,13 +171,15 @@ export async function setRegionalProgramLink(
     await lockProgramRow(tx, input.programId);
     const before = await loadProgram(tx, input.programId);
     if (!before) return { ok: false, error: 'program_not_found', programId: input.programId };
+    // NG-637 Ö-1: no note in the request keeps the stored one; null clears it on purpose.
+    const verificationNote = input.verificationNote === undefined ? before.verificationNote : input.verificationNote;
     await tx.regionalProgram.update({
       where: { id: before.id },
       data: {
         officialUrl,
         lastVerifiedAt: input.verifiedAt,
         verifiedHttpStatus: input.verifiedHttpStatus,
-        verificationNote: input.verificationNote ?? null,
+        verificationNote,
         updatedBy: actorId,
       },
     });
@@ -191,8 +192,13 @@ export async function setRegionalProgramLink(
         data: {
           programId: before.id,
           agencyKey: before.agencyKey,
-          from: { officialUrl: before.officialUrl, lastVerifiedAt: before.lastVerifiedAt, verifiedHttpStatus: before.verifiedHttpStatus },
-          to: { officialUrl, lastVerifiedAt: input.verifiedAt, verifiedHttpStatus: input.verifiedHttpStatus },
+          from: {
+            officialUrl: before.officialUrl,
+            lastVerifiedAt: before.lastVerifiedAt,
+            verifiedHttpStatus: before.verifiedHttpStatus,
+            verificationNote: before.verificationNote,
+          },
+          to: { officialUrl, lastVerifiedAt: input.verifiedAt, verifiedHttpStatus: input.verifiedHttpStatus, verificationNote },
         },
       },
     });
@@ -270,6 +276,9 @@ export async function bulkRouteRegionalProgram(
       const active = current.map((r) => ({ province: r.province, tenantId: r.targetTenantId }));
       const plan = planBulkRoute(provinces, active, input.targetTenantId, input.overwrite);
       if (!input.apply) return { ok: true, value: { preview: plan.preview, applied: 0 } };
+      // NG-637 Ö-2: the admin approved the plan that was on screen. A different plan now means a change happened
+      // since the preview: nothing is written. What is written is the plan computed here; `expected` is only compared.
+      if (input.expected && !samePreview(input.expected, plan.preview)) return { ok: false, error: 'concurrent_change' };
 
       for (const w of plan.writes) {
         if (w.fromTenantId === null) {
@@ -299,7 +308,7 @@ export async function bulkRouteRegionalProgram(
     });
   } catch (err) {
     // Whole transaction rolled back by the throw: no route and no audit row of this run is kept.
-    if (err instanceof ConcurrentChangeError || isUniqueViolation(err)) return { ok: false, error: 'concurrent_change' };
+    if (err instanceof ConcurrentChangeError || isUniqueViolation(err) || isWriteConflict(err)) return { ok: false, error: 'concurrent_change' };
     throw err;
   }
 }
