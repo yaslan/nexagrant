@@ -532,7 +532,7 @@ test.describe('bölgesel programlar (NG-637)', () => {
       await expect(bakka.getByRole('status')).toHaveText('BAKKA yayında.');
     });
 
-    test(`${vp.name}: a message already in view does not move the page or the focus (NG-637 F-1)`, async ({ page }) => {
+    test(`${vp.name}: a message already in view does not move the page (NG-637 F-1)`, async ({ page }) => {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await signInAdmin(page);
       await page.goto('/tr/admin/regional-programs');

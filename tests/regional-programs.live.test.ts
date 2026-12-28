@@ -67,7 +67,7 @@ const seededAgency = (provinces: readonly string[]): SeedAgency => ({
   officialUrl: null, verifiedAt: null, verifiedHttpStatus: null, verificationNote: null, published: false, provinces,
 });
 /** The two provinces the fixture agency borrows from the seed for add/remove/route tests. */
-// NG-637 D-4: not Kocaeli and Balıkesir. tests/province-lead-route.live.test.ts routes those two in the same database,
+// NG-637 D-4: not Bolu and Sinop. tests/province-lead-route.live.test.ts routes those two in the same database,
 // and the two files run side by side. Kocaeli (MARKA) and Balıkesir (GMKA) are routed by no other live test.
 const BORROWED = ['Kocaeli', 'Balıkesir'] as const;
 const ISTANBUL = 'İstanbul';
