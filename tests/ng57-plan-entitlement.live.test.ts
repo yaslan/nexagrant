@@ -188,12 +188,13 @@ describe.skipIf(!reachable)('NG-57 plan catalogue, trial and can() (live)', () =
     expect((await persisted(T.muni))[0]).toMatchObject({ planId: 'ng-pro', status: 'TRIALING' });
   });
 
-  it('a tenant with no NexaGrant row is on Ücretsiz Kontrol: 3 eligibility checks, no call search', async () => {
+  it('a tenant with no NexaGrant row is on Ücretsiz Kontrol: 3 eligibility checks, the call list on screen, no API call list', async () => {
     const state = await asTenant(T.bare, (tx) => readNgBillingState(tx, T.bare, START));
     expect(state.source).toBe('fallback');
     expect(state.plan.id).toBe('ng-free');
     expect(featureLimit(state.entitlement, 'eligibility_check')).toEqual({ granted: true, limit: 3 });
-    expect(featureLimit(state.entitlement, 'call_search')).toEqual({ granted: false });
+    expect(featureLimit(state.entitlement, 'call_search')).toEqual({ granted: true, limit: null });
+    expect(featureLimit(state.entitlement, 'call_api')).toEqual({ granted: false });
     expect(await persisted(T.bare)).toHaveLength(0);
   });
 

@@ -204,7 +204,12 @@ const keyCallLiteral = (k: { feature: string | null; action: string | null }) =>
 
 describe('NG feature → route bindings (NG-250)', () => {
   it('every feature is bound or unbound-with-reason, never both, never neither', () => {
-    const bound = new Set(NG_ROUTE_BINDINGS.map((b) => b.feature));
+    // A feature is bound by a session route (NG_ROUTE_BINDINGS) or by an API key door (NG_KEY_ROUTES,
+    // NG-657: `call_api` is bound only there).
+    const bound = new Set([
+      ...NG_ROUTE_BINDINGS.map((b) => b.feature),
+      ...NG_KEY_ROUTES.flatMap((k) => (k.feature ? [k.feature] : [])),
+    ]);
     for (const key of NG_FEATURE_KEYS) {
       const unbound = Object.hasOwn(NG_UNBOUND_FEATURES, key);
       expect(bound.has(key) !== unbound, `${key}: bound=${bound.has(key)} unbound=${unbound}`).toBe(true);

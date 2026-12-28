@@ -8,7 +8,8 @@
  * reader of the platform plan, so every source of a plan goes through the same path.
  *
  * What the pricing page sells decides the rule, stated on entitlements and not on plan names:
- *   - call search: every live plan above Discover ("Açık çağrı arama (SEDIA Live)", Basic and up);
+ *   - call search, and the API's call list (`call_api`, NG-657): every live plan above Discover
+ *     ("Açık çağrı arama (SEDIA Live)", Basic and up);
  *   - partner search and similar projects: M1 granted in full (Pro and up, or the M1 add-on).
  *     The limited M1 of Discover, Basic and TTO Edition (FO-41) does not open them here;
  *   - AI writing: every live plan above Discover sells it by monthly credits, so the NexaGrant
@@ -30,6 +31,8 @@ export interface PlatformEntitlement {
 /** The gated features a platform plan can open; any other feature is the NexaGrant plan's alone. */
 export const PLATFORM_PLAN_FEATURES = [
   'call_search',
+  // NG-657: the API's call list keeps the platform plan it had as `call_search` (above Discover).
+  'call_api',
   'partner_search',
   'similar_projects',
   'eligibility_check',
@@ -47,6 +50,7 @@ export function platformPlanMetersAi(entitlement: Pick<PlatformEntitlement, 'pla
 export function platformPlanGrants(entitlement: PlatformEntitlement, feature: NgFeatureKey): boolean {
   switch (feature) {
     case 'call_search':
+    case 'call_api':
     case 'eligibility_check':
       return entitlement.planId !== FALLBACK_PLAN_ID;
     case 'partner_search':

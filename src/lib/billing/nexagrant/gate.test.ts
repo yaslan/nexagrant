@@ -20,8 +20,8 @@ const PLANS: Record<string, { id: string; tier: string; sortOrder: number; sella
   'ng-pro': { id: 'ng-pro', tier: 'professional', sortOrder: 3, sellable: true, isFallback: false },
 };
 const FEATURES: Record<string, string[]> = {
-  'ng-free': ['org_profile', 'eligibility_check', 'seats'],
-  'ng-pro': ['org_profile', 'eligibility_check', 'call_search', 'partner_search', 'similar_projects', 'seats'],
+  'ng-free': ['org_profile', 'eligibility_check', 'call_search', 'seats'],
+  'ng-pro': ['org_profile', 'eligibility_check', 'call_search', 'call_api', 'partner_search', 'similar_projects', 'seats'],
 };
 
 /** `platformPlanId`: the live platform `Subscription`; null = none (Discover). */
@@ -78,8 +78,8 @@ describe('ngFeatureGate (NG-250)', () => {
   });
 
   it('after the trial end the same request is refused with NG_FEATURE_NOT_IN_PLAN', async () => {
-    const d = await ngFeatureGate(fakeTx(ENDED), OWNER, 'search_calls', 'call_search', NOW);
-    expect(d).toEqual({ allowed: false, code: NG_GATE_CODES.notInPlan, feature: 'call_search' });
+    const d = await ngFeatureGate(fakeTx(ENDED), OWNER, 'search_calls', 'call_api', NOW);
+    expect(d).toEqual({ allowed: false, code: NG_GATE_CODES.notInPlan, feature: 'call_api' });
   });
 
   it('NG-639: after the trial end a live platform plan still opens what it sells', async () => {
@@ -140,8 +140,8 @@ describe('ngFeatureGate (NG-250)', () => {
     expect(state.plan.id).toBe('ng-free');
     expect(state.source).toBe('subscription');
     expect(state.status).toBe(status);
-    const d = await ngFeatureGate(fakeTx(row), OWNER, 'search_calls', 'call_search', NOW);
-    expect(d).toEqual({ allowed: false, code: NG_GATE_CODES.notInPlan, feature: 'call_search' });
+    const d = await ngFeatureGate(fakeTx(row), OWNER, 'search_calls', 'call_api', NOW);
+    expect(d).toEqual({ allowed: false, code: NG_GATE_CODES.notInPlan, feature: 'call_api' });
   });
 
   it('U3: an ACTIVE ng-pro row keeps Pro (Ö3: ACTIVE with trialEndedAt null is not a trial)', async () => {

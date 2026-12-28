@@ -144,7 +144,9 @@ function toApiRow(topic: TopicWithCall, ideaTrl: number | undefined): CallApiRow
 }
 
 export async function GET(req: Request) {
-  const authRes = await authenticateApiKey(req, { action: 'search_calls', feature: 'call_search' });
+  // NG-657: the API door is `call_api`, not `call_search`, so opening the screen's call list on
+  // the free tier does not open the Partner API for it.
+  const authRes = await authenticateApiKey(req, { action: 'search_calls', feature: 'call_api' });
   if (!authRes.authenticated) {
     return authRes.errorResponse;
   }

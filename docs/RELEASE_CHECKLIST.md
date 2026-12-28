@@ -303,7 +303,7 @@ Yalnız `legacyClaims`'i kaldırıp kolonu bırakmak, eski worker kalmışsa tab
 
 Bu adım yalnız dev/izole DB'de doğrulandı. Canlıya ancak patron onayıyla, sırayla:
 
-1. `prisma/migrations/add-regional-programs.sql` — `apply-migrations.sh` zincirinde (apply-order.txt'te son satır). Eklemeli; yeni iki tablo ve bir salt okunur görünüm (`PublishedRegionalProgram`), mevcut veriye dokunmaz.
+1. `prisma/migrations/add-regional-programs.sql` — `apply-migrations.sh` zincirinde (apply-order.txt). Eklemeli; yeni iki tablo ve bir salt okunur görünüm (`PublishedRegionalProgram`), mevcut veriye dokunmaz.
 2. `prisma/rls.sql` (`pnpm db:rls`) — iki tablonun `system_scope` politikası.
 3. Bölgesel program yükleme (yalnız 26 ajans + 81 il; eklemeli, yönetici değişikliğini ezmez). Komut, sahip rolüyle (`DATABASE_URL` = tablonun sahibi; uygulama rolü `fabrika_app` değil, çünkü `system_scope` politikası sahip yetkisini kabul eder):
    ```bash
@@ -313,6 +313,35 @@ Bu adım yalnız dev/izole DB'de doğrulandı. Canlıya ancak patron onayıyla, 
 4. Doğrulama (salt okuma): `SELECT count(*) FROM "RegionalProgram";` → 26; `SELECT count(*) FROM "RegionalProgramProvince";` → 81; `SELECT count(*) FROM "RegionalProgram" WHERE published;` → 26; `SELECT count(*) FROM "PublishedRegionalProgram";` → 26 (ilk kurulumda; yönetici yayından kaldırdıysa daha az).
 
 Geri alma: `add-regional-programs.down.sql` yalnız satır yokken çalışır; canlıda ajans satırları girildiyse önce dışa aktarılır.
+
+### 3.1b NG-657 ücretsiz plan çağrı listesi — canlıda KOŞULMADI (patron onayı bekliyor)
+
+Değişiklik: `ng-free` planına `call_search` (sınırsız) eklendi; Dış API'nin çağrı listesi (`/api/v1/calls`) ayrı `call_api` özelliğine taşındı (Temel ve üstü). İki satır grubunun yönü terstir, bu yüzden veri iki parçada gider: **ücretli planların `call_api` satırları koddan ÖNCE (migration), ücretsizin `call_search` satırı koddan SONRA (katalog seed'i).**
+
+| Katalog | Eski kod | Yeni kod |
+|---|---|---|
+| Eski (`call_api` yok) | bugünkü durum | **ücretli ve denemedeki kiracı `/api/v1/calls`'ta 403 alır (kesinti)** |
+| Ara (migration koştu) | bugünkü durumla aynı; bilinmeyen `call_api` satırı yok sayılır | ücretli ve deneme 200; ücretsiz kapalı |
+| Yeni (seed koştu) | **ücretsize API açılır** | hedef durum |
+
+Kalın iki birleşim hiçbir adımda oluşmamalıdır (üretim derlemesi ve izole DB'de HTTP ile ölçüldü, NG-657). Sıra:
+
+1. **Koddan önce:** `prisma/migrations/add-ng-call-api-feature.sql`, §3.1 adım 3'teki `apply-migrations.sh` zincirinde koşar; ayrı komut gerekmez. Tekrar koşulabilir (`ON CONFLICT DO NOTHING`). Doğrulama (salt okuma): `SELECT "planId", "featureKey" FROM "NgPlanFeature" WHERE "featureKey" IN ('call_search','call_api') ORDER BY 1,2;` → `ng-basic`, `ng-enterprise` ve `ng-pro` için ikişer satır; `ng-free` satırı YOK. Üç `call_api` satırı görülmeden kod yayınlanmaz.
+2. **Kod yayını** (§3.1 adım 6). Eski web süreci tamamen durmadan 3. adıma geçilmez: eski kod Dış API'yi `call_search` ile açar. Doğrulama: ücretli bir kiracının API anahtarıyla `GET /api/v1/calls` 200.
+3. **Koddan sonra:** canlı veritabanı sahip rolüyle (uygulama rolü `fabrika_app` değil):
+   ```bash
+   DATABASE_URL=<sahip rol> pnpm db:seed-nexagrant-catalog
+   ```
+   Beklenen son satır: `NexaGrant catalogue seeded (4 plans, 36 matrix cells, 16 price cells, 2 trial policies).` Hücre sayısı 32 → 35 (migration) → 36 (seed). Tekrar koşulabilir; var olan fiyatlara dokunmaz. Tam `db:seed` / `ops.sh seed` bu adım için KOŞULMAZ: `Plan` fiyatlarını varsayılana çevirir (bkz. 3.1a).
+4. Doğrulama: 1. adımdaki sorgu artık bir satır fazla döner (`ng-free|call_search`); `ng-free|call_api` OLMAMALI. Denemesi bitmiş ücretsiz bir kiracıyla `GET /api/cagrilar` 200; aynı kiracının API anahtarıyla `GET /api/v1/calls` 403 (`NG_FEATURE_NOT_IN_PLAN`, `call_api`).
+
+**Geri alma** (izole DB'de ölçüldü). Eski kataloğu seed ETMEYİN: seed veride olmayan hücreleri siler, yani yeni kod çalışırken `call_api`'yi de siler ve ücretli müşteriyi keser.
+
+1. Yeni kod hâlâ canlıyken yalnız ücretsizin satırını silin (sahip rolüyle): `DELETE FROM "NgPlanFeature" WHERE "planId" = 'ng-free' AND "featureKey" = 'call_search';` → `DELETE 1`. Ücretsizin ekranı kapanır, ücretli etkilenmez.
+2. Eski kodu yayınlayın. `call_api` satırları kalabilir; eski kod onları yok sayar.
+3. İsteğe bağlı, yalnız yeni kod tamamen durduktan sonra: `DATABASE_URL=<sahip rol> scripts/apply-migrations.sh --down add-ng-call-api-feature.down.sql`. 1. adım atlandıysa dosya hata verip durur. Dosya hangi kodun canlı olduğunu bilemez; yeni kod canlıyken koşulursa ücretli müşteriyi keser.
+
+Yeniden ileri alma 1. adımdan başlar.
 
 ### 3.2 Geri dönüş — HAZIR (2 not)
 

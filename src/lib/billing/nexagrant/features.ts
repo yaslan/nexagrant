@@ -30,8 +30,10 @@ export const NG_FEATURE_KEYS = [
   'org_profile',
   /** Eligibility check of the organisation against a call. Metered per Istanbul month on the free tier. */
   'eligibility_check',
-  /** Call search and the eligibility filter. */
+  /** Call search and the eligibility filter, on the screen (`/api/cagrilar`). Every tier, Ücretsiz Kontrol included. */
   'call_search',
+  /** The Partner REST API's call list (`/api/v1/calls`) and its key. Paid tiers only; the free tier keeps the API closed. */
+  'call_api',
   /** TRL fit scoring. */
   'trl_score',
   /** Apply / withdraw record on a call. */
