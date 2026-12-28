@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { presentIds } from '../helpers/teardown-guard';
+import { presentIds, requireId } from '../helpers/teardown-guard';
 import { shotsDir } from './fixtures/shots';
 import { signInAs } from './fixtures/session';
 import { ownerTx } from './helpers/owner-db';
@@ -46,20 +46,18 @@ const M0_SOON = /statusBadge:\s*'soon'/.test(readFileSync(path.resolve('src/modu
 const OPEN_REASON = 'M0 manifest is `soon`; the open state runs only with the NG-629 opening patch applied (not committed)';
 
 async function removeSeat() {
-  const tenants = presentIds([TENANT, ...SEATS.map((s) => s.tenant)]);
-  const users = presentIds([USER, ...SEATS.map((s) => s.user)]);
   await ownerTx(async (tx) => {
-    await tx.callFitCheck.deleteMany({ where: { tenantId: { in: tenants } } });
-    await tx.planAssignment.deleteMany({ where: { tenantId: { in: tenants } } });
-    await tx.subscription.deleteMany({ where: { tenantId: { in: tenants } } });
-    await tx.ngSubscription.deleteMany({ where: { tenantId: { in: tenants } } });
-    await tx.moduleState.deleteMany({ where: { tenantId: { in: tenants } } });
-    await tx.membership.deleteMany({ where: { tenantId: { in: tenants } } });
-    await tx.workspace.deleteMany({ where: { tenantId: { in: tenants } } });
-    await tx.auditEvent.deleteMany({ where: { tenantId: { in: tenants } } });
-    await tx.tenantProfile.deleteMany({ where: { tenantId: { in: tenants } } });
-    await tx.user.deleteMany({ where: { id: { in: users } } });
-    await tx.tenant.deleteMany({ where: { id: { in: tenants } } });
+    await tx.callFitCheck.deleteMany({ where: { tenantId: { in: presentIds([TENANT, ...SEATS.map((s) => s.tenant)]) } } });
+    await tx.planAssignment.deleteMany({ where: { tenantId: { in: presentIds([TENANT, ...SEATS.map((s) => s.tenant)]) } } });
+    await tx.subscription.deleteMany({ where: { tenantId: { in: presentIds([TENANT, ...SEATS.map((s) => s.tenant)]) } } });
+    await tx.ngSubscription.deleteMany({ where: { tenantId: { in: presentIds([TENANT, ...SEATS.map((s) => s.tenant)]) } } });
+    await tx.moduleState.deleteMany({ where: { tenantId: { in: presentIds([TENANT, ...SEATS.map((s) => s.tenant)]) } } });
+    await tx.membership.deleteMany({ where: { tenantId: { in: presentIds([TENANT, ...SEATS.map((s) => s.tenant)]) } } });
+    await tx.workspace.deleteMany({ where: { tenantId: { in: presentIds([TENANT, ...SEATS.map((s) => s.tenant)]) } } });
+    await tx.auditEvent.deleteMany({ where: { tenantId: { in: presentIds([TENANT, ...SEATS.map((s) => s.tenant)]) } } });
+    await tx.tenantProfile.deleteMany({ where: { tenantId: { in: presentIds([TENANT, ...SEATS.map((s) => s.tenant)]) } } });
+    await tx.user.deleteMany({ where: { id: { in: presentIds([USER, ...SEATS.map((s) => s.user)]) } } });
+    await tx.tenant.deleteMany({ where: { id: { in: presentIds([TENANT, ...SEATS.map((s) => s.tenant)]) } } });
   });
 }
 
@@ -213,7 +211,7 @@ async function checkRows(seat: Seat): Promise<number> {
 }
 
 async function resetChecks(seat: Seat) {
-  await ownerTx((tx) => tx.callFitCheck.deleteMany({ where: { tenantId: seat.tenant } }));
+  await ownerTx((tx) => tx.callFitCheck.deleteMany({ where: { tenantId: requireId(seat.tenant, 'seat.tenant') } }));
 }
 
 const locked = (page: Page) => page.locator('[data-testid="call-fit-row"][data-locked="true"]');

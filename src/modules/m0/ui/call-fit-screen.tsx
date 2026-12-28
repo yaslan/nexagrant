@@ -298,7 +298,7 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
     <section
       aria-labelledby="call-fit-title"
       data-testid="call-fit-screen"
-      className="mx-auto w-full min-w-0 max-w-5xl px-4 py-8 sm:px-6"
+      className="mx-auto w-full min-w-0 max-w-5xl py-8 sm:px-6"
     >
       <header className="min-w-0">
         <h1 id="call-fit-title" className="break-words text-2xl font-semibold text-ink">
