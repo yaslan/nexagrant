@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { prisma } from '../../src/lib/db';
 import { ownerDb } from './helpers/owner-db';
@@ -73,6 +73,66 @@ async function teardown() {
   if (saved) {
     await db.regionalProgram.update({ where: { agencyKey: AGENCY_KEY }, data: saved });
   }
+}
+
+/**
+ * Returns the real Next server-action answer of the bulk PREVIEW (apply:false, writes nothing). It is the envelope
+ * the browser receives from the server; the concurrency tests reuse it for a write call that must not reach the DB.
+ */
+type Envelope = { body: string; headers: Record<string, string> };
+
+async function primeEnvelope(page: Page): Promise<Envelope> {
+  let captured = null as Envelope | null;
+  const handler = async (route: Route) => {
+    const req = route.request();
+    if (req.method() === 'POST' && req.headers()['next-action'] !== undefined && (req.postData() ?? '').includes('"apply":false')) {
+      const res = await route.fetch();
+      const body = await res.text();
+      captured = { body, headers: res.headers() };
+      await route.fulfill({ response: res, body });
+      return;
+    }
+    await route.continue();
+  };
+  await page.route('**/*', handler);
+  await page.goto('/tr/admin/lead-routes');
+  const bulk = page.getByTestId('bulk-route');
+  await expectHydrated(bulk.getByLabel('Kalkınma ajansı'));
+  await bulk.getByLabel('Kalkınma ajansı').selectOption({ label: 'BAKKA (3 il)' });
+  await bulk.getByLabel('Hedef danışmanlık kuruluşu').selectOption({ label: TENANT_NAME });
+  await bulk.getByRole('button', { name: 'Önizle' }).click();
+  await expect(page.getByTestId('bulk-preview')).toBeVisible();
+  await page.unroute('**/*', handler);
+  if (captured === null) throw new Error('the preview answer was not captured');
+  return captured;
+}
+
+/**
+ * Every later server action answers with the captured envelope, its result rewritten to
+ * `{ ok: false, error: 'concurrent_change' }`. The request still leaves the browser, but the server never runs it:
+ * the route is fulfilled here, so the DB is untouched by the write call. Racing two admins in a browser is not
+ * deterministic; the server producing `concurrent_change` is proven in tests/regional-programs.live.test.ts.
+ */
+async function failWritesWithConcurrentChange(page: Page, envelope: Envelope) {
+  if (!envelope.body.includes('"ok":true')) throw new Error('the captured envelope has no ok:true to rewrite');
+  // Row "1:D\"$2\"" is a Date reference to a row that is not in this body; React waits for it forever,
+  // so the transition never settles. Drop that row and keep the rest of the captured stream byte-for-byte.
+  const body = envelope.body
+    .split('\n')
+    .filter((line) => !line.startsWith('1:D'))
+    .join('\n')
+    .replace('"ok":true', '"ok":false,"error":"concurrent_change"');
+  // Length and encoding describe the original bytes; the rewritten body is sent without them.
+  const headers = Object.fromEntries(
+    Object.entries(envelope.headers).filter(([k]) => !['content-length', 'content-encoding', 'transfer-encoding'].includes(k))
+  );
+  await page.route('**/*', async (route) => {
+    const req = route.request();
+    if (req.method() === 'POST' && req.headers()['next-action'] !== undefined) {
+      return route.fulfill({ status: 200, headers, body });
+    }
+    return route.continue();
+  });
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -254,5 +314,38 @@ test.describe('bölgesel programlar (NG-637)', () => {
     const audit = await db.auditEvent.findMany({ where: { type: { startsWith: 'lead-route.' }, target: { in: ['Bartın', 'Karabük'] }, actorId: ADMIN.userId }, select: { data: true } });
     expect(audit).toHaveLength(2);
     expect(audit.every((a) => (a.data as { source?: string }).source === 'regional-program-bulk')).toBe(true);
+  });
+
+  test('TR: a province removal that loses a race is not saved and says so; the page asks for a reload', async ({ page }) => {
+    await signInAdmin(page);
+    const envelope = await primeEnvelope(page);
+    await page.goto('/tr/admin/regional-programs');
+    const bakka = card(page, AGENCY);
+    await expectHydrated(bakka.getByRole('button', { name: `${PROVINCE} ilini ajanstan çıkar` }));
+    const auditBefore = (await auditTypes(AGENCY_KEY)).length;
+
+    await failWritesWithConcurrentChange(page, envelope);
+    await bakka.getByRole('button', { name: `${PROVINCE} ilini ajanstan çıkar` }).click();
+    await bakka.getByRole('button', { name: 'Eşlemeyi kaldır' }).click();
+    await expect(bakka.getByRole('status')).toHaveText('Bu kayıt o sırada başka biri tarafından değiştirildi; hiçbir şey kaydedilmedi. Sayfayı yenileyip yeniden deneyin.');
+    await page.screenshot({ path: `${SHOTS}/06-tr-concurrent-console.png`, fullPage: true });
+    // Nothing was written: the province is still BAKKA's and no audit row was added.
+    expect(await agencyProvinces()).toContain(PROVINCE);
+    expect((await auditTypes(AGENCY_KEY)).length).toBe(auditBefore);
+  });
+
+  test('TR: a bulk match that loses a race writes no route and says so in the Lead Yönlendirme screen', async ({ page }) => {
+    const db = ownerDb();
+    await db.provinceLeadRoute.deleteMany({ where: { targetTenantId: TENANT_ID } });
+    await signInAdmin(page);
+    const envelope = await primeEnvelope(page);
+    const bulk = page.getByTestId('bulk-route');
+    await expect(bulk.getByRole('button', { name: 'Onayla: 2 il yönlendir' })).toBeVisible();
+
+    await failWritesWithConcurrentChange(page, envelope);
+    await bulk.getByRole('button', { name: 'Onayla: 2 il yönlendir' }).click();
+    await expect(bulk.getByRole('status')).toHaveText('Eşleme sırasında başka bir değişiklik oldu; hiçbir şey yazılmadı. Önizlemeyi yenileyip tekrar deneyin.');
+    await page.screenshot({ path: `${SHOTS}/07-tr-concurrent-bulk.png`, fullPage: true });
+    expect(await db.provinceLeadRoute.count({ where: { targetTenantId: TENANT_ID } })).toBe(0);
   });
 });
