@@ -99,6 +99,7 @@ test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async () => {
   await removeSeat();
+  await removeOpenCalls();
   await ownerTx(async (tx) => {
     await tx.tenant.create({ data: { id: TENANT, name: WS, slug: TENANT, country: 'TR', orgType: 'SME' } });
     await tx.workspace.create({ data: { id: `${WS}-ws`, tenantId: TENANT, name: WS, slug: WS } });
@@ -123,6 +124,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await removeSeat();
+  await removeOpenCalls();
 });
 
 test.describe('closed state (manifest `soon`)', () => {
@@ -148,6 +150,23 @@ const OPEN_TOPIC = 'NG630-TOPIC-OPEN';
 const COUNTRY_TOPIC = 'NG630-TOPIC-COUNTRY';
 const GAP_TOPIC = 'NG630-TOPIC-GAP';
 const EXTRA_TOPICS = ['NG630-TOPIC-X1', 'NG630-TOPIC-X2'];
+const OPEN_TOPICS = [OPEN_TOPIC, COUNTRY_TOPIC, GAP_TOPIC, ...EXTRA_TOPICS];
+const OPEN_CALLS = [OPEN_CALL, `${OPEN_CALL}-GAP`];
+
+/**
+ * Deletes only this test's own fixed rows (the ids above), children first: topics, then calls, then the programme.
+ * Runs before the suite (a run that died last time leaves nothing behind) and in afterAll (also after a failure).
+ * Seeded catalogue rows are never named here.
+ */
+async function removeOpenCalls() {
+  await ownerTx(async (tx) => {
+    await tx.topic.deleteMany({ where: { identifier: { in: presentIds(OPEN_TOPICS) } } });
+    await tx.call.deleteMany({ where: { callIdentifier: { in: presentIds(OPEN_CALLS) } } });
+    // Only when no other call still points at it: other specs (NG-136, NG-209) attach their calls to this programme id,
+    // and those rows are not ours, so the programme stays and the FK does not fail the teardown.
+    await tx.programme.deleteMany({ where: { id: { in: presentIds([OPEN_PROGRAMME]) }, calls: { none: {} } } });
+  });
+}
 
 /**
  * The open calls the screens read. One matches the profile, one is blocked by country (Germany only), one has
