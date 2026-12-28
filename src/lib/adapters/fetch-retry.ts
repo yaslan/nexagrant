@@ -38,8 +38,11 @@ export class UpstreamHttpError extends Error {
   }
 }
 
-/** A 4xx is our request being refused and will be refused again; 408 and 429 ask for another try. */
-function isRetryable(error: unknown): boolean {
+/**
+ * A 4xx is our request being refused and will be refused again; 408 and 429 ask for another try.
+ * A network or timeout error (not an HTTP answer) is retryable.
+ */
+export function isRetryableFetchError(error: unknown): boolean {
   if (!(error instanceof UpstreamHttpError)) return true;
   return error.status >= 500 || error.status === 408 || error.status === 429;
 }
@@ -57,7 +60,7 @@ export async function withFetchRetry<T>(
     try {
       return await run();
     } catch (error) {
-      if (attempt >= attempts || signal?.aborted || !isRetryable(error)) throw error;
+      if (attempt >= attempts || signal?.aborted || !isRetryableFetchError(error)) throw error;
       const wait = backoffMs[Math.min(attempt, backoffMs.length) - 1] ?? 0;
       logger.warn(`[${label}] try ${attempt}/${attempts} failed, next in ${wait} ms: ${errorMessage(error)}`);
       await sleep(wait);
