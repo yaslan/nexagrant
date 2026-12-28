@@ -85,7 +85,9 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
   const [moreFailure, setMoreFailure] = useState<CallFitFailure | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [rowFailures, setRowFailures] = useState<Record<string, CallFitFailure>>({});
-  const [notice, setNotice] = useState<'charged' | 'notCharged' | null>(null);
+  // One live notice for an opening: what happened and how many checks are left (NG-630 E-1). `remaining` is null when unlimited.
+  const [notice, setNotice] = useState<{ kind: 'charged' | 'notCharged'; remaining: number | null } | null>(null);
+  const renewalRef = useRef(false);
   // The row whose check the notice is about; the notice also shows beside that row (NG-630 A-4).
   const [lastOpenedId, setLastOpenedId] = useState<string | null>(null);
   // Set after an opening so the opened row takes the keyboard focus (its button is gone) (NG-630 A-3).
@@ -137,6 +139,43 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
       cancelled = true;
     };
   }, [applyFirst]);
+
+  // The month can roll over while the page stays open: once `renewsAt` has passed, one GET of the list when the
+  // tab or window is back. No polling, no POST (NG-630 Ö-1).
+  const renewsAt = allowance?.renewsAt ?? null;
+  const refreshAfterRenewal = useCallback(async () => {
+    if (renewalRef.current) return;
+    renewalRef.current = true;
+    const result = await fetchListPage(1);
+    renewalRef.current = false;
+    if (result.ok) applyFirst(result.body);
+  }, [applyFirst]);
+
+  useEffect(() => {
+    if (renewsAt === null) return;
+    const onBack = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.parse(renewsAt) > Date.now()) return;
+      void refreshAfterRenewal();
+    };
+    window.addEventListener('focus', onBack);
+    document.addEventListener('visibilitychange', onBack);
+    return () => {
+      window.removeEventListener('focus', onBack);
+      document.removeEventListener('visibilitychange', onBack);
+    };
+  }, [renewsAt, refreshAfterRenewal]);
+
+  // After a network error the server may already have written the opening. One GET of page 1 brings the allowance
+  // and that row up to date. The POST is never sent again, and the row's failure message stays (NG-630 notes a).
+  async function refreshAfterUnknownOpening(identifier: string) {
+    const result = await fetchListPage(1);
+    if (!result.ok) return;
+    const fresh = result.body.items.find((row) => row.identifier === identifier);
+    allowanceEpochRef.current += 1;
+    setAllowance(result.body.allowance);
+    if (fresh) setRows((prev) => withOpenedRow(prev, fresh));
+  }
 
   async function loadMore() {
     if (pagingRef.current || page >= totalPages) return;
@@ -192,9 +231,11 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
       });
       setLastOpenedId(identifier);
       setFocusId(identifier);
-      setNotice(data.charged ? 'charged' : 'notCharged');
+      const left = allowanceView(data.allowance);
+      setNotice({ kind: data.charged ? 'charged' : 'notCharged', remaining: left.unlimited ? null : left.remaining });
     } catch {
       setRowFailures((prev) => ({ ...prev, [identifier]: { key: 'network' } }));
+      void refreshAfterUnknownOpening(identifier);
     } finally {
       openingRef.current = null;
       setOpeningId(null);
@@ -207,7 +248,11 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
   // With no check left, a locked row says so instead of offering a button that would only fail (NG-630 A-1).
   const exhaustedText =
     allowance && isExhausted(remainingNow) ? t('exhausted', { date: renewsOf(allowance.renewsAt) }) : null;
-  const noticeText = notice ? t(`notice.${notice}`) : null;
+  const noticeText = notice
+    ? notice.remaining === null
+      ? t(`notice.${notice.kind}`)
+      : t(`notice.${notice.kind}Remaining`, { remaining: notice.remaining })
+    : null;
 
   return (
     <section
@@ -225,7 +270,6 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
 
       {view && (
         <div
-          role="status"
           data-testid="call-fit-allowance"
           className="mt-5 break-words rounded-xl border border-border bg-surface px-4 py-3 text-sm text-ink-2"
         >
@@ -269,7 +313,7 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
         <>
           <p className="mt-6 text-sm text-muted">
             {t('pageInfo', { shown: rows.length, total })} · {t('recommendedCount', { count: recommendedCount })} ·{' '}
-            {t('orderNote')}
+            {t(rows.some((row) => row.locked) ? 'orderNoteLocked' : 'orderNote')}
           </p>
           <ol className="mt-4 space-y-4" data-testid="call-fit-list">
             {rows.map((row) => (
@@ -423,6 +467,11 @@ function CallFitRowView({
       {rowNotice && (
         <p aria-hidden="true" data-testid="call-fit-row-notice" className="mt-2 text-sm text-ink-2">
           {rowNotice}
+        </p>
+      )}
+      {failure && (
+        <p role="alert" className="mt-2 text-sm text-rose-800">
+          <FailureMessage failure={failure} renewsOf={renewsOf} />
         </p>
       )}
       {blocked && (

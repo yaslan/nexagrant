@@ -2653,6 +2653,7 @@
     "pageInfo": "Showing {shown} of {total} calls",
     "recommendedCount": "{count} recommended",
     "orderNote": "The list is ordered by score.",
+    "orderNoteLocked": "Recommended calls are shown first.",
     "loadMore": "Show more calls",
     "loadingMore": "Loading…",
     "recommended": "Recommended",
@@ -2678,13 +2679,15 @@
     "allowanceRenews": "Checks renew on {date}.",
     "notice": {
       "charged": "This opening used one of this month's checks.",
-      "notCharged": "No check was used: this call was already opened this month."
+      "notCharged": "No check was used: this call was already opened this month.",
+      "chargedRemaining": "This opening used one of this month's checks. Checks left: {remaining}.",
+      "notChargedRemaining": "No check was used: this call was already opened this month. Checks left: {remaining}."
     },
     "error": {
       "listTitle": "The call list could not be loaded.",
       "retry": "Try again",
       "session": "Your session has ended. Please sign in again.",
-      "moduleOff": "Call Fit is off for your organisation. You can turn it on under Settings → Modules.",
+      "moduleOff": "Call Fit is off for your organisation. Your workspace admin can turn it on.",
       "comingSoon": "Call Fit is not available yet.",
       "planUpgrade": "This module is not in your current plan. You need to upgrade your plan.",
       "role": "You do not have permission to view this page.",

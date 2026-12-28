@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
 import trMessages from '../../../../messages/tr.json';
 import { CallFitScreen } from './call-fit-screen';
@@ -133,7 +133,7 @@ describe('CallFitScreen: opening a locked call', () => {
     await waitFor(() => expect(screen.getByTestId('call-fit-score').textContent).toContain('72 / 100'));
     expect(net.posts()).toHaveLength(1);
     expect(net.posts()[0]?.body).toEqual({ identifier: 'A' });
-    expect(screen.getByTestId('call-fit-notice').textContent).toBe('Bu açılış bu ayki 1 kontrol hakkınızı kullandı.');
+    expect(screen.getByTestId('call-fit-notice').textContent).toBe('Bu açılış bu ayki 1 kontrol hakkınızı kullandı. Kalan hak: 1.');
     expect(screen.getByTestId('call-fit-score').textContent).toContain('iç ön değerlendirme');
     expect(screen.getByText('Ülke şartı uyuyor.')).toBeTruthy();
     expect(screen.getByText('Seçilme garantisi değildir.')).toBeTruthy();
@@ -344,10 +344,10 @@ describe('CallFitScreen: NG-630 review fixes', () => {
     renderScreen();
     fireEvent.click(await screen.findByRole('button', { name: /Çağrı A için/ }));
     const rowCopy = await screen.findByTestId('call-fit-row-notice');
-    expect(rowCopy.textContent).toBe('Bu açılış bu ayki 1 kontrol hakkınızı kullandı.');
+    expect(rowCopy.textContent).toBe('Bu açılış bu ayki 1 kontrol hakkınızı kullandı. Kalan hak: 1.');
     expect(rowCopy.getAttribute('aria-hidden')).toBe('true');
-    const live = screen.getByTestId('call-fit-notice').closest('[role="status"]');
-    expect(live?.textContent).toBe('Bu açılış bu ayki 1 kontrol hakkınızı kullandı.');
+    const live = screen.getByTestId('call-fit-notice').closest('[aria-live="polite"]');
+    expect(live?.textContent).toBe('Bu açılış bu ayki 1 kontrol hakkınızı kullandı. Kalan hak: 1.');
     expect(document.querySelectorAll('[aria-hidden="true"][data-testid="call-fit-row-notice"]')).toHaveLength(1);
   });
 
@@ -369,5 +369,141 @@ describe('CallFitScreen: NG-630 review fixes', () => {
     await waitFor(() => expect(screen.getAllByTestId('call-fit-row')).toHaveLength(2));
     expect(screen.getByTestId('call-fit-allowance').textContent).toContain('2 / 3');
     expect(screen.getByTestId('call-fit-allowance').textContent).not.toContain('1 / 3');
+  });
+});
+
+describe('CallFitScreen: review round 3 (NG-630 E-1, Ö-1, Ö-2, Ö-4 and notes)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    delete (document as { visibilityState?: unknown }).visibilityState;
+  });
+
+  test('E-1: the allowance line is not a live region; an opening changes exactly one live region, and it says what is left', async () => {
+    stubFetch((url) => {
+      if (url.includes('/check')) return json(200, { charged: true, allowance: { ...cappedAllowance, used: 2, remaining: 1 }, item: openedRow('A', 'Çağrı A') });
+      return json(200, listBody([lockedRow('A', 'Çağrı A')]));
+    });
+    renderScreen();
+    await screen.findByTestId('call-fit-row');
+    const allowanceBox = screen.getByTestId('call-fit-allowance');
+    expect(allowanceBox.getAttribute('role')).toBeNull();
+    expect(allowanceBox.querySelector('[role="status"], [aria-live]')).toBeNull();
+    const regions = () => Array.from(document.querySelectorAll('[role="status"], [aria-live]'));
+    const before = new Map(regions().map((el) => [el, el.textContent]));
+    fireEvent.click(screen.getByRole('button', { name: /Çağrı A için/ }));
+    await screen.findByTestId('call-fit-notice');
+    const changed = regions().filter((el) => el.textContent !== before.get(el));
+    expect(changed).toHaveLength(1);
+    expect(changed[0]?.textContent).toBe('Bu açılış bu ayki 1 kontrol hakkınızı kullandı. Kalan hak: 1.');
+  });
+
+  test('Ö-1: after renewsAt passes, returning to the tab sends one list GET; before it, or when hidden, nothing is sent', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-31T20:50:00.000Z'));
+    const exhausted = { limit: 3, used: 3, remaining: 0, renewsAt: '2026-12-31T21:00:00.000Z' };
+    const renewed = { limit: 3, used: 0, remaining: 3, renewsAt: '2027-01-31T21:00:00.000Z' };
+    let listCalls = 0;
+    const net = stubFetch(() => {
+      listCalls += 1;
+      return json(200, listBody([lockedRow('A', 'Çağrı A')], { allowance: listCalls === 1 ? exhausted : renewed }));
+    });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    renderScreen();
+    await screen.findByTestId('call-fit-exhausted');
+    const gets = () => net.calls.filter((c) => c.method === 'GET').length;
+
+    window.dispatchEvent(new Event('focus'));
+    expect(gets()).toBe(1);
+
+    vi.setSystemTime(new Date('2026-12-31T21:10:00.000Z'));
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(gets()).toBe(1);
+
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => expect(gets()).toBe(2));
+    await waitFor(() => expect(screen.queryByTestId('call-fit-exhausted')).toBeNull());
+    expect(screen.getByTestId('call-fit-allowance').textContent).toContain('0 / 3');
+    expect(screen.getByRole('button', { name: /Çağrı A için/ })).toBeTruthy();
+
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(gets()).toBe(2);
+    expect(net.posts()).toHaveLength(0);
+  });
+
+  test('Ö-1: taking the window focus after renewsAt also reloads the list once', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-31T21:10:00.000Z'));
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    const exhausted = { limit: 3, used: 3, remaining: 0, renewsAt: '2026-12-31T21:00:00.000Z' };
+    const renewed = { limit: 3, used: 0, remaining: 3, renewsAt: '2027-01-31T21:00:00.000Z' };
+    let listCalls = 0;
+    const net = stubFetch(() => {
+      listCalls += 1;
+      return json(200, listBody([lockedRow('A', 'Çağrı A')], { allowance: listCalls === 1 ? exhausted : renewed }));
+    });
+    renderScreen();
+    await screen.findByTestId('call-fit-exhausted');
+    window.dispatchEvent(new Event('focus'));
+    await waitFor(() => expect(screen.queryByTestId('call-fit-exhausted')).toBeNull());
+    expect(net.calls.filter((c) => c.method === 'GET')).toHaveLength(2);
+    expect(net.posts()).toHaveLength(0);
+  });
+
+  test('Ö-2: two clicks before the button is disabled send one check POST (the synchronous guard)', async () => {
+    const net = stubFetch((url) => {
+      if (url.includes('/check')) return new Promise<Response>(() => {});
+      return json(200, listBody([lockedRow('A', 'Çağrı A')]));
+    });
+    renderScreen();
+    const button = await screen.findByRole('button', { name: /Çağrı A için/ });
+    expect(button.hasAttribute('disabled')).toBe(false);
+    act(() => {
+      button.click();
+      button.click();
+    });
+    expect(net.calls.filter((c) => c.url === '/api/m0/open-calls/check')).toHaveLength(1);
+    expect(net.posts()).toHaveLength(1);
+  });
+
+  test('Ö-4: with a locked row the order note says recommended calls come first; with every row open it keeps the score sentence', async () => {
+    stubFetch(() => json(200, listBody([lockedRow('A', 'Çağrı A'), openedRow('B', 'Çağrı B')], { total: 2 })));
+    const { unmount } = renderScreen();
+    await screen.findByTestId('call-fit-list');
+    expect(screen.getByText(/Önerilen çağrılar üstte gösterilir\./, { selector: 'p' })).toBeTruthy();
+    expect(screen.queryByText(/Liste puana göre sıralıdır/)).toBeNull();
+    unmount();
+
+    stubFetch(() => json(200, listBody([openedRow('A', 'Çağrı A'), openedRow('B', 'Çağrı B')], { total: 2 })));
+    renderScreen();
+    await screen.findByTestId('call-fit-list');
+    expect(screen.getByText(/Liste puana göre sıralıdır\./, { selector: 'p' })).toBeTruthy();
+    expect(screen.queryByText(/Önerilen çağrılar üstte/)).toBeNull();
+  });
+
+  test('network error on open: one list GET refreshes the allowance and the row, no second POST, the message stays', async () => {
+    let listCalls = 0;
+    const net = stubFetch((url) => {
+      if (url.includes('/check')) throw new TypeError('Failed to fetch');
+      listCalls += 1;
+      if (listCalls === 1) return json(200, listBody([lockedRow('A', 'Çağrı A')]));
+      return json(200, listBody([openedRow('A', 'Çağrı A')], { allowance: { ...cappedAllowance, used: 2, remaining: 1 } }));
+    });
+    renderScreen();
+    fireEvent.click(await screen.findByRole('button', { name: /Çağrı A için/ }));
+    await waitFor(() => expect(screen.getByTestId('call-fit-allowance').textContent).toContain('2 / 3'));
+    expect(screen.getByText('Bağlantı kurulamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.')).toBeTruthy();
+    expect(screen.getByTestId('call-fit-row').getAttribute('data-locked')).toBe('false');
+    expect(net.posts()).toHaveLength(1);
+    expect(net.calls.filter((c) => c.method === 'GET')).toHaveLength(2);
+  });
+
+  test('error.moduleOff: a member is told the workspace admin can turn it on, with no settings path', async () => {
+    stubFetch(() => json(403, { code: 'MODULE_OFF' }));
+    renderScreen();
+    await screen.findByTestId('call-fit-error');
+    expect(screen.getByText('Çağrı Uyum Analizi bu kuruluş için kapalı. Çalışma alanı yöneticiniz açabilir.')).toBeTruthy();
   });
 });

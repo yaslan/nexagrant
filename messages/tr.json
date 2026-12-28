@@ -2653,6 +2653,7 @@
     "pageInfo": "{shown} / {total} çağrı gösteriliyor",
     "recommendedCount": "{count} önerilen",
     "orderNote": "Liste puana göre sıralıdır.",
+    "orderNoteLocked": "Önerilen çağrılar üstte gösterilir.",
     "loadMore": "Daha fazla çağrı göster",
     "loadingMore": "Yükleniyor…",
     "recommended": "Önerilen",
@@ -2678,13 +2679,15 @@
     "allowanceRenews": "Haklar {date} tarihinde yenilenir.",
     "notice": {
       "charged": "Bu açılış bu ayki 1 kontrol hakkınızı kullandı.",
-      "notCharged": "Bu çağrı bu ay zaten açıldığı için hak kullanılmadı."
+      "notCharged": "Bu çağrı bu ay zaten açıldığı için hak kullanılmadı.",
+      "chargedRemaining": "Bu açılış bu ayki 1 kontrol hakkınızı kullandı. Kalan hak: {remaining}.",
+      "notChargedRemaining": "Bu çağrı bu ay zaten açıldığı için hak kullanılmadı. Kalan hak: {remaining}."
     },
     "error": {
       "listTitle": "Çağrı listesi yüklenemedi.",
       "retry": "Yeniden dene",
       "session": "Oturumunuz sona erdi. Lütfen yeniden giriş yapın.",
-      "moduleOff": "Çağrı Uyum Analizi bu kuruluş için kapalı. Ayarlar → Modüller bölümünden açabilirsiniz.",
+      "moduleOff": "Çağrı Uyum Analizi bu kuruluş için kapalı. Çalışma alanı yöneticiniz açabilir.",
       "comingSoon": "Çağrı Uyum Analizi henüz kullanıma açık değil.",
       "planUpgrade": "Bu modül mevcut planınızda yok. Planınızı yükseltmeniz gerekir.",
       "role": "Bu sayfayı görüntülemek için yetkiniz yok.",

@@ -3,6 +3,7 @@ import trMessages from '../../../../messages/tr.json';
 import enMessages from '../../../../messages/en.json';
 import type { CallFitListItem, MissingInfo } from '@/modules/m0/server/call-fit';
 import {
+  REASON_CODES,
   allowanceView,
   appendPage,
   failureOf,
@@ -248,5 +249,21 @@ describe('messages: the callFit namespace is complete in both languages', () => 
       for (const value of Object.values(ns.reason as Record<string, string>)) expect(value.trim().length).toBeGreaterThan(0);
       for (const value of Object.values(ns.error as Record<string, string>)) expect(value.trim().length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('reasonKeyOf: the codes the screen has a sentence for (NG-630 Ö-3)', () => {
+  test('REASON_CODES and callFit.reason in both dictionaries name the same codes (plus unknown)', () => {
+    const codes = Object.keys(REASON_CODES).sort();
+    expect(codes).toHaveLength(18);
+    for (const dict of [trMessages, enMessages]) {
+      const keys = Object.keys(dict.callFit.reason).filter((k) => k !== 'unknown').sort();
+      expect(keys).toEqual(codes);
+    }
+  });
+
+  test('a code outside the list reads as unknown; a listed code keeps its own key', () => {
+    expect(reasonKeyOf('KONU_KISMEN')).toBe('KONU_KISMEN');
+    expect(reasonKeyOf('YENI_KOD')).toBe('unknown');
   });
 });

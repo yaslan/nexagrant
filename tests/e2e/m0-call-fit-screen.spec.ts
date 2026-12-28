@@ -35,7 +35,11 @@ interface Seat {
 const FREE: Seat = { tenant: 'ng630-e2e-free', user: 'ng630-e2e-free-user', email: 'ng630-e2e-free@plan.test', ws: 'ng630f', planId: 'ng-free', profile: 'full' };
 const NO_PROFILE: Seat = { tenant: 'ng630-e2e-noprof', user: 'ng630-e2e-noprof-user', email: 'ng630-e2e-noprof@plan.test', ws: 'ng630n', planId: 'ng-free', profile: 'none' };
 const NO_TRL: Seat = { tenant: 'ng630-e2e-notrl', user: 'ng630-e2e-notrl-user', email: 'ng630-e2e-notrl@plan.test', ws: 'ng630p', planId: 'ng-free', profile: 'noTrl' };
-const SEATS = [FREE, NO_PROFILE, NO_TRL];
+/** Own seats for B-8 and the state axe run: the list and check budgets are per user, so these never share FREE's. */
+const B8: Seat = { tenant: 'ng630-e2e-b8', user: 'ng630-e2e-b8-user', email: 'ng630-e2e-b8@plan.test', ws: 'ng630b', planId: 'ng-free', profile: 'full' };
+const STATE_WIDE: Seat = { tenant: 'ng630-e2e-st14', user: 'ng630-e2e-st14-user', email: 'ng630-e2e-st14@plan.test', ws: 'ng630w', planId: 'ng-free', profile: 'full' };
+const STATE_NARROW: Seat = { tenant: 'ng630-e2e-st39', user: 'ng630-e2e-st39-user', email: 'ng630-e2e-st39@plan.test', ws: 'ng630x', planId: 'ng-free', profile: 'full' };
+const SEATS = [FREE, NO_PROFILE, NO_TRL, B8, STATE_WIDE, STATE_NARROW];
 
 /** The opening patch is applied when the manifest is no longer `soon`. Read at load time so the skip is decided once. */
 const M0_SOON = /statusBadge:\s*'soon'/.test(readFileSync(path.resolve('src/modules/m0/manifest.ts'), 'utf8'));
@@ -132,6 +136,9 @@ test.describe('closed state (manifest `soon`)', () => {
       await page.goto(`/${locale}/${WS}/modules/call-fit`);
       await expect(page.getByTestId('module-coming-soon')).toBeVisible();
       await expect(page.getByTestId('call-fit-screen')).toHaveCount(0);
+      // The closed screen itself is inside <main>, so the axe scope is real (a missing scope would pass vacuously).
+      await expect(page.locator('main [data-testid="module-coming-soon"]')).toBeVisible();
+      expect(await axeClean(page, 'main'), `axe closed ${locale} 1440px`).toEqual([]);
       await shot(page, { path: `${SHOTS}/closed-${locale}-1440.png`, fullPage: true });
     });
   }
@@ -220,9 +227,19 @@ async function horizontalOverflow(page: Page): Promise<number> {
   return page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 }
 
-async function axeClean(page: Page): Promise<string[]> {
-  const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).include('[data-testid="call-fit-screen"]').analyze();
+/** WCAG 2 A/AA axe violations inside `scope` (the call screen by default). */
+async function axeClean(page: Page, scope = '[data-testid="call-fit-screen"]'): Promise<string[]> {
+  const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).include(scope).analyze();
   return axe.violations.map((v) => v.id);
+}
+
+/** Counts the POSTs that reach the check route (a click that is not sent is not counted). */
+function countChecks(page: Page): { count: () => number; reset: () => void } {
+  let n = 0;
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().includes('/api/m0/open-calls/check')) n += 1;
+  });
+  return { count: () => n, reset: () => (n = 0) };
 }
 
 test.describe('open state (needs M0 open)', () => {
@@ -280,6 +297,9 @@ test.describe('capped plan: ng-free, 3 checks a month', () => {
     await seedSeat(FREE);
     await seedSeat(NO_PROFILE);
     await seedSeat(NO_TRL);
+    await seedSeat(B8);
+    await seedSeat(STATE_WIDE);
+    await seedSeat(STATE_NARROW);
     await seedOpenCalls();
   });
 
@@ -304,16 +324,21 @@ test.describe('capped plan: ng-free, 3 checks a month', () => {
     await shot(page, { path: `${SHOTS}/kilitli-tr-1440.png`, fullPage: true });
   });
 
-  test('B-2 first open shows 1 / 3 and one DB row; a rapid double click adds one row, not two', async ({ page }) => {
+  test('B-2 first open shows 1 / 3 and one DB row; a double click on the next row sends one POST and opens one more call', async ({ page }) => {
     await resetChecks(FREE);
     await signInSeat(page, FREE);
     await page.setViewportSize({ width: 1440, height: 900 });
+    const sent = countChecks(page);
     await page.goto(`/tr/${FREE.ws}/modules/call-fit`);
     await expect(locked(page).first()).toBeVisible();
     await locked(page).first().getByRole('button').click();
     await expect(opened(page)).toHaveCount(1);
     await expect(allowance(page)).toContainText('1 / 3');
     expect(await checkRows(FREE)).toBe(1);
+    expect(sent.count(), 'POSTs for one click').toBe(1);
+    // The double click lands on the second row (the first one is already open): DB 1 -> 2 is the expected result.
+    // What must stay at one is the POST count: the second click of the double click is not sent.
+    sent.reset();
     // NG-630 A-3: the opened row's heading takes the focus.
     await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('H2');
     await shot(page, { path: `${SHOTS}/acik-ilk-tr-1440.png`, fullPage: true });
@@ -322,6 +347,7 @@ test.describe('capped plan: ng-free, 3 checks a month', () => {
     await expect(opened(page)).toHaveCount(2);
     await expect(allowance(page)).toContainText('2 / 3');
     expect(await checkRows(FREE)).toBe(2);
+    expect(sent.count(), 'POSTs for the double click').toBe(1);
   });
 
   test('B-3 the third open uses the last check; the others say so; a reload keeps opened rows and the DB at 3', async ({ page }) => {
@@ -472,24 +498,53 @@ test.describe('capped plan: ng-free, 3 checks a month', () => {
   });
 
   test('B-8 TR and EN, 1440 and 390 px: no horizontal overflow, axe clean on the locked list', async ({ page }) => {
-    // The call-list endpoint rate-limits one tenant (429 "Try again in 37 seconds" observed after ~20 list loads in
-    // one run). B-1..B-7 use that budget up, so wait for the window to clear before the viewport loads.
-    test.setTimeout(180_000);
-    await page.waitForTimeout(65_000);
-    await resetChecks(FREE);
-    await signInSeat(page, FREE);
+    // The list budget is per user (UserWindowLimiter). B-8 runs on its own seat, so it needs no wait for the
+    // window to clear after B-1..B-7 have used FREE's budget.
+    await resetChecks(B8);
+    await signInSeat(page, B8);
     for (const [locale, width] of [
       ['en', 390],
       ['tr', 390],
       ['en', 1440],
     ] as const) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      await page.goto(`/${locale}/${FREE.ws}/modules/call-fit`);
+      await page.goto(`/${locale}/${B8.ws}/modules/call-fit`);
       await expect(locked(page).first()).toBeVisible();
       expect(await horizontalOverflow(page), `${locale} ${width}px`).toBeLessThanOrEqual(0);
       expect(await axeClean(page), `axe ${locale} ${width}px`).toEqual([]);
       await shot(page, { path: `${SHOTS}/kilitli-${locale}-${width}.png`, fullPage: true });
     }
-    expect(await checkRows(FREE)).toBe(0);
+    expect(await checkRows(B8)).toBe(0);
   });
+
+  // NG-630 Ö-2/notes: the four states the screen has (locked list, blocked call, open row, no check left), TR,
+  // at 1440 and 390 px, each axe-clean. The exhausted frame at 390 px is the one the review asked for.
+  for (const [seat, width] of [
+    [STATE_WIDE, 1440],
+    [STATE_NARROW, 390],
+  ] as const) {
+    test(`states, TR ${width} px: locked, blocked, open and no-check-left are axe clean; the list keeps 3 checks`, async ({ page }) => {
+      await resetChecks(seat);
+      await signInSeat(page, seat);
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.goto(`/tr/${seat.ws}/modules/call-fit`);
+      await expect(locked(page).first()).toBeVisible();
+      expect(await axeClean(page), `axe locked ${width}px`).toEqual([]);
+
+      await locked(page).filter({ hasText: 'Ülke engelli çağrı' }).getByRole('button').click();
+      await expect(page.getByTestId('call-fit-blocked')).toBeVisible();
+      expect(await axeClean(page), `axe blocked ${width}px`).toEqual([]);
+
+      await locked(page).first().getByRole('button').click();
+      await expect(opened(page)).toHaveCount(2);
+      expect(await axeClean(page), `axe open ${width}px`).toEqual([]);
+
+      await locked(page).first().getByRole('button').click();
+      await expect(page.getByTestId('call-fit-exhausted').first()).toBeVisible();
+      expect(await axeClean(page), `axe no-check-left ${width}px`).toEqual([]);
+      expect(await horizontalOverflow(page), `overflow ${width}px`).toBeLessThanOrEqual(0);
+      await shot(page, { path: `${SHOTS}/hak-bitti-tr-${width}.png`, fullPage: true });
+      expect(await checkRows(seat)).toBe(3);
+    });
+  }
 });

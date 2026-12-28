@@ -7,6 +7,7 @@
  * not list is `generic`, never shown raw.
  */
 import type { CallFitListItem, MissingInfo } from '@/modules/m0/server/call-fit';
+import type { KnownCriterionCode, UnknownCriterionCode } from '@/lib/scoring/call-rule-score';
 
 export interface CallFitAllowance {
   /** `null` = unlimited plan. Never shown as a number. */
@@ -136,31 +137,34 @@ export function missingKeyOf(info: MissingInfo): string {
   }
 }
 
-/** The criterion codes the screen has a sentence for. Anything else reads as `unknown`. */
-const REASON_CODES = new Set([
-  'ULKE_UYGUN',
-  'ULKE_UYGUN_DEGIL',
-  'KURUM_TURU_UYGUN',
-  'KURUM_TURU_UYGUN_DEGIL',
-  'TRL_UYUMLU',
-  'TRL_UYUMSUZ',
-  'KONU_ORTUSMUYOR',
-  'KONU_ORTUSUYOR',
-  'KONU_KISMEN',
-  'KONU_BASLIKTA',
-  'KONU_ACIKLAMADA',
-  'PROFIL_ULKE_YOK',
-  'KISIT_KAYDI_YOK',
-  'KAYIT_YOK',
-  'PROFIL_KURUM_YOK',
-  'PROFIL_TRL_YOK',
-  'TRL_BILINMIYOR',
-  'PROFIL_ANAHTAR_YOK',
-]);
+/**
+ * The criterion codes the screen has a sentence for. Typed over every code the scorer can emit, so a code added or
+ * removed in src/lib/scoring fails the build here (NG-630 Ö-3). Only the types are imported from the scorer.
+ */
+export const REASON_CODES: Record<KnownCriterionCode | UnknownCriterionCode, true> = {
+  ULKE_UYGUN: true,
+  ULKE_UYGUN_DEGIL: true,
+  KURUM_TURU_UYGUN: true,
+  KURUM_TURU_UYGUN_DEGIL: true,
+  TRL_UYUMLU: true,
+  TRL_UYUMSUZ: true,
+  KONU_ORTUSMUYOR: true,
+  KONU_ORTUSUYOR: true,
+  KONU_KISMEN: true,
+  KONU_BASLIKTA: true,
+  KONU_ACIKLAMADA: true,
+  PROFIL_ULKE_YOK: true,
+  KISIT_KAYDI_YOK: true,
+  KAYIT_YOK: true,
+  PROFIL_KURUM_YOK: true,
+  PROFIL_TRL_YOK: true,
+  TRL_BILINMIYOR: true,
+  PROFIL_ANAHTAR_YOK: true,
+};
 
-/** The key under `callFit.reason` for one criterion code. */
+/** The key under `callFit.reason` for one criterion code. Anything the screen has no sentence for reads as `unknown`. */
 export function reasonKeyOf(code: string): string {
-  return REASON_CODES.has(code) ? code : 'unknown';
+  return Object.hasOwn(REASON_CODES, code) ? code : 'unknown';
 }
 
 /** The score as shown, or null when there is none. Never 0 for "unknown" (NG-634). */
