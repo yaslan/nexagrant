@@ -38,6 +38,7 @@ import {
   setRegionalProgramPublished,
 } from '@/lib/regional-programs/store';
 import { REGIONAL_PROGRAM_SEED, seedRegionalPrograms, type SeedAgency } from '../prisma/regional-programs-seed';
+import { requireId } from './helpers/teardown-guard';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 
 const SUITE = 'regional programs test';
@@ -175,7 +176,7 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
   });
 
   test('two concurrent inserts of the same free province: exactly one passes', async () => {
-    const province = BORROWED[1];
+    const province = requireId(BORROWED[1], 'BORROWED[1]');
     const [x, y] = await Promise.all([
       addProvinceToProgram({ programId: fixtureId, province }, ACTOR),
       addProvinceToProgram({ programId: fixtureId, province }, ACTOR),
@@ -374,7 +375,7 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
     const res = await raceAgainst(
       async (tx) => {
         await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${closing.id} FOR UPDATE`;
-        await tx.moduleState.updateMany({ where: { tenantId: closing.id, moduleId: 'M18' }, data: { status: 'OFF' } });
+        await tx.moduleState.updateMany({ where: { tenantId: requireId(closing.id, 'closing.id'), moduleId: 'M18' }, data: { status: 'OFF' } });
       },
       () => bulkRouteRegionalProgram({ programId: fixtureId, targetTenantId: closing.id, overwrite: true, apply: true }, ACTOR)
     );
@@ -387,7 +388,7 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
     const other = await admin.regionalProgram.create({
       data: { agencyKey: OTHER_KEY, nameTr: `Diğer ${RUN}`, nameEn: `Other ${RUN}`, abbreviation: null, nuts2Code: OTHER_NUTS2, updatedBy: ACTOR },
     });
-    const province = BORROWED[1];
+    const province = requireId(BORROWED[1], 'BORROWED[1]');
     await admin.regionalProgramProvince.upsert({ where: { province }, update: { programId: fixtureId }, create: { province, programId: fixtureId } });
     const removedBefore = await auditOf(REGIONAL_PROGRAM_AUDIT.provinceRemoved, FIXTURE_KEY);
     const res = await raceAgainst(
@@ -401,7 +402,7 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
   });
 
   test('two removals of one province at once: one passes, the other is province_not_mapped, not a raw error (NG-638 E-2)', async () => {
-    const province = BORROWED[1];
+    const province = requireId(BORROWED[1], 'BORROWED[1]');
     await admin.regionalProgramProvince.upsert({ where: { province }, update: { programId: fixtureId }, create: { province, programId: fixtureId } });
     const removedBefore = await auditOf(REGIONAL_PROGRAM_AUDIT.provinceRemoved, FIXTURE_KEY);
     const results = await Promise.all([removeProvinceFromProgram({ province }, ACTOR), removeProvinceFromProgram({ province }, ACTOR)]);
@@ -413,7 +414,7 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
 
   test('bulk route: a route closed meanwhile is not reported as moved; the whole run is undone (NG-638 Ö-1)', async () => {
     // Sinop: mapped to the fixture, routed to T.b, which the bulk moves to T.a. Another admin closes the route first.
-    const province = BORROWED[1];
+    const province = requireId(BORROWED[1], 'BORROWED[1]');
     await admin.regionalProgramProvince.upsert({ where: { province }, update: { programId: fixtureId }, create: { province, programId: fixtureId } });
     await admin.provinceLeadRoute.updateMany({ where: { province, active: true }, data: { active: false } });
     await admin.provinceLeadRoute.create({ data: { province, targetTenantId: T.b, active: true, updatedBy: ACTOR } });
@@ -429,7 +430,7 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
   });
 
   test('bulk route: an empty province taken by another route meanwhile gives concurrent_change, not a raw P2002 (NG-638 Ö-2)', async () => {
-    const province = BORROWED[1];
+    const province = requireId(BORROWED[1], 'BORROWED[1]');
     // Sinop: mapped to the fixture, no active route (the test above closed it). The other admin inserts an active route first.
     await admin.regionalProgramProvince.upsert({ where: { province }, update: { programId: fixtureId }, create: { province, programId: fixtureId } });
     await admin.provinceLeadRoute.updateMany({ where: { province, active: true }, data: { active: false } });

@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { systemDbClient, prisma } from '@/lib/db';
 import { withSystemScopeOn, type SystemTx } from '@/lib/system-scope';
 import { parseProvince } from '@/lib/readiness/share';
+import { requireActionId } from '@/lib/required-id';
 import { PROVINCE_ROUTE_AUDIT } from '@/core/contracts/lead-routing';
 import {
   REGIONAL_PROGRAM_AUDIT,
@@ -135,7 +136,9 @@ export async function removeProvinceFromProgram(
     if (!program) return { ok: false, error: 'program_not_found', programId: mapping.programId };
     // Conditional on the agency read above (NG-638 E-2): another admin may have moved this province
     // between the read and this delete. Then the row is not ours and nothing is removed.
-    const removed = await tx.regionalProgramProvince.deleteMany({ where: { province, programId: program.id } });
+    // The program id is the primary key of the row loadProgram just read; checked anyway so the where never loses it.
+    const programId = requireActionId(program.id, 'programId');
+    const removed = await tx.regionalProgramProvince.deleteMany({ where: { province, programId } });
     if (removed.count === 0) return { ok: false, error: 'province_not_mapped' };
     await tx.regionalProgram.update({ where: { id: program.id }, data: { updatedBy: actorId } });
     await tx.auditEvent.create({
@@ -274,8 +277,10 @@ export async function bulkRouteRegionalProgram(
           await tx.provinceLeadRoute.create({ data: { province: w.province, targetTenantId: input.targetTenantId, active: true, updatedBy: actorId } });
         } else {
           // Conditional on the row the plan read (NG-638 Ö-1): a route closed meanwhile is not moved.
+          const province = requireActionId(w.province, 'province');
+          const fromTenantId = requireActionId(w.fromTenantId, 'fromTenantId');
           const moved = await tx.provinceLeadRoute.updateMany({
-            where: { province: w.province, active: true, targetTenantId: w.fromTenantId },
+            where: { province, active: true, targetTenantId: fromTenantId },
             data: { targetTenantId: input.targetTenantId, updatedBy: actorId },
           });
           if (moved.count !== 1) throw new ConcurrentChangeError(w.province);
