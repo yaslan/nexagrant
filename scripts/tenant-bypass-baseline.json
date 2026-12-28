@@ -1058,6 +1058,15 @@
       "kind": "system-scope",
       "class": "platform-admin",
       "reason": "Publishes or unpublishes an agency; publishing needs a verified link and date (canPublish). The change is audited. NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
+    },
+    {
+      "check": "D",
+      "file": "src/lib/regional-programs/view.ts",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@loadRegionalProgramView#regional-program.actor-names~1996e8ba49ff2519",
+      "count": 1,
+      "kind": "system-scope",
+      "class": "platform-admin",
+      "reason": "Platform-admin regional-program screen (NG-637): resolves the display name of the admin who last changed each listed agency (updatedBy). Reads only User id and name for those ids; no tenant rows are read. Only reached after requirePlatformAdmin() in the page and in every action."
     }
   ]
 }
