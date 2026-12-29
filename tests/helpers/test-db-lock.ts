@@ -194,3 +194,10 @@ export const EXPERT_PREREG_ATTEMPT_LOCK = 'ExpertPreRegAttempt:ddl';
  * by the watchdog's restore list too, so the restore and the test take them in the same order.
  */
 export const INTAKE_DDL_LOCKS = [PUBLIC_LEAD_TABLE_LOCK, EXPERT_DIRECTORY_POLICY_LOCK, COOKIE_CONSENT_RECORD_LOCK, EXPERT_PREREG_ATTEMPT_LOCK] as const;
+
+/**
+ * NG-646 R-1: a test that takes INTAKE_DDL_LOCKS only around its own check-rls-live run may queue behind
+ * the other holders for a while (the file-long holders of the intake locks). That wait is added to the
+ * test's own timeout, and it is not counted in the test's bounded-time measurement.
+ */
+export const INTAKE_LOCK_WAIT_MS = 600_000;

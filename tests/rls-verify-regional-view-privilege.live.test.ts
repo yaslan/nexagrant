@@ -2,13 +2,13 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { withRoleDdlLock } from '../scripts/role-ddl-lock';
 import { claimProbeRole } from '../scripts/probe-role-sweep';
 import { envValue } from './helpers/dotenv';
 import { skipOrFailInCi } from './helpers/live-db-role';
 import { roleExists } from './helpers/probe-role';
-import { holdTestDbLocks, INTAKE_DDL_LOCKS } from './helpers/test-db-lock';
+import { INTAKE_DDL_LOCKS, INTAKE_LOCK_WAIT_MS, withTestDbLocks } from './helpers/test-db-lock';
 
 /**
  * NG-646 Ö-1 / Ö-A (NG-638 K-review): `rls:verify` exempts a run probe role from the regional public view's
@@ -89,20 +89,15 @@ const CASES: Case[] = [
 ];
 
 describe.skipIf(!HAS_DB)(`NG-646 Ö-1/Ö-A: ${SUITE}`, () => {
-  let releaseLocks: (() => Promise<void>) | undefined;
-
-  beforeAll(async () => {
-    // NG-575: the run reads the view's policies and ACL under the same locks the intake DDL takes; hold them for the file.
-    releaseLocks = await holdTestDbLocks(ADMIN_URL!, INTAKE_DDL_LOCKS);
-  }, 300_000);
-
   afterAll(async () => {
     await admin.end().catch(() => {});
-    await releaseLocks?.();
-  }, 300_000);
+  });
 
   for (const c of CASES) {
-    it(c.name, async () => {
+    // NG-646 R-1: the privileged probe role exists only inside this test's window, and the window is held
+    // under the intake locks (the check-rls-live files take the same ones around their runs). The role is dropped
+    // inside the window, before the locks are released, also when the test fails.
+    it(c.name, () => withTestDbLocks(ADMIN_URL!, INTAKE_DDL_LOCKS, async () => {
       // Same name shape as a run's own probe role, so the check treats it as one (isRunProbeRole).
       const role = `rls_verify_probe_${process.pid}_${randomBytes(4).toString('hex')}`;
       const releaseOwner = await claimProbeRole(ADMIN_URL!, role);
@@ -137,6 +132,6 @@ describe.skipIf(!HAS_DB)(`NG-646 Ö-1/Ö-A: ${SUITE}`, () => {
         await releaseOwner();
         expect(await roleExists(admin, role), `${role} left behind`).toBe(false);
       }
-    }, 600_000);
+    }), 600_000 + INTAKE_LOCK_WAIT_MS);
   }
 });

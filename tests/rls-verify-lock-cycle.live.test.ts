@@ -7,7 +7,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { envValue } from './helpers/dotenv';
 import { skipOrFailInCi } from './helpers/live-db-role';
-import { holdTestDbLocks, INTAKE_DDL_LOCKS, MIGRATION_OWNER_CHAIN_LOCK, withTestDbLock } from './helpers/test-db-lock';
+import { INTAKE_DDL_LOCKS, INTAKE_LOCK_WAIT_MS, MIGRATION_OWNER_CHAIN_LOCK, withTestDbLock, withTestDbLocks } from './helpers/test-db-lock';
 
 /**
  * NG-617: rls:verify holds an exported snapshot open on the owner connection. Every table that
@@ -57,6 +57,11 @@ const HAS_DB =
 if (!HAS_DB) skipOrFailInCi(SUITE, 'DATABASE_URL / DATABASE_URL_RLS_TEST / DATABASE_URL_SYSTEM is not set, or Postgres is unreachable');
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/**
+ * NG-646 R-1: the probe run of one test happens under the intake locks the privilege file holds while it
+ * makes its privileged probe role. Taken per test, around the probe only; the setup above is not under them.
+ */
+const underIntake = <T,>(fn: () => Promise<T>): Promise<T> => withTestDbLocks(OWNER_URL!, INTAKE_DDL_LOCKS, fn);
 const quoteIdent = (id: string): string => `"${id.replace(/"/g, '""')}"`;
 
 type ProbeRun = { status: number | null; out: string };
@@ -162,12 +167,8 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
   let created = false;
   let owner: pg.Client | undefined;
   let workDir = '';
-  let releaseIntakeLocks: (() => Promise<void>) | undefined;
 
   beforeAll(async () => {
-    // NG-646 R-1: check-rls-live scans every rls_verify_probe_* role cluster-wide; hold the intake locks the
-    // privilege file holds while it makes a privileged probe role (INTAKE → MIGRATION order, as the other two).
-    releaseIntakeLocks = await holdTestDbLocks(OWNER_URL!, INTAKE_DDL_LOCKS);
     workDir = mkdtempSync(join(tmpdir(), 'ng617-lock-cycle-'));
     await admin.query(`CREATE DATABASE "${DB}"`);
     created = true;
@@ -192,10 +193,9 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
     if (created) await admin.query(`DROP DATABASE IF EXISTS "${DB}" WITH (FORCE)`);
     await admin.end();
     if (workDir) rmSync(workDir, { recursive: true, force: true });
-    await releaseIntakeLocks?.();
   });
 
-  it('returns in bounded time when a DDL is queued behind the snapshot on the sampled table', async () => {
+  it('returns in bounded time when a DDL is queued behind the snapshot on the sampled table', () => underIntake(async () => {
     const pauseFile = join(workDir, 'pause');
     // The snapshot stage is not part of this collision: release it up front.
     writeFileSync(`${pauseFile}.snapshot.go`, '');
@@ -277,9 +277,9 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
     } finally {
       await stopAll(probe, ddl);
     }
-  }, PAUSE_WAIT_MS + HANG_AFTER_MS + 120_000);
+  }), PAUSE_WAIT_MS + HANG_AFTER_MS + 120_000 + INTAKE_LOCK_WAIT_MS);
 
-  it.each(LONG_LOCKS)('measures again when a $mode lock outlasts the lock wait ($stage)', async ({ stage, mode, label }) => {
+  it.each(LONG_LOCKS)('measures again when a $mode lock outlasts the lock wait ($stage)', ({ stage, mode, label }) => underIntake(async () => {
     const pauseFile = join(workDir, `long-${stage}-${mode.replace(' ', '-')}`);
     writeFileSync(`${pauseFile}.snapshot.go`, '');
     writeFileSync(`${pauseFile}.pick.go`, '');
@@ -313,7 +313,7 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
     } finally {
       await stopAll(probe, ddl);
     }
-  }, PAUSE_WAIT_MS + HANG_AFTER_MS + 120_000);
+  }), PAUSE_WAIT_MS + HANG_AFTER_MS + 120_000 + INTAKE_LOCK_WAIT_MS);
 
   /** The probe paused at the `expert-directory` stage, with the short lock wait. */
   const pausedAtDirectory = async (name: string): Promise<{ probe: Started; go: () => void }> => {
@@ -339,7 +339,7 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
   };
   const DIRECTORY = 'uzman dizini (system_scope)';
 
-  it('NG-620: is red when the lock outlasts every attempt', async () => {
+  it('NG-620: is red when the lock outlasts every attempt', () => underIntake(async () => {
     const ddl = new pg.Client({ connectionString: onDatabase(OWNER_URL!, DB) });
     const { probe, go } = await pausedAtDirectory('ng620-forever');
     let ended = false;
@@ -378,9 +378,9 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
     } finally {
       await stopAll(probe, ddl);
     }
-  }, PAUSE_WAIT_MS + HANG_AFTER_MS + 60_000);
+  }), PAUSE_WAIT_MS + HANG_AFTER_MS + 60_000 + INTAKE_LOCK_WAIT_MS);
 
-  it('NG-620: a lock timeout on a write through the view is measured again, not counted as a refusal', async () => {
+  it('NG-620: a lock timeout on a write through the view is measured again, not counted as a refusal', () => underIntake(async () => {
     const ddl = new pg.Client({ connectionString: onDatabase(OWNER_URL!, DB) });
     const { probe, go } = await pausedAtDirectory('ng620-view');
     let ended = false;
@@ -404,9 +404,9 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
     } finally {
       await stopAll(probe, ddl);
     }
-  }, PAUSE_WAIT_MS + HANG_AFTER_MS + 60_000);
+  }), PAUSE_WAIT_MS + HANG_AFTER_MS + 60_000 + INTAKE_LOCK_WAIT_MS);
 
-  it('NG-620: a write through the view that fails for another reason is red, not a refusal', async () => {
+  it('NG-620: a write through the view that fails for another reason is red, not a refusal', () => underIntake(async () => {
     // The probe's write reaches the trigger and fails there with a deadlock code.
     await owner!.query(`create function ng620_deadlock() returns trigger language plpgsql as $$begin raise exception 'ng620' using errcode = '40P01'; end$$`);
     await owner!.query('create trigger ng620_fail instead of update on "ExpertDirectoryEntry" for each row execute function ng620_deadlock()');
@@ -426,5 +426,5 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
       await owner!.query('revoke update on "ExpertDirectoryEntry" from fabrika_system');
       await owner!.query('drop function ng620_deadlock() cascade');
     }
-  }, HANG_AFTER_MS + 60_000);
+  }), HANG_AFTER_MS + 60_000 + INTAKE_LOCK_WAIT_MS);
 });
