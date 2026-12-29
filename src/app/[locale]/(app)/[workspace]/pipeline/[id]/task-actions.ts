@@ -11,10 +11,13 @@ import { resolveZone } from '@/components/calls/zoned-time';
 import {
   OPPORTUNITY_TASK_STATUSES,
   createOpportunityTask,
+  createTemplateTaskOnce,
   updateOpportunityTask,
   type TaskEntry,
   type TaskWriteRefusal,
 } from '@/lib/k5-pipeline/opportunity-tasks';
+import { TASK_TEMPLATE_STEP_IDS, resolveTemplateTitle, type TaskTemplateStepId } from './task-template';
+import { TEMPLATE_TITLES } from './template-titles';
 
 /**
  * NG-464 — the write paths of the "tasks" tab on the opportunity detail page.
@@ -51,6 +54,7 @@ const CreateTaskInput = z
     assigneeUserId: z.string().min(1).max(64).nullable(),
     dueAt: z.string().datetime({ offset: true }).nullable(),
     dueTz: z.string().min(1).max(64).nullable(),
+    templateStepId: z.enum(TASK_TEMPLATE_STEP_IDS).nullable().optional(),
   })
   .strict()
   .refine((v) => v.dueTz === null || resolveZone(v.dueTz) === v.dueTz, { path: ['dueTz'] });
@@ -64,8 +68,9 @@ const UpdateTaskInput = z
   .strict()
   .refine((v) => v.status !== undefined || v.assigneeUserId !== undefined);
 
-export type TaskActionError = 'TENANT_SCOPE_REQUIRED' | 'TASK_INVALID_INPUT' | 'TASK_SAVE_FAILED' | TaskWriteRefusal;
-export type TaskActionResult = { success: true; task: TaskEntry } | { success: false; error: TaskActionError };
+export type TaskActionError = 'TENANT_SCOPE_REQUIRED' | 'TASK_INVALID_INPUT' | 'TEMPLATE_STEP_UNKNOWN' | 'TASK_SAVE_FAILED' | TaskWriteRefusal;
+/** Create only: `created: false` = a template step the card already had; the existing task is returned. */
+export type TaskActionResult = { success: true; task: TaskEntry; created?: boolean } | { success: false; error: TaskActionError };
 
 function revalidateDetail() {
   try {
@@ -79,6 +84,8 @@ export async function createOpportunityTaskAction(input: {
   assigneeUserId: string | null;
   dueAt: string | null;
   dueTz: string | null;
+  /** NG-626: set by the "Şablondan görevleri oluştur" button. Absent = a manual task, no duplicate check. */
+  templateStepId?: TaskTemplateStepId | null;
 }): Promise<TaskActionResult> {
   const scope = await sessionScope();
   if (!scope) return { success: false, error: 'TENANT_SCOPE_REQUIRED' };
@@ -92,21 +99,40 @@ export async function createOpportunityTaskAction(input: {
   const dueAt = parsed.data.dueAt ? new Date(parsed.data.dueAt) : null;
   if (dueAt && Number.isNaN(dueAt.getTime())) return { success: false, error: 'TASK_INVALID_INPUT' };
 
+  const title = parsed.data.title.trim();
+  const stepId: TaskTemplateStepId | null = parsed.data.templateStepId ?? null;
+  let knownTitles: readonly string[] = [];
+  // A template step stores the catalog's own text, not the browser's spelling (NG-626 Ö-5).
+  let storedTitle = title;
+  if (stepId !== null) {
+    // The browser's title must be one of this step's titles in a catalog; anything else is a stale or foreign title.
+    knownTitles = TEMPLATE_TITLES[stepId];
+    const catalogTitle = resolveTemplateTitle(knownTitles, title);
+    if (catalogTitle === null) return { success: false, error: 'TEMPLATE_STEP_UNKNOWN' };
+    storedTitle = catalogTitle;
+  }
+
+  const base = {
+    tenantId,
+    opportunityId: parsed.data.opportunityId,
+    createdByUserId: userId,
+    title: storedTitle,
+    assigneeUserId: parsed.data.assigneeUserId,
+    dueAt,
+    dueTz: parsed.data.dueTz,
+  };
+
   try {
-    const outcome = await withTenant<TaskEntry | TaskWriteRefusal>(tenantId, (tx) =>
-      createOpportunityTask(tx, {
-        tenantId,
-        opportunityId: parsed.data.opportunityId,
-        createdByUserId: userId,
-        title: parsed.data.title.trim(),
-        assigneeUserId: parsed.data.assigneeUserId,
-        dueAt,
-        dueTz: parsed.data.dueTz,
-      }),
-    );
+    const outcome = await withTenant<{ created: boolean; task: TaskEntry } | TaskWriteRefusal>(tenantId, async (tx) => {
+      if (stepId === null) {
+        const made = await createOpportunityTask(tx, base);
+        return typeof made === 'string' ? made : { created: true, task: made };
+      }
+      return createTemplateTaskOnce(tx, { ...base, knownTitles });
+    });
     if (typeof outcome === 'string') return { success: false, error: outcome };
     revalidateDetail();
-    return { success: true, task: outcome };
+    return { success: true, task: outcome.task, created: outcome.created };
   } catch (err) {
     console.warn(`[createOpportunityTaskAction] failed: ${errorMessage(err)}`);
     return { success: false, error: 'TASK_SAVE_FAILED' };

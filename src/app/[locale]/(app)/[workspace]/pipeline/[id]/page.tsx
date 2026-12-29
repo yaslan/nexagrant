@@ -10,6 +10,7 @@ import { DEFAULT_GATE_RULES } from '@/lib/scoring/defaults';
 import { canArchiveOpportunity } from '@/lib/pipeline/archive';
 import type { SavedG0Decision } from '@/lib/gates/latest-g0-decision';
 import { listDecisions } from '@/lib/k5-pipeline/withdrawal';
+import { TEMPLATE_TITLES } from './template-titles';
 
 import { OpportunityDetailClient, type DecisionEntry, type G0Display, type OpportunityView } from './client';
 import type { EffortEntry } from './effort';
@@ -186,6 +187,9 @@ export default async function OpportunityDetailPage({
     decidedAt: d.decidedAt.toISOString(),
   }));
 
+  // NG-626: the T-6 template's step titles in both catalogs, so a step already on the card is not added twice.
+  const templateTitles = TEMPLATE_TITLES;
+
   return (
     <OpportunityDetailClient
       opportunity={opportunity}
@@ -194,6 +198,7 @@ export default async function OpportunityDetailPage({
       efforts={loaded.efforts}
       tasks={loaded.tasks}
       taskAssignees={loaded.taskAssignees}
+      templateTitles={templateTitles}
       decisions={decisions}
       canArchive={canArchive}
       backHref={`/${locale}/${workspace}/pipeline`}

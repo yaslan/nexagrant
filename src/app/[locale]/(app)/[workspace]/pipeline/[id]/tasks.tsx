@@ -16,6 +16,8 @@ import {
 } from '@/lib/k5-pipeline/opportunity-tasks';
 
 import { createOpportunityTaskAction, updateOpportunityTaskAction, type TaskActionError } from './task-actions';
+import { TaskTemplatePanel } from './task-template-panel';
+import type { TemplateTitles } from './task-template';
 
 type TaskStatus = (typeof OPPORTUNITY_TASK_STATUSES)[number];
 
@@ -32,11 +34,13 @@ export function OpportunityTasks({
   tasks,
   assignees,
   locale,
+  templateTitles,
 }: {
   opportunityId: string;
   tasks: TaskEntry[];
   assignees: TaskAssignee[];
   locale: string;
+  templateTitles: TemplateTitles;
 }) {
   const t = useTranslations('Pipeline.detail.tasksTab');
   const router = useRouter();
@@ -101,6 +105,8 @@ export function OpportunityTasks({
 
   return (
     <div className="space-y-6" data-testid="opportunity-tasks">
+      <TaskTemplatePanel opportunityId={opportunityId} tasks={tasks} templateTitles={templateTitles} />
+
       <form
         onSubmit={handleCreate}
         data-testid="task-create-form"

@@ -1,6 +1,7 @@
 import type { OpportunityTaskStatus, Prisma } from '@prisma/client';
 import type { TenantTx } from '@/lib/db';
 import { isPresentId } from '@/lib/required-id';
+import { normalizeTaskTitle } from './task-title';
 
 /**
  * NG-464 — tasks on a pipeline card live in `OpportunityTask`, and this file is their one reader
@@ -173,6 +174,39 @@ export async function createOpportunityTask(
     select: TASK_SELECT,
   });
   return toTaskEntry(row);
+}
+
+export type TemplateTaskOutcome = { created: boolean; task: TaskEntry };
+
+/**
+ * NG-626 — creates one template step on a card, unless a task of the card already has one of the
+ * step's titles (`knownTitles`: the step's text in every catalog language, read on the server).
+ *
+ * The opportunity row is locked (`SELECT … FOR UPDATE`) before the check, so two requests for the
+ * same step, from two tabs or a double click, run one after the other and the second one sees the
+ * first one's task: "already there", never a second copy. The check and the write share the caller's
+ * tenant transaction. A manual task (no template flag) does not come here and is not checked.
+ */
+export async function createTemplateTaskOnce(
+  tx: TenantTx,
+  input: Parameters<typeof createOpportunityTask>[1] & { knownTitles: readonly string[] },
+): Promise<TemplateTaskOutcome | TaskWriteRefusal> {
+  if (!isPresentId(input.tenantId) || !isPresentId(input.opportunityId)) return 'OPPORTUNITY_NOT_FOUND';
+  const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Opportunity" WHERE "tenantId" = ${input.tenantId} AND "id" = ${input.opportunityId} AND "deletedAt" IS NULL FOR UPDATE`;
+  if (locked.length === 0) return 'OPPORTUNITY_NOT_FOUND';
+
+  const wanted = new Set(input.knownTitles.map(normalizeTaskTitle));
+  const existing = await tx.opportunityTask.findMany({
+    where: { tenantId: input.tenantId, opportunityId: input.opportunityId },
+    orderBy: TASK_ORDER,
+    select: TASK_SELECT,
+  });
+  const hit = existing.find((row) => wanted.has(normalizeTaskTitle(row.title)));
+  if (hit) return { created: false, task: toTaskEntry(hit) };
+
+  const made = await createOpportunityTask(tx, input);
+  if (typeof made === 'string') return made;
+  return { created: true, task: made };
 }
 
 /**

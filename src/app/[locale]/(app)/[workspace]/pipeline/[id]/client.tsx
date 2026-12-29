@@ -26,6 +26,7 @@ import { g0BoxMode, g0ReasonsVisible, type SavedG0Decision } from '@/lib/gates/l
 import { errorMessage } from '@/lib/errors';
 import { EffortTracker, type EffortEntry } from './effort';
 import { OpportunityTasks } from './tasks';
+import type { TemplateTitles } from './task-template';
 import type { TaskAssignee, TaskEntry } from '@/lib/k5-pipeline/opportunity-tasks';
 
 /**
@@ -83,6 +84,7 @@ export function OpportunityDetailClient({
   efforts,
   tasks,
   taskAssignees,
+  templateTitles,
   decisions,
   canArchive,
   backHref,
@@ -100,6 +102,8 @@ export function OpportunityDetailClient({
   tasks: TaskEntry[];
   /** Members who may be assigned a task on this card (live, covering its workspace). */
   taskAssignees: TaskAssignee[];
+  /** Known titles of the T-6 plan template steps, in every catalog language (NG-626). */
+  templateTitles: TemplateTitles;
   /** The `decision_log` rows for this opportunity, oldest first (NG-15). */
   decisions: DecisionEntry[];
   /** Whether this session may archive. The server action re-checks; this only hides the control. */
@@ -835,6 +839,7 @@ export function OpportunityDetailClient({
               tasks={tasks}
               assignees={taskAssignees}
               locale={locale}
+              templateTitles={templateTitles}
             />
           )}
 
