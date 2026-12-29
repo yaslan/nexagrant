@@ -68,6 +68,22 @@ psql -h localhost -U fabrika -d fabrika_db -c "SELECT COUNT(*) as calls FROM pub
 
 `DB_TX_MAX_WAIT_MS` (`.env`, optional) sets how long a tenant transaction (`withTenant`) or a system-scope transaction (`withSystemScope`, e.g. the login membership lookup) may wait for a free connection before Prisma gives up with P2028; blank = 2000 ms, the Prisma default. Raise it only on a loaded test machine (CI and the gate set 10000); a caller's explicit `maxWait` is never overridden.
 
+### Süreç başına bağlantı bütçesi (NG-670)
+
+Her Node süreci (Next.js sunucusu) veritabanına en çok şu havuzlardan bağlanır; her havuz kendi `max` sınırıyla çalışır ve süreç başına tek kopya tutulur (production'da `globalThis`'e yazılmayan istemci her istekte yeni havuz açardı: NG-667'de 300 eşzamanlı istekte ~95 `fabrika-system` bağlantısı ve `too many clients`):
+
+| Havuz (application_name) | max | Kaynak |
+|---|---|---|
+| ana `prisma` (boş) | 10 (pg varsayılanı) | `src/lib/db.ts` |
+| `fabrika-system` | 10 (pg varsayılanı) | `systemDbClient()`, süreç başına tek |
+| `fabrika-cookie-consent` | 3 | `cookieConsentClient()` |
+| `fonbridge-lock-pool` | 3 | `withTenantLockPool` |
+| `fonbridge-pic-budget` | 2 | `picBudgetClient()` |
+
+Üst sınır: **10 + 10 + 3 + 3 + 2 = 28** bağlantı/süreç. Postgres `max_connections` (varsayılan 100) bu nedenle, aynı anda en çok 3 süreç (örn. 2 sunucu + worker) için yeterlidir; daha fazla süreç için `max_connections` artırmadan önce bu tabloyu yeniden hesaplayın.
+
+Ölçüm (NG-670, derlenmiş sunucu, M0 `open-calls`, 1084 açık çağrı, 300 oturum): düzeltmeli derlemede `fabrika-system` en çok **10**, boş ad (ana havuz) en çok **10**, süreç toplamı en çok **20**; 300 eşzamanlı istekte 900/900 `200`. Düzeltmesiz derlemede `fabrika-system` 93–95 bağlantıya çıktı (süreç toplamı 373). Ham veri ve betik: `~/ng670-measure/results/` (WSL, repo dışında).
+
 ### 5. Start Dev Server
 ```bash
 pnpm dev

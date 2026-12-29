@@ -197,11 +197,16 @@ function systemDbUrl(): string {
   return url;
 }
 
+/**
+ * NG-670: one system-scope pool per process in every NODE_ENV. It used to be stored only outside
+ * production, so every `withSystemScope` and every Auth.jwt membership lookup opened a new
+ * PrismaClient with its own pg pool in production (the "too many clients" and heap-out-of-memory
+ * failures of NG-667). `systemDbUrl()` runs before the client exists, so a missing or wrong-role URL
+ * throws and nothing is stored.
+ */
 export function systemDbClient(): PrismaClient {
-  if (globalForPrisma.systemPool) return globalForPrisma.systemPool;
-  const client = createDbClient(systemDbUrl(), { application_name: 'fabrika-system' });
-  if (process.env.NODE_ENV !== 'production') globalForPrisma.systemPool = client;
-  return client;
+  globalForPrisma.systemPool ??= createDbClient(systemDbUrl(), { application_name: 'fabrika-system' });
+  return globalForPrisma.systemPool;
 }
 
 /**
