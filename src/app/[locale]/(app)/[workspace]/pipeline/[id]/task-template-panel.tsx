@@ -22,8 +22,9 @@ interface Summary {
  * through the existing create action, one after another. A step that fails does not stop the
  * others; the summary says how many were created, how many were already there, and why the rest
  * failed (the message catalog's text, never the raw error). A ref blocks a second run started
- * before the first one finishes (double click). Two tabs on the same card can still both create
- * the steps: the action has no duplicate check, so that gap is measured in the report, not closed here.
+ * before the first one finishes (double click). Two tabs on the same card, each with a stale list,
+ * cannot create a step twice: the server locks the card and answers "already there" for a step it
+ * finds (`createTemplateTaskOnce`), and that answer is counted as existing here.
  */
 export function TaskTemplatePanel({
   opportunityId,
@@ -58,6 +59,8 @@ export function TaskTemplatePanel({
     setSummary(null);
     try {
       let created = 0;
+      // Steps the server found already on the card (another tab got there first): counted as existing.
+      let existing = plan.present.length;
       const failed: TaskActionError[] = [];
       for (const step of plan.toCreate) {
         try {
@@ -67,14 +70,16 @@ export function TaskTemplatePanel({
             assigneeUserId: null,
             dueAt: null,
             dueTz: null,
+            templateStepId: step.id,
           });
-          if (res.success) created += 1;
-          else failed.push(res.error);
+          if (!res.success) failed.push(res.error);
+          else if (res.created === false) existing += 1;
+          else created += 1;
         } catch {
           failed.push('TASK_SAVE_FAILED');
         }
       }
-      setSummary({ created, existing: plan.present.length, failed });
+      setSummary({ created, existing, failed });
       router.refresh();
     } finally {
       busyRef.current = false;

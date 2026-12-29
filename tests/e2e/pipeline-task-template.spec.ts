@@ -146,3 +146,73 @@ test('EN, 390 px: the same card shows the steps as linked; switching language ad
   expect(await taskRows()).toHaveLength(3);
   await page.screenshot({ path: `${SHOTS}/04-en-390-linked.png`, fullPage: true });
 });
+
+test('two tabs with the same stale list: the second click answers "already there", three tasks in all', async ({ browser }) => {
+  await prisma.opportunityTask.deleteMany({ where: { opportunityId: F.oppId } });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const session = { id: F.userId, email: F.email, name: F.name, role: 'TENANT_OWNER' as const, tenantId: F.tenantId };
+    const tabA = await context.newPage();
+    const tabB = await context.newPage();
+    await signInAs(tabA, session);
+    await openTasks(tabA, TR_URL, 'Görevler');
+    // Tab B loads the same empty card before tab A clicks: its list is stale.
+    await openTasks(tabB, TR_URL, 'Görevler');
+    await expect(tabB.getByTestId('task-template-create')).toBeEnabled();
+
+    await tabA.getByTestId('task-template-create').click();
+    await expect(tabA.getByTestId('task-template-summary')).toContainText('3 görev oluşturuldu.');
+    expect(await taskRows()).toHaveLength(3);
+
+    await tabB.getByTestId('task-template-create').click();
+    await expect(tabB.getByTestId('task-template-summary')).toContainText('3 adım zaten görevlerde olduğu için eklenmedi.');
+    expect(await taskRows()).toHaveLength(3);
+    await expect(tabB.getByTestId('task-template-summary')).not.toContainText('oluşturulamadı');
+    await tabB.screenshot({ path: `${SHOTS}/05-tr-desktop-two-tabs-second-click.png`, fullPage: true });
+  } finally {
+    await context.close();
+  }
+});
+
+test('a refused step: the others are created, the summary is clean, and one more click adds only the missing step', async ({ page }) => {
+  await prisma.opportunityTask.deleteMany({ where: { opportunityId: F.oppId } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signInAs(page, { id: F.userId, email: F.email, name: F.name, role: 'TENANT_OWNER', tenantId: F.tenantId });
+  await openTasks(page, TR_URL, 'Görevler');
+
+  // Refuse exactly one step's request in the browser: the T-5 create action. The others go through.
+  let refused = 0;
+  const refuse = async (route: import('@playwright/test').Route) => {
+    if (refused === 0 && (route.request().postData() ?? '').includes(TITLES_TR[1]!)) {
+      refused += 1;
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  };
+  await page.route('**/*', async (route) => {
+    if (route.request().method() === 'POST') await refuse(route);
+    else await route.continue();
+  });
+
+  await page.getByTestId('task-template-create').click();
+  const summary = page.getByTestId('task-template-summary');
+  await expect(summary).toContainText('1 görev oluşturulamadı: Görev kaydedilemedi. Lütfen tekrar deneyin.');
+  await expect(summary).toContainText('2 görev oluşturuldu.');
+  await expect(summary).not.toContainText('aborted');
+  await expect(summary).not.toContainText('ECONNRESET');
+  expect(refused).toBe(1);
+  const afterFailure = await taskRows();
+  expect(afterFailure.map((r) => r.title).sort()).toEqual([TITLES_TR[0]!, TITLES_TR[2]!].sort());
+  // The app scrolls inside its own container, so a page screenshot misses the panel: frame the panel itself.
+  await page.getByTestId('task-template').screenshot({ path: `${SHOTS}/06-tr-390-partial-failure.png` });
+
+  // Second click: the refusal is gone, so only the missing step is created.
+  await page.unroute('**/*');
+  await page.getByTestId('task-template-create').click();
+  await expect(summary).toContainText('1 görev oluşturuldu.');
+  await expect(summary).toContainText('2 adım zaten görevlerde olduğu için eklenmedi.');
+  await expect(page.getByTestId('task-template-state-t5')).toHaveText('Bağlı');
+  expect(await taskRows()).toHaveLength(3);
+  await page.getByTestId('task-template').screenshot({ path: `${SHOTS}/07-tr-390-retry-only-missing.png` });
+});
