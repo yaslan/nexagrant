@@ -10,7 +10,7 @@ import {
   pageOf,
   parsePaging,
   profileGate,
-  scoreOpenCalls,
+  scoreOpenCallsQueued,
   unknownKeywords,
 } from '@/modules/m0/server/call-fit';
 import { UserWindowLimiter } from '@/lib/user-rate-limit';
@@ -59,7 +59,8 @@ export async function GET(request: NextRequest) {
 
   const now = new Date();
   const calls = await loadOpenCalls(now);
-  const { items, recommendedCount } = scoreOpenCalls(gate.profile, calls, now.toISOString());
+  // NG-664: queued, one call per event-loop turn. No database connection is open while it scores.
+  const { items, recommendedCount } = await scoreOpenCallsQueued(gate.profile, calls, now.toISOString());
   const page = pageOf(items, paging.page, paging.pageSize);
   const { tenantId } = tenant.scope;
   const { allowance, opened } = await withTenant(tenantId, (tx) => readEligibilityChecks(tx, tenantId, now));

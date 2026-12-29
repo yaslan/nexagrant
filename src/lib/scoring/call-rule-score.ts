@@ -137,8 +137,27 @@ export interface RuleScore {
   topicHits: string[];
 }
 
+/**
+ * NG-664: short strings (profile keywords, glossary terms) are folded once per string. The scorer folded every
+ * profile keyword again for every call (about 85% of the scoring CPU). Folding is pure, so a memo hit is the same
+ * text. Long strings (whole call texts) are not kept: they are memoised per call by `callTextPartsOf`.
+ */
+const FOLD_MEMO_MAX_LENGTH = 200;
+const FOLD_MEMO_CAP = 20000;
+const foldMemo = new Map<string, string>();
+
 /** Lower-case, Turkish-aware, diacritics removed, one space between words. Used on both sides. */
 export function foldTerm(value: string): string {
+  if (value.length > FOLD_MEMO_MAX_LENGTH) return foldTermUncached(value);
+  const cached = foldMemo.get(value);
+  if (cached !== undefined) return cached;
+  const folded = foldTermUncached(value);
+  if (foldMemo.size >= FOLD_MEMO_CAP) foldMemo.clear();
+  foldMemo.set(value, folded);
+  return folded;
+}
+
+function foldTermUncached(value: string): string {
   return value
     .toLocaleLowerCase('tr-TR')
     .replace(/ı/g, 'i')
@@ -154,7 +173,10 @@ export function foldTerm(value: string): string {
  * This flattens both shapes, drops empty entries and the literal "[]".
  */
 export function normalizeKeywordList(raw: readonly unknown[]): string[] {
+  // NG-664: a record whose keyword column is not a list (null, a bare string) is no keywords at all; it must
+  // not throw and take the whole open-calls list down with it.
   const out: string[] = [];
+  if (!Array.isArray(raw)) return out;
   for (const item of raw) {
     if (typeof item !== 'string') continue;
     const trimmed = item.trim();
@@ -176,10 +198,114 @@ export function normalizeKeywordList(raw: readonly unknown[]): string[] {
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/**
+ * NG-664: one compiled RegExp per folded term. The old code built a new RegExp for every term of every call
+ * (1065 calls × every keyword × every glossary term per request). A non-global RegExp's `test` keeps no state.
+ */
+const TERM_REGEX_CAP = 5000;
+const termRegexMemo = new Map<string, RegExp>();
+function termRegex(foldedTerm: string): RegExp {
+  let re = termRegexMemo.get(foldedTerm);
+  if (!re) {
+    if (termRegexMemo.size >= TERM_REGEX_CAP) termRegexMemo.clear();
+    re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(foldedTerm)}`, 'u');
+    termRegexMemo.set(foldedTerm, re);
+  }
+  return re;
+}
+
 /** Term at the start of a word: "city" matches "City networks", not "capacity". */
 function termInText(foldedText: string, foldedTerm: string): boolean {
   if (!foldedTerm) return false;
-  return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(foldedTerm)}`, 'u').test(foldedText);
+  return termRegex(foldedTerm).test(foldedText);
+}
+
+/**
+ * NG-664: the folded texts of one call and the term hits already found in them. A call's text does not
+ * depend on the tenant, so the same call is folded once and its hits are reused by every request and tenant
+ * that scores it. Keyed by the call identifier and used only while the raw text fields are unchanged (see CallTextEntry).
+ */
+export interface CallTextParts {
+  /** Folded title (the title criterion of v2). */
+  title: string;
+  /** Folded call title, keyword list and description, without the title (the body criterion of v2). */
+  body: string;
+  /** Folded title, call title, keyword list and description (the topic criterion of v1). */
+  full: string;
+  hits: Map<string, boolean>;
+}
+
+const CALL_TEXT_CAP = 4096;
+const HITS_PER_CALL_CAP = 512;
+
+/**
+ * One memo entry per call identifier, kept only while the raw fields it was built from are unchanged. The check is
+ * a field-by-field comparison of the raw values (no serialisation of the whole text per request), so a changed
+ * title, description or keyword list is never answered from an older entry.
+ */
+interface CallTextEntry {
+  title: string;
+  callTitle: string;
+  description: string;
+  keywords: readonly string[];
+  parts: CallTextParts;
+}
+const callTextMemo = new Map<string, CallTextEntry>();
+
+/** The raw keyword values as strings; null when an item is not a string (such a call is folded, not memoised). */
+function plainKeywords(raw: readonly unknown[]): string[] | null {
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') return null;
+    out.push(item);
+  }
+  return out;
+}
+
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+export function callTextPartsOf(call: RuleCall): CallTextParts {
+  const callTitle = call.callTitle ?? '';
+  const description = call.description ?? '';
+  const raw = Array.isArray(call.keywords) ? plainKeywords(call.keywords) : null;
+  const memo = raw !== null ? callTextMemo.get(call.identifier) : undefined;
+  if (
+    raw !== null &&
+    memo !== undefined &&
+    memo.title === call.title &&
+    memo.callTitle === callTitle &&
+    memo.description === description &&
+    sameList(memo.keywords, raw)
+  ) {
+    return memo.parts;
+  }
+  const keywords = normalizeKeywordList(call.keywords);
+  const parts: CallTextParts = {
+    title: foldTerm(call.title),
+    body: foldTerm([callTitle, ...keywords, description].join(' \n ')),
+    full: foldTerm([call.title, callTitle, ...keywords, description].join(' \n ')),
+    hits: new Map<string, boolean>(),
+  };
+  if (raw !== null) {
+    if (callTextMemo.size >= CALL_TEXT_CAP) callTextMemo.clear();
+    callTextMemo.set(call.identifier, { title: call.title, callTitle, description, keywords: raw, parts });
+  }
+  return parts;
+}
+
+/** Whether `foldedTerm` starts a word in one of the call's texts. Memoised per call; same answer as termInText. */
+export function termHitIn(parts: CallTextParts, field: 'title' | 'body' | 'full', foldedTerm: string): boolean {
+  const key = `${field}\u0000${foldedTerm}`;
+  const cached = parts.hits.get(key);
+  if (cached !== undefined) return cached;
+  const hit = termInText(parts[field], foldedTerm);
+  if (parts.hits.size >= HITS_PER_CALL_CAP) parts.hits.clear();
+  parts.hits.set(key, hit);
+  return hit;
 }
 
 /**
@@ -201,12 +327,6 @@ export function foldedGlossary(glossary: RuleScoreOptions['glossary']): Readonly
   }
   foldedGlossaryMemo.set(glossary, out);
   return out;
-}
-
-function callText(call: RuleCall): string {
-  return foldTerm(
-    [call.title, call.callTitle ?? '', ...normalizeKeywordList(call.keywords), call.description ?? ''].join(' \n '),
-  );
 }
 
 const result = (
@@ -260,11 +380,11 @@ function trlRule(profile: RuleProfile, call: RuleCall): CriterionResult {
 function topicRule(profile: RuleProfile, call: RuleCall, options: RuleScoreOptions): { rule: CriterionResult; hits: string[] } {
   const keywords = [...new Set(profile.keywords.map(foldTerm).filter(Boolean))];
   if (keywords.length === 0) return { rule: unknownResult('topic', 'PROFIL_ANAHTAR_YOK'), hits: [] };
-  const text = callText(call);
+  const parts = callTextPartsOf(call);
   const glossary = foldedGlossary(options.glossary);
   const hits = keywords.filter((keyword) => {
     const candidates = [keyword, ...(glossary.get(keyword) ?? [])];
-    return candidates.some((term) => termInText(text, term));
+    return candidates.some((term) => termHitIn(parts, 'full', term));
   });
   const points = Math.round((RULE_WEIGHTS.topic * Math.min(hits.length, TOPIC_HITS_FOR_FULL)) / TOPIC_HITS_FOR_FULL);
   const code = hits.length === 0 ? 'KONU_ORTUSMUYOR' : hits.length >= TOPIC_HITS_FOR_FULL ? 'KONU_ORTUSUYOR' : 'KONU_KISMEN';

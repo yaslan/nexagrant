@@ -22,6 +22,7 @@ import {
 } from '@/lib/scoring/call-rule-score-v2';
 import { isCountryEligible } from '@/lib/scoring/g0-features';
 import { TR_EN_TERMS } from '@/lib/scoring/tr-en-terms';
+import { enqueue, yieldTurn } from '@/modules/m0/server/scoring-queue';
 
 export const CALL_FIT_TIMEZONE = 'Europe/Brussels';
 export const CALL_FIT_DEFAULT_PAGE_SIZE = 20;
@@ -257,54 +258,90 @@ function timezoneOfNearest(deadlines: CallFitCall['deadlines'], nearest: string 
  * (not blocked, topic hit, score >= CALL_FIT_RECOMMEND_MIN_SCORE), then everything else in the same ranking.
  * A call below the threshold is never placed among the recommendations.
  */
-export function scoreOpenCalls(
-  profile: RuleProfile,
-  calls: readonly CallFitCall[],
-  now: string,
-): { items: CallFitItem[]; recommendedCount: number } {
-  const scored = calls.map((call) => {
-    const raw = withEligibilityVerdict(profile, call, scoreCallForProfileV2(profile, call, now, { glossary: TR_EN_TERMS }));
-    const status = statusOf(raw);
-    // A call with no keyword hit is not a recommendation, even when country and TRL fit: the topic is
-    // what the tenant asked for. The score itself is unchanged; this only decides the badge and order.
-    // NG-634 Ö-3: "blocked" comes from the scorer's own block reasons, not from the status text.
-    const topicHit = raw.titleHits.length + raw.bodyHits.length > 0;
-    const recommended = !raw.blocked && topicHit && (raw.score ?? 0) >= CALL_FIT_RECOMMEND_MIN_SCORE;
-    const unknown = raw.criteria.filter((c): c is UnknownCriterionResult => c.state === 'unknown');
-    const item: CallFitItem = {
-      identifier: call.identifier,
-      title: call.title,
-      status,
-      score: raw.score,
-      recommended,
-      deadline: raw.nearestUpcoming,
-      deadlineTz: timezoneOfNearest(call.deadlines, raw.nearestUpcoming),
-      criteria: raw.criteria.map((c) => ({
-        criterion: c.criterion,
-        state: c.state,
-        points: c.points,
-        max: c.max,
-        code: c.code,
-      })),
-      countedCriteria: raw.criteria.filter((c) => c.state === 'scored').map((c) => c.criterion),
-      unknownCriteria: unknown.map((c) => c.criterion),
-      missingInfo: unknown.map((c) => missingInfoOf(c.code)),
-      titleHits: raw.titleHits,
-      bodyHits: raw.bodyHits,
-    };
-    return { item, raw };
-  });
+export type ScoredCall = { item: CallFitItem; raw: RuleScoreV2 };
 
-  scored.sort((a, b) => {
+/**
+ * One call scored for the profile. Pure: the same profile, call and `now` always give the same item.
+ * NG-664: split out of `scoreOpenCalls` so the queued scoring (`scoreOpenCallsQueued`) runs the same code.
+ */
+export function scoreCallItem(profile: RuleProfile, call: CallFitCall, now: string): ScoredCall {
+  const raw = withEligibilityVerdict(profile, call, scoreCallForProfileV2(profile, call, now, { glossary: TR_EN_TERMS }));
+  const status = statusOf(raw);
+  // A call with no keyword hit is not a recommendation, even when country and TRL fit: the topic is
+  // what the tenant asked for. The score itself is unchanged; this only decides the badge and order.
+  // NG-634 Ö-3: "blocked" comes from the scorer's own block reasons, not from the status text.
+  const topicHit = raw.titleHits.length + raw.bodyHits.length > 0;
+  const recommended = !raw.blocked && topicHit && (raw.score ?? 0) >= CALL_FIT_RECOMMEND_MIN_SCORE;
+  const unknown = raw.criteria.filter((c): c is UnknownCriterionResult => c.state === 'unknown');
+  const item: CallFitItem = {
+    identifier: call.identifier,
+    title: call.title,
+    status,
+    score: raw.score,
+    recommended,
+    deadline: raw.nearestUpcoming,
+    deadlineTz: timezoneOfNearest(call.deadlines, raw.nearestUpcoming),
+    criteria: raw.criteria.map((c) => ({
+      criterion: c.criterion,
+      state: c.state,
+      points: c.points,
+      max: c.max,
+      code: c.code,
+    })),
+    countedCriteria: raw.criteria.filter((c) => c.state === 'scored').map((c) => c.criterion),
+    unknownCriteria: unknown.map((c) => c.criterion),
+    missingInfo: unknown.map((c) => missingInfoOf(c.code)),
+    titleHits: raw.titleHits,
+    bodyHits: raw.bodyHits,
+  };
+  return { item, raw };
+}
+
+/** Display order over scored calls, and how many are recommendations (pure). */
+export function orderScored(scored: readonly ScoredCall[]): { items: CallFitItem[]; recommendedCount: number } {
+  const sorted = [...scored].sort((a, b) => {
     const rec = Number(b.item.recommended) - Number(a.item.recommended);
     if (rec !== 0) return rec;
     return compareRuleScoresV2(a.raw, b.raw) || a.item.identifier.localeCompare(b.item.identifier);
   });
 
   return {
-    items: scored.map((s) => s.item),
-    recommendedCount: scored.filter((s) => s.item.recommended).length,
+    items: sorted.map((s) => s.item),
+    recommendedCount: sorted.filter((s) => s.item.recommended).length,
   };
+}
+
+/**
+ * Scores every call for the profile and returns the list in display order: recommendations first
+ * (not blocked, topic hit, score >= CALL_FIT_RECOMMEND_MIN_SCORE), then everything else in the same ranking.
+ * A call below the threshold is never placed among the recommendations. Synchronous: the check route uses it.
+ */
+export function scoreOpenCalls(
+  profile: RuleProfile,
+  calls: readonly CallFitCall[],
+  now: string,
+): { items: CallFitItem[]; recommendedCount: number } {
+  return orderScored(calls.map((call) => scoreCallItem(profile, call, now)));
+}
+
+/**
+ * NG-664: the same result as `scoreOpenCalls`, computed in the process-wide scoring queue. Each call is scored
+ * in its own turn of the event loop (`yieldTurn` between calls), so 300 requests do not block the loop for
+ * seconds at a time. Holds no database connection: the caller reads the calls before, and writes after.
+ */
+export async function scoreOpenCallsQueued(
+  profile: RuleProfile,
+  calls: readonly CallFitCall[],
+  now: string,
+): Promise<{ items: CallFitItem[]; recommendedCount: number }> {
+  return enqueue(async () => {
+    const scored: ScoredCall[] = [];
+    for (const call of calls) {
+      scored.push(scoreCallItem(profile, call, now));
+      await yieldTurn();
+    }
+    return orderScored(scored);
+  });
 }
 
 export interface PageResult<T> {
