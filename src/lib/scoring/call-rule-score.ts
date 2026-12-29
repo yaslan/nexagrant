@@ -137,8 +137,27 @@ export interface RuleScore {
   topicHits: string[];
 }
 
+/**
+ * NG-664: short strings (profile keywords, glossary terms) are folded once per string. The scorer folded every
+ * profile keyword again for every call (about 85% of the scoring CPU). Folding is pure, so a memo hit is the same
+ * text. Long strings (whole call texts) are not kept: they are memoised per call by `callTextPartsOf`.
+ */
+const FOLD_MEMO_MAX_LENGTH = 200;
+const FOLD_MEMO_CAP = 20000;
+const foldMemo = new Map<string, string>();
+
 /** Lower-case, Turkish-aware, diacritics removed, one space between words. Used on both sides. */
 export function foldTerm(value: string): string {
+  if (value.length > FOLD_MEMO_MAX_LENGTH) return foldTermUncached(value);
+  const cached = foldMemo.get(value);
+  if (cached !== undefined) return cached;
+  const folded = foldTermUncached(value);
+  if (foldMemo.size >= FOLD_MEMO_CAP) foldMemo.clear();
+  foldMemo.set(value, folded);
+  return folded;
+}
+
+function foldTermUncached(value: string): string {
   return value
     .toLocaleLowerCase('tr-TR')
     .replace(/ı/g, 'i')
@@ -204,7 +223,7 @@ function termInText(foldedText: string, foldedTerm: string): boolean {
 /**
  * NG-664: the folded texts of one call and the term hits already found in them. A call's text does not
  * depend on the tenant, so the same call is folded once and its hits are reused by every request and tenant
- * that scores it. Keyed by the call's own text fields (content, not identity), so a changed row is a new entry.
+ * that scores it. Keyed by the call identifier and used only while the raw text fields are unchanged (see CallTextEntry).
  */
 export interface CallTextParts {
   /** Folded title (the title criterion of v2). */
@@ -218,23 +237,63 @@ export interface CallTextParts {
 
 const CALL_TEXT_CAP = 4096;
 const HITS_PER_CALL_CAP = 512;
-const callTextMemo = new Map<string, CallTextParts>();
+
+/**
+ * One memo entry per call identifier, kept only while the raw fields it was built from are unchanged. The check is
+ * a field-by-field comparison of the raw values (no serialisation of the whole text per request), so a changed
+ * title, description or keyword list is never answered from an older entry.
+ */
+interface CallTextEntry {
+  title: string;
+  callTitle: string;
+  description: string;
+  keywords: readonly string[];
+  parts: CallTextParts;
+}
+const callTextMemo = new Map<string, CallTextEntry>();
+
+/** The raw keyword values as strings; null when an item is not a string (such a call is folded, not memoised). */
+function plainKeywords(raw: readonly unknown[]): string[] | null {
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') return null;
+    out.push(item);
+  }
+  return out;
+}
+
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 export function callTextPartsOf(call: RuleCall): CallTextParts {
-  const keywords = normalizeKeywordList(call.keywords);
   const callTitle = call.callTitle ?? '';
   const description = call.description ?? '';
-  const key = JSON.stringify([call.title, callTitle, keywords, description]);
-  const memo = callTextMemo.get(key);
-  if (memo) return memo;
+  const raw = Array.isArray(call.keywords) ? plainKeywords(call.keywords) : null;
+  const memo = raw !== null ? callTextMemo.get(call.identifier) : undefined;
+  if (
+    raw !== null &&
+    memo !== undefined &&
+    memo.title === call.title &&
+    memo.callTitle === callTitle &&
+    memo.description === description &&
+    sameList(memo.keywords, raw)
+  ) {
+    return memo.parts;
+  }
+  const keywords = normalizeKeywordList(call.keywords);
   const parts: CallTextParts = {
     title: foldTerm(call.title),
     body: foldTerm([callTitle, ...keywords, description].join(' \n ')),
     full: foldTerm([call.title, callTitle, ...keywords, description].join(' \n ')),
     hits: new Map<string, boolean>(),
   };
-  if (callTextMemo.size >= CALL_TEXT_CAP) callTextMemo.clear();
-  callTextMemo.set(key, parts);
+  if (raw !== null) {
+    if (callTextMemo.size >= CALL_TEXT_CAP) callTextMemo.clear();
+    callTextMemo.set(call.identifier, { title: call.title, callTitle, description, keywords: raw, parts });
+  }
   return parts;
 }
 
