@@ -70,7 +70,7 @@ psql -h localhost -U fabrika -d fabrika_db -c "SELECT COUNT(*) as calls FROM pub
 
 ### Süreç başına bağlantı bütçesi (NG-670)
 
-Her Node süreci (Next.js sunucusu) veritabanına en çok şu havuzlardan bağlanır; her havuz kendi `max` sınırıyla çalışır ve süreç başına tek kopya tutulur (production'da `globalThis`'e yazılmayan istemci her istekte yeni havuz açardı: NG-667'de 300 eşzamanlı istekte ~95 `fabrika-system` bağlantısı ve `too many clients`):
+Bu tablo bir Next.js sunucu sürecinin (Node) veritabanı havuzlarını listeler. Her havuz kendi `max` sınırıyla çalışır. `systemDbClient()`, `cookieConsentClient()`, lock-pool ve `picBudgetClient()` her ortamda süreç başına tek kopyadır. Ana `prisma` production'da `globalThis`'e yazılmaz (`src/lib/db.ts:235`); ölçümde tek ana havuz görüldü, ama her bundle için kopya sayısı garanti edilmedi (bilerek bırakıldığı karar açık). Düzeltmesiz derlemede her çağrı yeni bir sistem havuzu açıyordu; NG-667 ölçümünde 300 eşzamanlı istekte `fabrika-system` 93–95 backend ve `too many clients` hataları görüldü.
 
 | Havuz (application_name) | max | Kaynak |
 |---|---|---|
@@ -80,9 +80,24 @@ Her Node süreci (Next.js sunucusu) veritabanına en çok şu havuzlardan bağla
 | `fonbridge-lock-pool` | 3 | `withTenantLockPool` |
 | `fonbridge-pic-budget` | 2 | `picBudgetClient()` |
 
-Üst sınır: **10 + 10 + 3 + 3 + 2 = 28** bağlantı/süreç. Postgres `max_connections` (varsayılan 100) bu nedenle, aynı anda en çok 3 süreç (örn. 2 sunucu + worker) için yeterlidir; daha fazla süreç için `max_connections` artırmadan önce bu tabloyu yeniden hesaplayın.
+Bir Next.js sunucu süreci için üst sınır: **10 + 10 + 3 + 3 + 2 = 28** bağlantı. Bu sayı yalnızca Node sunucu süreçlerini kapsar; aşağıdakiler bu bütçede **yoktur** ve ölçülmedi:
+- Python worker (`workers/cordis/main.py:408`, `:511`): her iş için ayrı `psycopg2.connect` açar, havuzu yoktur; bağlantı sayısı iş sayısına bağlıdır ve bu projede üst sınırı yoktur.
+- `scripts/` ve elle tetiklenen işler (`pnpm jobs:k1`, `pnpm jobs:k2`).
+- PostgreSQL `superuser_reserved_connections` (PG varsayılanı 3): bu slotlar superuser içindir; uygulama rolü superuser değilse kullanılabilir üst sınır `max_connections − 3` olur. Bu projedeki değer ölçülmedi.
 
-Ölçüm (NG-670, derlenmiş sunucu, M0 `open-calls`, 1084 açık çağrı, 300 oturum): düzeltmeli derlemede `fabrika-system` en çok **10**, boş ad (ana havuz) en çok **10**, süreç toplamı en çok **20**; 300 eşzamanlı istekte 900/900 `200`. Düzeltmesiz derlemede `fabrika-system` 93–95 bağlantıya çıktı (süreç toplamı 373). Ham veri ve betik: `~/ng670-measure/results/` (WSL, repo dışında).
+Bu yüzden "3 süreç için yeterlidir" cümlesi geçersizdir. İki sunucu için yalnız havuz tarafı 2 × 28 = 56 bağlantıdır; worker ve scripts bunun üstüne eklenir ve `max_connections` (varsayılan 100) aşılabilir. Yeni süreç sayısı eklemeden önce bu tabloyu yeniden hesaplayın ve worker'ın canlı bağlantı sayısını ölçün.
+
+Ölçüm (NG-670, `NODE_ENV=production` derlenmiş sunucu, M0 `open-calls`, 1084 açık çağrı, 300 oturum, `max_connections=100`):
+- İki birim ayrıdır. **Backend** = `pg_stat_activity` satırı (`max_connections` bunu sayar). **Soket** = `ss -tnp` ile sunucu pid'ine ait TCP soketi (`load.mjs:57`); soket backend ile birebir eşleşmez.
+- Düzeltmesiz derleme (`before-parallel-c300.json`): backend `fabrika-system` en çok **93**, ana havuz (boş ad) **10**; soket en çok **373**.
+- Düzeltmeli derleme (`after-parallel-c300.json`, `after-seq-n1200.json`): backend `fabrika-system` **10**, ana havuz **10**; soket **20**. 300 eşzamanlı istek ×3 tur: 900/900 `200`; sıralı 1200 istek: 1200/1200 `200`.
+- Tepe değerler ayrı anlarda ölçüldüğü için toplanmadı. 373 soket, backend sayısı olmadığı için `max_connections=100` ile doğrudan karşılaştırılamaz; soket sayısının backend'den neden bu kadar fazla çıktığı ölçülmedi (soketlerin TCP durumu kaydedilmedi).
+- Ölçüm yalnız yerel derlemede yapıldı: M0 manifestinde `statusBadge` geçici olarak `'soon'`'dan `'beta'`'ya çevrildi (`src/modules/m0/manifest.ts`), build sonrası geri alındı, repoda kalmadı. Neden: `soon` modüllerde erişim DB'ye gitmeden döner (`decideModuleAccess`), yani ölçülmek istenen yol çalışmaz.
+- Ham veri: `~/ng670-measure/results/` (WSL, repo dışında).
+
+### DB yeniden başlatma davranışı (NG-670)
+
+DB yeniden başlatılırsa yaklaşık 0,2 sn'lik bir pencerede istekler 401 ya da 500 alabilir; oturum kiracısız kalır (fail-closed: yanlış kiracının verisi dönmez) ve havuz kendiliğinden toparlanır. CRW2 ölçümünde (`~/ng670-measure/crw2/results/restart-http.tsv`) 376 istekte 348 `200`, 25 `401`, 1 `500` ve 2 `429` (test trafiği) görüldü.
 
 ### 5. Start Dev Server
 ```bash
