@@ -86,7 +86,8 @@ describe.skipIf(!dbReachable)('MeetingBrief is linked to its opportunity', () =>
       opportunityId: a.opp1.id,
     });
     expect(res.success).toBe(true);
-    const row = await db().meetingBrief.findFirst({ where: { interactionId: `${RUN}-gen` } });
+    // The stored key is tenant-scoped (NG-678), so the row is read by its id.
+    const row = await db().meetingBrief.findUnique({ where: { id: res.brief!.id } });
     expect(row?.opportunityId).toBe(a.opp1.id);
     expect(row?.tenantId).toBe(a.tenantId);
   });

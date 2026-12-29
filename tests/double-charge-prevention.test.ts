@@ -98,7 +98,8 @@ describe.skipIf(!seeded)('Double Charge Prevention & Single Debit Enforcement', 
     await withTenant(TENANT, async (tx) => {
       await tx.applicationPart.deleteMany({ where: { tenantId: TENANT, id: { startsWith: PROBE } } });
       await tx.evaluation.deleteMany({ where: { opportunityId: 'demo-opp-1' } });
-      await tx.meetingBrief.deleteMany({ where: { tenantId: TENANT, interactionId: { startsWith: PROBE } } });
+      // NG-678: stored keys carry the tenant prefix, so the probe is matched anywhere in the key.
+      await tx.meetingBrief.deleteMany({ where: { tenantId: TENANT, interactionId: { contains: PROBE } } });
       await tx.followupDoc.deleteMany({ where: { tenantId: TENANT, opportunityId: 'demo-opp-1' } });
       await tx.aiUsageLog.deleteMany({ where: { tenantId: TENANT } });
       await tx.creditLedger.deleteMany({ where: { tenantId: TENANT } });
