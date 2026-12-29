@@ -20,6 +20,8 @@ const stubs = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/tenant', () => ({ requireTenantApi: vi.fn(async () => session.result) }));
+// NG-666: the module gate is tested on a real database in ng666-module-gate.live.test.ts.
+vi.mock('@/lib/modules/access', () => ({ assertModuleWrite: async () => undefined, ModuleAccessError: class extends Error {} }));
 vi.mock('@/lib/gates/readiness-records', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/gates/readiness-records')>();
   return {

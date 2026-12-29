@@ -299,6 +299,22 @@ describe('createOpportunity refuses what is not a workspace slug, before the dat
     expect(res).toEqual({ success: true, opportunity: expect.objectContaining({ workspaceId: 'ws-b', title: 'Fırsat' }) });
     expect(buffered).toHaveBeenCalledTimes(1);
   });
+
+  // NG-666 (NG-658 Ö-11): the buffer checks no call, so a buffered call-button create would put a
+  // second card beside the live one the database holds, one more per click.
+  it('an outage during the call button create is an error, never a buffered card', async () => {
+    const input = { workspaceSlug: 'ws-b', title: 'Çağrı', topicId: 'HORIZON-OUTAGE-01', fromCall: true };
+    const answers = [];
+    for (let click = 0; click < 2; click += 1) {
+      tx.workspace.findFirst.mockRejectedValueOnce(Object.assign(new Error(''), { code: 'ECONNREFUSED' }));
+      answers.push(await call(input));
+    }
+    expect(buffered).not.toHaveBeenCalled();
+    expect(answers).toEqual([
+      { success: false, error: 'DATABASE_UNAVAILABLE' },
+      { success: false, error: 'DATABASE_UNAVAILABLE' },
+    ]);
+  });
 });
 
 describe('workspace slugs that cannot be a URL segment (O-1)', () => {

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
+import { raceBehindCallLock } from './helpers/call-lock';
 import { presentIds } from './helpers/teardown-guard';
 
 /**
@@ -221,7 +222,13 @@ describe('M5 open: one live opportunity per call from the call button', () => {
     const CALL_RACE = 'HORIZON-RACE-01';
     const input = { workspaceSlug: race.workspaceSlug, title: 'Call', topicId: CALL_RACE, fromCall: true };
 
-    const results = await Promise.all([actions.createOpportunity(input), actions.createOpportunity(input)]);
+    const answers = await raceBehindCallLock(admin!, { workspaceId: race.workspaceId, ref: CALL_RACE }, [
+      () => actions.createOpportunity(input),
+      () => actions.createOpportunity(input),
+    ]);
+    // Both had to wait for the call lock: without it a request finishes while the test holds the lock.
+    expect(answers.map((a) => a.waited)).toEqual([true, true]);
+    const results = answers.map((a) => a.result);
 
     const created = results.filter((r) => r.success);
     const refused = results.filter((r) => !r.success);

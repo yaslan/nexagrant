@@ -28,6 +28,7 @@ import type { GateReason } from '@/lib/gates/reasons';
 import { classifyStageMove, gateMayRun, isStage, nextStageOf } from '@/lib/gates/transition';
 import { canArchiveOpportunity } from '@/lib/pipeline/archive';
 import { assertModuleAccess } from '@/lib/modules/access';
+import { asRole, can } from '@/lib/rbac';
 import { findLiveCallOpportunityId, lockCallOpportunityRef } from '@/lib/k5-pipeline/call-opportunity';
 import { WITHDRAWAL_REASON_MAX, reactivateOpportunity, withdrawOpportunity } from '@/lib/k5-pipeline/withdrawal';
 import {
@@ -58,6 +59,7 @@ const NO_TENANT = { success: false as const, error: 'TENANT_SCOPE_REQUIRED' as c
 const WORKSPACE_REFUSED = { success: false as const, error: 'WORKSPACE_NOT_FOUND' as const };
 const INVALID_INPUT = { success: false as const, error: 'INVALID_INPUT' as const };
 const CREATE_FAILED = { success: false as const, error: 'CREATE_FAILED' as const };
+const DATABASE_UNAVAILABLE = { success: false as const, error: 'DATABASE_UNAVAILABLE' as const };
 
 /** One effort row covers at most a week of hours — above that it is a typo, not a fact. */
 const MAX_EFFORT_HOURS = 24 * 7;
@@ -374,6 +376,12 @@ export async function createOpportunity(input: {
     if (!isDatabaseUnavailable(err)) {
       console.warn(`[createOpportunity] refused by the database, not buffered: ${errorMessage(err)}`);
       return CREATE_FAILED;
+    }
+    // NG-666 (Ö-11): the call button promises one live opportunity per call. The buffer cannot check
+    // that, so during an outage the click fails instead of adding a card beside the stored one.
+    if (fromCall) {
+      console.warn(`[createOpportunity] database unavailable, call button create not buffered: ${errorMessage(err)}`);
+      return DATABASE_UNAVAILABLE;
     }
     console.warn('[createOpportunity] DB query bypassed, stored in resilient pipeline store:', errorMessage(err));
   }
@@ -1120,7 +1128,8 @@ export async function reactivateOpportunityAction({
       /** The call already has this live opportunity; nothing was written. */
       success: false;
       error: 'CALL_ALREADY_HAS_LIVE';
-      existingOpportunityId: string;
+      /** Only for a role that may view opportunities (NG-666, Ö-8); absent otherwise. */
+      existingOpportunityId?: string;
     }
 > {
   const parsed = WithdrawOpportunityInput.safeParse({ opportunityId, reason });
@@ -1157,6 +1166,9 @@ export async function reactivateOpportunityAction({
     });
     if ('refused' in result) {
       if (result.refused === 'CALL_ALREADY_HAS_LIVE') {
+        // Ö-8: a card's owner may reactivate it whatever their role is, but another card's id is
+        // for a role that may open it.
+        if (!can(asRole(role), 'view_proposal')) return { success: false, error: 'CALL_ALREADY_HAS_LIVE' };
         return { success: false, error: 'CALL_ALREADY_HAS_LIVE', existingOpportunityId: result.existingOpportunityId };
       }
       const map = {

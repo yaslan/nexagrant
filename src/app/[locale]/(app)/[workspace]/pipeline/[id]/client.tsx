@@ -248,14 +248,15 @@ export function OpportunityDetailClient({
   const [reactivateOpen, setReactivateOpen] = useState(false);
   const [reactivateReason, setReactivateReason] = useState('');
   const [reactivateError, setReactivateError] = useState<string | null>(null);
-  // NG-658 B-1: the live opportunity of the same call, when the server refused a second one.
-  const [reactivateLiveId, setReactivateLiveId] = useState<string | null>(null);
+  // NG-658 B-1: the server refused a second live opportunity for the same call. `id` is the live one,
+  // null when the server did not name it (NG-666: a role that may not view it).
+  const [reactivateLive, setReactivateLive] = useState<{ id: string | null } | null>(null);
   const [isReactivating, startReactivateTransition] = useTransition();
 
   /** `allowLiveDuplicate` is set only by the "Yine de etkinleştir" button, after the user saw the refusal. */
   const handleReactivate = (allowLiveDuplicate: boolean) => {
     setReactivateError(null);
-    setReactivateLiveId(null);
+    setReactivateLive(null);
     startReactivateTransition(async () => {
       try {
         const res = await reactivateOpportunityAction({
@@ -264,7 +265,7 @@ export function OpportunityDetailClient({
           allowLiveDuplicate,
         });
         if (!res.success) {
-          if (res.error === 'CALL_ALREADY_HAS_LIVE') setReactivateLiveId(res.existingOpportunityId);
+          if (res.error === 'CALL_ALREADY_HAS_LIVE') setReactivateLive({ id: res.existingOpportunityId ?? null });
           setReactivateError(t(`detail.reactivate.error.${res.error}`));
           return;
         }
@@ -689,7 +690,7 @@ export function OpportunityDetailClient({
                   <button
                     onClick={() => {
                       setReactivateError(null);
-                      setReactivateLiveId(null);
+                      setReactivateLive(null);
                       setReactivateOpen(true);
                     }}
                     data-testid="pipeline-reactivate-open"
@@ -732,7 +733,7 @@ export function OpportunityDetailClient({
                         onClick={() => {
                           setReactivateOpen(false);
                           setReactivateError(null);
-                          setReactivateLiveId(null);
+                          setReactivateLive(null);
                         }}
                         disabled={isReactivating}
                         data-testid="pipeline-reactivate-cancel"
@@ -748,15 +749,17 @@ export function OpportunityDetailClient({
                     {reactivateError}
                   </p>
                 )}
-                {reactivateLiveId && reactivateOpen && (
+                {reactivateLive && reactivateOpen && (
                   <div className="mt-2 flex flex-wrap items-center gap-3 text-xs" data-testid="pipeline-reactivate-live">
-                    <Link
-                      href={`/${locale}/${workspace}/pipeline/${reactivateLiveId}`}
-                      data-testid="pipeline-reactivate-live-link"
-                      className="font-semibold text-accent-ink underline"
-                    >
-                      {t('detail.reactivate.openExisting')}
-                    </Link>
+                    {reactivateLive.id && (
+                      <Link
+                        href={`/${locale}/${workspace}/pipeline/${reactivateLive.id}`}
+                        data-testid="pipeline-reactivate-live-link"
+                        className="font-semibold text-accent-ink underline"
+                      >
+                        {t('detail.reactivate.openExisting')}
+                      </Link>
+                    )}
                     <button
                       onClick={() => handleReactivate(true)}
                       disabled={isReactivating || !reactivateReason.trim()}

@@ -1230,7 +1230,7 @@ Yazan/okuyan tek yer `src/lib/gates/readiness-records.ts`. Migration: `prisma/mi
 - **Silme:** ikisi üst kayıtla CASCADE gider; kullanıcı silinince `approvedById`/`agreedById` NULL olur.
 - **Denetim izi:** `org_readiness.saved`, `internal_approval.saved`, `partner_budget_share.saved`. Tutar ve karar metni denetim satırına girmez.
 - **CHECK yok:** `prisma db push` ile kurulmuş DB'de `CREATE TABLE IF NOT EXISTS` içindeki CHECK kaybolur; kural yazıcıdadır.
-- **API:** `GET/PUT /api/org-readiness[?seatId=]`, `GET/PUT /api/opportunities/[id]/internal-approval`, `GET/PUT /api/opportunities/[id]/budget-shares`.
+- **API:** `GET/PUT /api/org-readiness[?seatId=]`, `GET/PUT /api/opportunities/[id]/internal-approval`, `GET/PUT /api/opportunities/[id]/budget-shares`. Yazmada modül kapısı (NG-666): `internal-approval` M5, `budget-shares` M8 ister; kapalıysa 403 `{ error: 'forbidden', code, module }`. `org-readiness` modüle bağlı değildir.
 
 ## 28. Proje fikri ve karar kaydı: `ProjectIdea`, `DecisionLog` (NG-38 · K-577084, K-577269)
 

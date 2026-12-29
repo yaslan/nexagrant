@@ -4,6 +4,8 @@
  */
 import { NextResponse } from 'next/server';
 
+import { assertModuleWrite, ModuleAccessError } from '@/lib/modules/access';
+import type { ModuleId } from '@/lib/modules/types';
 import { asRole, can, type Action } from '@/lib/rbac';
 import { requireTenantApi, type TenantScope } from '@/lib/tenant';
 
@@ -32,6 +34,23 @@ export async function gateRecords(action: Action, mode: 'read' | 'write'): Promi
   }
   if (!can(asRole(tenant.scope.role), action)) return { ok: false, response: refuse('forbidden_role', 403) };
   return { ok: true, scope: tenant.scope };
+}
+
+/**
+ * NG-666: the module gate of a record write, called after `gateRecords` (role) and before the write.
+ * `null` lets the request on; the refusal has the shape every other module refusal has. Kept out of
+ * `gateRecords` because `/api/org-readiness` shares that and belongs to no module.
+ */
+export async function moduleWriteRefusal(moduleId: ModuleId): Promise<NextResponse | null> {
+  try {
+    await assertModuleWrite(moduleId);
+    return null;
+  } catch (error) {
+    if (error instanceof ModuleAccessError) {
+      return NextResponse.json({ error: 'forbidden', code: error.reason, module: error.moduleId }, { status: 403 });
+    }
+    throw error;
+  }
 }
 
 /** A body that is not JSON reads as `undefined`, which every input schema refuses. */
