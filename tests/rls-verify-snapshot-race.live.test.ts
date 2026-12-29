@@ -6,7 +6,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { envValue } from './helpers/dotenv';
 import { skipOrFailInCi } from './helpers/live-db-role';
-import { MIGRATION_OWNER_CHAIN_LOCK, withTestDbLock } from './helpers/test-db-lock';
+import { holdTestDbLocks, INTAKE_DDL_LOCKS, MIGRATION_OWNER_CHAIN_LOCK, withTestDbLock } from './helpers/test-db-lock';
 
 /**
  * NG-569: rls:verify compared an expected count, taken earlier on the owner connection, with a
@@ -127,8 +127,12 @@ describe.skipIf(!HAS_DB)('NG-569: ' + SUITE, () => {
   let created = false;
   let owner: pg.Client;
   let writerConn: pg.Client;
+  let releaseIntakeLocks: (() => Promise<void>) | undefined;
 
   beforeAll(async () => {
+    // NG-646 R-1: check-rls-live scans every rls_verify_probe_* role cluster-wide; hold the intake locks the
+    // privilege file holds while it makes a privileged probe role, so no run here meets one (INTAKE → MIGRATION order).
+    releaseIntakeLocks = await holdTestDbLocks(OWNER_URL!, INTAKE_DDL_LOCKS);
     await admin.query(`CREATE DATABASE "${DB}"`);
     created = true;
     await must(PRISMA, ['db', 'push']);
@@ -147,13 +151,14 @@ describe.skipIf(!HAS_DB)('NG-569: ' + SUITE, () => {
       `INSERT INTO "AuditEvent" (id, "tenantId", type) SELECT $1, id, $2 FROM "Tenant" ORDER BY id LIMIT 1`,
       [`ng569-tenant-${randomUUID()}`, RACE_TYPE]
     );
-  }, 600_000);
+  }, 1_200_000);
 
   afterAll(async () => {
     await owner?.end().catch(() => {});
     await writerConn?.end().catch(() => {});
     if (created) await admin.query(`DROP DATABASE IF EXISTS "${DB}" WITH (FORCE)`);
     await admin.end();
+    await releaseIntakeLocks?.();
   });
 
   it('stays green over 10 consecutive runs while tenant-less AuditEvent rows are committed concurrently', async () => {

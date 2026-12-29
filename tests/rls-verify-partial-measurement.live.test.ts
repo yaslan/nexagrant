@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { envValue } from './helpers/dotenv';
 import { skipOrFailInCi } from './helpers/live-db-role';
 import { probeRoleNamesIn, roleExists } from './helpers/probe-role';
-import { MIGRATION_OWNER_CHAIN_LOCK, withTestDbLock } from './helpers/test-db-lock';
+import { holdTestDbLocks, INTAKE_DDL_LOCKS, MIGRATION_OWNER_CHAIN_LOCK, withTestDbLock } from './helpers/test-db-lock';
 
 /**
  * NG-528 F1: a partial measurement is not a pass. `ops.sh verify` decides by the exit code, so
@@ -68,8 +68,13 @@ const verify = (...flags: string[]) =>
 
 describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
   let created = false;
+  let releaseIntakeLocks: (() => Promise<void>) | undefined;
 
   beforeAll(async () => {
+    // NG-646 R-1: check-rls-live scans every rls_verify_probe_* role cluster-wide. The privilege file
+    // holds these locks while it makes a SUPERUSER/BYPASSRLS probe role; hold them too, so no run here
+    // meets such a role. Taken before MIGRATION_OWNER_CHAIN_LOCK (INTAKE → MIGRATION order, no cycle).
+    releaseIntakeLocks = await holdTestDbLocks(OWNER_URL!, INTAKE_DDL_LOCKS);
     await admin.query(`CREATE DATABASE "${DB}"`);
     created = true;
     must(PRISMA, ['db', 'push']);
@@ -79,11 +84,12 @@ describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
     await withTestDbLock(OWNER_URL!, MIGRATION_OWNER_CHAIN_LOCK, async () => must('scripts/apply-migrations.sh', []));
     must(TSX, ['scripts/apply-rls.ts']);
     must(TSX, ['prisma/seed.ts'], { SEED_DEMO: 'false' });
-  }, 600_000);
+  }, 1_200_000);
 
   afterAll(async () => {
     if (created) await admin.query(`DROP DATABASE IF EXISTS "${DB}" WITH (FORCE)`);
     await admin.end();
+    await releaseIntakeLocks?.();
   });
 
   /** No app-role URL: the script has to create the probe role, then drop it again. */

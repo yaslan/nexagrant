@@ -204,7 +204,9 @@ describe.skipIf(!HAS_DB)('NG-183: system_scope tables carry exactly {system_scop
     // Precondition, so a red below is this suite's mutation and not a dirty database.
     const sets = await policySets();
     for (const t of SYSTEM_SCOPE_TABLES) if (sets[t]) expect(sets[t], t).toEqual(expectedSet(t));
-  });
+    // NG-646 R-1: the PublicLead wait above is behind the intake holders (privilege file, the rls-verify files that
+    // hold INTAKE_DDL_LOCKS for their whole file). The 60 s default hook timeout cannot cover that queue; the wait is the only thing this extends.
+  }, 900_000);
   // NG-384: dropStrays() drops expert_directory on ExpertPreRegistration, so it runs under the expert lock too.
   afterEach(() => withTestDbLock(OWNER_URL!, EXPERT_DIRECTORY_POLICY_LOCK, dropStrays));
   afterAll(async () => {

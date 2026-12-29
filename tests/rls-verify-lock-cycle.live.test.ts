@@ -7,7 +7,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { envValue } from './helpers/dotenv';
 import { skipOrFailInCi } from './helpers/live-db-role';
-import { MIGRATION_OWNER_CHAIN_LOCK, withTestDbLock } from './helpers/test-db-lock';
+import { holdTestDbLocks, INTAKE_DDL_LOCKS, MIGRATION_OWNER_CHAIN_LOCK, withTestDbLock } from './helpers/test-db-lock';
 
 /**
  * NG-617: rls:verify holds an exported snapshot open on the owner connection. Every table that
@@ -162,8 +162,12 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
   let created = false;
   let owner: pg.Client | undefined;
   let workDir = '';
+  let releaseIntakeLocks: (() => Promise<void>) | undefined;
 
   beforeAll(async () => {
+    // NG-646 R-1: check-rls-live scans every rls_verify_probe_* role cluster-wide; hold the intake locks the
+    // privilege file holds while it makes a privileged probe role (INTAKE → MIGRATION order, as the other two).
+    releaseIntakeLocks = await holdTestDbLocks(OWNER_URL!, INTAKE_DDL_LOCKS);
     workDir = mkdtempSync(join(tmpdir(), 'ng617-lock-cycle-'));
     await admin.query(`CREATE DATABASE "${DB}"`);
     created = true;
@@ -181,13 +185,14 @@ describe.skipIf(!HAS_DB)('NG-617: ' + SUITE, () => {
       `insert into "AuditEvent" (id, "tenantId", type)
        (select 'ng617-own', id, 'ng617.lock' from "Tenant" order by id limit 1) union all select 'ng617-null', null, 'ng617.lock'`
     );
-  }, 600_000);
+  }, 1_200_000);
 
   afterAll(async () => {
     await owner?.end().catch(() => {});
     if (created) await admin.query(`DROP DATABASE IF EXISTS "${DB}" WITH (FORCE)`);
     await admin.end();
     if (workDir) rmSync(workDir, { recursive: true, force: true });
+    await releaseIntakeLocks?.();
   });
 
   it('returns in bounded time when a DDL is queued behind the snapshot on the sampled table', async () => {
