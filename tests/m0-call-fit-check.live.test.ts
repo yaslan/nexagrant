@@ -315,8 +315,8 @@ describe('call-fit checks (live, real HTTP, real gates; M0 read as beta by the t
     expect(await admin!.creditLedger.count({ where: { tenantId: t } })).toBe(0);
   });
 
-  // NG-648 D-2 / NG-629 item 12: the loader reads Topic, then Call. A call deleted between the two reads must
-  // not break the list: both reads see one snapshot. The table lock holds the second read until the delete commits.
+  // NG-648 D-2 / NG-629 item 12 / NG-655: the loader reads Topic joined to Call in one statement. A call deleted
+  // while the loader waits must not break the list. The table lock holds the statement until the delete commits.
   test('a call deleted between the loader\'s two reads: the list still answers, with the call in it', async () => {
     const call = await admin!.call.create({
       data: { programmeId: `${RUN}-PROG`, callIdentifier: `${RUN}-RACE`, title: 'race' },
@@ -349,10 +349,46 @@ describe('call-fit checks (live, real HTTP, real gates; M0 read as beta by the t
       const after = await loadOpenCalls(new Date());
       console.log('DELETE_RACE', JSON.stringify({ waiting, during: during.some((c) => c.identifier === identifier), after: after.some((c) => c.identifier === identifier) }));
       expect(waiting).toBe(1);
-      expect(during.find((c) => c.identifier === identifier)?.callTitle).toBe('race');
+      // NG-655: one statement. It waits on the Call lock and takes its snapshot after the delete committed,
+      // so the list is consistent: the topic is gone together with its call, never listed without one.
+      expect(during.some((c) => c.identifier === identifier)).toBe(false);
       expect(after.some((c) => c.identifier === identifier)).toBe(false);
     } finally {
       await locker.end();
     }
   }, 20_000);
+
+  // NG-655: a Call lock held longer than the former 5 s interactive transaction timeout (P2028). The read is
+  // one statement now, so it waits for the lock and answers with the topic it found after the lock.
+  test('a Call table lock held 6.5 s: the list waits and answers with its topic (no transaction timeout)', async () => {
+    const call = await admin!.call.create({
+      data: { programmeId: `${RUN}-PROG`, callIdentifier: `${RUN}-LONG`, title: 'long lock' },
+      select: { id: true },
+    });
+    const identifier = `${RUN}-LONG-T`;
+    await admin!.topic.create({
+      data: { callId: call.id, identifier, title: 'Tourism long lock', status: 'OPEN', keywords: [], eligibility: {}, deadlines: [] },
+    });
+    const { loadOpenCalls } = await import('@/modules/m0/server/call-fit-data');
+    const locker = new pg.Client({ connectionString: ADMIN_URL });
+    await locker.connect();
+    try {
+      await locker.query('BEGIN');
+      await locker.query('LOCK TABLE "Call" IN ACCESS EXCLUSIVE MODE');
+      const started = Date.now();
+      const loading = loadOpenCalls(new Date()).then(
+        (rows) => ({ ok: true as const, rows, ms: Date.now() - started }),
+        (e: unknown) => ({ ok: false as const, error: String(e), ms: Date.now() - started }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 6500));
+      await locker.query('COMMIT');
+      const out = await loading;
+      console.log('LONG_LOCK', JSON.stringify({ ok: out.ok, ms: Math.round(out.ms), found: out.ok ? out.rows.some((c) => c.identifier === identifier) : null, error: out.ok ? null : out.error }));
+      expect(out.ok).toBe(true);
+      if (out.ok) expect(out.rows.find((c) => c.identifier === identifier)?.callTitle).toBe('long lock');
+      expect(out.ms).toBeGreaterThanOrEqual(6000);
+    } finally {
+      await locker.end();
+    }
+  }, 30_000);
 });
