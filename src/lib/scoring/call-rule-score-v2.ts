@@ -17,7 +17,7 @@
  * The design was written in scripts/m0-measure/CRITERIA-2.md before any v2 run.
  */
 
-import { foldedGlossary, foldTerm, normalizeKeywordList, scoreCallForProfile, RULE_WEIGHTS, CONFIDENT_WEIGHT,
+import { callTextPartsOf, foldedGlossary, foldTerm, scoreCallForProfile, termHitIn, RULE_WEIGHTS, CONFIDENT_WEIGHT,
   type CriterionResult, type RuleCall, type RuleProfile, type RuleScoreOptions } from '@/lib/scoring/call-rule-score';
 
 export const CALL_RULE_SCORE_V2_VERSION = 'call-rule-2';
@@ -53,13 +53,6 @@ export interface RuleScoreV2 {
   nearestUpcoming: string | null;
 }
 
-const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-function termInText(foldedText: string, foldedTerm: string): boolean {
-  if (!foldedTerm) return false;
-  return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(foldedTerm)}`, 'u').test(foldedText);
-}
-
 /** Points for the topic criterion under v2 (pure, exported for tests). */
 export function topicPointsV2(titleHits: number, bodyHits: number): number {
   const titleFraction = Math.min(titleHits, 2) / 2;
@@ -83,20 +76,17 @@ export function scoreCallForProfileV2(
   const base = scoreCallForProfile(profile, call, options);
   const keywords = [...new Set(profile.keywords.map(foldTerm).filter(Boolean))];
   const glossary = foldedGlossary(options.glossary);
-  const titleText = foldTerm(call.title);
-  const bodyText = foldTerm(
-    [call.callTitle ?? '', ...normalizeKeywordList(call.keywords), call.description ?? ''].join(' \n '),
-  );
-  const matches = (text: string, keyword: string): boolean =>
-    [keyword, ...(glossary.get(keyword) ?? [])].some((term) => termInText(text, term));
+  const parts = callTextPartsOf(call);
+  const matches = (field: 'title' | 'body', keyword: string): boolean =>
+    [keyword, ...(glossary.get(keyword) ?? [])].some((term) => termHitIn(parts, field, term));
 
   const titleHits: string[] = [];
   const bodyHits: string[] = [];
   for (const keyword of keywords) {
     // A generic word alone is not a topic match (see GENERIC_KEYWORDS). Multi-word keys are never split.
     if (GENERIC_KEYWORDS.has(keyword)) continue;
-    if (matches(titleText, keyword)) titleHits.push(keyword);
-    else if (matches(bodyText, keyword)) bodyHits.push(keyword);
+    if (matches('title', keyword)) titleHits.push(keyword);
+    else if (matches('body', keyword)) bodyHits.push(keyword);
   }
 
   const topicPoints = keywords.length === 0 ? 0 : topicPointsV2(titleHits.length, bodyHits.length);
