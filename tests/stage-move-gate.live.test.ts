@@ -30,6 +30,9 @@ const FIXTURE = `${RUN}-fixture`;
 const state = vi.hoisted(() => ({
   rls: undefined as PrismaClient | undefined,
   failNextTransaction: false,
+  // NG-658: the M5 gate reads the module state in its own transaction before the write. Lets that
+  // many transactions through before the failure lands on the write itself.
+  passTransactionsBeforeFail: 0,
   scope: { tenantId: '', userId: '', role: 'TENANT_OWNER', workspaceIds: [] as string[], isPlatformAdmin: false },
 }));
 const store = vi.hoisted(() => ({ updateStage: vi.fn(() => false) }));
@@ -46,7 +49,9 @@ vi.mock('@/lib/db', async (importOriginal) => {
   return {
     ...actual,
     withTenant: (tenantId: string, cb: Parameters<typeof actual.withTenant>[1]) => {
-      if (state.failNextTransaction) {
+      if (state.failNextTransaction && state.passTransactionsBeforeFail > 0) {
+        state.passTransactionsBeforeFail -= 1;
+      } else if (state.failNextTransaction) {
         state.failNextTransaction = false;
         return Promise.reject(new Error('database went away'));
       }
@@ -138,6 +143,8 @@ beforeAll(async () => {
       select: { id: true },
     });
     tenants.push(t.id);
+    // NG-658: the pipeline writes need the M5 module on (assertModuleAccess('M5')).
+    await admin.moduleState.create({ data: { tenantId: t.id, moduleId: 'M5', status: 'ON', changedBy: 'ng658 test' } });
     const ws = await admin.workspace.create({ data: { tenantId: t.id, name: RUN, slug: `${RUN}-${key}` } });
     if (key === 'a') {
       tenantId = t.id;
@@ -155,6 +162,7 @@ beforeEach((ctx) => {
   if (!ready) ctx.skip(skipReason);
   store.updateStage.mockClear();
   state.failNextTransaction = false;
+  state.passTransactionsBeforeFail = 0;
 });
 
 afterAll(async () => {
@@ -236,6 +244,7 @@ describe('moveOpportunityStage', () => {
   test('a database failure is an error, not a success, and nothing moves', async () => {
     const opp = await opportunity('db failure');
     await makeReadyForG1(opp);
+    state.passTransactionsBeforeFail = 1; // the M5 module check
     state.failNextTransaction = true;
 
     expect(await moveOpportunityStage(opp, 'G1')).toEqual({ success: false, error: 'STAGE_MOVE_FAILED' });

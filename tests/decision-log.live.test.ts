@@ -64,6 +64,8 @@ async function makeFixture(key: string): Promise<Fixture> {
     select: { id: true },
   });
   tenants.push(tenant.id);
+  // NG-658: the pipeline writes need the M5 module on (assertModuleAccess('M5')).
+  await admin!.moduleState.create({ data: { tenantId: tenant.id, moduleId: 'M5', status: 'ON', changedBy: 'ng658 test' } });
   const user = await admin!.user.create({ data: { email: `${RUN}-${key}@example.com`, name: key } });
   users.push(user.id);
   await admin!.membership.create({ data: { tenantId: tenant.id, userId: user.id, role: 'TENANT_OWNER' } });

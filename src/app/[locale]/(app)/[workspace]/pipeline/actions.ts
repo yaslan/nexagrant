@@ -27,6 +27,8 @@ import { evaluateGate } from '@/lib/gates/evaluate';
 import type { GateReason } from '@/lib/gates/reasons';
 import { classifyStageMove, gateMayRun, isStage, nextStageOf } from '@/lib/gates/transition';
 import { canArchiveOpportunity } from '@/lib/pipeline/archive';
+import { assertModuleAccess, checkModuleAccess } from '@/lib/modules/access';
+import { findLiveCallOpportunityId, lockCallOpportunityRef } from '@/lib/k5-pipeline/call-opportunity';
 import { WITHDRAWAL_REASON_MAX, reactivateOpportunity, withdrawOpportunity } from '@/lib/k5-pipeline/withdrawal';
 import {
   APPLICATION_DECLARATIONS,
@@ -93,6 +95,9 @@ const CreateOpportunityInput = z.object({
   ownerId: text(200).optional(),
   ownerName: text(200).optional(),
   notes: text(10_000).optional(),
+  // NG-658: true only from the call detail button. That path refuses a second live opportunity for
+  // the same call in the workspace; the manual form (false/absent) keeps allowing one.
+  fromCall: z.boolean().optional(),
   // A new opportunity starts at G0 and nothing else. Strict, so a client that still names a stage
   // is refused rather than quietly put somewhere it did not ask for.
 }).strict();
@@ -178,6 +183,7 @@ export async function createOpportunity(input: {
   ownerId?: string;
   ownerName?: string;
   notes?: string;
+  fromCall?: boolean;
 }) {
   const scope = await sessionScope();
   if (!scope) return NO_TENANT;
@@ -191,11 +197,14 @@ export async function createOpportunity(input: {
     ownerId,
     ownerName,
     notes,
+    fromCall = false,
   } = parsed.data;
   // Read-only once a free pilot has ended (src/lib/billing/pilot.ts).
   await assertTenantActionWritable(scope.tenantId);
   // The role half (rbac.ts; TASK-MUN80UOUPB2A4, FB GÜVENLİK Y-3).
   assertTenantActionRole(scope, 'manage_workspaces');
+  // NG-658: the module gate (M5 Teklif Üretim İş Akışı), after the role check and before any write.
+  await assertModuleAccess('M5');
   const { tenantId, userId } = scope;
 
   // Real tenant members, not a fixed list — falls back to whoever the requesting
@@ -255,6 +264,8 @@ export async function createOpportunity(input: {
   // the database actually refused the row.
   let persisted: OpportunityItem | null = null;
   let workspaceRefused = false;
+  // NG-658: set when the call button finds a live opportunity for the same call (nothing is written).
+  let existingOpportunityId: string | null = null;
 
   try {
     // The slug is client input (the URL segment). It must name a live workspace
@@ -271,13 +282,29 @@ export async function createOpportunity(input: {
         return null;
       }
 
+      // NG-417 K3-4: the topic's own spelling, so the G0 score and call changes find it.
+      const topicRef = await canonicalTopicRef(tx, topicId);
+      if (fromCall && topicRef) {
+        // NG-658: one live opportunity per call and workspace. The lock is taken before the check
+        // so a second request for the same call waits here and then sees this transaction's row.
+        await lockCallOpportunityRef(tx, workspace.id, topicRef);
+        const existingId = await findLiveCallOpportunityId(tx, {
+          tenantId,
+          workspaceId: workspace.id,
+          canonicalRef: topicRef,
+        });
+        if (existingId) {
+          existingOpportunityId = existingId;
+          return null;
+        }
+      }
+
       const opportunity = await tx.opportunity.create({
         data: {
           tenantId,
           workspaceId: workspace.id,
           title,
-          // NG-417 K3-4: the topic's own spelling, so the G0 score and call changes find it.
-          topicId: await canonicalTopicRef(tx, topicId),
+          topicId: topicRef,
           intendedRole,
           ownerId: ownerId || userId || null,
           stage: 'G0',
@@ -351,6 +378,11 @@ export async function createOpportunity(input: {
     console.warn('[createOpportunity] DB query bypassed, stored in resilient pipeline store:', errorMessage(err));
   }
 
+  // NG-658: the call already has a live opportunity here. Answer with it; never buffer a second one.
+  if (existingOpportunityId) {
+    return { success: false as const, error: 'OPPORTUNITY_EXISTS' as const, opportunityId: existingOpportunityId };
+  }
+
   // Not a database outage: the workspace is not one this user may write to. Buffering the row
   // would show a card on a board it does not belong to.
   if (workspaceRefused) return WORKSPACE_REFUSED;
@@ -381,6 +413,7 @@ export async function assignOpportunityOwner({
   await assertTenantActionWritable(scope.tenantId);
   // The role half (rbac.ts; TASK-MUN80UOUPB2A4, FB GÜVENLİK Y-3).
   assertTenantActionRole(scope, 'manage_workspaces');
+  await assertModuleAccess('M5');
   const { tenantId } = scope;
   // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18).
   if (!isPresentId(opportunityId)) return { success: false as const, error: 'INVALID_INPUT' as const };
@@ -437,6 +470,7 @@ export async function addOpportunityNote({
   await assertTenantActionWritable(scope.tenantId);
   // The role half (rbac.ts; TASK-MUN80UOUPB2A4, FB GÜVENLİK Y-3).
   assertTenantActionRole(scope, 'edit_proposal');
+  await assertModuleAccess('M5');
   const { tenantId, userId } = scope;
 
   const parsed = AddNoteInput.safeParse({ opportunityId, text });
@@ -512,6 +546,7 @@ export async function moveOpportunityStage(opportunityId: string, newStage: Gate
   await assertTenantActionWritable(scope.tenantId);
   // The role half (rbac.ts; TASK-MUN80UOUPB2A4, FB GÜVENLİK Y-3).
   assertTenantActionRole(scope, 'manage_workspaces');
+  await assertModuleAccess('M5');
   const { tenantId, userId } = scope;
   // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18).
   if (!isPresentId(opportunityId) || !isStage(newStage)) {
@@ -616,6 +651,7 @@ export async function evaluateOpportunityGate({
   await assertTenantActionWritable(scope.tenantId);
   // The role half (rbac.ts; TASK-MUN80UOUPB2A4, FB GÜVENLİK Y-3).
   assertTenantActionRole(scope, 'evaluate_gates');
+  await assertModuleAccess('M5');
   const { tenantId, userId } = scope;
   // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18).
   if (!isPresentId(opportunityId)) return { success: false, error: 'OPPORTUNITY_NOT_FOUND' };
@@ -682,6 +718,7 @@ export async function archiveOpportunity({
   // Read-only once a free pilot has ended (src/lib/billing/pilot.ts).
   await assertTenantActionWritable(scope.tenantId);
   const { tenantId, userId, role } = scope;
+  await assertModuleAccess('M5');
   // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18).
   if (!isPresentId(opportunityId)) return { success: false, error: 'OPPORTUNITY_NOT_FOUND' };
 
@@ -785,6 +822,7 @@ export async function logEffort({
   await assertTenantActionWritable(scope.tenantId);
   // The role half (rbac.ts; TASK-MUN80UOUPB2A4, FB GÜVENLİK Y-3).
   assertTenantActionRole(scope, 'edit_proposal');
+  await assertModuleAccess('M5');
   const { tenantId, userId } = scope;
 
   const parsed = EffortInput.safeParse({ opportunityId, date, hours, note });
@@ -870,6 +908,7 @@ export async function declareApplication({
   // Read-only once a free pilot has ended (src/lib/billing/pilot.ts).
   await assertTenantActionWritable(scope.tenantId);
   const { tenantId, userId, role } = scope;
+  await assertModuleAccess('M5');
 
   try {
     const result = await withTenant<
@@ -1001,6 +1040,7 @@ export async function withdrawOpportunityAction({
   if (!scope) return NO_TENANT;
   await assertTenantActionWritable(scope.tenantId);
   const { tenantId, userId, role } = scope;
+  await assertModuleAccess('M5');
 
   try {
     const owner = await withTenant(tenantId, (tx) =>
@@ -1084,6 +1124,7 @@ export async function reactivateOpportunityAction({
   if (!scope) return NO_TENANT;
   await assertTenantActionWritable(scope.tenantId);
   const { tenantId, userId, role } = scope;
+  await assertModuleAccess('M5');
 
   try {
     const owner = await withTenant(tenantId, (tx) =>

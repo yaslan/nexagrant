@@ -32,7 +32,14 @@ export default function AddToPipelineButton({
     setIsPending(true);
     setAddError(null);
     try {
-      const res = await createOpportunity({ workspaceSlug: workspace, title, topicId });
+      const res = await createOpportunity({ workspaceSlug: workspace, title, topicId, fromCall: true });
+      // NG-658: another click, or another tab, already made the opportunity for this call. Nothing
+      // was written; re-render the page, which now links to that opportunity instead of this button.
+      if (!res.success && 'error' in res && res.error === 'OPPORTUNITY_EXISTS') {
+        router.refresh();
+        setIsPending(false);
+        return;
+      }
       // A refusal comes back as a value, not a throw (e.g. WORKSPACE_NOT_FOUND):
       // going on to the board would show an opportunity that was never created.
       if (!res.success) {

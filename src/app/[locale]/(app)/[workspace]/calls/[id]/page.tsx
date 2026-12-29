@@ -7,6 +7,10 @@ import type { SediaTopic } from '@/lib/adapters/sedia';
 import { resolveTopicByCode } from '@/lib/calls/resolve-topic';
 import { formatMinorWhole } from '@/lib/money';
 import { requireTenantPage } from '@/lib/tenant';
+import { checkModuleAccess } from '@/lib/modules/access';
+import { can } from '@/lib/rbac';
+import { canonicalTopicRef } from '@/lib/calls/topic-ref';
+import { findLiveCallOpportunityId } from '@/lib/k5-pipeline/call-opportunity';
 import { normalizeWorkspaceSlug, resolveScopedWorkspace } from '@/lib/workspaces';
 import { getWorkspaceRoute, publicCallDetailHref } from '@/lib/routes';
 import { Tabs } from '@/components/ui/Tabs';
@@ -187,6 +191,20 @@ export default async function CallDetailsPage({
   const tPrep = await getTranslations('callPrep');
   const prepMessage = prepWarningMessage(prepWarning, (key, values) => tPrep(key, values));
 
+  // NG-658: the button area follows the M5 module state. Closed: a short note (and the Modules
+  // path only for a role that may change modules). Open with a live opportunity for this call: a
+  // link to it, so a second one is not offered. Open without one: the button.
+  const opportunityModule = await checkModuleAccess('M5');
+  const canManageModules = can(scope.role as Parameters<typeof can>[0], 'manage_modules');
+  const existingOpportunityId = opportunityModule.allowed
+    ? await withTenant(scope.tenantId, async (tx) => {
+        const canonicalRef = await canonicalTopicRef(tx, call.id);
+        if (!canonicalRef) return null;
+        return findLiveCallOpportunityId(tx, { tenantId: scope.tenantId, workspaceId: scoped.id, canonicalRef });
+      })
+    : null;
+  const pipelineRoute = getWorkspaceRoute('pipeline', locale, workspace);
+
   const tabs = [
     {
       id: 'summary',
@@ -308,15 +326,41 @@ export default async function CallDetailsPage({
             <p className="text-muted font-mono text-xs sm:text-sm">{call.id}</p>
           </div>
 
-          <AddToPipelineButton
-            workspace={workspace}
-            locale={locale}
-            title={call.title}
-            topicId={call.id}
-            buttonLabel={t('addButton')}
-            addingLabel={t('addingButton')}
-            errorLabel={t('addError')}
-          />
+          {!opportunityModule.allowed ? (
+            <div className="max-w-sm rounded-xl border border-border bg-ground px-4 py-3 text-sm text-ink-2">
+              <p>{t('moduleOffNote')}</p>
+              {canManageModules ? (
+                <Link
+                  href={getWorkspaceRoute('settingsModules', locale, workspace)}
+                  className="mt-2 inline-block font-semibold text-accent-ink underline"
+                >
+                  {t('moduleOffOpenSettings')}
+                </Link>
+              ) : (
+                <p className="mt-2">{t('moduleOffAskAdmin')}</p>
+              )}
+            </div>
+          ) : existingOpportunityId ? (
+            <div className="max-w-sm rounded-xl border border-border bg-ground px-4 py-3 text-sm text-ink-2">
+              <p>{t('opportunityExists')}</p>
+              <Link
+                href={`${pipelineRoute}/${existingOpportunityId}`}
+                className="mt-2 inline-block font-semibold text-accent-ink underline"
+              >
+                {t('opportunityExistsLink')}
+              </Link>
+            </div>
+          ) : (
+            <AddToPipelineButton
+              workspace={workspace}
+              locale={locale}
+              title={call.title}
+              topicId={call.id}
+              buttonLabel={t('addButton')}
+              addingLabel={t('addingButton')}
+              errorLabel={t('addError')}
+            />
+          )}
         </div>
 
         <PrepWarning message={prepMessage} />
