@@ -55,6 +55,20 @@ describe('system-scope pool, production mode (NG-670)', () => {
     expect(db.picBudgetClient()).toBe(db.picBudgetClient());
   });
 
+  it('keeps one main prisma client per process in production, across two module copies (NG-670)', async () => {
+    // Two loads = two module copies (a page bundle and an API bundle each carry db.ts).
+    vi.stubEnv('DATABASE_URL', 'postgresql://fabrika_app:pw@127.0.0.1:1/none');
+    // env.ts refuses to load in production without these; values are throwaway, the test never connects.
+    vi.stubEnv('EMAIL_OPTOUT_SECRET', 'x'.repeat(40));
+    vi.stubEnv('TAX_ID_ENCRYPTION_KEY', 'ab'.repeat(32));
+    vi.stubEnv('NODE_ENV', 'production');
+
+    const first = (await loadDb()).prisma;
+    const second = (await loadDb()).prisma;
+
+    expect(second).toBe(first);
+  });
+
   it('fails closed without DATABASE_URL_SYSTEM and stores nothing, so a later valid URL is used', async () => {
     vi.stubEnv('DATABASE_URL_SYSTEM', '');
     const db = await loadDb();

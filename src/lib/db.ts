@@ -232,7 +232,13 @@ export function cookieConsentClient(): PrismaClient {
   return globalForPrisma.cookieConsentPool;
 }
 
-if (process.env.NODE_ENV !== 'production' && env.DATABASE_URL) globalForPrisma.prisma = prisma;
+/**
+ * NG-670: the main client is stored in every NODE_ENV. Stored only outside production, each copy of
+ * this module (a page bundle and an API bundle each carry db.ts) opened its own pool in production
+ * (16 connections under mixed load against a budget of 10). The missing-URL proxy is never stored,
+ * so the missing-URL error is raised again on every use.
+ */
+if (env.DATABASE_URL) globalForPrisma.prisma = prisma;
 
 /**
  * B-1 (TASK-MUO9IFMMVRUDJ, İNCELEME-92): the pool of {@link withTenantLockPool}.
