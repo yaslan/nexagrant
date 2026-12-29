@@ -12,17 +12,12 @@ import {
   OPPORTUNITY_TASK_STATUSES,
   createOpportunityTask,
   createTemplateTaskOnce,
-  normalizeTaskTitle,
   updateOpportunityTask,
   type TaskEntry,
   type TaskWriteRefusal,
 } from '@/lib/k5-pipeline/opportunity-tasks';
-import trMessages from '../../../../../../../messages/tr.json';
-import enMessages from '../../../../../../../messages/en.json';
-import { TASK_TEMPLATE_STEP_IDS, titlesFromCatalogs, type TaskTemplateStepId } from './task-template';
-
-/** NG-626: the template step titles, read from both catalogs on the server (the browser's list is checked against them). */
-const TEMPLATE_TITLES = titlesFromCatalogs([trMessages, enMessages]);
+import { TASK_TEMPLATE_STEP_IDS, resolveTemplateTitle, type TaskTemplateStepId } from './task-template';
+import { TEMPLATE_TITLES } from './template-titles';
 
 /**
  * NG-464 — the write paths of the "tasks" tab on the opportunity detail page.
@@ -73,7 +68,7 @@ const UpdateTaskInput = z
   .strict()
   .refine((v) => v.status !== undefined || v.assigneeUserId !== undefined);
 
-export type TaskActionError = 'TENANT_SCOPE_REQUIRED' | 'TASK_INVALID_INPUT' | 'TASK_SAVE_FAILED' | TaskWriteRefusal;
+export type TaskActionError = 'TENANT_SCOPE_REQUIRED' | 'TASK_INVALID_INPUT' | 'TEMPLATE_STEP_UNKNOWN' | 'TASK_SAVE_FAILED' | TaskWriteRefusal;
 /** Create only: `created: false` = a template step the card already had; the existing task is returned. */
 export type TaskActionResult = { success: true; task: TaskEntry; created?: boolean } | { success: false; error: TaskActionError };
 
@@ -107,19 +102,21 @@ export async function createOpportunityTaskAction(input: {
   const title = parsed.data.title.trim();
   const stepId: TaskTemplateStepId | null = parsed.data.templateStepId ?? null;
   let knownTitles: readonly string[] = [];
+  // A template step stores the catalog's own text, not the browser's spelling (NG-626 Ö-5).
+  let storedTitle = title;
   if (stepId !== null) {
-    // The browser's title must be one of this step's titles in a catalog; anything else is refused.
+    // The browser's title must be one of this step's titles in a catalog; anything else is a stale or foreign title.
     knownTitles = TEMPLATE_TITLES[stepId];
-    if (!knownTitles.some((known) => normalizeTaskTitle(known) === normalizeTaskTitle(title))) {
-      return { success: false, error: 'TASK_INVALID_INPUT' };
-    }
+    const catalogTitle = resolveTemplateTitle(knownTitles, title);
+    if (catalogTitle === null) return { success: false, error: 'TEMPLATE_STEP_UNKNOWN' };
+    storedTitle = catalogTitle;
   }
 
   const base = {
     tenantId,
     opportunityId: parsed.data.opportunityId,
     createdByUserId: userId,
-    title,
+    title: storedTitle,
     assigneeUserId: parsed.data.assigneeUserId,
     dueAt,
     dueTz: parsed.data.dueTz,

@@ -10,13 +10,21 @@ import { signInAs } from './fixtures/session';
  *
  *  1. TR, 1440 px: the Görevler tab shows the three template steps as not linked; one click creates
  *     three real OpportunityTask rows (titles from the catalog, no due date, no assignee, creator =
- *     session user, tenant = session tenant), the steps show as linked, the button is disabled;
- *  2. a second click (button is disabled) and a reload create nothing: still three rows;
+ *     session user, tenant = session tenant), the steps show as linked, the button is aria-disabled;
+ *  2. a second click (button is aria-disabled) and a reload create nothing: still three rows;
  *  3. EN, 390 px, on the same card: the steps are linked already (the duplicate check reads both
- *     catalogs), so switching language does not add the steps a second time.
+ *     catalogs), so switching language does not add the steps a second time;
+ *  4. two tabs with one stale list: the second click answers "already there";
+ *  5. a refused step (TR, 390 px): the others are created, the summary names the reason, one more
+ *     click adds only the missing step;
+ *  6. EN, 1440 px, keyboard: the status region is in the DOM and empty before the run; Enter on the
+ *     focused button creates the tasks, the region is filled after, the focus stays on the button;
+ *     Enter and Space pressed while the run is still going create nothing (one run = three requests);
+ *  7. EN, 390 px, a refused step: the summary is in English and the panel is framed clear of the
+ *     feedback button.
  *
- * Not covered here: a partial failure (one step refused by the server). The action has no test
- * hook, so that path is covered by the unit tests of the plan, not by a browser run.
+ * Screenshots: the Next.js dev overlay is hidden and the panel is scrolled into the middle of the
+ * viewport, so the frames show the panel and not the overlay.
  */
 const SHOTS = shotsDir('NG-626');
 
@@ -34,6 +42,10 @@ const F = {
 const TR_URL = `/tr/${F.workspaceSlug}/pipeline/${F.oppId}`;
 const EN_URL = `/en/${F.workspaceSlug}/pipeline/${F.oppId}`;
 const TITLES_TR = ['Çalışma programını oku', 'Ortakları belirle', 'Konsept notu taslağı'];
+const TITLES_EN = ['Read the work programme', 'Identify partners', 'Concept note draft'];
+
+/** The Next.js dev overlay is a `nextjs-portal` host; it exists only in `next dev`. Hidden for screenshots only. */
+const DEV_OVERLAY_HIDDEN = 'nextjs-portal { display: none !important; }';
 
 test.beforeAll(async () => {
   await prisma.tenant.upsert({
@@ -91,6 +103,26 @@ async function taskRows() {
   return prisma.opportunityTask.findMany({ where: { opportunityId: F.oppId }, orderBy: { createdAt: 'asc' } });
 }
 
+/** Screenshot frame: dev overlay hidden, panel centred so the fixed feedback button does not cover it. */
+async function frameTemplatePanel(page: Page) {
+  await page.addStyleTag({ content: DEV_OVERLAY_HIDDEN });
+  await page.getByTestId('task-template').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+}
+
+/** Refuses the first server-action POST whose body contains `needle` (a network abort). Returns the refusal count. */
+async function refuseFirstCreateWith(page: Page, needle: string): Promise<() => number> {
+  let refused = 0;
+  await page.route('**/*', async (route) => {
+    if (route.request().method() === 'POST' && refused === 0 && (route.request().postData() ?? '').includes(needle)) {
+      refused += 1;
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
+  return () => refused;
+}
+
 test('TR, desktop: one click turns the three template steps into real tasks; a second click adds none', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signInAs(page, { id: F.userId, email: F.email, name: F.name, role: 'TENANT_OWNER', tenantId: F.tenantId });
@@ -105,7 +137,7 @@ test('TR, desktop: one click turns the three template steps into real tasks; a s
   await expect(page.getByTestId('task-template-summary')).toContainText('3 görev oluşturuldu.');
   await expect(page.getByTestId('task-table')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('task-row-title')).toHaveText(TITLES_TR);
-  await expect(page.getByTestId('task-template-create')).toBeDisabled();
+  await expect(page.getByTestId('task-template-create')).toHaveAttribute('aria-disabled', 'true');
   await expect(page.getByTestId('task-template-state-t5')).toHaveText('Bağlı');
 
   const rows = await taskRows();
@@ -123,10 +155,10 @@ test('TR, desktop: one click turns the three template steps into real tasks; a s
   }
   await page.screenshot({ path: `${SHOTS}/02-tr-desktop-after-create.png`, fullPage: true });
 
-  // Second click on the same card: the button is disabled, and a reload with a forced click still adds nothing.
+  // Second click on the same card: the button is aria-disabled, and a reload with a forced click still adds nothing.
   await page.reload();
   await openTasks(page, TR_URL, 'Görevler');
-  await expect(page.getByTestId('task-template-create')).toBeDisabled();
+  await expect(page.getByTestId('task-template-create')).toHaveAttribute('aria-disabled', 'true');
   await expect(page.getByTestId('task-template')).toContainText('Şablonun üç görevi de bu fırsatta zaten var.');
   await expect(page.getByTestId('task-row-title')).toHaveText(TITLES_TR);
   expect(await taskRows()).toHaveLength(3);
@@ -141,7 +173,7 @@ test('EN, 390 px: the same card shows the steps as linked; switching language ad
   await expect(page.getByTestId('task-template-state-t6')).toHaveText('Linked');
   await expect(page.getByTestId('task-template-state-t5')).toHaveText('Linked');
   await expect(page.getByTestId('task-template-state-t4')).toHaveText('Linked');
-  await expect(page.getByTestId('task-template-create')).toBeDisabled();
+  await expect(page.getByTestId('task-template-create')).toHaveAttribute('aria-disabled', 'true');
   await expect(page.getByTestId('task-template')).toContainText('All three template tasks are already on this opportunity.');
   expect(await taskRows()).toHaveLength(3);
   await page.screenshot({ path: `${SHOTS}/04-en-390-linked.png`, fullPage: true });
@@ -158,7 +190,7 @@ test('two tabs with the same stale list: the second click answers "already there
     await openTasks(tabA, TR_URL, 'Görevler');
     // Tab B loads the same empty card before tab A clicks: its list is stale.
     await openTasks(tabB, TR_URL, 'Görevler');
-    await expect(tabB.getByTestId('task-template-create')).toBeEnabled();
+    await expect(tabB.getByTestId('task-template-create')).toHaveAttribute('aria-disabled', 'false');
 
     await tabA.getByTestId('task-template-create').click();
     await expect(tabA.getByTestId('task-template-summary')).toContainText('3 görev oluşturuldu.');
@@ -174,38 +206,25 @@ test('two tabs with the same stale list: the second click answers "already there
   }
 });
 
-test('a refused step: the others are created, the summary is clean, and one more click adds only the missing step', async ({ page }) => {
+test('TR, 390 px, a refused step: the others are created, the summary is clean, and one more click adds only the missing step', async ({ page }) => {
   await prisma.opportunityTask.deleteMany({ where: { opportunityId: F.oppId } });
   await page.setViewportSize({ width: 390, height: 844 });
   await signInAs(page, { id: F.userId, email: F.email, name: F.name, role: 'TENANT_OWNER', tenantId: F.tenantId });
   await openTasks(page, TR_URL, 'Görevler');
 
   // Refuse exactly one step's request in the browser: the T-5 create action. The others go through.
-  let refused = 0;
-  const refuse = async (route: import('@playwright/test').Route) => {
-    if (refused === 0 && (route.request().postData() ?? '').includes(TITLES_TR[1]!)) {
-      refused += 1;
-      await route.abort();
-      return;
-    }
-    await route.continue();
-  };
-  await page.route('**/*', async (route) => {
-    if (route.request().method() === 'POST') await refuse(route);
-    else await route.continue();
-  });
-
+  const refused = await refuseFirstCreateWith(page, TITLES_TR[1]!);
   await page.getByTestId('task-template-create').click();
   const summary = page.getByTestId('task-template-summary');
   await expect(summary).toContainText('1 görev oluşturulamadı: Görev kaydedilemedi. Lütfen tekrar deneyin.');
   await expect(summary).toContainText('2 görev oluşturuldu.');
   await expect(summary).not.toContainText('aborted');
   await expect(summary).not.toContainText('ECONNRESET');
-  expect(refused).toBe(1);
+  expect(refused()).toBe(1);
   const afterFailure = await taskRows();
   expect(afterFailure.map((r) => r.title).sort()).toEqual([TITLES_TR[0]!, TITLES_TR[2]!].sort());
-  // The app scrolls inside its own container, so a page screenshot misses the panel: frame the panel itself.
-  await page.getByTestId('task-template').screenshot({ path: `${SHOTS}/06-tr-390-partial-failure.png` });
+  await frameTemplatePanel(page);
+  await page.screenshot({ path: `${SHOTS}/06-tr-390-partial-failure.png` });
 
   // Second click: the refusal is gone, so only the missing step is created.
   await page.unroute('**/*');
@@ -214,5 +233,64 @@ test('a refused step: the others are created, the summary is clean, and one more
   await expect(summary).toContainText('2 adım zaten görevlerde olduğu için eklenmedi.');
   await expect(page.getByTestId('task-template-state-t5')).toHaveText('Bağlı');
   expect(await taskRows()).toHaveLength(3);
-  await page.getByTestId('task-template').screenshot({ path: `${SHOTS}/07-tr-390-retry-only-missing.png` });
+  await frameTemplatePanel(page);
+  await page.screenshot({ path: `${SHOTS}/07-tr-390-retry-only-missing.png` });
+});
+
+test('EN, 1440 px, keyboard: the status region is empty before, Enter creates the tasks, focus stays on the button, repeat presses while busy do nothing', async ({ page }) => {
+  await prisma.opportunityTask.deleteMany({ where: { opportunityId: F.oppId } });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signInAs(page, { id: F.userId, email: F.email, name: F.name, role: 'TENANT_OWNER', tenantId: F.tenantId });
+  await openTasks(page, EN_URL, 'Tasks');
+
+  const button = page.getByTestId('task-template-create');
+  const summary = page.getByTestId('task-template-summary');
+  // The live region exists in the DOM before the run, and it is empty.
+  await expect(summary).toHaveAttribute('role', 'status');
+  await expect(summary).toHaveText('');
+  await frameTemplatePanel(page);
+  await page.screenshot({ path: `${SHOTS}/08-en-1440-before.png` });
+
+  // Every create request is slowed down, so the repeat presses below land while the first run is still busy.
+  let createRequests = 0;
+  await page.route('**/*', async (route) => {
+    const req = route.request();
+    if (req.method() === 'POST' && req.headers()['next-action']) {
+      createRequests += 1;
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+    await route.continue();
+  });
+
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Space');
+
+  await expect(summary).toContainText('3 task(s) created.');
+  await expect(button).toBeFocused();
+  await expect(button).toHaveAttribute('aria-disabled', 'true');
+  expect(createRequests).toBe(3);
+  expect((await taskRows()).map((r) => r.title)).toEqual(TITLES_EN);
+  await frameTemplatePanel(page);
+  await page.screenshot({ path: `${SHOTS}/09-en-1440-after.png` });
+  await page.unroute('**/*');
+});
+
+test('EN, 390 px, a refused step: the summary is in English, the others are created, the panel is framed clear of the feedback button', async ({ page }) => {
+  await prisma.opportunityTask.deleteMany({ where: { opportunityId: F.oppId } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signInAs(page, { id: F.userId, email: F.email, name: F.name, role: 'TENANT_OWNER', tenantId: F.tenantId });
+  await openTasks(page, EN_URL, 'Tasks');
+
+  const refused = await refuseFirstCreateWith(page, TITLES_EN[1]!);
+  await page.getByTestId('task-template-create').click();
+  const summary = page.getByTestId('task-template-summary');
+  await expect(summary).toContainText('1 task(s) could not be created: The task could not be saved. Please try again.');
+  await expect(summary).toContainText('2 task(s) created.');
+  expect(refused()).toBe(1);
+  expect((await taskRows()).map((r) => r.title).sort()).toEqual([TITLES_EN[0]!, TITLES_EN[2]!].sort());
+  await frameTemplatePanel(page);
+  await page.screenshot({ path: `${SHOTS}/10-en-390-partial-failure.png` });
+  await page.unroute('**/*');
 });

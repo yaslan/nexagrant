@@ -1,6 +1,7 @@
 import type { OpportunityTaskStatus, Prisma } from '@prisma/client';
 import type { TenantTx } from '@/lib/db';
 import { isPresentId } from '@/lib/required-id';
+import { normalizeTaskTitle } from './task-title';
 
 /**
  * NG-464 — tasks on a pipeline card live in `OpportunityTask`, and this file is their one reader
@@ -173,11 +174,6 @@ export async function createOpportunityTask(
     select: TASK_SELECT,
   });
   return toTaskEntry(row);
-}
-
-/** How a task title is compared for a template step: trimmed, inner spaces collapsed, Turkish lower case. */
-export function normalizeTaskTitle(title: string): string {
-  return title.trim().replace(/\s+/g, ' ').toLocaleLowerCase('tr-TR');
 }
 
 export type TemplateTaskOutcome = { created: boolean; task: TaskEntry };

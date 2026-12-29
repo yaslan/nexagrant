@@ -178,12 +178,20 @@ describe('NG-626 template step: one task per step, however many requests', () =>
     expect(await countTitled(a, title)).toBe(2);
   });
 
-  test('a title that is not one of the step catalog titles is refused', async (ctx) => {
+  test('a title that is not one of the step catalog titles is refused as a stale template step', async (ctx) => {
     if (!ready) ctx.skip(skipReason);
     signIn(b);
     const res = await actions.createOpportunityTaskAction(templateInput(b, 't6', 'Rastgele başlık'));
-    expect(res).toEqual({ success: false, error: 'TASK_INVALID_INPUT' });
+    expect(res).toEqual({ success: false, error: 'TEMPLATE_STEP_UNKNOWN' });
     expect(await admin!.opportunityTask.count({ where: { tenantId: b.tenantId } })).toBe(0);
+  });
+
+  test('the stored title is the catalog text, not the browser spelling', async (ctx) => {
+    if (!ready) ctx.skip(skipReason);
+    signIn(b);
+    const res = await actions.createOpportunityTaskAction(templateInput(b, 't5', '  ORTAKLARI   belirle '));
+    expect(res).toMatchObject({ success: true, created: true, task: { title: TITLES.t5[0] } });
+    expect(await countTitled(b, TITLES.t5[0]!)).toBe(1);
   });
 
   test("another tenant's opportunity is refused and nothing is written there", async (ctx) => {

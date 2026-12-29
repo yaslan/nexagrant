@@ -7,7 +7,7 @@ import { useTranslations } from 'next-intl';
 import type { TaskEntry } from '@/lib/k5-pipeline/opportunity-tasks';
 
 import { createOpportunityTaskAction, type TaskActionError } from './task-actions';
-import { TASK_TEMPLATE_STEP_IDS, planTemplateTasks, type TemplateTitles } from './task-template';
+import { TASK_TEMPLATE_STEP_IDS, distinctReasons, planTemplateTasks, type TemplateTitles } from './task-template';
 
 interface Summary {
   created: number;
@@ -91,9 +91,12 @@ export function TaskTemplatePanel({
   if (summary) {
     if (summary.created > 0) messages.push(t('summary.created', { count: summary.created }));
     if (summary.existing > 0) messages.push(t('summary.existing', { count: summary.existing }));
-    const first = summary.failed[0];
-    if (first) {
-      messages.push(t('summary.failed', { count: summary.failed.length, reason: tTasks(`error.${first}`) }));
+    if (summary.failed.length > 0) {
+      // Every distinct reason, not only the first one: a T-5 save failure and a T-4 "not found" both show.
+      const reasons = distinctReasons(summary.failed)
+        .map((code) => tTasks(`error.${code}`))
+        .join(' ');
+      messages.push(t('summary.failed', { count: summary.failed.length, reason: reasons }));
     }
   }
 
@@ -134,23 +137,29 @@ export function TaskTemplatePanel({
       </ul>
 
       <div className="flex flex-wrap items-center gap-3">
+        {/*
+          aria-disabled, not disabled: a disabled button drops keyboard focus, so a keyboard user who
+          pressed it would lose their place. `run` ignores clicks, Enter and Space while busy or
+          when nothing is left to create (busyRef + allPresent).
+        */}
         <button
           type="button"
           onClick={run}
-          disabled={busy || allPresent}
+          aria-disabled={busy || allPresent}
           data-testid="task-template-create"
-          className="bg-accent text-white font-semibold py-2 px-4 rounded-lg text-xs hover:opacity-90 disabled:opacity-50 transition shadow-2xs cursor-pointer"
+          className={`bg-accent text-white font-semibold py-2 px-4 rounded-lg text-xs transition shadow-2xs ${
+            busy || allPresent ? 'opacity-50 cursor-not-allowed' : 'hover:opacity-90 cursor-pointer'
+          }`}
         >
           {busy ? t('creating') : t('create')}
         </button>
         {allPresent && <p className="text-xs text-muted">{t('allPresent')}</p>}
       </div>
 
-      {messages.length > 0 && (
-        <p role="status" data-testid="task-template-summary" className="text-xs text-ink-2">
-          {messages.join(' ')}
-        </p>
-      )}
+      {/* Always in the DOM, so the screen reader's live region exists before the summary is written into it. */}
+      <p role="status" data-testid="task-template-summary" className="text-xs text-ink-2">
+        {messages.join(' ')}
+      </p>
     </section>
   );
 }

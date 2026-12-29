@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { normalizeTaskTitle, planTemplateTasks, titlesFromCatalogs, type TemplateTitles } from './task-template';
+import { normalizeTaskTitle } from '@/lib/k5-pipeline/task-title';
+import { distinctReasons, planTemplateTasks, resolveTemplateTitle, titlesFromCatalogs, type TemplateTitles } from './task-template';
 
 const catalog = (steps: Record<string, string>) => ({ Pipeline: { detail: { tasksTab: { template: { steps } } } } });
 
@@ -75,5 +76,23 @@ describe('planTemplateTasks (NG-626)', () => {
   it('normalizeTaskTitle folds Turkish I/İ the Turkish way', () => {
     expect(normalizeTaskTitle('İLK')).toBe('ilk');
     expect(normalizeTaskTitle('ILK')).toBe('ılk');
+  });
+
+  it('resolveTemplateTitle returns the catalog text of the matching title, so the stored title is the catalog text (Ö-5)', () => {
+    expect(resolveTemplateTitle(knownTitles.t6, '  ÇALIŞMA   programını  OKU ')).toBe('Çalışma programını oku');
+    expect(resolveTemplateTitle(knownTitles.t5, 'Identify PARTNERS')).toBe('Identify partners');
+  });
+
+  it('resolveTemplateTitle returns null for a title that is not one of the step titles (B-1)', () => {
+    expect(resolveTemplateTitle(knownTitles.t6, 'Rastgele başlık')).toBeNull();
+    expect(resolveTemplateTitle(knownTitles.t6, '   ')).toBeNull();
+  });
+
+  it('distinctReasons keeps each failure reason once, in the order it first happened (Ö-1)', () => {
+    expect(distinctReasons(['TASK_SAVE_FAILED', 'OPPORTUNITY_NOT_FOUND', 'TASK_SAVE_FAILED'])).toEqual([
+      'TASK_SAVE_FAILED',
+      'OPPORTUNITY_NOT_FOUND',
+    ]);
+    expect(distinctReasons([])).toEqual([]);
   });
 });

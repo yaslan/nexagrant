@@ -301,6 +301,7 @@
         "error": {
           "TENANT_SCOPE_REQUIRED": "Oturumunuz bir çalışma alanına bağlı değil. Lütfen yeniden giriş yapın.",
           "TASK_INVALID_INPUT": "Görev başlığı boş olamaz; son tarih geçerli bir tarih olmalı.",
+          "TEMPLATE_STEP_UNKNOWN": "Şablon adımı bu sayfada artık tanınmıyor; şablon değişmiş olabilir. Sayfayı yenileyip tekrar deneyin.",
           "OPPORTUNITY_NOT_FOUND": "Bu fırsat veritabanında bulunamadı; görev eklenemez.",
           "TASK_NOT_FOUND": "Görev bulunamadı. Sayfayı yenileyip tekrar deneyin.",
           "ASSIGNEE_NOT_MEMBER": "Seçilen kişi bu çalışma alanının üyesi değil; görev ona atanamaz.",
