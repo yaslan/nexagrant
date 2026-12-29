@@ -36,25 +36,37 @@ export async function createConceptNote(
   const template = await findAccessibleTemplate(templateId, tenantId);
   if (!template) throw new Error('Template not found');
 
+  // NG-672: `opportunityId` is client-supplied. The note may only bind to an
+  // opportunity of the session tenant. The check and the create share one
+  // tenant-scoped transaction; a missing, empty or foreign id is refused and
+  // nothing is written.
+  if (!isPresentId(opportunityId)) throw new Error('Opportunity not found');
+
   // Initialize empty content from template schema
   const content: Record<string, string> = {};
   for (const section of templateSections(template.schema)) {
     content[section.key] = '';
   }
 
-  const note = await withTenant(tenantId, (tx) =>
-    tx.conceptNote.create({
-    data: {
-      tenantId,
-      opportunityId,
-      templateId,
-      content,
-      status: 'draft',
-      version: 1,
-      createdBy: userId,
-    },
-    })
-  );
+  const note = await withTenant(tenantId, async (tx) => {
+    const opp = await tx.opportunity.findFirst({
+      where: { id: opportunityId, tenantId },
+      select: { id: true },
+    });
+    if (!opp) return null;
+    return tx.conceptNote.create({
+      data: {
+        tenantId,
+        opportunityId: opp.id,
+        templateId,
+        content,
+        status: 'draft',
+        version: 1,
+        createdBy: userId,
+      },
+    });
+  });
+  if (!note) throw new Error('Opportunity not found');
 
   revalidatePath('/[locale]/(app)/[workspace]/concept-notes', 'page');
   return note;
@@ -70,6 +82,9 @@ export async function saveSectionContent(
 ) {
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
   await assertModuleAccess('M2'); // NG-666
+  // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18),
+  // so a missing noteId would match the tenant's first note (NG-672).
+  if (!isPresentId(noteId)) return { success: false };
 
   await withTenant(tenantId, async (tx) => {
     const note = await tx.conceptNote.findFirst({
