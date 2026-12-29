@@ -73,14 +73,19 @@ describe('planTemplateTasks (NG-626)', () => {
     expect(() => titlesFromCatalogs([{}])).toThrow(/t6/);
   });
 
-  it('normalizeTaskTitle folds Turkish I/İ the Turkish way', () => {
+  it('normalizeTaskTitle folds İ, I, ı and i to one letter, whatever the UI locale (R-2)', () => {
     expect(normalizeTaskTitle('İLK')).toBe('ilk');
-    expect(normalizeTaskTitle('ILK')).toBe('ılk');
+    expect(normalizeTaskTitle('ILK')).toBe('ilk');
+    expect(normalizeTaskTitle('ılk')).toBe('ilk');
+    expect(normalizeTaskTitle('ilk')).toBe('ilk');
   });
 
   it('resolveTemplateTitle returns the catalog text of the matching title, so the stored title is the catalog text (Ö-5)', () => {
     expect(resolveTemplateTitle(knownTitles.t6, '  ÇALIŞMA   programını  OKU ')).toBe('Çalışma programını oku');
-    expect(resolveTemplateTitle(knownTitles.t5, 'Identify PARTNERS')).toBe('Identify partners');
+    expect(resolveTemplateTitle(knownTitles.t5, 'IDENTIFY PARTNERS')).toBe('Identify partners');
+    expect(resolveTemplateTitle(knownTitles.t5, 'identify partners')).toBe('Identify partners');
+    expect(resolveTemplateTitle(knownTitles.t6, 'ÇALIŞMA PROGRAMINI OKU')).toBe('Çalışma programını oku');
+    expect(resolveTemplateTitle(knownTitles.t6, 'çalışma programını oku')).toBe('Çalışma programını oku');
   });
 
   it('resolveTemplateTitle returns null for a title that is not one of the step titles (B-1)', () => {

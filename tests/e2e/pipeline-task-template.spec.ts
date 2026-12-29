@@ -223,6 +223,10 @@ test('TR, 390 px, a refused step: the others are created, the summary is clean, 
   expect(refused()).toBe(1);
   const afterFailure = await taskRows();
   expect(afterFailure.map((r) => r.title).sort()).toEqual([TITLES_TR[0]!, TITLES_TR[2]!].sort());
+  // The two created steps show as linked only after the list refreshes; the frame waits for that (NG-626 R-3).
+  await expect(page.getByTestId('task-template-state-t6')).toHaveText('Bağlı');
+  await expect(page.getByTestId('task-template-state-t4')).toHaveText('Bağlı');
+  await expect(page.getByTestId('task-template-state-t5')).toHaveText('Bağlı değil');
   await frameTemplatePanel(page);
   await page.screenshot({ path: `${SHOTS}/06-tr-390-partial-failure.png` });
 
@@ -252,12 +256,17 @@ test('EN, 1440 px, keyboard: the status region is empty before, Enter creates th
   await page.screenshot({ path: `${SHOTS}/08-en-1440-before.png` });
 
   // Every create request is slowed down, so the repeat presses below land while the first run is still busy.
-  let createRequests = 0;
+  // Only the template create requests are counted (a body with `templateStepId`), in the order they were sent.
+  // Other server actions on the page are not template requests and are not counted here (NG-626 R-1).
+  const templateStepIds: string[] = [];
   await page.route('**/*', async (route) => {
     const req = route.request();
     if (req.method() === 'POST' && req.headers()['next-action']) {
-      createRequests += 1;
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      const match = /"templateStepId":"(t\d+)"/.exec(req.postData() ?? '');
+      if (match) {
+        templateStepIds.push(match[1]!);
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
     }
     await route.continue();
   });
@@ -270,7 +279,7 @@ test('EN, 1440 px, keyboard: the status region is empty before, Enter creates th
   await expect(summary).toContainText('3 task(s) created.');
   await expect(button).toBeFocused();
   await expect(button).toHaveAttribute('aria-disabled', 'true');
-  expect(createRequests).toBe(3);
+  expect(templateStepIds).toEqual(['t6', 't5', 't4']);
   expect((await taskRows()).map((r) => r.title)).toEqual(TITLES_EN);
   await frameTemplatePanel(page);
   await page.screenshot({ path: `${SHOTS}/09-en-1440-after.png` });
@@ -290,6 +299,10 @@ test('EN, 390 px, a refused step: the summary is in English, the others are crea
   await expect(summary).toContainText('2 task(s) created.');
   expect(refused()).toBe(1);
   expect((await taskRows()).map((r) => r.title).sort()).toEqual([TITLES_EN[0]!, TITLES_EN[2]!].sort());
+  // The two created steps show as linked only after the list refreshes; the frame waits for that (NG-626 R-3).
+  await expect(page.getByTestId('task-template-state-t6')).toHaveText('Linked');
+  await expect(page.getByTestId('task-template-state-t4')).toHaveText('Linked');
+  await expect(page.getByTestId('task-template-state-t5')).toHaveText('Not linked');
   await frameTemplatePanel(page);
   await page.screenshot({ path: `${SHOTS}/10-en-390-partial-failure.png` });
   await page.unroute('**/*');

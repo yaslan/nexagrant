@@ -201,4 +201,25 @@ describe('NG-626 template step: one task per step, however many requests', () =>
     expect(res).toEqual({ success: false, error: 'OPPORTUNITY_NOT_FOUND' });
     expect(await countTitled(a, TITLES.t6[0]!)).toBe(2);
   });
+
+  // Last on purpose: it adds a task to tenant b, and the refused-title test above counts tenant b's tasks.
+  test('a manual "identify partners" on the card stops the T-5 template from creating a second one (R-2, tr-TR fold)', async (ctx) => {
+    if (!ready) ctx.skip(skipReason);
+    signIn(b);
+    const opp = await admin!.opportunity.create({
+      data: { tenantId: b.tenantId, workspaceId: b.workspaceId, title: `${RUN} manual-t5` },
+      select: { id: true },
+    });
+    const manual = await actions.createOpportunityTaskAction({
+      opportunityId: opp.id,
+      title: 'identify partners',
+      assigneeUserId: null,
+      dueAt: null,
+      dueTz: null,
+    });
+    expect(manual).toMatchObject({ success: true, created: true });
+    const res = await actions.createOpportunityTaskAction({ ...templateInput(b, 't5', TITLES.t5[0]!), opportunityId: opp.id });
+    expect(res).toMatchObject({ success: true, created: false });
+    expect(await admin!.opportunityTask.count({ where: { tenantId: b.tenantId, opportunityId: opp.id } })).toBe(1);
+  });
 });
