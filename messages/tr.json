@@ -775,6 +775,7 @@
         "PLAN_LIMIT": "Taslak üretilemedi: planınızın bu ayki yapay zekâ kullanım hakkı doldu.",
         "RETRIEVAL_FAILED": "Taslak üretilemedi: arka plan bilgileri şu anda alınamıyor. Birkaç dakika sonra yeniden deneyin.",
         "NOT_FOUND": "Taslak üretilemedi: fırsat ya da şablon bulunamadı. Sayfayı yenileyip yeniden deneyin.",
+        "NOTE_NOT_FOUND": "Taslak üretilemedi: not bulunamadı. Sayfayı yenileyip yeniden deneyin. Kredi harcanmadı.",
         "EMPTY_DRAFT": "Taslak üretilemedi: model hiçbir bölüm için metin döndürmedi. Hiçbir şey kaydedilmedi. Yeniden deneyin.",
         "INVALID": "Taslak üretilemedi: istek geçersiz. Sayfayı yenileyip yeniden deneyin. Kredi harcanmadı.",
         "UNKNOWN": "Taslak üretilemedi. Lütfen yeniden deneyin; sorun sürerse yöneticinize bildirin."

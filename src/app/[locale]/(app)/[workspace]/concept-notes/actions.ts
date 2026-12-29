@@ -11,6 +11,7 @@ import { promptLocale } from '@/lib/ai/prompts/locale';
 import { revalidatePath } from 'next/cache';
 import { findAccessibleTemplate, templateSections } from '@/modules/m2/server/templates';
 import { InvalidTemplateSectionError } from '@/modules/m2/invalid-section';
+import { ConceptNoteNotFoundError } from '@/modules/m2/concept-note-not-found';
 
 /**
  * `tenantId` was read as `session.tenantId` with no null check. Prisma
@@ -132,6 +133,15 @@ export async function generateSectionDraft(
         ? Number(maxWords)
         : Number.NaN;
   if (!isInstructionCount(wordLimit)) throw new InvalidTemplateSectionError(sectionKey);
+
+  // NG-672 S-1: the note must be this tenant's before the RAG lookup or the model
+  // runs (the model is billed). `isPresentId` first: a missing id would drop the
+  // `id` filter and `findFirst` would return the tenant's first note.
+  if (!isPresentId(noteId)) throw new ConceptNoteNotFoundError();
+  const ownNote = await withTenant(tenantId, (tx) =>
+    tx.conceptNote.findFirst({ where: { id: noteId, tenantId }, select: { id: true } })
+  );
+  if (!ownNote) throw new ConceptNoteNotFoundError();
 
   // Build RAG-augmented context
   const ragQuery = `${opportunityTitle} — section: ${sectionLabel}`;
