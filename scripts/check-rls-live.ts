@@ -1951,6 +1951,20 @@ async function probeRegionalPublicView(m: pg.Client): Promise<{ failures: string
     return !(isRunProbeRole(who) && onlySelect && !unsafeWho.has(who));
   });
   if (others.length > 0) failures.push(`${p}: ${REGIONAL_PUBLIC_VIEW} beklenmeyen yetki sahibi: ${others.map(([who]) => who).join(', ')}`);
+  // NG-646 Ö-A: the ACL above shows only direct grants. A run probe role with no grant on this view can still read
+  // it through a role membership (pg_read_all_data, or a role granted to it), or see past every policy with
+  // SUPERUSER or BYPASSRLS. So every run probe role on the cluster is checked on its own attributes, not on the ACL.
+  const riskyProbes = (
+    await m.query<{ rolname: string }>(
+      `select r.rolname from pg_roles r
+        where r.rolsuper or r.rolbypassrls or exists (select 1 from pg_auth_members am where am.member = r.oid)`
+    )
+  ).rows
+    .map((r) => r.rolname)
+    .filter(isRunProbeRole);
+  if (riskyProbes.length > 0) {
+    failures.push(`${p}: geçici ölçüm rolü ayrıcalıklı ya da bir role üye (SUPERUSER, BYPASSRLS veya üyelik): ${riskyProbes.join(', ')}`);
+  }
   return { failures, checks };
 }
 

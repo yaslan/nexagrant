@@ -530,9 +530,9 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
   test('bulk route re-reads after its locks: a route that moved to a third tenant while the bulk waited is moved from there (NG-646 N-2: second lock turn)', async () => {
     // Timeline. The bulk's first read sees Kocaeli on T.b; it then locks {T.a, T.b} and waits for T.b. Counter 1 holds
     // T.b, moves Kocaeli to `third` and commits. Only then the bulk gets T.b and reads again: `third` is a new target and
-    // the loop must lock it. Counter 2 holds `third` from the start until ~1.5 s. So the bulk can finish only after
+    // the loop must lock it. Counter 2 holds `third` until the test releases it. So the bulk can finish only after
     // counter 2 has let go: that is the second turn waiting. A single pass takes no lock on `third` and finishes at the
-    // first commit (~0.7 s), which this test catches.
+    // first commit, before counter 2 is released, which this test catches.
     const third = await admin.tenant.create({
       data: { name: `ng635-c2-${RUN}`, slug: `ng635-c2-${RUN}`, country: 'TR', orgType: 'CONSULTANCY', kind: 'ORGANIZATION' },
     });
@@ -541,32 +541,50 @@ describe.skipIf(!HAS_DB)('NG-635 regional programs (live)', () => {
     await admin.provinceLeadRoute.create({ data: { province: BORROWED[0], targetTenantId: T.b, active: true, updatedBy: ACTOR } });
     const movedBefore = await auditOf(PROVINCE_ROUTE_AUDIT.moved, BORROWED[0]);
 
+    // Order, by events and not by delays: counter 2 holds `third`; counter 1 holds T.b; the bulk starts and waits on
+    // T.b (pg_locks names counter 1's transaction); counter 1 moves Kocaeli and commits; the bulk then asks for `third`
+    // and waits on counter 2's transaction. The test releases counter 2 only once that wait is seen.
+    let xid1 = '';
+    let xid2 = '';
+    let holding1 = false;
+    let holding2 = false;
     let thirdReleased = 0;
     let bulkDone = 0;
-    const counter1 = admin.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${T.b} FOR UPDATE`;
-      await sleep(600); // the bulk reads (T.b), then waits for this lock
-      // Only Kocaeli has an active route here: the test's start deleted every BORROWED route, and Balıkesir got none.
-      await tx.provinceLeadRoute.updateMany({ where: { province: { in: [...BORROWED] }, active: true }, data: { targetTenantId: third.id, updatedBy: ACTOR } });
-    });
+    let releaseThird!: () => void;
+    const thirdGate = new Promise<void>((resolve) => (releaseThird = resolve));
     const counter2 = admin
       .$transaction(async (tx) => {
+        xid2 = await xidOf(tx);
         // FOR NO KEY UPDATE, not FOR UPDATE: counter 1's move to `third` checks the foreign key with FOR KEY SHARE, which
         // FOR NO KEY UPDATE does not block (FOR UPDATE would, and counter 1 would then wait here before the bulk starts).
         // The bulk's lockTenantRows takes FOR UPDATE, which does conflict with it.
         await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${third.id} FOR NO KEY UPDATE`;
-        await sleep(1500);
+        holding2 = true;
+        await thirdGate;
       })
       .then(() => {
         thirdReleased = Date.now();
       });
-    await sleep(300);
+    await waitUntil(() => holding2);
+    const counter1 = admin.$transaction(async (tx) => {
+      xid1 = await xidOf(tx);
+      await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${T.b} FOR UPDATE`;
+      holding1 = true;
+      await waitUntil(() => waitingOn(xid1)); // the bulk reads (T.b), then waits for this lock
+      // Only Kocaeli has an active route here: the test's start deleted every BORROWED route, and Balıkesir got none.
+      await tx.provinceLeadRoute.updateMany({ where: { province: { in: [...BORROWED] }, active: true }, data: { targetTenantId: third.id, updatedBy: ACTOR } });
+    });
+    await waitUntil(() => holding1);
     const bulk = bulkRouteRegionalProgram({ programId: fixtureId, targetTenantId: T.a, overwrite: true, apply: true }, ACTOR).then((r) => {
       bulkDone = Date.now();
       return r;
     });
+    // The second turn: after counter 1 commits, the bulk must wait on counter 2 for `third`. A single pass never does.
+    const waitedForThird = await waitUntil(() => waitingOn(xid2));
+    releaseThird();
     const [res] = await Promise.all([bulk, counter1, counter2]);
 
+    expect(waitedForThird, 'the bulk never waited for the third tenant: the lock loop ran a single turn').toBe(true);
     // Any other unrouted province of the fixture is filled too (applied may be 2); what this test pins is Kocaeli.
     expect(res).toMatchObject({ ok: true });
     expect(bulkDone).toBeGreaterThanOrEqual(thirdReleased);
@@ -655,6 +673,29 @@ function lockProgramRowInTx(programId: string): (tx: AdminTx) => Promise<void> {
   return async (tx) => {
     await tx.$queryRaw`SELECT id FROM "RegionalProgram" WHERE id = ${programId} FOR UPDATE`;
   };
+}
+
+/** The transaction id (32 bits) of `tx`: a session that waits for that transaction names it in pg_locks. */
+async function xidOf(tx: AdminTx): Promise<string> {
+  const rows = await tx.$queryRaw<{ x: string }[]>`SELECT (txid_current() % 4294967296)::text AS x`;
+  return rows[0]!.x;
+}
+
+/** True while some session waits (pg_locks, not granted) for the transaction `xid`. Event-based: no fixed delay. */
+async function waitingOn(xid: string): Promise<boolean> {
+  const rows = await admin.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_locks
+    WHERE locktype = 'transactionid' AND NOT granted AND transactionid::text = ${xid}`;
+  return rows[0]!.n > 0;
+}
+
+/** Polls `check` every 20 ms until it is true, or until `timeoutMs`; returns the last answer. */
+async function waitUntil(check: () => boolean | Promise<boolean>, timeoutMs = 15_000): Promise<boolean> {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    if (await check()) return true;
+    if (Date.now() >= end) return false;
+    await sleep(20);
+  }
 }
 
 /**

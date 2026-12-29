@@ -305,7 +305,7 @@ Bu adım yalnız dev/izole DB'de doğrulandı. Canlıya ancak patron onayıyla, 
 
 1. `prisma/migrations/add-regional-programs.sql` — `apply-migrations.sh` zincirinde (apply-order.txt). Eklemeli; yeni iki tablo ve bir salt okunur görünüm (`PublishedRegionalProgram`), mevcut veriye dokunmaz.
 2. `prisma/rls.sql` (`pnpm db:rls`) — iki tablonun `system_scope` politikası.
-3. Bölgesel program yükleme (yalnız 26 ajans + 81 il; eklemeli, yönetici değişikliğini ezmez). Komut, sahip rolüyle (`DATABASE_URL` = tablonun sahibi; uygulama rolü `fabrika_app` değil). Gerekçe (NG-646 N-3): iki tabloda `FORCE ROW LEVEL SECURITY` yok, sahip RLS'ten muaf ve `system_scope` politikası sahip için hiç değerlendirilmez; politika sahip yetkisini kabul ettiği için değil. `fabrika_app` politikaya tabidir ve satır göremez/yazamaz. Canlıda:
+3. Bölgesel program yükleme (yalnız 26 ajans + 81 il; eklemeli, yönetici değişikliğini ezmez). Komut, sahip rolüyle (`DATABASE_URL` = tablonun sahibi; uygulama rolü `fabrika_app` değil). Gerekçe (NG-646 N-3): iki tabloda `FORCE ROW LEVEL SECURITY` yok, sahip RLS'ten muaf; betik `system_scope` açmadığı için `system_scope` politikası (`prisma/rls.sql` predicate'inin `pg_has_role(... relowner ...)` dalı, yani sahip dalı, dâhil) burada hiç devreye girmez. Politika sahibi kabul etmiyor diye değil. `fabrika_app` politikaya tabidir ve satır göremez/yazamaz. Canlıda:
    ```bash
    deploy/vps/ops.sh seed-regional-programs
    ```
