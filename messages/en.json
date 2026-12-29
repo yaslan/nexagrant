@@ -270,6 +270,25 @@
         "noDue": "No due date",
         "saving": "Saving…",
         "submit": "Add task",
+        "template": {
+          "title": "Plan template (T-6 → T-4)",
+          "note": "Creates the three steps as real tasks in one click. Steps already on the opportunity are not added again; no due date is set, and tasks can be edited afterwards.",
+          "create": "Create tasks from template",
+          "creating": "Creating tasks…",
+          "linked": "Linked",
+          "notLinked": "Not linked",
+          "allPresent": "All three template tasks are already on this opportunity.",
+          "steps": {
+            "t6": "Read the work programme",
+            "t5": "Identify partners",
+            "t4": "Concept note draft"
+          },
+          "summary": {
+            "created": "{count} task(s) created.",
+            "existing": "{count} step(s) were already on the opportunity and were not added.",
+            "failed": "{count} task(s) could not be created: {reason}"
+          }
+        },
         "status": {
           "TODO": "To do",
           "IN_PROGRESS": "In progress",

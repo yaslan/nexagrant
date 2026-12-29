@@ -270,6 +270,25 @@
         "noDue": "Son tarih yok",
         "saving": "Kaydediliyor…",
         "submit": "Görev Ekle",
+        "template": {
+          "title": "Plan şablonu (T-6 → T-4)",
+          "note": "Üç adımı tek tıkla gerçek görev olarak açar. Fırsatta zaten olan adımlar tekrar eklenmez; görevlere son tarih eklenmez, sonradan düzenlenebilir.",
+          "create": "Şablondan görevleri oluştur",
+          "creating": "Görevler oluşturuluyor…",
+          "linked": "Bağlı",
+          "notLinked": "Bağlı değil",
+          "allPresent": "Şablonun üç görevi de bu fırsatta zaten var.",
+          "steps": {
+            "t6": "Çalışma programını oku",
+            "t5": "Ortakları belirle",
+            "t4": "Konsept notu taslağı"
+          },
+          "summary": {
+            "created": "{count} görev oluşturuldu.",
+            "existing": "{count} adım zaten görevlerde olduğu için eklenmedi.",
+            "failed": "{count} görev oluşturulamadı: {reason}"
+          }
+        },
         "status": {
           "TODO": "Yapılacak",
           "IN_PROGRESS": "Sürüyor",
