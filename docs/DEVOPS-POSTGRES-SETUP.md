@@ -70,7 +70,7 @@ psql -h localhost -U fabrika -d fabrika_db -c "SELECT COUNT(*) as calls FROM pub
 
 ### Süreç başına bağlantı bütçesi (NG-670)
 
-Bu tablo bir Next.js sunucu sürecinin (Node) veritabanı havuzlarını listeler. Her havuz kendi `max` sınırıyla çalışır. `systemDbClient()`, `cookieConsentClient()`, lock-pool ve `picBudgetClient()` her ortamda süreç başına tek kopyadır. Ana `prisma` production'da `globalThis`'e yazılmaz (`src/lib/db.ts:235`); ölçümde tek ana havuz görüldü, ama her bundle için kopya sayısı garanti edilmedi (bilerek bırakıldığı karar açık). Düzeltmesiz derlemede her çağrı yeni bir sistem havuzu açıyordu; NG-667 ölçümünde 300 eşzamanlı istekte `fabrika-system` 93–95 backend ve `too many clients` hataları görüldü.
+Bu tablo bir Next.js sunucu sürecinin (Node) veritabanı havuzlarını listeler. Her havuz kendi `max` sınırıyla çalışır. `systemDbClient()`, `cookieConsentClient()`, lock-pool ve `picBudgetClient()` her ortamda süreç başına tek kopyadır. Ana `prisma` de her ortamda süreç başına tek kopyadır (`src/lib/db.ts:241`, NG-670: önceden yalnız production dışında `globalThis`'e yazılıyordu). `DATABASE_URL` yokken dönen `missingUrlClient` hiçbir zaman saklanmaz. Düzeltmesiz derlemede her çağrı yeni bir sistem havuzu açıyordu; NG-667 ölçümünde 300 eşzamanlı istekte `fabrika-system` 93–95 backend ve `too many clients` hataları görüldü.
 
 | Havuz (application_name) | max | Kaynak |
 |---|---|---|
@@ -87,13 +87,13 @@ Bir Next.js sunucu süreci için üst sınır: **10 + 10 + 3 + 3 + 2 = 28** bağ
 
 Bu yüzden "3 süreç için yeterlidir" cümlesi geçersizdir. İki sunucu için yalnız havuz tarafı 2 × 28 = 56 bağlantıdır; worker ve scripts bunun üstüne eklenir ve `max_connections` (varsayılan 100) aşılabilir. Yeni süreç sayısı eklemeden önce bu tabloyu yeniden hesaplayın ve worker'ın canlı bağlantı sayısını ölçün.
 
-Ölçüm (NG-670, `NODE_ENV=production` derlenmiş sunucu, M0 `open-calls`, 1084 açık çağrı, 300 oturum, `max_connections=100`):
-- İki birim ayrıdır. **Backend** = `pg_stat_activity` satırı (`max_connections` bunu sayar). **Soket** = `ss -tnp` ile sunucu pid'ine ait TCP soketi (`load.mjs:57`); soket backend ile birebir eşleşmez.
-- Düzeltmesiz derleme (`before-parallel-c300.json`): backend `fabrika-system` en çok **93**, ana havuz (boş ad) **10**; soket en çok **373**.
-- Düzeltmeli derleme (`after-parallel-c300.json`, `after-seq-n1200.json`): backend `fabrika-system` **10**, ana havuz **10**; soket **20**. 300 eşzamanlı istek ×3 tur: 900/900 `200`; sıralı 1200 istek: 1200/1200 `200`.
-- Tepe değerler ayrı anlarda ölçüldüğü için toplanmadı. 373 soket, backend sayısı olmadığı için `max_connections=100` ile doğrudan karşılaştırılamaz; soket sayısının backend'den neden bu kadar fazla çıktığı ölçülmedi (soketlerin TCP durumu kaydedilmedi).
-- Ölçüm yalnız yerel derlemede yapıldı: M0 manifestinde `statusBadge` geçici olarak `'soon'`'dan `'beta'`'ya çevrildi (`src/modules/m0/manifest.ts`), build sonrası geri alındı, repoda kalmadı. Neden: `soon` modüllerde erişim DB'ye gitmeden döner (`decideModuleAccess`), yani ölçülmek istenen yol çalışmaz.
-- Ham veri: `~/ng670-measure/results/` (WSL, repo dışında).
+Ölçüm (NG-670, `NODE_ENV=production` derlenmiş sunucu, karışık yük: M0 `open-calls` + CSV dışa aktarma + 5 sayfa, 300 oturum, `max_connections=100`):
+- İki birim ayrıdır. **Backend** = `pg_stat_activity` satırı (`max_connections` bunu sayar). **Soket** = `ss -tnp` ile sunucu pid'ine ait TCP soketi; soket backend ile birebir eşleşmez.
+- Düzeltmesiz derleme (c257796b, `crw3/results/before-c50*.json`): backend `fabrika-system` en çok **10**, ana havuz (boş ad) en çok **10**; soket en çok **20**; RSS en çok 781 MB; 50 istek ×3 ve 300 istek ×3 tur: tümü `200`.
+- Düzeltmeli derleme (`crw3/results/after-c50*.json`): backend `fabrika-system` en çok **10**, ana havuz **10**; soket **20**; RSS en çok 750 MB; 50 istek ×3 ve 300 istek ×3 tur: tümü `200`.
+- Yorum: bu karışık yükte düzeltmesiz derleme de bütçenin içinde kaldı; ana havuzun kopya sayısını bu yük gösteremedi. Ana havuz düzeltmesinin gerekçesi birim testidir (`tests/system-db-client-pool.test.ts`, iki modül kopyası, düzeltmesiz kodda kırmızı). NG-667/crw2 ölçümündeki 16 ana-havuz bağlantısı (iki `db.ts` chunk'ı) bu karışımda yeniden üretilmedi; o yük için ayrı bir ölçüm gerekir.
+- Ölçüm yalnız yerel derlemede yapıldı: M0 manifestinde `statusBadge` geçici olarak `'soon'`'dan `'beta'`'ya çevrildi, build sonrası geri alındı (`git status` temiz), repoda kalmadı. Neden: `soon` modüllerde erişim DB'ye gitmeden döner (`decideModuleAccess`), yani ölçülmek istenen yol çalışmaz. Bu değişiklikle yapılmamış ilk "after" koşusu (403 COMING_SOON) geçersiz sayılıp ayrıldı (`crw3/results-invalid-manifest-soon/`).
+- Ham veri: `~/ng670-measure/crw3/results/` (WSL, repo dışında).
 
 ### DB yeniden başlatma davranışı (NG-670)
 
