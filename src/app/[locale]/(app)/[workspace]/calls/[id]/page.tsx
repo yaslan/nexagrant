@@ -192,11 +192,16 @@ export default async function CallDetailsPage({
   const prepMessage = prepWarningMessage(prepWarning, (key, values) => tPrep(key, values));
 
   // NG-658: the button area follows the M5 module state. Closed: a short note (and the Modules
-  // path only for a role that may change modules). Open with a live opportunity for this call: a
-  // link to it, so a second one is not offered. Open without one: the button.
+  // path only for a role that may change modules; a plan refusal gets the plan text instead).
+  // Open with a live opportunity for this call: a link to it, so a second one is not offered. Open
+  // without one: the button. A role that may not view proposals sees none of this (no existence,
+  // no link, and the lookup does not run for it: inceleme Ö-1).
   const opportunityModule = await checkModuleAccess('M5');
+  const planRefused = opportunityModule.reason === 'PLAN_UPGRADE_REQUIRED';
+  const tFit = await getTranslations('callFit');
   const canManageModules = can(scope.role as Parameters<typeof can>[0], 'manage_modules');
-  const existingOpportunityId = opportunityModule.allowed
+  const canViewOpportunity = can(scope.role as Parameters<typeof can>[0], 'view_proposal');
+  const existingOpportunityId = opportunityModule.allowed && canViewOpportunity
     ? await withTenant(scope.tenantId, async (tx) => {
         const canonicalRef = await canonicalTopicRef(tx, call.id);
         if (!canonicalRef) return null;
@@ -328,19 +333,25 @@ export default async function CallDetailsPage({
 
           {!opportunityModule.allowed ? (
             <div className="max-w-sm rounded-xl border border-border bg-ground px-4 py-3 text-sm text-ink-2">
-              <p>{t('moduleOffNote')}</p>
-              {canManageModules ? (
-                <Link
-                  href={getWorkspaceRoute('settingsModules', locale, workspace)}
-                  className="mt-2 inline-block font-semibold text-accent-ink underline"
-                >
-                  {t('moduleOffOpenSettings')}
-                </Link>
+              {planRefused ? (
+                <p>{tFit('error.planUpgrade')}</p>
               ) : (
-                <p className="mt-2">{t('moduleOffAskAdmin')}</p>
+                <>
+                  <p>{t('moduleOffNote')}</p>
+                  {canManageModules ? (
+                    <Link
+                      href={getWorkspaceRoute('settingsModules', locale, workspace)}
+                      className="mt-2 inline-block font-semibold text-accent-ink underline"
+                    >
+                      {t('moduleOffOpenSettings')}
+                    </Link>
+                  ) : (
+                    <p className="mt-2">{t('moduleOffAskAdmin')}</p>
+                  )}
+                </>
               )}
             </div>
-          ) : existingOpportunityId ? (
+          ) : !canViewOpportunity ? null : existingOpportunityId ? (
             <div className="max-w-sm rounded-xl border border-border bg-ground px-4 py-3 text-sm text-ink-2">
               <p>{t('opportunityExists')}</p>
               <Link

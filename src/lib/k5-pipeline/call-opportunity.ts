@@ -24,10 +24,13 @@ export async function lockCallOpportunityRef(tx: TenantTx, workspaceId: string, 
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
 }
 
-/** The id of a live opportunity for this call in this workspace, or null. `canonicalRef` must be canonical. */
+/**
+ * The id of a live opportunity for this call in this workspace, or null. `canonicalRef` must be
+ * canonical. `excludeId` leaves one opportunity out (a reactivation asks about the others).
+ */
 export async function findLiveCallOpportunityId(
   tx: TenantTx,
-  input: { tenantId: string; workspaceId: string; canonicalRef: string },
+  input: { tenantId: string; workspaceId: string; canonicalRef: string; excludeId?: string },
 ): Promise<string | null> {
   const row = await tx.opportunity.findFirst({
     where: {
@@ -36,6 +39,7 @@ export async function findLiveCallOpportunityId(
       topicId: { equals: input.canonicalRef, mode: 'insensitive' },
       deletedAt: null,
       status: { not: 'WITHDRAWN' },
+      ...(input.excludeId ? { id: { not: input.excludeId } } : {}),
     },
     select: { id: true },
     orderBy: { createdAt: 'asc' },

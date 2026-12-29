@@ -389,8 +389,11 @@
           "REACTIVATE_FORBIDDEN": "Bu işlemi yalnız pipeline yöneticileri ya da fırsatın sahibi yapabilir.",
           "NOT_WITHDRAWN": "Fırsat artık vazgeçilmiş durumda değil. Durum değişmiş olabilir; sayfayı yenileyin.",
           "REACTIVATE_CONFLICT": "Yeniden etkinleştirme kaydedilirken fırsat değişti. Sayfayı yenileyip tekrar deneyin.",
-          "REACTIVATE_FAILED": "Yeniden etkinleştirme kaydedilemedi. Tekrar deneyin."
-        }
+          "REACTIVATE_FAILED": "Yeniden etkinleştirme kaydedilemedi. Tekrar deneyin.",
+          "CALL_ALREADY_HAS_LIVE": "Bu çağrı için etkin bir fırsat var. Yine de etkinleştirirseniz aynı çağrıda ikinci bir etkin fırsat olur."
+        },
+        "openExisting": "Mevcut fırsatı aç",
+        "forceAnyway": "Yine de etkinleştir"
       },
       "modules": {
         "label": "Modüller",

@@ -248,14 +248,23 @@ export function OpportunityDetailClient({
   const [reactivateOpen, setReactivateOpen] = useState(false);
   const [reactivateReason, setReactivateReason] = useState('');
   const [reactivateError, setReactivateError] = useState<string | null>(null);
+  // NG-658 B-1: the live opportunity of the same call, when the server refused a second one.
+  const [reactivateLiveId, setReactivateLiveId] = useState<string | null>(null);
   const [isReactivating, startReactivateTransition] = useTransition();
 
-  const handleReactivate = () => {
+  /** `allowLiveDuplicate` is set only by the "Yine de etkinleştir" button, after the user saw the refusal. */
+  const handleReactivate = (allowLiveDuplicate: boolean) => {
     setReactivateError(null);
+    setReactivateLiveId(null);
     startReactivateTransition(async () => {
       try {
-        const res = await reactivateOpportunityAction({ opportunityId: opportunity.id, reason: reactivateReason });
+        const res = await reactivateOpportunityAction({
+          opportunityId: opportunity.id,
+          reason: reactivateReason,
+          allowLiveDuplicate,
+        });
         if (!res.success) {
+          if (res.error === 'CALL_ALREADY_HAS_LIVE') setReactivateLiveId(res.existingOpportunityId);
           setReactivateError(t(`detail.reactivate.error.${res.error}`));
           return;
         }
@@ -680,6 +689,7 @@ export function OpportunityDetailClient({
                   <button
                     onClick={() => {
                       setReactivateError(null);
+                      setReactivateLiveId(null);
                       setReactivateOpen(true);
                     }}
                     data-testid="pipeline-reactivate-open"
@@ -711,7 +721,7 @@ export function OpportunityDetailClient({
                     />
                     <div className="flex flex-wrap gap-2">
                       <button
-                        onClick={handleReactivate}
+                        onClick={() => handleReactivate(false)}
                         disabled={isReactivating}
                         data-testid="pipeline-reactivate-submit"
                         className="bg-emerald-700 hover:opacity-90 text-white font-semibold py-2 px-4 rounded-lg text-xs transition cursor-pointer disabled:opacity-50"
@@ -722,6 +732,7 @@ export function OpportunityDetailClient({
                         onClick={() => {
                           setReactivateOpen(false);
                           setReactivateError(null);
+                          setReactivateLiveId(null);
                         }}
                         disabled={isReactivating}
                         data-testid="pipeline-reactivate-cancel"
@@ -736,6 +747,25 @@ export function OpportunityDetailClient({
                   <p role="alert" data-testid="pipeline-reactivate-error" className="mt-2 text-xs text-rose-800">
                     {reactivateError}
                   </p>
+                )}
+                {reactivateLiveId && reactivateOpen && (
+                  <div className="mt-2 flex flex-wrap items-center gap-3 text-xs" data-testid="pipeline-reactivate-live">
+                    <Link
+                      href={`/${locale}/${workspace}/pipeline/${reactivateLiveId}`}
+                      data-testid="pipeline-reactivate-live-link"
+                      className="font-semibold text-accent-ink underline"
+                    >
+                      {t('detail.reactivate.openExisting')}
+                    </Link>
+                    <button
+                      onClick={() => handleReactivate(true)}
+                      disabled={isReactivating || !reactivateReason.trim()}
+                      data-testid="pipeline-reactivate-force"
+                      className="border border-rose-300 text-rose-800 hover:bg-rose-50 font-semibold py-1.5 px-3 rounded-lg transition cursor-pointer disabled:opacity-50"
+                    >
+                      {t('detail.reactivate.forceAnyway')}
+                    </button>
+                  </div>
                 )}
 
                 {canWithdraw && !withdrawOpen && (

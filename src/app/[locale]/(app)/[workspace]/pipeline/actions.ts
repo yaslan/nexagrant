@@ -27,7 +27,7 @@ import { evaluateGate } from '@/lib/gates/evaluate';
 import type { GateReason } from '@/lib/gates/reasons';
 import { classifyStageMove, gateMayRun, isStage, nextStageOf } from '@/lib/gates/transition';
 import { canArchiveOpportunity } from '@/lib/pipeline/archive';
-import { assertModuleAccess, checkModuleAccess } from '@/lib/modules/access';
+import { assertModuleAccess } from '@/lib/modules/access';
 import { findLiveCallOpportunityId, lockCallOpportunityRef } from '@/lib/k5-pipeline/call-opportunity';
 import { WITHDRAWAL_REASON_MAX, reactivateOpportunity, withdrawOpportunity } from '@/lib/k5-pipeline/withdrawal';
 import {
@@ -1095,9 +1095,12 @@ export async function withdrawOpportunityAction({
 export async function reactivateOpportunityAction({
   opportunityId,
   reason,
+  allowLiveDuplicate = false,
 }: {
   opportunityId: string;
   reason: string;
+  /** NG-658 B-1: the user confirmed "reactivate anyway" after CALL_ALREADY_HAS_LIVE. */
+  allowLiveDuplicate?: boolean;
 }): Promise<
   | { success: true; status: 'ACTIVE' | 'SUBMITTED' }
   | {
@@ -1112,6 +1115,12 @@ export async function reactivateOpportunityAction({
         | 'NOT_WITHDRAWN'
         | 'REACTIVATE_CONFLICT'
         | 'REACTIVATE_FAILED';
+    }
+  | {
+      /** The call already has this live opportunity; nothing was written. */
+      success: false;
+      error: 'CALL_ALREADY_HAS_LIVE';
+      existingOpportunityId: string;
     }
 > {
   const parsed = WithdrawOpportunityInput.safeParse({ opportunityId, reason });
@@ -1144,8 +1153,12 @@ export async function reactivateOpportunityAction({
       role,
       opportunityId: parsed.data.opportunityId,
       reason: parsed.data.reason,
+      allowLiveDuplicate: allowLiveDuplicate === true,
     });
     if ('refused' in result) {
+      if (result.refused === 'CALL_ALREADY_HAS_LIVE') {
+        return { success: false, error: 'CALL_ALREADY_HAS_LIVE', existingOpportunityId: result.existingOpportunityId };
+      }
       const map = {
         REASON_REQUIRED: 'REASON_REQUIRED',
         NOT_FOUND: 'OPPORTUNITY_NOT_FOUND',

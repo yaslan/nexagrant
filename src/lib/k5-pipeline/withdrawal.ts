@@ -28,6 +28,8 @@ import type { DecisionKind, OppStatus } from '@prisma/client';
 import { z } from 'zod';
 
 import { withTenant, type TenantTx } from '@/lib/db';
+import { canonicalTopicRef } from '@/lib/calls/topic-ref';
+import { findLiveCallOpportunityId, lockCallOpportunityRef } from '@/lib/k5-pipeline/call-opportunity';
 import { ARCHIVE_ROLES, canArchiveOpportunity } from '@/lib/pipeline/archive';
 import { isPresentId } from '@/lib/required-id';
 
@@ -55,7 +57,19 @@ export type WithdrawalRefusal =
   | 'ALREADY_DECIDED'
   | 'CONFLICT';
 
-export type ReactivationRefusal = 'REASON_REQUIRED' | 'NOT_FOUND' | 'FORBIDDEN' | 'NOT_WITHDRAWN' | 'CONFLICT';
+export type ReactivationRefusal =
+  | 'REASON_REQUIRED'
+  | 'NOT_FOUND'
+  | 'FORBIDDEN'
+  | 'NOT_WITHDRAWN'
+  | 'CONFLICT'
+  /** NG-658 B-1: the call already has another live opportunity; see `allowLiveDuplicate`. */
+  | 'CALL_ALREADY_HAS_LIVE';
+
+export type ReactivationResult =
+  | { decision: DecisionView; status: OppStatus }
+  | { refused: Exclude<ReactivationRefusal, 'CALL_ALREADY_HAS_LIVE'> }
+  | { refused: 'CALL_ALREADY_HAS_LIVE'; existingOpportunityId: string };
 
 export type DecisionView = {
   id: string;
@@ -203,18 +217,30 @@ export async function withdrawOpportunity(
   });
 }
 
-export type ReactivationInput = Scope & { opportunityId: string; reason: string };
+export type ReactivationInput = Scope & {
+  opportunityId: string;
+  reason: string;
+  /**
+   * NG-658 B-1: the user saw "this call already has a live opportunity" and chose to reactivate
+   * anyway. Off by default: without it a second live opportunity for the same call is refused.
+   */
+  allowLiveDuplicate?: boolean;
+};
 
 /**
  * WITHDRAWN → the status the latest withdrawal recorded (ACTIVE or SUBMITTED). Reason: the
  * withdrawal's rule (trimmed, 1–2000). Refusals: REASON_REQUIRED, NOT_FOUND (also another
  * tenant's id), FORBIDDEN (the role rule), NOT_WITHDRAWN (any other status, or a concurrent
  * reactivation won), CONFLICT (still WITHDRAWN but the row changed in between, NG-282).
+ *
+ * NG-658 B-1: when the opportunity is linked to a call, the reactivation takes the same advisory
+ * lock as the call button (`lockCallOpportunityRef`, taken before the row is written, so the order
+ * never inverts) and refuses with CALL_ALREADY_HAS_LIVE, naming the live opportunity, when another
+ * live one exists for that call. `allowLiveDuplicate` lets the user decide otherwise. Opportunities
+ * with no call are not checked. The origin (from a call or by hand) does not matter.
  */
-export async function reactivateOpportunity(
-  input: ReactivationInput,
-): Promise<{ decision: DecisionView; status: OppStatus } | { refused: ReactivationRefusal }> {
-  const { opportunityId, ...scope } = input;
+export async function reactivateOpportunity(input: ReactivationInput): Promise<ReactivationResult> {
+  const { opportunityId, allowLiveDuplicate = false, ...scope } = input;
   if (!isPresentId(opportunityId)) return { refused: 'NOT_FOUND' };
   const parsed = WithdrawalInputSchema.safeParse({ reason: input.reason });
   if (!parsed.success) return { refused: 'REASON_REQUIRED' };
@@ -223,12 +249,29 @@ export async function reactivateOpportunity(
   return withTenant(scope.tenantId, async (tx) => {
     const opp = await tx.opportunity.findFirst({
       where: { id: opportunityId, tenantId: scope.tenantId, deletedAt: null },
-      select: { status: true, ownerId: true },
+      select: { status: true, ownerId: true, workspaceId: true, topicId: true },
     });
     if (!opp) return { refused: 'NOT_FOUND' as const };
     if (!canArchiveOpportunity(scope.role, opp.ownerId, scope.userId)) return { refused: 'FORBIDDEN' as const };
     const refusal = reactivationRefusal(opp.status);
     if (refusal) return { refused: refusal };
+
+    // The call check. The lock is the one the call button takes (call-opportunity.ts), so a
+    // reactivation and a new call opportunity for the same call are serialized. The lock comes
+    // before the row write below, the same order the button uses.
+    const canonicalRef = opp.topicId ? await canonicalTopicRef(tx, opp.topicId) : null;
+    if (canonicalRef) {
+      await lockCallOpportunityRef(tx, opp.workspaceId, canonicalRef);
+      if (!allowLiveDuplicate) {
+        const liveId = await findLiveCallOpportunityId(tx, {
+          tenantId: scope.tenantId,
+          workspaceId: opp.workspaceId,
+          canonicalRef,
+          excludeId: opportunityId,
+        });
+        if (liveId) return { refused: 'CALL_ALREADY_HAS_LIVE' as const, existingOpportunityId: liveId };
+      }
+    }
 
     const lastWithdrawal = await tx.decisionLog.findFirst({
       where: { opportunityId, tenantId: scope.tenantId, kind: 'WITHDRAW' },
