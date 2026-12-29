@@ -9,6 +9,7 @@
 #   deploy/vps/ops.sh rls        # RLS politikaları (scripts/apply-rls.ts) — sahip rol
 #   deploy/vps/ops.sh migrate    # prisma/migrations, apply-order.txt sırasıyla (psql, host üzerinde) — sahip rol
 #   deploy/vps/ops.sh seed       # prisma/seed.ts — SEED_DEMO=false (RUNBOOK §4 adım 6, K3)
+#   deploy/vps/ops.sh seed-regional-programs  # 26 ajans + 81 il, yalnız RegionalProgram* (RELEASE_CHECKLIST §3.1a adım 3) — sahip rol
 #   deploy/vps/ops.sh verify     # RLS canlı doğrulama (scripts/check-rls-live.ts --require-db) — uygulama rolü
 #   deploy/vps/ops.sh verify-first-install  # aynısı + --allow-empty: YALNIZ ilk kurulum, henüz hiç kiracı yokken (RUNBOOK §4 adım 7)
 #
@@ -102,6 +103,10 @@ case "${1:-}" in
     # Demo ayrımı (SEED_DEMO) kapısı İMAJIN İÇİNDE denetlenir (FO-301 D-9): host checkout'u değil,
     # koşan imajdaki prisma/seed.ts. Eski imajda SEED_DEMO yoksa seed başlamadan durur.
     worker_run owner sh -c 'grep -q SEED_DEMO prisma/seed.ts || { echo "ops: imajdaki prisma/seed.ts SEED_DEMO desteklemiyor (FO-251 birleşmeden canlıda seed çalıştırılmaz)" >&2; exit 1; }; exec node_modules/.bin/tsx prisma/seed.ts' ;;
+  seed-regional-programs)
+    # NG-646 (N-4): yalnız bölgesel program tabloları; tam seed plan fiyatlarını ve şablonları sıfırlar. Sahip rolle
+    # koşar: bu tablolarda FORCE RLS yok, sahip RLS'ten muaf (scripts/seed-regional-programs.ts başlığı, N-3).
+    worker_run owner node_modules/.bin/tsx scripts/seed-regional-programs.ts ;;
   r1)
     # R-1 (RELEASE_CHECKLIST §3.1 adım 0a): sahip rolle salt okur betik. Parola ne URL'de ne argv'de: PGPASSWORD ortamda.
     raw="$(db_value OWNER_DATABASE_URL)"
@@ -128,7 +133,7 @@ case "${1:-}" in
     DATABASE_URL="$url" scripts/apply-migrations.sh
     ;;
   *)
-    echo "kullanım: $0 {bootstrap|r1|diff|push|rls-role|rls|migrate|seed|verify|verify-first-install}" >&2
+    echo "kullanım: $0 {bootstrap|r1|diff|push|rls-role|rls|migrate|seed|seed-regional-programs|verify|verify-first-install}" >&2
     exit 2
     ;;
 esac

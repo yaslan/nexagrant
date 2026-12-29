@@ -198,9 +198,12 @@ function guarded<T>(restoreSql: string | readonly string[], locks: readonly stri
 describe.skipIf(!HAS_DB)('NG-183: system_scope tables carry exactly {system_scope}', () => {
   // NG-346: this file's DO block takes ACCESS EXCLUSIVE on PublicLead / ProvinceLeadRoute; hold the
   // PublicLead DDL lock for the whole file so no province or stuck-lead test reads them meanwhile.
-  let releasePublicLeadLock: (() => Promise<void>) | undefined;
+  // NG-614: the request is kept, not only awaited. If beforeAll times out, the request stays queued in
+  // Postgres; afterAll waits for it and releases it, so no PublicLead lock is left queued after the file.
+  let publicLeadLock: Promise<(() => Promise<void>) | undefined> | undefined;
   beforeAll(async () => {
-    releasePublicLeadLock = await holdTestDbLock(OWNER_URL!, PUBLIC_LEAD_TABLE_LOCK);
+    publicLeadLock = holdTestDbLock(OWNER_URL!, PUBLIC_LEAD_TABLE_LOCK);
+    await publicLeadLock;
     // Precondition, so a red below is this suite's mutation and not a dirty database.
     const sets = await policySets();
     for (const t of SYSTEM_SCOPE_TABLES) if (sets[t]) expect(sets[t], t).toEqual(expectedSet(t));
@@ -208,9 +211,13 @@ describe.skipIf(!HAS_DB)('NG-183: system_scope tables carry exactly {system_scop
   // NG-384: dropStrays() drops expert_directory on ExpertPreRegistration, so it runs under the expert lock too.
   afterEach(() => withTestDbLock(OWNER_URL!, EXPERT_DIRECTORY_POLICY_LOCK, dropStrays));
   afterAll(async () => {
-    await dropStrays().catch(() => {});
-    await admin.end();
-    await releasePublicLeadLock?.();
+    try {
+      const releasePublicLeadLock = await publicLeadLock?.catch(() => undefined);
+      await dropStrays().catch(() => {});
+      await releasePublicLeadLock?.();
+    } finally {
+      await admin.end();
+    }
   });
 
   it('rls:verify --require-db exits 1 on a stray SELECT-only policy on PublicLead', async () => {

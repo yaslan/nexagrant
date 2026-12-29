@@ -305,10 +305,11 @@ Bu adım yalnız dev/izole DB'de doğrulandı. Canlıya ancak patron onayıyla, 
 
 1. `prisma/migrations/add-regional-programs.sql` — `apply-migrations.sh` zincirinde (apply-order.txt). Eklemeli; yeni iki tablo ve bir salt okunur görünüm (`PublishedRegionalProgram`), mevcut veriye dokunmaz.
 2. `prisma/rls.sql` (`pnpm db:rls`) — iki tablonun `system_scope` politikası.
-3. Bölgesel program yükleme (yalnız 26 ajans + 81 il; eklemeli, yönetici değişikliğini ezmez). Komut, sahip rolüyle (`DATABASE_URL` = tablonun sahibi; uygulama rolü `fabrika_app` değil, çünkü `system_scope` politikası sahip yetkisini kabul eder):
+3. Bölgesel program yükleme (yalnız 26 ajans + 81 il; eklemeli, yönetici değişikliğini ezmez). Komut, sahip rolüyle (`DATABASE_URL` = tablonun sahibi; uygulama rolü `fabrika_app` değil). Gerekçe (NG-646 N-3): iki tabloda `FORCE ROW LEVEL SECURITY` yok, sahip RLS'ten muaf; betik `system_scope` açmadığı için `system_scope` politikası (`prisma/rls.sql` predicate'inin `pg_has_role(... relowner ...)` dalı, yani sahip dalı, dâhil) burada hiç devreye girmez. Politika sahibi kabul etmiyor diye değil. `fabrika_app` politikaya tabidir ve satır göremez/yazamaz. Canlıda:
    ```bash
-   DATABASE_URL=<sahip rol> pnpm db:seed-regional-programs
+   deploy/vps/ops.sh seed-regional-programs
    ```
+   İzole/geliştirme veritabanında aynı betik: `DATABASE_URL=<sahip rol> pnpm db:seed-regional-programs`.
    Beklenen son satır: `Regional programs seeded (26 agencies added, 81 provinces added, 0 kept as the admin set them).` İlk kurulumda; sonra koşulursa `0 agencies added`. Bu betik `prisma/seed.ts` (`pnpm db:seed`, `ops.sh seed`) DEĞİL: tam seed plan fiyatlarını, şablon adını ve blog yazılarını varsayılana çevirir. Canlıda tam seed yerine yalnız bu komut koşulur. Betik yalnız `RegionalProgram` ve `RegionalProgramProvince` yazar (NG-638 E-1 ölçümü: Plan, PlanVersion, ConceptTemplate ve blog satırları aynı kalır).
 4. Doğrulama (salt okuma): `SELECT count(*) FROM "RegionalProgram";` → 26; `SELECT count(*) FROM "RegionalProgramProvince";` → 81; `SELECT count(*) FROM "RegionalProgram" WHERE published;` → 26; `SELECT count(*) FROM "PublishedRegionalProgram";` → 26 (ilk kurulumda; yönetici yayından kaldırdıysa daha az).
 

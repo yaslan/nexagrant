@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { envValue } from './helpers/dotenv';
 import { skipOrFailInCi } from './helpers/live-db-role';
 import { probeRoleNamesIn, roleExists } from './helpers/probe-role';
-import { MIGRATION_OWNER_CHAIN_LOCK, withTestDbLock } from './helpers/test-db-lock';
+import { INTAKE_DDL_LOCKS, INTAKE_LOCK_WAIT_MS, MIGRATION_OWNER_CHAIN_LOCK, withTestDbLock, withTestDbLocks } from './helpers/test-db-lock';
 
 /**
  * NG-528 F1: a partial measurement is not a pass. `ops.sh verify` decides by the exit code, so
@@ -62,9 +62,19 @@ function must(bin: string, args: string[], env: Record<string, string> = {}): vo
   if (r.status !== 0) throw new Error(`${args.join(' ')} exited ${r.status}: ${r.out.slice(-3000)}`);
 }
 
+/**
+ * NG-646 R-1: one check run, under the intake locks, for that run only. The privilege file makes its
+ * SUPERUSER/BYPASSRLS probe role under the same locks, so no run here sees such a role.
+ */
+const underIntake = <T,>(fn: () => T): Promise<T> => withTestDbLocks(OWNER_URL!, INTAKE_DDL_LOCKS, async () => fn());
+
 /** As `ops.sh` runs it: DATABASE_URL is the app role, the row counts come from OWNER_DATABASE_URL. */
-const verify = (...flags: string[]) =>
-  run(TSX, ['scripts/check-rls-live.ts', '--require-db', ...flags], { DATABASE_URL: onDatabase(RLS_URL!, DB) });
+const verify = (...flags: string[]): Promise<Run> =>
+  underIntake(() => run(TSX, ['scripts/check-rls-live.ts', '--require-db', ...flags], { DATABASE_URL: onDatabase(RLS_URL!, DB) }));
+
+/** No app-role URL: the script has to create the probe role, then drop it again. */
+const verifyWithProbeRole = (): Promise<Run> =>
+  underIntake(() => run(TSX, ['scripts/check-rls-live.ts', '--require-db'], { DATABASE_URL_RLS_TEST: '' }));
 
 describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
   let created = false;
@@ -79,34 +89,31 @@ describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
     await withTestDbLock(OWNER_URL!, MIGRATION_OWNER_CHAIN_LOCK, async () => must('scripts/apply-migrations.sh', []));
     must(TSX, ['scripts/apply-rls.ts']);
     must(TSX, ['prisma/seed.ts'], { SEED_DEMO: 'false' });
-  }, 600_000);
+  }, 1_200_000);
 
   afterAll(async () => {
     if (created) await admin.query(`DROP DATABASE IF EXISTS "${DB}" WITH (FORCE)`);
     await admin.end();
   });
 
-  /** No app-role URL: the script has to create the probe role, then drop it again. */
-  const verifyWithProbeRole = () => run(TSX, ['scripts/check-rls-live.ts', '--require-db'], { DATABASE_URL_RLS_TEST: '' });
-
   // The cases run in order: the later ones drop AiUsageLog from this database.
-  it('B: exits 1 when no table holds a tenant row', () => {
-    const { status, out } = verify();
+  it('B: exits 1 when no table holds a tenant row', async () => {
+    const { status, out } = await verify();
 
     expect(out, out.slice(-3000)).toContain('okuma ÖLÇÜLMEDİ');
     expect(out).toContain('yazma AiUsageLog üzerinde');
     expect(out).not.toContain('✅');
     expect(status, out.slice(-3000)).toBe(1);
-  }, 180_000);
+  }, 180_000 + INTAKE_LOCK_WAIT_MS);
 
-  it('B + --allow-empty: exits 0 and still says it is not green', () => {
-    const { status, out } = verify('--allow-empty');
+  it('B + --allow-empty: exits 0 and still says it is not green', async () => {
+    const { status, out } = await verify('--allow-empty');
 
     expect(out, out.slice(-3000)).toContain('⚠  KISMİ ÖLÇÜM, yeşil değil');
     expect(out).toContain('okuma ÖLÇÜLMEDİ');
     expect(out).not.toContain('✅');
     expect(status, out.slice(-3000)).toBe(0);
-  }, 180_000);
+  }, 180_000 + INTAKE_LOCK_WAIT_MS);
 
   /** Runs `fn` on the owner connection of this file's database. */
   const asOwner = async (fn: (client: pg.Client) => Promise<void>): Promise<void> => {
@@ -125,7 +132,7 @@ describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
       await client.query(`INSERT INTO "AuditEvent" (id, "tenantId", type, "createdAt") VALUES ('ng619-null', NULL, 'ng619.null', now())`);
       expect((await client.query('SELECT 1 FROM "AuditEvent" WHERE "tenantId" IS NOT NULL')).rowCount).toBe(0);
     });
-    const { status, out } = verify('--allow-empty');
+    const { status, out } = await verify('--allow-empty');
 
     expect(out, out.slice(-3000)).toMatch(/okuma \(NULL\): AuditEvent kiracı bağlamında [1-9]\d* kiracısız satırın hiçbirini görmedi/);
     expect(out).toMatch(/yalnız kiracısız satır var, kendi kiracısıyla okuma ölçülmedi: AuditEvent/);
@@ -134,8 +141,8 @@ describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
     // Tenantless rows alone are not a measured isolation: the verdict stays partial.
     expect(out).toContain('okuma ÖLÇÜLMEDİ');
     expect(status, out.slice(-3000)).toBe(0);
-    expect(verify().status).toBe(1);
-  }, 180_000);
+    expect((await verify()).status).toBe(1);
+  }, 180_000 + INTAKE_LOCK_WAIT_MS);
 
   it.each([
     // The leak sec-gnd planted (NG-617 evidence): open to everyone.
@@ -150,14 +157,14 @@ describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
     await asOwner(async (client) => {
       await client.query(`CREATE POLICY ng619_leak ON "AuditEvent" FOR SELECT USING (${using})`);
       try {
-        const { status, out } = verify('--allow-empty');
+        const { status, out } = await verify('--allow-empty');
         expect(out, out.slice(-3000)).toContain(finding);
         expect(status, out.slice(-3000)).toBe(1);
       } finally {
         await client.query('DROP POLICY ng619_leak ON "AuditEvent"');
       }
     });
-  }, 180_000);
+  }, 180_000 + INTAKE_LOCK_WAIT_MS);
 
   it('NG-619: a shared table that opens tenant-owned rows is red, by policy and by read', async () => {
     await asOwner(async (client) => {
@@ -165,12 +172,12 @@ describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
         `INSERT INTO "ConceptTemplate" SELECT (jsonb_populate_record(c, '{"id":"ng619-owned","key":"ng619-owned","tenantId":"ng619-tenant"}')).* FROM "ConceptTemplate" c LIMIT 1`
       );
       try {
-        const clean = verify('--allow-empty');
+        const clean = await verify('--allow-empty');
         expect(clean.out, clean.out.slice(-3000)).toContain('kiracıya ait 1 satır bağlamsız ve yabancı kiracıda 0 döndü');
         expect(clean.status, clean.out.slice(-3000)).toBe(0);
 
         await client.query('CREATE POLICY ng619_leak ON "ConceptTemplate" FOR SELECT USING (true)');
-        const leaked = verify('--allow-empty');
+        const leaked = await verify('--allow-empty');
         expect(leaked.out, leaked.out.slice(-3000)).toContain('ConceptTemplate: paylaşımlı tablo politikası beklenen tenant_or_shared değil');
         expect(leaked.out).toContain('ConceptTemplate: kiracı bağlamı YOKKEN kiracıya ait 1 satır');
         expect(leaked.out).toContain('ConceptTemplate: yabancı kiracı bağlamında kiracıya ait 1 satır');
@@ -180,10 +187,10 @@ describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
         await client.query(`DELETE FROM "ConceptTemplate" WHERE id = 'ng619-owned'`);
       }
     });
-  }, 180_000);
+  }, 180_000 + INTAKE_LOCK_WAIT_MS);
 
   it('drops the probe role after a partial measurement and after a failed one', async () => {
-    const partial = verifyWithProbeRole();
+    const partial = await verifyWithProbeRole();
     expect(partial.out, partial.out.slice(-3000)).toContain('geçici rol rls_verify_probe');
     expect(partial.status).toBe(1);
     // Only this run's own role: other files and leftovers may hold other probe roles at the same time.
@@ -206,7 +213,7 @@ describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
       );
       // A read leak on a system_scope table: the behavioural probes must report it.
       await client.query('CREATE POLICY ng528_leak ON "AuditEvent" FOR SELECT USING (true)');
-      const failed = verifyWithProbeRole();
+      const failed = await verifyWithProbeRole();
       expect(failed.out, failed.out.slice(-3000)).toContain('KİRACI İZOLASYONU UYGULANMIYOR');
       // Pin the cause: the leak is measured on AuditEvent itself, not an unrelated failure.
       expect(failed.out, failed.out.slice(-3000)).toContain('AuditEvent: kiracı bağlamı YOKKEN');
@@ -219,7 +226,7 @@ describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
       await client.query('DROP POLICY IF EXISTS ng528_leak ON "AuditEvent"');
       await client.end();
     }
-  }, 300_000);
+  }, 300_000 + INTAKE_LOCK_WAIT_MS);
 
   it('C: exits 1 without AiUsageLog, with read rows present, and --allow-empty does not excuse it', async () => {
     must(TSX, ['prisma/seed.ts'], { SEED_DEMO: 'true' });
@@ -232,12 +239,12 @@ describe.skipIf(!HAS_DB)('NG-528: ' + SUITE, () => {
     }
 
     for (const flags of [[], ['--allow-empty']]) {
-      const { status, out } = verify(...flags);
+      const { status, out } = await verify(...flags);
 
       expect(out, out.slice(-3000)).toMatch(/okuma [1-9]\d* dolu tabloda/);
       expect(out).toContain('yazma ÖLÇÜLMEDİ');
       expect(out).not.toContain('✅');
       expect(status, out.slice(-3000)).toBe(1);
     }
-  }, 300_000);
+  }, 300_000 + INTAKE_LOCK_WAIT_MS);
 });

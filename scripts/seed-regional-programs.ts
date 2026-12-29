@@ -8,8 +8,11 @@
  * an agency that exists is left alone (its name, link, publish state and provinces included), and a
  * province an admin moved or removed is not brought back.
  *
- * Run with the OWNER role (DATABASE_URL), like `db:seed-blog`: the table's system_scope policy admits the
- * owner's privileges, not the application role. See docs/RELEASE_CHECKLIST.md §3.1a step 3.
+ * Run with the OWNER role (DATABASE_URL), like `db:seed-blog`. Why the owner works (NG-646 N-3): the two
+ * tables are ENABLE ROW LEVEL SECURITY but not FORCE, so the table owner is exempt from RLS. The system_scope
+ * policy has an owner branch (prisma/rls.sql, pg_has_role(... relowner ...)), but it also needs app.system_scope = on,
+ * and this script does not turn that on, so the branch never applies here. The application role fabrika_app is
+ * subject to the policy and is refused. See docs/RELEASE_CHECKLIST.md §3.1a step 3.
  *
  * Usage: pnpm db:seed-regional-programs
  */

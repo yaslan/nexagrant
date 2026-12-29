@@ -308,6 +308,9 @@ export async function bulkRouteRegionalProgram(
     });
   } catch (err) {
     // Whole transaction rolled back by the throw: no route and no audit row of this run is kept.
+    // A deadlock is a write conflict too (NG-646 N-1): Postgres aborts this run (40P01, which Prisma reports as P2034,
+    // or P2010 with originalCode 40P01) so the other transaction can finish. It is mapped to concurrent_change, not thrown
+    // as a raw error; the admin runs the preview and the apply again.
     if (err instanceof ConcurrentChangeError || isUniqueViolation(err) || isWriteConflict(err)) return { ok: false, error: 'concurrent_change' };
     throw err;
   }
