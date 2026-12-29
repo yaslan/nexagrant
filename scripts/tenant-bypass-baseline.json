@@ -1026,11 +1026,11 @@
     {
       "check": "D",
       "file": "src/lib/regional-programs/store.ts",
-      "subject": "system-scope:platform-admin/withSystemScopeOn@setRegionalProgramLink#regional-program.link~27fdca7cd719393b",
+      "subject": "system-scope:platform-admin/withSystemScopeOn@setRegionalProgramLink#regional-program.link~0af44c756b1e6152",
       "count": 1,
       "kind": "system-scope",
       "class": "platform-admin",
-      "reason": "Locks the agency row (lockProgramRow, NG-638 Ö-5) so that concurrent link changes serialize, then sets the official link and audits from/to with the value read under that lock. A verificationNote that is undefined keeps the stored note; null clears it on purpose (NG-637 Ö-1), and the note is part of the audit from/to. The link is set after the admin verified it (HTTP 200 check in the caller). NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions, which land in the 2/4 and 3/4 UI cards). Each write commits with its AuditEvent in the same transaction."
+      "reason": "Locks the agency row (lockProgramRow, NG-638 Ö-5), then compares the values the admin screen drew (expected: officialUrl, lastVerifiedAt, verificationNote) with the locked row. A mismatch returns concurrent_change before any write or audit, so a stale tab cannot overwrite a newer note (NG-650). On a match it sets the official link and audits from/to with the value read under that lock. A verificationNote that is undefined keeps the stored note; null clears it on purpose (NG-637 Ö-1). NG-635: the regional-program console (platform admin only). RegionalProgram and RegionalProgramProvince are RLS system_scope only, so a tenant scope reads 0 rows; every caller runs requirePlatformAdmin() first (the admin server actions). Each write commits with its AuditEvent in the same transaction."
     },
     {
       "check": "D",
