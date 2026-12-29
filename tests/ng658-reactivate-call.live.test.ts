@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
+import { raceBehindCallLock } from './helpers/call-lock';
 import { presentIds } from './helpers/teardown-guard';
 
 /**
@@ -16,8 +17,8 @@ import { presentIds } from './helpers/teardown-guard';
  *    writes nothing (status and decision log unchanged);
  *  - with the confirmation flag, the second live opportunity is allowed;
  *  - an opportunity with no call is not checked;
- *  - the call button and a reactivation at the same time: one live opportunity, every round;
- *  - two reactivations at the same time: one moves, the other is refused, every round;
+ *  - the call button and a reactivation at the same time: one live opportunity;
+ *  - two reactivations at the same time: one moves, the other is refused;
  *  - another workspace or another tenant with a live opportunity for the same call does not block;
  *  - the refusal names only an opportunity of the same tenant and workspace.
  */
@@ -198,43 +199,44 @@ describe('B-1: reactivation while the call already has a live opportunity', () =
     expect(res).toMatchObject({ status: 'ACTIVE' });
   });
 
-  it('the call button and a reactivation at the same time leave one live opportunity, every round', async () => {
-    for (let round = 0; round < 5; round += 1) {
-      const topic = freshCall();
-      const a = await addOpp(t1, t1.ws1, topic, 'ACTIVE');
-      await withdraw(t1, a);
-      session.tenantId = t1.tenantId;
-      session.userId = t1.userId;
-      session.role = 'TENANT_OWNER';
+  it('the call button and a reactivation at the same time leave one live opportunity', async () => {
+    const topic = freshCall();
+    const a = await addOpp(t1, t1.ws1, topic, 'ACTIVE');
+    await withdraw(t1, a);
+    session.tenantId = t1.tenantId;
+    session.userId = t1.userId;
+    session.role = 'TENANT_OWNER';
 
-      const [reac, btn] = await Promise.all([
-        reactivate(t1, a),
-        actions.createOpportunity({ workspaceSlug: t1.ws1Slug, title: 'Race', topicId: topic, fromCall: true }),
-      ]);
-      expect(await liveCount(t1, t1.ws1, topic)).toBe(1);
-      const reacOk = 'decision' in reac;
-      const btnOk = btn.success === true;
-      // Exactly one of the two wins; the other gets its refusal, never a second row.
-      expect(reacOk !== btnOk).toBe(true);
-    }
+    const answers = await raceBehindCallLock<object>(admin!, { workspaceId: t1.ws1, ref: topic }, [
+      () => reactivate(t1, a),
+      () => actions.createOpportunity({ workspaceSlug: t1.ws1Slug, title: 'Race', topicId: topic, fromCall: true }),
+    ]);
+    // Both had to wait for the call lock: without it a request finishes while the test holds the lock.
+    expect(answers.map((r) => r.waited)).toEqual([true, true]);
+    const [reac, btn] = answers.map((r) => r.result);
+    expect(await liveCount(t1, t1.ws1, topic)).toBe(1);
+    // Exactly one of the two wins; the other gets its refusal, never a second row.
+    expect([reac, btn].filter((r) => 'decision' in r! || ('success' in r! && r.success === true))).toHaveLength(1);
   });
 
-  it('two reactivations at the same time: one moves, the other is refused, every round', async () => {
-    for (let round = 0; round < 5; round += 1) {
-      const topic = freshCall();
-      const a = await addOpp(t1, t1.ws1, topic, 'ACTIVE');
-      await withdraw(t1, a);
-      const b = await addOpp(t1, t1.ws1, topic, 'ACTIVE');
-      await withdraw(t1, b);
+  it('two reactivations at the same time: one moves, the other is refused', async () => {
+    const topic = freshCall();
+    const a = await addOpp(t1, t1.ws1, topic, 'ACTIVE');
+    await withdraw(t1, a);
+    const b = await addOpp(t1, t1.ws1, topic, 'ACTIVE');
+    await withdraw(t1, b);
 
-      const [ra, rb] = await Promise.all([reactivate(t1, a), reactivate(t1, b)]);
-      const oks = [ra, rb].filter((r) => 'decision' in r);
-      const refused = [ra, rb].filter((r) => 'refused' in r);
-      expect(oks).toHaveLength(1);
-      expect(refused).toHaveLength(1);
-      expect(refused[0]).toMatchObject({ refused: 'CALL_ALREADY_HAS_LIVE' });
-      expect(await liveCount(t1, t1.ws1, topic)).toBe(1);
-    }
+    const answers = await raceBehindCallLock(admin!, { workspaceId: t1.ws1, ref: topic }, [
+      () => reactivate(t1, a),
+      () => reactivate(t1, b),
+    ]);
+    expect(answers.map((r) => r.waited)).toEqual([true, true]);
+    const results = answers.map((r) => r.result);
+    expect(results.filter((r) => 'decision' in r)).toHaveLength(1);
+    expect(results.filter((r) => 'refused' in r)).toEqual([
+      { refused: 'CALL_ALREADY_HAS_LIVE', existingOpportunityId: 'decision' in results[0]! ? a : b },
+    ]);
+    expect(await liveCount(t1, t1.ws1, topic)).toBe(1);
   });
 
   it('another workspace or another tenant with a live opportunity for the same call does not block', async () => {

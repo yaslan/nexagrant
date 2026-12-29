@@ -170,6 +170,10 @@ beforeAll(async () => {
   tenantId = t.id;
   // NG-658: the pipeline writes need the M5 module on (assertModuleAccess('M5')).
   await admin.moduleState.create({ data: { tenantId, moduleId: 'M5', status: 'ON', changedBy: 'ng658 test' } });
+  // NG-666: updateNoteStatus needs M2, which starts at the basic plan. Closed, the gate would refuse
+  // every call below and the id check would not be measured.
+  await admin.subscription.create({ data: { tenantId, planId: 'basic', status: 'ACTIVE' } });
+  await admin.moduleState.create({ data: { tenantId, moduleId: 'M2', status: 'ON', changedBy: 'ng666 test' } });
   const user = await admin.user.create({ data: { email: `${RUN}@example.invalid`, name: 'Owner' } });
   state.scope = { ...state.scope, tenantId, userId: user.id };
   const ws = await admin.workspace.create({ data: { tenantId, name: RUN, slug: RUN } });
@@ -359,6 +363,9 @@ describe('the same paths still write one row when given a real id', () => {
     expect(await saveConceptNoteDraft(ids.note[0]!, { written: true } as never)).toEqual({ success: true });
     const notes = await admin!.conceptNote.findMany({ where: { tenantId: t } });
     expect(notes.filter((n) => JSON.stringify(n.content) === '{"written":true}')).toHaveLength(1);
+
+    expect(await updateNoteStatus(ids.note[0]!, 'approved')).toEqual({ success: true });
+    expect(await admin!.conceptNote.count({ where: { tenantId: t, status: 'approved' } })).toBe(1);
 
     expect(await m10.signDocument(ids.doc[0]!)).toMatchObject({ success: true });
     expect(await admin!.followupDoc.count({ where: { tenantId: t, signedAt: { not: null } } })).toBe(1);

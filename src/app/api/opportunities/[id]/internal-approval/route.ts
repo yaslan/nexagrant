@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { internalError } from '@/lib/api-error';
-import { gateRecords, readJson, refuse } from '@/lib/gates/records-api';
+import { gateRecords, moduleWriteRefusal, readJson, refuse } from '@/lib/gates/records-api';
 import { getInternalApproval, InternalApprovalInputSchema, saveInternalApproval } from '@/lib/gates/readiness-records';
 import { isPresentId } from '@/lib/required-id';
 
@@ -11,6 +11,8 @@ import { isPresentId } from '@/lib/required-id';
  *   GET → 200 `{ approval }`, null when none is recorded yet
  *   PUT → body `{ approved, cofinancingCents, currency?, decisionRef, decisionAt }`
  *         200 `{ approval }` | 400 `invalid_body` | 404 `not_found`
+ *         | 403 `{ error: 'forbidden', code, module: 'M5' }` while M5 is closed (NG-666: the gate screens,
+ *         the only place this record is entered, are M5's)
  *
  * Writing takes `approve_dual_approval`, the owner's and the admin's; reading `view_proposal`.
  * Another tenant's opportunity is `not_found` on a write, and reads as no record.
@@ -33,6 +35,8 @@ export async function GET(_req: Request, { params }: Params) {
 export async function PUT(req: Request, { params }: Params) {
   const gate = await gateRecords('approve_dual_approval', 'write');
   if (!gate.ok) return gate.response;
+  const closed = await moduleWriteRefusal('M5');
+  if (closed) return closed;
   const { id } = await params;
   if (!isPresentId(id)) return refuse('not_found', 404);
   const input = InternalApprovalInputSchema.safeParse(await readJson(req));
