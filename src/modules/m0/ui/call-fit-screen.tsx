@@ -9,7 +9,7 @@
  * POST on its own, and a second click while one is in flight does nothing.
  */
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Badge } from '@/components/ui/Badge';
 import { buttonClass } from '@/components/ui/Button';
@@ -146,6 +146,14 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
   // The month can roll over while the page stays open: once `renewsAt` has passed, one GET of the list when the
   // tab or window is back. No polling, no POST (NG-630 Ö-1). The list goes back to page 1 (accepted).
   const renewsAt = allowance?.renewsAt ?? null;
+  // The listeners are attached once, on mount, and read renewsAt from this ref (NG-671). They used to be attached in
+  // an effect keyed on renewsAt, which runs after the commit that shows "Kalan hak: 0". A focus that arrived in that
+  // gap was dropped and the line stayed until the next focus. The ref is written in a layout effect, which runs in the
+  // same synchronous commit as the DOM, so no event can fall between the two.
+  const renewsAtRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    renewsAtRef.current = renewsAt;
+  }, [renewsAt]);
   const refreshAfterRenewal = useCallback(async () => {
     if (renewalRef.current) return;
     if (openingRef.current !== null) {
@@ -168,10 +176,11 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
   }, [applyFirst]);
 
   useEffect(() => {
-    if (renewsAt === null) return;
     const onBack = () => {
+      const due = renewsAtRef.current;
+      if (due === null) return;
       if (document.visibilityState !== 'visible') return;
-      if (Date.parse(renewsAt) > Date.now()) return;
+      if (Date.parse(due) > Date.now()) return;
       // Only these two events trigger it. A tab that stays focused across midnight of renewsAt is not re-read
       // until the user comes back to it: no timer by design (NG-630 Ö-C).
       void refreshAfterRenewal();
@@ -182,7 +191,7 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
       window.removeEventListener('focus', onBack);
       document.removeEventListener('visibilitychange', onBack);
     };
-  }, [renewsAt, refreshAfterRenewal]);
+  }, [refreshAfterRenewal]);
 
   // After a network error the server may already have written the opening. One GET of page 1 brings the allowance
   // and that row up to date. The POST is never sent again. If the row now reads open, its failure message goes and

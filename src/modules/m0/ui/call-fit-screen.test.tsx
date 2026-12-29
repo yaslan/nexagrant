@@ -637,3 +637,38 @@ describe('CallFitScreen: review round 4 (NG-630 Ö-A, Ö-B, Ö-D)', () => {
     expect(net.posts()).toHaveLength(2);
   });
 });
+
+describe('CallFitScreen: NG-671 focus in the commit that shows the exhausted line', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    delete (document as { visibilityState?: unknown }).visibilityState;
+  });
+
+  test('NG-671: a focus sent in the same commit that shows "Kalan hak: 0" after renewsAt still reloads the list once', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-31T21:10:00.000Z'));
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    const past = { limit: 3, used: 3, remaining: 0, renewsAt: '2026-12-31T21:00:00.000Z' };
+    const renewed = { limit: 3, used: 0, remaining: 3, renewsAt: '2027-01-31T21:00:00.000Z' };
+    let listCalls = 0;
+    const net = stubFetch(() => {
+      listCalls += 1;
+      return json(200, listBody([lockedRow('A', 'Çağrı A')], { allowance: listCalls === 1 ? past : renewed }));
+    });
+    // The event is sent from the DOM mutation that inserts the exhausted line, before any effect of that render has run.
+    const sent = new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (!document.querySelector('[data-testid="call-fit-exhausted"]')) return;
+        observer.disconnect();
+        window.dispatchEvent(new Event('focus'));
+        resolve();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    renderScreen();
+    await sent;
+    await waitFor(() => expect(screen.queryByTestId('call-fit-exhausted')).toBeNull());
+    expect(net.calls.filter((c) => c.method === 'GET')).toHaveLength(2);
+    expect(net.posts()).toHaveLength(0);
+  });
+});
