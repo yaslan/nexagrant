@@ -14,6 +14,8 @@ import { cleanupIdentity, seedIdentity, signInAs } from './fixtures/session';
  */
 
 const SHOTS = shotsDir('NG-637-evidence');
+/** NG-650: two-tab link save (stale refusal). */
+const SHOTS_650 = shotsDir('NG-650-evidence');
 const AGENCY = 'BAKKA';
 /** Seed key (prisma/regional-programs-seed.ts). Audit rows for agency changes carry it as `target`. */
 const AGENCY_KEY = 'bakka';
@@ -191,6 +193,94 @@ test.describe('bölgesel programlar (NG-637)', () => {
     expect(row.lastVerifiedAt?.toISOString().slice(0, 10)).toBe(today);
     expect(await auditTypes(AGENCY_KEY)).toContain('regional-program.link.changed');
     await page.screenshot({ path: `${SHOTS}/02-tr-link-saved.png`, fullPage: true });
+  });
+
+  test('TR: a second tab that still shows the old note is refused and writes nothing; its draft stays; the first tab can save again (NG-650)', async ({ page }) => {
+    const db = ownerDb();
+    await signInAdmin(page);
+    await page.goto('/tr/admin/regional-programs');
+    const bakka = card(page, AGENCY);
+    await expectHydrated(bakka.getByLabel('Resmî destekler sayfası (https://)'));
+
+    // Tab B draws the same form now, and stays on these values.
+    const tabB = await page.context().newPage();
+    await tabB.goto('/tr/admin/regional-programs');
+    const cardB = card(tabB, AGENCY);
+    await expectHydrated(cardB.getByLabel('Resmî destekler sayfası (https://)'));
+    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const today = new Date().toISOString().slice(0, 10);
+    const auditBefore = (await auditTypes(AGENCY_KEY)).filter((t) => t === 'regional-program.link.changed').length;
+    const dateBefore = (await db.regionalProgram.findUniqueOrThrow({ where: { agencyKey: AGENCY_KEY }, select: { lastVerifiedAt: true } })).lastVerifiedAt;
+
+    // Tab A (this page): a new note, the declaration, save.
+    await bakka.getByLabel('Not (isteğe bağlı)').fill('Birinci sekmenin notu');
+    await bakka.getByLabel(/HTTP 200 aldığımı/).check();
+    await bakka.getByRole('button', { name: 'Bağlantıyı kaydet' }).click();
+    await expect(bakka.getByRole('status')).toHaveText('BAKKA bağlantısı kaydedildi.');
+
+    // Tab B, not reloaded: only the date changes, then save. The stored note is no longer the one it drew.
+    await cardB.getByLabel('Son doğrulama tarihi (UTC)').fill(yesterday);
+    await cardB.getByLabel(/HTTP 200 aldığımı/).check();
+    await cardB.getByRole('button', { name: 'Bağlantıyı kaydet' }).click();
+    await expect(cardB.getByRole('status')).toHaveText('Bu kayıt o sırada başka biri tarafından değiştirildi; hiçbir şey kaydedilmedi. Sayfayı yenileyip yeniden deneyin.');
+    await expect(cardB.getByLabel('Son doğrulama tarihi (UTC)')).toHaveValue(yesterday);
+    await expect(cardB.getByLabel(/HTTP 200 aldığımı/)).toBeChecked();
+    await tabB.setViewportSize({ width: 390, height: 844 });
+    await tabB.screenshot({ path: `${SHOTS_650}/01-tr-stale-refused-390.png`, fullPage: true });
+    const row = await db.regionalProgram.findUniqueOrThrow({ where: { agencyKey: AGENCY_KEY }, select: { verificationNote: true, lastVerifiedAt: true } });
+    expect(row.verificationNote).toBe('Birinci sekmenin notu');
+    expect(row.lastVerifiedAt).toEqual(dateBefore);
+    expect((await auditTypes(AGENCY_KEY)).filter((t) => t === 'regional-program.link.changed')).toHaveLength(auditBefore + 1);
+
+    // Tab A saves again without reloading: its baseline is what it just saved, so this is not refused.
+    await bakka.getByLabel('Not (isteğe bağlı)').fill('');
+    await bakka.getByLabel('Son doğrulama tarihi (UTC)').fill(today);
+    await bakka.getByLabel(/HTTP 200 aldığımı/).check();
+    await bakka.getByRole('button', { name: 'Bağlantıyı kaydet' }).click();
+    await expect(bakka.getByRole('status')).toHaveText('BAKKA bağlantısı kaydedildi.');
+    const cleared = await db.regionalProgram.findUniqueOrThrow({ where: { agencyKey: AGENCY_KEY }, select: { verificationNote: true, lastVerifiedAt: true } });
+    expect(cleared.verificationNote).toBeNull();
+    expect(cleared.lastVerifiedAt?.toISOString().slice(0, 10)).toBe(today);
+    await page.screenshot({ path: `${SHOTS_650}/02-tr-tab-a-saved-desktop.png`, fullPage: true });
+
+    // Tab B reloads: it now draws the current values and saves its own note.
+    await tabB.reload();
+    const reloaded = card(tabB, AGENCY);
+    await expectHydrated(reloaded.getByLabel('Resmî destekler sayfası (https://)'));
+    await expect(reloaded.getByLabel('Not (isteğe bağlı)')).toHaveValue('');
+    await reloaded.getByLabel('Not (isteğe bağlı)').fill('İkinci sekmenin notu');
+    await reloaded.getByLabel(/HTTP 200 aldığımı/).check();
+    await reloaded.getByRole('button', { name: 'Bağlantıyı kaydet' }).click();
+    await expect(reloaded.getByRole('status')).toHaveText('BAKKA bağlantısı kaydedildi.');
+    expect((await db.regionalProgram.findUniqueOrThrow({ where: { agencyKey: AGENCY_KEY }, select: { verificationNote: true } })).verificationNote).toBe('İkinci sekmenin notu');
+    await tabB.close();
+  });
+
+  test('EN: the same refusal in English; the stored note the other tab wrote is kept', async ({ page }) => {
+    await signInAdmin(page);
+    await page.goto('/en/admin/regional-programs');
+    const bakka = card(page, AGENCY);
+    await expectHydrated(bakka.getByLabel('Official support page (https://)'));
+    const tabB = await page.context().newPage();
+    await tabB.goto('/en/admin/regional-programs');
+    const cardB = card(tabB, AGENCY);
+    await expectHydrated(cardB.getByLabel('Official support page (https://)'));
+    const dateBefore = (await ownerDb().regionalProgram.findUniqueOrThrow({ where: { agencyKey: AGENCY_KEY }, select: { lastVerifiedAt: true } })).lastVerifiedAt;
+
+    await bakka.getByLabel('Note (optional)').fill('First tab note');
+    await bakka.getByLabel(/returned HTTP 200/).check();
+    await bakka.getByRole('button', { name: 'Save link' }).click();
+    await expect(bakka.getByRole('status')).toHaveText('Link saved for BAKKA.');
+
+    await cardB.getByLabel('Last verification date (UTC)').fill(new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
+    await cardB.getByLabel(/returned HTTP 200/).check();
+    await cardB.getByRole('button', { name: 'Save link' }).click();
+    await expect(cardB.getByRole('status')).toHaveText('This record was changed by someone else at the same moment; nothing was saved. Reload the page and try again.');
+    await page.screenshot({ path: `${SHOTS_650}/03-en-stale-refused-desktop.png`, fullPage: true });
+    const row = await ownerDb().regionalProgram.findUniqueOrThrow({ where: { agencyKey: AGENCY_KEY }, select: { verificationNote: true, lastVerifiedAt: true } });
+    expect(row.verificationNote).toBe('First tab note');
+    expect(row.lastVerifiedAt).toEqual(dateBefore);
+    await tabB.close();
   });
 
   test('TR: an agency is unpublished and published again, each change audited', async ({ page }) => {

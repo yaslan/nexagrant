@@ -92,6 +92,16 @@ export interface RemoveProvinceInput {
   province: string;
 }
 
+/**
+ * NG-650: the stored link values the admin's screen showed when the form was drawn. The save applies only if the
+ * row still holds them; otherwise nothing is written (`concurrent_change`). `lastVerifiedAt` is an ISO string or null.
+ */
+export interface LinkExpectation {
+  officialUrl: string | null;
+  lastVerifiedAt: string | null;
+  verificationNote: string | null;
+}
+
 export interface SetLinkInput {
   programId: string;
   officialUrl: string;
@@ -99,6 +109,7 @@ export interface SetLinkInput {
   verifiedHttpStatus: number;
   /** Verilmezse (undefined) mevcut not korunur; null bilerek siler (NG-637 Ö-1). */
   verificationNote?: string | null;
+  expected: LinkExpectation;
 }
 
 export interface SetPublishedInput {

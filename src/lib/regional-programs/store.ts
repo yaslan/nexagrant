@@ -9,6 +9,7 @@ import {
   type AddProvinceInput,
   type BulkRouteInput,
   type BulkRouteResult,
+  type LinkExpectation,
   type PublishedRegionalProgram,
   type RegionalProgramResult,
   type RegionalProgramRow,
@@ -171,6 +172,9 @@ export async function setRegionalProgramLink(
     await lockProgramRow(tx, input.programId);
     const before = await loadProgram(tx, input.programId);
     if (!before) return { ok: false, error: 'program_not_found', programId: input.programId };
+    // NG-650: the admin saved what the screen showed. If the row moved on since (another tab or admin), nothing is
+    // written: the draft is not applied over a newer note or link. Checked under the row lock, before any write.
+    if (!sameLinkState(input.expected, before)) return { ok: false, error: 'concurrent_change', programId: before.id };
     // NG-637 Ö-1: no note in the request keeps the stored one; null clears it on purpose.
     const verificationNote = input.verificationNote === undefined ? before.verificationNote : input.verificationNote;
     await tx.regionalProgram.update({
@@ -205,6 +209,15 @@ export async function setRegionalProgramLink(
     const fresh = await loadProgram(tx, before.id);
     return { ok: true, value: toRow(fresh!) };
   });
+}
+
+/** NG-650: the stored link values equal what the screen showed (date compared as an instant, null matches null). */
+function sameLinkState(expected: LinkExpectation, before: ProgramRecord): boolean {
+  const dateSame =
+    expected.lastVerifiedAt === null || before.lastVerifiedAt === null
+      ? expected.lastVerifiedAt === before.lastVerifiedAt
+      : before.lastVerifiedAt.getTime() === Date.parse(expected.lastVerifiedAt);
+  return expected.officialUrl === before.officialUrl && dateSame && expected.verificationNote === before.verificationNote;
 }
 
 /** Yayına alma yalnız bağlantı + doğrulama tarihi dolu ajansta. Yayından kaldırma her zaman serbest. */

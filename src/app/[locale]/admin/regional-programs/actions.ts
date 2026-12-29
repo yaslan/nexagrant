@@ -34,6 +34,12 @@ const linkSchema = z.object({
   /** Yöneticinin beyanı: sayfayı açtığını ve HTTP 200 aldığını kendisi bildirir. Sunucu URL'yi çekmez. */
   declaredHttpStatus: z.number().int().min(100).max(599),
   note: z.string().trim().max(500).optional(),
+  /** NG-650: what the screen showed (the stored values, not the draft). Required: a save without it is refused. */
+  expected: z.object({
+    officialUrl: z.string().max(2048).nullable(),
+    lastVerifiedAt: z.iso.datetime().nullable(),
+    verificationNote: z.string().max(500).nullable(),
+  }),
 });
 const publishSchema = z.object({ programId: idSchema, published: z.boolean() });
 /** Onaylanan önizleme (NG-637 Ö-2): ekranda gösterilen iller ve o anki yönlendirme sahipleri. */
@@ -83,6 +89,7 @@ export async function setRegionalLinkAction(input: unknown): Promise<AdminResult
       verifiedAt: date.date,
       verifiedHttpStatus: parsed.data.declaredHttpStatus,
       verificationNote: noteOf(parsed.data.note),
+      expected: parsed.data.expected,
     },
     userId
   );
