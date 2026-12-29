@@ -74,6 +74,11 @@ const session = vi.hoisted(() => ({ current: null as Record<string, unknown> | n
 
 vi.mock('@/lib/auth', () => ({ auth: vi.fn(async () => session.current) }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+// NG-658: the M5 gate is covered by tests/pipeline-m5-gate.live.test.ts; these tests are about other rules.
+vi.mock('@/lib/modules/access', () => ({
+  assertModuleAccess: vi.fn(async () => undefined),
+  checkModuleAccess: vi.fn(async () => ({ allowed: true, status: 'ON', reason: 'OK' })),
+}));
 vi.mock('@/lib/billing/pilot', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/billing/pilot')>()),
   assertTenantWritable: vi.fn(async () => undefined),

@@ -45,6 +45,8 @@ async function makeTenant(label: string, opps: number) {
   const tenant = await db().tenant.create({
     data: { name: `Tenant ${label} ${RUN}`, slug: `${RUN}-${label}`, country: 'TR', orgType: 'PUBLIC' },
   });
+  // NG-658: the pipeline writes need the M5 module on (assertModuleAccess('M5')).
+  await db().moduleState.create({ data: { tenantId: tenant.id, moduleId: 'M5', status: 'ON', changedBy: 'ng658 test' } });
   const ws = await db().workspace.create({ data: { tenantId: tenant.id, name: `WS ${label}`, slug: `${RUN}-${label}-ws` } });
   const ids: string[] = [];
   for (let i = 0; i < opps; i++) {

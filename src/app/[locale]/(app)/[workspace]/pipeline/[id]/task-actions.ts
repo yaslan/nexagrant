@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 
 import { auth } from '@/lib/auth';
 import { withTenant } from '@/lib/db';
+import { assertModuleAccess } from '@/lib/modules/access';
 import { errorMessage } from '@/lib/errors';
 import { tenantScopeOf, type TenantScope, assertTenantActionWritable, assertTenantActionRole } from '@/lib/tenant';
 import { resolveZone } from '@/components/calls/zoned-time';
@@ -92,6 +93,8 @@ export async function createOpportunityTaskAction(input: {
   // Read-only once a free pilot has ended (src/lib/billing/pilot.ts).
   await assertTenantActionWritable(scope.tenantId);
   assertTenantActionRole(scope, 'edit_proposal');
+  // NG-658: M5 module gate, after the role check and before the first write.
+  await assertModuleAccess('M5');
   const { tenantId, userId } = scope;
 
   const parsed = CreateTaskInput.safeParse(input);
@@ -148,6 +151,8 @@ export async function updateOpportunityTaskAction(input: {
   if (!scope) return { success: false, error: 'TENANT_SCOPE_REQUIRED' };
   await assertTenantActionWritable(scope.tenantId);
   assertTenantActionRole(scope, 'edit_proposal');
+  // NG-658: M5 module gate, after the role check and before the first write.
+  await assertModuleAccess('M5');
   const { tenantId } = scope;
 
   const parsed = UpdateTaskInput.safeParse(input);

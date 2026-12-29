@@ -49,6 +49,16 @@ vi.mock('next-intl/server', async () => {
 // No stored topic: the page falls through to the live SEDIA adapter.
 vi.mock('@/lib/db', () => ({
   prisma: { topic: { findFirst: vi.fn(async () => null) } },
+  withTenant: async (_tenantId: string, cb: (tx: unknown) => unknown) => cb({}),
+}));
+// NG-658: with M5 open the page looks up a live opportunity for the call; this call has none.
+vi.mock('@/lib/k5-pipeline/call-opportunity', () => ({
+  findLiveCallOpportunityId: async () => null,
+  lockCallOpportunityRef: async () => undefined,
+}));
+vi.mock('@/lib/calls/topic-ref', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/calls/topic-ref')>()),
+  canonicalTopicRef: async (_tx: unknown, raw: string | null | undefined) => raw ?? null,
 }));
 
 // NG-454: the page resolves a code it has not stored through `resolveTopicByCode` (exact SEDIA
@@ -59,6 +69,11 @@ vi.mock('@/lib/calls/resolve-topic', () => ({
   resolveTopicByCode: async () => (state.topic ? { kind: 'live', topic: state.topic } : { kind: 'not_found' }),
 }));
 
+// NG-658: the call page reads the M5 state; this test is about the Sedia branch, so M5 is open.
+vi.mock('@/lib/modules/access', () => ({
+  checkModuleAccess: vi.fn(async () => ({ allowed: true, status: 'ON', reason: 'OK' })),
+  assertModuleAccess: vi.fn(async () => undefined),
+}));
 vi.mock('@/lib/tenant', () => ({
   requireTenantPage: async () => ({}),
 }));
