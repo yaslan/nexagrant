@@ -5,7 +5,7 @@ import { requireTenantAction } from '@/lib/tenant';
 import { assertModuleWrite } from '@/lib/modules/access';
 import { ModuleAccessError } from '@/lib/modules/access-error';
 import { assertModuleWriteForTenant } from '@/lib/modules/tenant-access';
-import type { SessionViewer } from '@/lib/modules/state-machine';
+import type { PartnerLinkViewer } from '@/lib/modules/state-machine';
 import { assertTenantWritable, PilotExpiredError } from '@/lib/billing/pilot';
 import { revalidatePath } from 'next/cache';
 import { hashSecretToken, secretTokenMatches } from '@/lib/secret-token';
@@ -594,7 +594,14 @@ export async function addWorkPackage(
  * deliberately narrow — token only, Part A only, budget lines only.
  */
 /** The partner is not a member of the tenant: no role, not staff. Used only for the module status read. */
-const PARTNER_VIEWER: SessionViewer = { role: 'PARTNER', isPlatformAdmin: false };
+// NG-675 (review 4, bulgu 1): the token link is the partner's authority, so the status
+// gate opens PILOT for it (state-machine.ts PartnerLinkViewer). No manager role is given.
+const PARTNER_VIEWER: PartnerLinkViewer = {
+  kind: 'partner-link',
+  role: 'PARTNER',
+  isPlatformAdmin: false,
+  isPartnerLink: true,
+};
 
 export async function addBudgetLineByToken(
   magicToken: string,

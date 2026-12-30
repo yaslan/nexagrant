@@ -48,9 +48,11 @@ export async function generateStandardDoc(
   opportunityId: string,
   requestedKind: FollowupDocKind
 ) {
+  // Role first (NG-675 review 4, bulgu 3), then the module gate, then the kind check.
+  // NG-675: the document is written as a FollowupDoc row, so a read-only plan is refused too.
+  const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
   // Module gate: refuse before any side effect — an LLM call writes AiUsageLog
   // and debits CreditLedger, so a closed module checked later still costs credits.
-  // NG-675: the document is written as a FollowupDoc row, so a read-only plan is refused too.
   await assertModuleWrite('M10');
   // The kind is client-supplied and `FollowupDoc.kind` is free text: `"NDA "`
   // or `"nda"` was stored verbatim and then signed without the dual approval
@@ -61,7 +63,6 @@ export async function generateStandardDoc(
     throw new Error('Unknown document kind. No document was created and no credit was charged.');
   }
   const kind = parsedKind.data;
-  const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
 
   const opp = await withTenant<{ title: string } | null>(tenantId, (tx) =>
     tx.opportunity.findFirst({

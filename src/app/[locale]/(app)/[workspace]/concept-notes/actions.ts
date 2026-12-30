@@ -119,8 +119,9 @@ export async function generateSectionDraft(
   // Module gate: refuse before any side effect — an LLM call writes AiUsageLog
   // and debits CreditLedger, so a closed module checked later still costs credits.
   // NG-675: the draft is auto-saved into the ConceptNote, so a read-only plan is refused too.
-  await assertModuleWrite('M2');
+  // Role first (NG-675 review 4, bulgu 3), then the module gate, before the LLM call.
   const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
+  await assertModuleWrite('M2');
 
   // An action is a public POST, so `maxWords` can arrive as any type. Only a number
   // or digits-only text counts: `Number(true)` is 1 and `Number("1e3")` is 1000, so

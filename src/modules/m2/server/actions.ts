@@ -94,8 +94,10 @@ export async function generateConceptNoteDraft(
   // Module gate: refuse before any side effect — an LLM call writes AiUsageLog
   // and debits CreditLedger, so a closed module checked later still costs credits.
   // NG-675: the draft is saved as a ConceptNote row, so a read-only plan is refused too.
-  await assertModuleWrite('M2');
+  // NG-675 (review 4, bulgu 3): the role is checked first, so a VIEWER sees "no permission",
+  // not "module closed", whatever the module state.
   const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
+  await assertModuleWrite('M2');
 
   // NG-479: a malformed call is refused before the first lookup or model call.
   const parsed = generateConceptNoteDraftInput.safeParse({ opportunityId, templateId, inputs });
@@ -359,8 +361,9 @@ const saveConceptNoteInput = z.object({
  */
 export async function saveConceptNote(input: unknown): Promise<ConceptSaveResult> {
   // NG-675: this action writes a ConceptNote row (create or update): a read-only plan is refused.
-  await assertModuleWrite('M2');
+  // Role first (bulgu 3), then the module gate, then the input.
   const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
+  await assertModuleWrite('M2');
 
   const parsed = saveConceptNoteInput.safeParse(input);
   if (!parsed.success) return { ok: false, code: 'INVALID' };

@@ -3,6 +3,7 @@ import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { presentIds } from './helpers/teardown-guard';
+import type { PartnerLinkViewer } from '@/lib/modules/state-machine';
 
 /**
  * NG-675 / NG-673 / NG-677 — every write action of M2, M10 and M11 behind the module gate, on a real
@@ -59,6 +60,8 @@ const concept = await import('@/app/[locale]/(app)/[workspace]/concept-notes/act
 const m10 = await import('@/modules/m10/server/actions');
 const m11 = await import('@/modules/m11/server/actions');
 const partnerLink = await import('@/modules/m11/server/partner-link');
+const { ForbiddenRoleError } = await import('@/lib/tenant');
+const tenantAccess = await import('@/lib/modules/tenant-access');
 
 type Fixture = {
   tenantId: string;
@@ -79,8 +82,11 @@ const tenants: string[] = [];
 const users: string[] = [];
 let closed: Fixture;
 let open: Fixture;
+let pilot: Fixture;
+let dev: Fixture;
+let noPlan: Fixture;
 
-async function makeFixture(key: string, status: 'ON' | 'OFF', planId?: string): Promise<Fixture> {
+async function makeFixture(key: string, status: 'ON' | 'OFF' | 'PILOT' | 'DEV', planId?: string): Promise<Fixture> {
   const tenant = await admin!.tenant.create({
     data: { name: `${RUN} ${key}`, slug: `${RUN}-${key}`, country: 'TR', kind: 'ORGANIZATION' },
     select: { id: true },
@@ -153,6 +159,10 @@ async function snapshot(tenantId: string): Promise<string> {
     dualApprovalStep: await admin!.dualApprovalStep.findMany(by),
     applicationPart: await admin!.applicationPart.findMany(by),
     auditEvent: await admin!.auditEvent.findMany(by),
+    // NG-675 (review 4): a refused call must not reach the model, so it writes no usage line
+    // and debits no credit.
+    aiUsageLog: await admin!.aiUsageLog.findMany(by),
+    creditLedger: await admin!.creditLedger.findMany(by),
   };
   return JSON.stringify(rows, (_k, v) => (typeof v === 'bigint' ? v.toString() : v));
 }
@@ -201,6 +211,10 @@ beforeAll(async () => {
   // `ultra` grants M2, M10 and M11 in full: a refusal here is the module status, not the plan.
   closed = await makeFixture('closed', 'OFF', 'ultra');
   open = await makeFixture('open', 'ON', 'ultra');
+  pilot = await makeFixture('pilot', 'PILOT', 'ultra');
+  dev = await makeFixture('dev', 'DEV', 'ultra');
+  // `basic` does not grant M11: the plan-outside row of the partner table.
+  noPlan = await makeFixture('noplan', 'ON', 'basic');
   ready = true;
 });
 
@@ -265,10 +279,10 @@ describe('module closed: the write is refused and no row is added or changed', (
 });
 
 /**
- * The drafts and the concept note save of NG-675 step 2. They are not in `WRITES`: their module
- * gate runs before the role check (`assertModuleAccess` first, as their comments say), so the role
- * test would read a closed module as their first answer. Refused with the module closed, and a
- * read-only plan refuses the write too.
+ * The drafts and the concept note save of NG-675 step 2. Since review 4 (bulgu 3) their order is the
+ * same as the rest: role first, then the module gate, then the input and the model. They are checked
+ * below both ways: a closed module answers the module, a role without `edit_proposal` answers the role.
+ * A read-only plan refuses the write too.
  */
 const GATED_BY_STEP2: [string, string, (f: Fixture) => Promise<unknown>][] = [
   ['M2 saveConceptNote', 'M2', (f) => m2.saveConceptNote({ noteId: f.noteId, opportunityId: f.opportunityId, templateId: f.templateId, content: { summary: 'after' } })],
@@ -289,6 +303,24 @@ describe('module closed: the drafts and the concept note save are refused before
   }
 });
 
+describe('role first: a role without edit_proposal hears about the role, module open or closed', () => {
+  for (const [label, pick] of [
+    ['closed', () => closed],
+    ['open', () => open],
+  ] as const) {
+    for (const [name, , attempt] of GATED_BY_STEP2) {
+      test(`${name} (${label} module): ForbiddenRoleError, no row, no usage line, no credit`, async (ctx) => {
+        if (!ready) return ctx.skip(skipReason);
+        const f = pick();
+        signIn(f, 'EXPERT');
+        const before = await snapshot(f.tenantId);
+        await expect(attempt(f)).rejects.toBeInstanceOf(ForbiddenRoleError);
+        expect(await snapshot(f.tenantId)).toBe(before);
+      });
+    }
+  }
+});
+
 describe('plan read only: a write is refused, reads are not', () => {
   test('M2 writes are refused with READ_ONLY_PLAN and no row changes', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
@@ -301,6 +333,16 @@ describe('plan read only: a write is refused, reads are not', () => {
         reason: 'READ_ONLY_PLAN',
       });
       await expect(concept.saveSectionContent(open.noteId, 'summary', 'after')).rejects.toMatchObject({
+        reason: 'READ_ONLY_PLAN',
+      });
+      // NG-677: the concept-note write actions all ask `assertModuleWrite`, so a read-only plan refuses
+      // creating a note and moving a note's status too (not only the saves above).
+      await expect(concept.createConceptNote(open.opportunityId, open.templateId)).rejects.toMatchObject({
+        moduleId: 'M2',
+        reason: 'READ_ONLY_PLAN',
+      });
+      await expect(concept.updateNoteStatus(open.noteId, 'review')).rejects.toMatchObject({
+        moduleId: 'M2',
         reason: 'READ_ONLY_PLAN',
       });
       expect(await snapshot(open.tenantId)).toBe(before);
@@ -370,5 +412,97 @@ describe('module open: the write works as before', () => {
     // A fresh link: the earlier test issued one, which replaced the fixture's token hash.
     const link = await partnerLink.issuePartnerPortalLink(open.partId);
     expect(await m11.addBudgetLineByToken(link!.token, 'Ortak', 3, 1, 0, 0)).toMatchObject({ success: true });
+  });
+});
+
+/**
+ * NG-675 (review 4, bulgu 1). A partner with a valid token link writes a budget line. The token was
+ * issued by the tenant's managers, so PILOT opens for the partner link (a viewer of its own, with no
+ * manager role). Every other status and plan answer stays as it was. Each row: the real token write
+ * on a real database, and the gate's own answer for the same viewer.
+ */
+describe('partner link: the module status table, one row each (addBudgetLineByToken)', () => {
+  const partnerViewer: PartnerLinkViewer = {
+    kind: 'partner-link',
+    role: 'PARTNER',
+    isPlatformAdmin: false,
+    isPartnerLink: true,
+  };
+
+  async function budgetLines(f: Fixture): Promise<number> {
+    const row = await admin!.applicationPart.findUnique({ where: { id: f.partId }, select: { content: true } });
+    const budget = (row?.content as { budget?: unknown[] } | null)?.budget;
+    return Array.isArray(budget) ? budget.length : 0;
+  }
+
+  type Row = {
+    label: string;
+    fixture: () => Fixture;
+    allowed: boolean;
+    reason?: string;
+    readOnly?: boolean;
+  };
+  const rows: Row[] = [
+    { label: 'ON (open)', fixture: () => open, allowed: true },
+    { label: 'PILOT', fixture: () => pilot, allowed: true },
+    { label: 'OFF (closed)', fixture: () => closed, allowed: false, reason: 'MODULE_OFF' },
+    { label: 'DEV', fixture: () => dev, allowed: false, reason: 'DEV_INTERNAL_ONLY' },
+    { label: 'plan outside (basic, no M11)', fixture: () => noPlan, allowed: false, reason: 'PLAN_UPGRADE_REQUIRED' },
+    { label: 'read-only plan (ON)', fixture: () => open, allowed: true, readOnly: true },
+  ];
+
+  for (const row of rows) {
+    test(`${row.label}: the gate answers ${row.allowed ? 'allowed' : row.reason}, and the token write ${row.allowed && !row.readOnly ? 'adds one line' : 'is refused, no row changes'}`, async (ctx) => {
+      if (!ready) return ctx.skip(skipReason);
+      const f = row.fixture();
+      // A fresh link first, while the plan is not yet read-only: an earlier test may have rotated the
+      // fixture's token. Where the module refuses the issue, the fixture's own token is still valid.
+      signIn(f);
+      const issued = await partnerLink.issuePartnerPortalLink(f.partId).catch(() => null);
+      const token = typeof issued?.token === 'string' ? issued.token : f.partToken;
+      state.readOnly = row.readOnly ? ['M11'] : [];
+      try {
+        const access = await tenantAccess.checkModuleAccessForTenant(f.tenantId, 'M11', partnerViewer);
+        expect(access.allowed).toBe(row.allowed);
+        if (row.reason) expect(access.reason).toBe(row.reason);
+
+        const linesBefore = await budgetLines(f);
+        const before = await snapshot(f.tenantId);
+        if (row.readOnly) {
+          // The token write asks `assertModuleWriteForTenant`: a read-only plan refuses it there.
+          await expect(tenantAccess.assertModuleWriteForTenant(f.tenantId, 'M11', partnerViewer)).rejects.toMatchObject({
+            moduleId: 'M11',
+            reason: 'READ_ONLY_PLAN',
+          });
+          expect(access.limits?.readOnly).toBe(true);
+        }
+        const result = await m11.addBudgetLineByToken(token, 'Ortak', 3, 1, 0, 0);
+        if (row.allowed && !row.readOnly) {
+          expect(result).toMatchObject({ success: true });
+          expect(await budgetLines(f)).toBe(linesBefore + 1);
+        } else {
+          expect(result).toEqual({ success: false });
+          expect(await snapshot(f.tenantId)).toBe(before);
+        }
+      } finally {
+        state.readOnly = [];
+      }
+    });
+  }
+
+  test('yakında (COMING_SOON) module: the partner viewer is refused with COMING_SOON, PILOT does not open it', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    // M14 is a "Yakında" module: the coming-soon check runs before the status, so no ModuleState row matters.
+    const access = await tenantAccess.checkModuleAccessForTenant(open.tenantId, 'M14', partnerViewer);
+    expect(access).toMatchObject({ allowed: false, reason: 'COMING_SOON' });
+  });
+
+  test('a session that is not a manager is still refused at PILOT (PILOT_MANAGERS_ONLY): the session answer is unchanged', async (ctx) => {
+    if (!ready) return ctx.skip(skipReason);
+    const access = await tenantAccess.checkModuleAccessForTenant(pilot.tenantId, 'M11', {
+      role: 'EXPERT',
+      isPlatformAdmin: false,
+    });
+    expect(access).toMatchObject({ allowed: false, reason: 'PILOT_MANAGERS_ONLY' });
   });
 });

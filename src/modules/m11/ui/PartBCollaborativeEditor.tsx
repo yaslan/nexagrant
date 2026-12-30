@@ -41,6 +41,7 @@ import {
 import { errorMessage } from '@/lib/errors';
 import { isPilotExpired } from '@/lib/pilot-expired';
 import { isForbiddenRole } from '@/lib/forbidden-role';
+import { isModuleUnavailable } from '@/lib/module-unavailable';
 import { useNow } from '@/lib/hooks/use-now';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { useOptionalSession } from '@/lib/hooks/use-optional-session';
@@ -201,6 +202,8 @@ export function PartBCollaborativeEditor({
   // Rossi" as live co-authors of every part, in every tenant. `updatePresenceHeartbeat`
   // already returns the real, de-staled presence rows — the heartbeat below now keeps them.
   const [presenceList, setPresenceList] = useState<CollaboratorPresence[]>([]);
+  // NG-675 (review 4, bulgu 2): the refusal that stopped the heartbeat, shown as a notice.
+  const [heartbeatRefusal, setHeartbeatRefusal] = useState<unknown>(null);
 
   const [isAiGenerating, setIsAiGenerating] = useState(false);
   const [aiPromptNotes, setAiPromptNotes] = useState('');
@@ -225,6 +228,12 @@ export function PartBCollaborativeEditor({
         // beat; asking again every 20 s only fills the server log
         // (TASK-MUN4H2RL79D8B, TASK-MUN80UOUPB2A4). Other failures retry.
         if (isPilotExpired(e) || isForbiddenRole(e)) clearInterval(interval);
+        // NG-675 (review 4, bulgu 2): a closed module refuses every beat the same way. Stop
+        // the loop at the first refusal and keep the typed text; the notice is shown once.
+        if (isModuleUnavailable(e)) {
+          clearInterval(interval);
+          if (!cancelled) setHeartbeatRefusal(e);
+        }
       }
     };
     const interval = setInterval(() => void beat(), 20000);
@@ -775,6 +784,11 @@ export function PartBCollaborativeEditor({
           {actionError && (
             <p role="alert" className="bg-bad/10 border border-bad/30 rounded-xl p-4 text-sm font-semibold text-bad">
               {actionError}
+            </p>
+          )}
+          {heartbeatRefusal !== null && errorText(heartbeatRefusal, null) && (
+            <p role="status" className="bg-warn/10 border border-warn/30 rounded-xl p-4 text-sm font-semibold text-warn">
+              {errorText(heartbeatRefusal, null)}
             </p>
           )}
           <div className="bg-surface border border-border rounded-2xl p-5 shadow-xs space-y-4">

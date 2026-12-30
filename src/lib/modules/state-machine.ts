@@ -150,6 +150,22 @@ export interface SessionViewer {
   /** NexaGrant staff — the only people a `DEV` module is for. */
   isPlatformAdmin: boolean;
   isMachine?: never;
+  isPartnerLink?: never;
+}
+
+/**
+ * NG-675 (review 4, bulgu 1): a consortium partner acting on a magic-token link. The
+ * token was issued by the tenant's own managers, so the link is the authority that
+ * `PILOT` asks for — not a membership. The partner gets no manager role: `role` stays
+ * `PARTNER`, which `PILOT_ROLES` does not list. `PILOT` opens for this viewer only;
+ * `DEV`, `OFF`, `COMING_SOON`, plan and read-only refusals apply as for anyone else.
+ */
+export interface PartnerLinkViewer {
+  kind: 'partner-link';
+  role: 'PARTNER';
+  isPlatformAdmin: false;
+  isMachine?: never;
+  isPartnerLink: true;
 }
 
 /**
@@ -168,7 +184,7 @@ export interface MachineViewer {
 }
 
 /** Who is asking: a session member or an API key. The gate's parameter type. */
-export type ModuleViewer = SessionViewer | MachineViewer;
+export type ModuleViewer = SessionViewer | MachineViewer | PartnerLinkViewer;
 
 /**
  * Why access was refused. A stable code rather than a sentence, so the UI can
@@ -229,7 +245,7 @@ export function canAccessStatus(
     case 'ON':
       return { allowed: true };
     case 'PILOT':
-      return viewer.isPlatformAdmin || viewer.isMachine === true || PILOT_ROLES.includes(viewer.role)
+      return viewer.isPlatformAdmin || viewer.isMachine === true || viewer.isPartnerLink === true || PILOT_ROLES.includes(viewer.role)
         ? { allowed: true }
         : { allowed: false, reason: 'PILOT_MANAGERS_ONLY' };
     case 'DEV':
