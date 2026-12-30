@@ -211,9 +211,12 @@ export function BillingClient({
                     <span className="text-sm text-muted line-through font-mono">
                       {money(list.monthlyEquivalentMinor, list.currency)}
                     </span>
-                    <span className="text-[11px] bg-accent/15 text-accent font-extrabold px-1.5 py-0.5 rounded font-mono">
-                      -{charged.percentOff}%
-                    </span>
+                    {/* NG-662: no campaign, no "-0%" badge (list price is the charge). */}
+                    {hasCampaign({ code: charged.campaignCode, percentOff: charged.percentOff }) && (
+                      <span className="text-[11px] bg-accent/15 text-accent font-extrabold px-1.5 py-0.5 rounded font-mono">
+                        -{charged.percentOff}%
+                      </span>
+                    )}
                     <span className="text-xs text-muted font-semibold">{t('perMonth')}</span>
                   </div>
                   <p className="text-[10px] font-mono text-muted">

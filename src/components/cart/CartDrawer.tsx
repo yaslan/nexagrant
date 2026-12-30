@@ -235,9 +235,12 @@ export function CartDrawer({ locale = 'tr', workspace = 'default' }: CartDrawerP
                                   line.priced.currency
                                 )}
                               </span>
-                              <span className="text-[10px] text-amber-500 dark:text-amber-400 font-bold">
-                                -{line.priced.percentOff}%
-                              </span>
+                              {/* NG-662: no campaign, no "-0%" on the line (the line is at list price). */}
+                              {hasCampaign({ code: line.priced.campaignCode, percentOff: line.priced.percentOff }) && (
+                                <span className="text-[10px] text-amber-500 dark:text-amber-400 font-bold">
+                                  -{line.priced.percentOff}%
+                                </span>
+                              )}
                             </div>
                           ) : (
                             <div className="pt-1 font-mono text-xs text-muted">{t('pricePending')}</div>

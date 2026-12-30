@@ -10,6 +10,7 @@ import PricingClient from '@/app/[locale]/(public)/pricing/PricingClient';
 import { BillingClient as SettingsBillingClient } from '@/app/[locale]/(app)/[workspace]/settings/billing/BillingClient';
 import { BillingClient as AdminBillingClient } from '@/app/[locale]/admin/billing/client';
 import { DiscountTier, NO_DISCOUNT_TIER, findTierByCode } from '@/lib/billing/catalog';
+import { type StorefrontPlan, type StorefrontPlanCards, priceStorefront } from '@/lib/billing/storefront';
 
 /**
  * NG-662 (madde 2): the three screens that showed the raw "NONE" tier outside the cart.
@@ -48,7 +49,7 @@ function pricing(activeTier: DiscountTier) {
   );
 }
 
-function settingsBilling(activeTier: DiscountTier) {
+function settingsBilling(activeTier: DiscountTier, cards: StorefrontPlanCards[] = []) {
   return withIntl(
     <SettingsBillingClient
       workspace="demo"
@@ -71,14 +72,14 @@ function settingsBilling(activeTier: DiscountTier) {
       invoices={[]}
       invoicesMeasured={true}
       buyerIdentity={null}
-      plans={[]}
-      plansMeasured={false}
+      plans={cards}
+      plansMeasured={cards.length > 0}
       pilot={null}
     />
   );
 }
 
-function adminBilling(activeTier: DiscountTier) {
+function adminBilling(activeTier: DiscountTier, cards: StorefrontPlanCards[] = []) {
   return withIntl(
     <AdminBillingClient
       locale="tr"
@@ -86,11 +87,60 @@ function adminBilling(activeTier: DiscountTier) {
       currentPlanId="pro"
       currentProvider="stripe"
       activeTier={activeTier}
-      plans={[]}
-      plansMeasured={false}
+      plans={cards}
+      plansMeasured={cards.length > 0}
     />
   );
 }
+
+const PRO_PLAN: StorefrontPlan = {
+  planId: 'pro',
+  sku: 'plan-pro',
+  name: 'Pro',
+  visibility: 'public',
+  versionId: 'pv-pro-1',
+  version: 1,
+  currency: 'EUR',
+  monthlyListMinor: 4900,
+  yearlyListMinor: 49000,
+  seats: 5,
+  workspaces: 1,
+  aiCreditsMonthly: 100,
+  modules: [],
+  features: [],
+};
+
+/** One pro card priced under `activeTier`, with the list price under NO_DISCOUNT_TIER (as the server does). */
+function pricingWithPlanCard(activeTier: DiscountTier) {
+  return withIntl(
+    <PricingClient
+      locale="tr"
+      activeTier={activeTier}
+      lifetimeScarcity={{ state: 'unknown' } as never}
+      plans={priceStorefront([PRO_PLAN], activeTier, NO_DISCOUNT_TIER)}
+      tierSchedule={[]}
+      plansMeasured={true}
+    />
+  );
+}
+
+describe('plan card coupon bar: no campaign hides "Kupon:" and the -0% badge (NG-662)', () => {
+  test('no campaign: the card renders, but no "Kupon:" bar and no "-0%" badge', () => {
+    render(pricingWithPlanCard(NO_DISCOUNT_TIER));
+
+    expect(screen.getByTestId('plan-card-pro')).toBeTruthy();
+    expect(screen.queryByText(/Kupon:/)).toBeNull();
+    expect(screen.queryByText(/indirimli yenileme/)).toBeNull();
+    expect(screen.queryByText('-0%')).toBeNull();
+  });
+
+  test('campaign running: the coupon bar names the code and its renewal rate', () => {
+    render(pricingWithPlanCard(ILK5));
+
+    expect(screen.getByText(`Kupon: ${ILK5.code}`)).toBeTruthy();
+    expect(screen.getByText(`%${ILK5.percentOff} indirimli yenileme`)).toBeTruthy();
+  });
+});
 
 describe('pricing page: no campaign hides the code box and the NONE discount line (NG-662)', () => {
   test('no campaign: no active-code box, no copy button, no "%0 indirim" line; the tier.NONE label stays', () => {
@@ -110,6 +160,36 @@ describe('pricing page: no campaign hides the code box and the NONE discount lin
     expect(screen.getByText('Aktif kupon:')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Kodu kopyala' })).toBeTruthy();
     expect(screen.getByText(new RegExp(`indirim uygulanıyor \\(${ILK5.code}\\)`))).toBeTruthy();
+  });
+});
+
+describe('billing settings plan card: no campaign hides the -0% badge (NG-662)', () => {
+  test('no campaign: the plan card renders with its list price and no "-0%" badge', () => {
+    render(settingsBilling(NO_DISCOUNT_TIER, priceStorefront([PRO_PLAN], NO_DISCOUNT_TIER, NO_DISCOUNT_TIER)));
+
+    expect(screen.getByTestId('settings-plan-price-pro')).toBeTruthy();
+    expect(screen.queryByText('-0%')).toBeNull();
+  });
+
+  test('campaign running: the plan card shows the campaign badge (-70%)', () => {
+    render(settingsBilling(ILK5, priceStorefront([PRO_PLAN], ILK5, NO_DISCOUNT_TIER)));
+
+    expect(screen.getByText(`-${ILK5.percentOff}%`)).toBeTruthy();
+  });
+});
+
+describe('admin billing plan card: no campaign hides the -0% badge (NG-662)', () => {
+  test('no campaign: the plan card renders with no "-0%" badge', () => {
+    render(adminBilling(NO_DISCOUNT_TIER, priceStorefront([PRO_PLAN], NO_DISCOUNT_TIER, NO_DISCOUNT_TIER)));
+
+    expect(screen.getByTestId('admin-plan-price-pro')).toBeTruthy();
+    expect(screen.queryByText('-0%')).toBeNull();
+  });
+
+  test('campaign running: the plan card shows the campaign badge (-70%)', () => {
+    render(adminBilling(ILK5, priceStorefront([PRO_PLAN], ILK5, NO_DISCOUNT_TIER)));
+
+    expect(screen.getByText(`-${ILK5.percentOff}%`)).toBeTruthy();
   });
 });
 
