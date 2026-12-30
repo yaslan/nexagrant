@@ -6,6 +6,9 @@
 // ayrı bir parça. Her parça kendi sunucusunu, veritabanını, posta kutusunu ve depolamasını alır.
 // Hiçbir test atlanmaz: sayım denetimi listelenen toplamın tam listeye eşit olmasını ve her parçanın koşan
 // sayısının listelenene eşit olmasını ister. Sıralı koşu da aynı denetimi kullanır (auditRun).
+// Dosya sonundaki atomik yazım / özel oluşturma / kayıt çözme yardımcıları (Ö-1) da burada: birim testi için.
+import fs from 'node:fs';
+import { randomBytes } from 'node:crypto';
 
 /** CI ile aynı: bu spec bir kez, kendi taze sunucusunda koşar. */
 export const HEAVY_SPEC = 'tests/e2e/guest-partner-direct-url.spec.ts';
@@ -40,6 +43,16 @@ export const LOAD_STEP_MS = 10_000;
 export const MIN_PARALLEL_PARTS = 2;
 
 /**
+ * Aynı anda açık en çok `next dev` sunucusu (ağır spec dahil). Üç sınırın en küçüğü geçerlidir: bu sabit, bellek
+ * (PER_PART_MIB) ve çekirdek (CORES_PER_SERVER). 4 parça + ağır spec = 5: kartın istediği düzen. Değer geçici;
+ * son değeri FAZ 2 ölçümü belirler (docs/GATE.md).
+ */
+export const MAX_CONCURRENT_SERVERS = 5;
+
+/** Bir eşzamanlı sunucu için en az bu kadar çekirdek. 24 çekirdekte çekirdek sınırı 6. */
+export const CORES_PER_SERVER = 4;
+
+/**
  * Orkestratörün bir parçaya geçirdiği E2E_* değişkenleri. Liste dışındaki her E2E_* değişkeni (E2E_BASE_URL,
  * E2E_SHOTS_ROOT, E2E_SERVER_DIAG_FILE, E2E_MAILPIT_URL, E2E_OUTPUT_DIR, E2E_RUNNER_PID, E2E_PORT…) çağıran
  * kabuktan düşürülür: adres ya da çıktı yolu taşıyan değişken parçaları ortak bir yere yönlendirir ya da
@@ -68,6 +81,14 @@ export function sanitizeEnv(env, passthrough = PASSTHROUGH_E2E) {
     out[key] = value;
   }
   return out;
+}
+
+/**
+ * Koşu yolunun ortamı (B-B). Sıralı yol (tek sunucu, tek veritabanı, adres çakışması yok) çağıranın E2E_* değerlerini
+ * aynen alır: E2E_MAILPIT_URL, E2E_SMTP_* gibi değerler config'e ulaşır. Parçalı yol süzer (adres çakışır).
+ */
+export function suiteEnv(processEnv, { sequential }) {
+  return sequential ? { ...processEnv } : sanitizeEnv(processEnv);
 }
 
 /**
@@ -113,6 +134,8 @@ export function capShards({
   perPartMiB = PER_PART_MIB,
   reserveMiB = RESERVE_MIB,
   maxLoadPerCpu = MAX_LOAD_PER_CPU,
+  maxConcurrent = MAX_CONCURRENT_SERVERS,
+  coresPerServer = CORES_PER_SERVER,
 }) {
   const sequential = (reason) => ({ shards: 1, reason, sequential: true });
   if (!(requested >= MIN_PARALLEL_PARTS)) return sequential(`parça sayısı ${requested}: sıralı koşu`);
@@ -121,15 +144,85 @@ export function capShards({
   if (!(perCpu <= maxLoadPerCpu)) {
     return sequential(`yük ${load1.toFixed(2)} / ${cpus} çekirdek (${perCpu.toFixed(2)} > ${maxLoadPerCpu}): sıralı koşu`);
   }
-  const concurrentByMem = Math.floor((memAvailMiB - reserveMiB) / perPartMiB);
-  const shards = Math.min(requested, concurrentByMem - extra);
+  // Eşzamanlı sunucu sayısı (ağır spec dahil): sabit, bellek ve çekirdek sınırlarının en küçüğü.
+  const limits = {
+    sabit: maxConcurrent,
+    bellek: Math.floor((memAvailMiB - reserveMiB) / perPartMiB),
+    cekirdek: cpus > 0 ? Math.floor(cpus / coresPerServer) : 0,
+  };
+  const total = Math.min(limits.sabit, limits.bellek, limits.cekirdek);
+  const binding = Object.keys(limits).find((k) => limits[k] === total) ?? 'sabit';
+  const LABEL = { sabit: 'eşzamanlı sunucu', bellek: 'bellek', cekirdek: 'çekirdek' };
+  const shards = Math.min(requested, total - extra);
   if (shards < MIN_PARALLEL_PARTS) {
     return sequential(
-      `boş bellek ${memAvailMiB} MiB: ${MIN_PARALLEL_PARTS} parça için ${reserveMiB + (MIN_PARALLEL_PARTS + extra) * perPartMiB} MiB gerekir; sıralı koşu`,
+      `${LABEL[binding]} sınırı ${total}; ${MIN_PARALLEL_PARTS} parça + ${extra} ağır spec için en az ${MIN_PARALLEL_PARTS + extra} gerekir: sıralı koşu`,
     );
   }
-  const reason = shards < requested ? `bellek sınırı: ${requested} yerine ${shards} shard` : `${shards} shard`;
+  const reason = shards < requested
+    ? `${LABEL[binding]} sınırı: ${requested} yerine ${shards} shard`
+    : `${shards} shard`;
   return { shards, reason, sequential: false };
+}
+
+/** Çağıran ortamda parçaya geçmeyecek (süzülen) E2E_* değişkenlerinin ADLARI. Değerleri döndürülmez, loglanmaz. */
+export function droppedE2eNames(env, passthrough = PASSTHROUGH_E2E) {
+  return Object.keys(env)
+    .filter((k) => k.startsWith('E2E_') && !passthrough.includes(k))
+    .sort();
+}
+
+/**
+ * Süreç tablosuna göre hâlâ canlı üyesi olan süreç grupları (pgid). Lider çıkmış ama torunu yaşayan grup kalır;
+ * üyesi kalmamış grup düşer. Böylece bitmiş bir grubun pid'i yeniden kullanılıp ilgisiz bir grubu öldürmez (Ö-2).
+ */
+export function liveGroups(groupIds, table) {
+  const live = new Set();
+  for (const r of table) if (!r.zombie && groupIds.has(r.pgid)) live.add(r.pgid);
+  return live;
+}
+
+/** Parçanın Next tip yolu: Next'in `getTypeDefinitionGlobPatterns` ile aynı biçim (dev ve build). */
+export function tsconfigGlobs(distDir) {
+  const d = distDir.replaceAll('\\', '/');
+  return [`${d}/types/**/*.ts`, `${d}/dev/types/**/*.ts`];
+}
+
+/**
+ * tsconfig.json metnine `include` girdileri ekler (yalnız eksik olanlar), metnin geri kalanına dokunmadan.
+ * Ekleme `"include": [` satırının hemen altına yapılır. Dönüş: yeni metin ve eklenen satırların TAM metni (geri
+ * almak için kullanılır). Bu ekleme, Next'in parça başına tsconfig'i yeniden yazmasını engeller (B-A: yazı yok,
+ * yarış yok). Çapa yoksa hata: betik tsconfig'i anlamadan dokunmaz.
+ */
+export function planTsconfigInsert(text, globs) {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const lines = text.split(/\r?\n/);
+  const anchor = lines.findIndex((l) => /^\s*"include"\s*:\s*\[\s*$/.test(l));
+  if (anchor < 0) throw new Error('tsconfig.json: "include" dizisi bulunamadı; parçalı koşu tsconfig\'e dokunmadan durur');
+  const missing = globs.filter((g) => !text.includes(`"${g}"`));
+  const inserted = missing.map((g) => `    "${g}",`);
+  if (inserted.length === 0) return { text, inserted };
+  lines.splice(anchor + 1, 0, ...inserted);
+  return { text: lines.join(eol), inserted };
+}
+
+/**
+ * Koşunun eklediği satırları (tam metin) tsconfig metninden siler; her satır en çok bir kez. Kullanıcının eklediği
+ * ya da değiştirdiği diğer satırlara dokunmaz. Dönüş: yeni metin ve bulunamayan (elle silinmiş) satır sayısı.
+ */
+export function removeTsconfigLines(text, insertedLines) {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const lines = text.split(/\r?\n/);
+  let missing = 0;
+  for (const want of insertedLines) {
+    const i = lines.indexOf(want);
+    if (i < 0) {
+      missing += 1;
+      continue;
+    }
+    lines.splice(i, 1);
+  }
+  return { text: lines.join(eol), missing };
 }
 
 /**
@@ -248,3 +341,52 @@ export function timingSlack(load1, cpus) {
   const r = 2 * (load1 / cpus);
   return r <= 1 ? 1 : Math.ceil(r);
 }
+
+/**
+ * Sahip kaydı metninden kaydı çözer. Boş, bozuk ya da pid'siz kayıt "kayıt yok" DEĞİLDİR: hata fırlatır (Ö-1).
+ * Kullanıcıya ne yapacağını söyler; kalıntı varsa temizlenmemiş olabilir.
+ */
+export function parseOwnerRecord(text, file = 'owner.json') {
+  let rec = null;
+  try {
+    rec = JSON.parse(text);
+  } catch {
+    rec = null;
+  }
+  if (!rec || !(Number(rec.pid) > 0)) {
+    throw new Error(`${file} okunamıyor (bozuk ya da yarım yazılmış). Koşu durdu, hiçbir şeye dokunmadı. Bu dosya ölmüş bir koşunun kaydıysa: ps -Eww -axo pid,command ile E2E_PARTS_OWNER=<pid> süreçlerini bulup kill edin, konteynerleri (docker ps -a) elle kaldırın, sonra dosyayı silip yeniden koşun.`);
+  }
+  return rec;
+}
+
+/** Geçici dosya adı: pid ve rastgele parça; aynı anda iki yazıcı çakışmasın. */
+function tmpName(file) {
+  return `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+}
+
+/** Metni atomik yazar: önce geçici dosya, sonra rename. Okuyan yarım dosya görmez (Ö-1). */
+export function writeFileAtomic(file, text) {
+  const tmp = tmpName(file);
+  try {
+    fs.writeFileSync(tmp, text);
+    fs.renameSync(tmp, file);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+/**
+ * Dosyayı ÖZEL oluşturur: tam içerikli geçici dosya, sonra hard link. Hedef varsa link EEXIST verir (hata fırlatır)
+ * ve hedef değişmez. İki orkestratör aynı anda başlarsa yalnız biri kazanır; kayıt ya hiç yoktur ya da tam içeriğiyle
+ * vardır (Ö-1).
+ */
+export function createExclusive(file, text) {
+  const tmp = tmpName(file);
+  fs.writeFileSync(tmp, text);
+  try {
+    fs.linkSync(tmp, file);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+

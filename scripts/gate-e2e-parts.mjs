@@ -32,13 +32,22 @@ import {
   capShards,
   classifyPart,
   countListed,
+  createExclusive,
+  droppedE2eNames,
   hasOwnerTag,
   keepNonEmptyParts,
+  liveGroups,
   ownerVerdict,
+  parseOwnerRecord,
+  planTsconfigInsert,
+  removeTsconfigLines,
   sanitizeEnv,
   settleLoad,
   staleContainers,
+  suiteEnv,
   timingSlack,
+  tsconfigGlobs,
+  writeFileAtomic,
 } from './gate-e2e-parts-lib.mjs';
 
 const ROOT = path.join(import.meta.dirname, '..');
@@ -47,6 +56,8 @@ const OWNER_FILE = path.join(WORK, 'owner.json');
 const OWNER_PID = process.pid;
 const IS_WIN = process.platform === 'win32';
 const DB_NAME = 'fabrika_gate';
+// Parçanın Next distDir'i (ROOT'a göre, posix). tsconfig'e eklenen `types` glob'ları bu yoldan türer.
+const partDistDir = (name) => path.posix.join('.e2e-parts', name, 'next');
 // CI ile aynı görüntüler; MinIO ve mailpit digest ile sabitlenmiş (ci.yml).
 const PG_IMAGE = 'pgvector/pgvector:pg16';
 const MAILPIT_IMAGE = 'axllent/mailpit@sha256:ed9b00c609e77e99c79b93f1178255ebc271868920f2c69a8d166bd5634ed10d';
@@ -64,9 +75,12 @@ const children = new Set();
 const groups = new Set();
 const containers = new Set();
 let shuttingDown = null;
-let tsconfigWasClean = true;
-// Yalnız bu koşu sahip kaydını yazıp başladıysa temizlik yapılır. Reddedilen (canlı sahibi olan) koşu başka
-// koşunun tsconfig'ine ve kaydına dokunmaz.
+// Bu koşunun tsconfig.json'a eklediği `include` satırları (tam metin). Yalnız bunlar geri alınır (B-A).
+let tsconfigInserted = [];
+// Bu koşunun sahip kaydı (owner.json). Her değişiklikte atomik yeniden yazılır (Ö-1).
+let ownerRecord = null;
+// Yalnız bu koşu sahip kaydını kendi adıyla oluşturup başladıysa temizlik yapılır. Reddedilen koşu başka koşunun
+// tsconfig'ine, kaydına ve dizinine dokunmaz.
 let runStarted = false;
 
 const log = (msg) => console.log(`${new Date().toISOString()} [e2e-parts] ${msg}`);
@@ -209,10 +223,7 @@ async function stopTree(firstSignal) {
     }
     for (const t of taggedPids(OWNER_PID) ?? []) members.add(t);
     members.delete(process.pid);
-    for (const g of [...groups]) {
-      const gAlive = table ? table.some((r) => r.pgid === g) : groupAlive(g);
-      if (!gAlive) groups.delete(g);
-    }
+    pruneGroups(table);
     const survivors = [...members].filter((p) => (alive ? alive.has(p) : pidAlive(p)));
     if (survivors.length === 0 && groups.size === 0) return { ok: true, left: [] };
     if (Date.now() - started > KILL_DEADLINE_MS) return { ok: false, left: survivors, groups: [...groups] };
@@ -248,6 +259,19 @@ function groupAlive(g) {
   }
 }
 
+/**
+ * Yaşayan üyesi kalmayan süreç gruplarını düşürür (Ö-2). Torunu yaşayan grup kalır: temizlik onu hâlâ öldürmelidir.
+ * Süreç tablosu yoksa (Windows) kill(-g, 0) ile sınanır.
+ */
+function pruneGroups(table) {
+  if (table) {
+    const live = liveGroups(groups, table);
+    for (const g of [...groups]) if (!live.has(g)) groups.delete(g);
+    return;
+  }
+  for (const g of [...groups]) if (!groupAlive(g)) groups.delete(g);
+}
+
 function safeKill(target, sig) {
   try {
     process.kill(target, sig);
@@ -269,6 +293,8 @@ function runLogged(cmd, args, { env, logFile }) {
       if (done) return;
       done = true;
       children.delete(child);
+      // Ö-2: çocuk çıktı; grubunda yaşayan üye kalmadıysa grup kimliği düşer (pid yeniden kullanılmasın).
+      if (!IS_WIN) pruneGroups(psTable());
       fs.closeSync(out);
       resolve(res);
     };
@@ -340,7 +366,7 @@ function partEnv({ name, e2ePort, pgPort, smtpPort, mailHttp, minioPort }) {
     E2E_OUTPUT_DIR: path.join(dir, 'results'),
     // Ekran görüntüleri parçaya özel: varsayılan `test-artifacts` tek bir paylaşımlı dizin olurdu.
     E2E_SHOTS_ROOT: path.join(dir, 'shots'),
-    E2E_DIST_DIR: path.posix.join('.e2e-parts', name, 'next'),
+    E2E_DIST_DIR: partDistDir(name),
     R2_ACCOUNT_ID: 'ci-minio',
     R2_ENDPOINT: minio,
     R2_ACCESS_KEY_ID: 'minioadmin',
@@ -406,14 +432,14 @@ async function runPart(part, specs, ports) {
 /**
  * Sıralı koşu: tek `playwright test`. `fullListed` koşudan ÖNCE --list ile alınmıştır; aynı denetim (auditRun)
  * koşunun raporunu bu sayıyla karşılaştırır: rapor yoksa ya da koşan ≠ listelenen ise kırmızı.
- * Ortam parça yolu gibi süzülür; gate'in seçtiği E2E_PORT (gate-lock) korunur.
+ * Ortam süzülmez (B-B): tek sunucu, tek veritabanı, adres çakışması yok; çağıranın E2E_MAILPIT_URL, E2E_SMTP_*
+ * gibi değerleri aynen geçer. Süzme yalnız parçalar içindir (partEnv).
  */
 async function runSequential(specs, fullListed) {
   const dir = path.join(WORK, 'seq');
   fs.mkdirSync(dir, { recursive: true });
   const env = {
-    ...sanitizeEnv(process.env),
-    ...(process.env.E2E_PORT ? { E2E_PORT: process.env.E2E_PORT } : {}),
+    ...suiteEnv(process.env, { sequential: true }),
     PLAYWRIGHT_JSON_OUTPUT_NAME: path.join(dir, 'report.json'),
   };
   const logFile = path.join(dir, 'run.log');
@@ -427,24 +453,72 @@ async function runSequential(specs, fullListed) {
   };
 }
 
-function tsconfigDirty() {
-  return spawnSync('git', ['diff', '--quiet', '--', 'tsconfig.json'], { cwd: ROOT }).status !== 0;
+const TSCONFIG = path.join(ROOT, 'tsconfig.json');
+
+/**
+ * tsconfig.json'dan YALNIZ bu koşunun eklediği satırları siler (B-A). Kullanıcının koşu öncesi ya da sırasında yaptığı
+ * diğer düzenlemeler kalır. Elle silinmiş satır varsa uyarır, ona dokunmaz.
+ */
+function revertTsconfig(lines, reason) {
+  if (!lines || lines.length === 0) return;
+  const text = fs.readFileSync(TSCONFIG, 'utf8');
+  const { text: next, missing } = removeTsconfigLines(text, lines);
+  if (next !== text) writeFileAtomic(TSCONFIG, next);
+  if (missing) log(`UYARI: tsconfig.json'da koşunun eklediği ${missing} include satırı yok (elle değişmiş); onlara dokunulmadı`);
+  log(`tsconfig.json: koşunun eklediği ${lines.length - missing} include satırı kaldırıldı (${reason}); kullanıcı düzenlemeleri korundu`);
 }
 
-/** Koşu öncesi tsconfig temizse ve şimdi kirliyse (next dev yeniden yazdı) geri alır; koşu öncesi kirliyse dokunmaz. */
 function restoreTsconfig(reason) {
-  if (!tsconfigWasClean || !tsconfigDirty()) return;
-  spawnSync('git', ['checkout', '--', 'tsconfig.json'], { cwd: ROOT });
-  log(`tsconfig.json geri alındı (${reason}; next dev yeniden yazmıştı)`);
+  revertTsconfig(tsconfigInserted, reason);
+  tsconfigInserted = [];
 }
 
+/**
+ * tsconfig.json'u TEK yazıcı olarak hazırlar (B-A): parçaların distDir'lerinin `types` glob'larını ekler. Ekleme önce
+ * sahip kaydına yazılır (koşu ölse de geri alınabilsin), sonra dosyaya. Böylece parçalar Next'in yeniden yazmasını
+ * görmez ve eşzamanlı yazma yarışı olmaz.
+ */
+function prepareTsconfig(distDirs) {
+  const text = fs.readFileSync(TSCONFIG, 'utf8');
+  const { text: next, inserted } = planTsconfigInsert(text, distDirs.flatMap(tsconfigGlobs));
+  if (inserted.length === 0) {
+    log('tsconfig.json: include girdileri zaten tam; dokunulmadı');
+    return;
+  }
+  ownerRecord.tsconfigInserted = inserted;
+  saveOwner();
+  tsconfigInserted = inserted;
+  writeFileAtomic(TSCONFIG, next);
+  log(`tsconfig.json: ${inserted.length} include girdisi eklendi (parçalar tsconfig'e yazmaz)`);
+}
+
+/** Sahip kaydını atomik yeniden yazar (Ö-1). */
+function saveOwner() {
+  writeFileAtomic(OWNER_FILE, JSON.stringify(ownerRecord, null, 2));
+}
+
+/**
+ * Kayıt yoksa null. Varsa ama okunamıyorsa (bozuk ya da yarım) DURUR: "kayıt yok" sayılmaz, çünkü kalıntı varsa
+ * temizlenmemiş olur (Ö-1). Kullanıcıya ne yapacağını söyler.
+ */
 function readOwner() {
-  return readJson(OWNER_FILE);
+  if (!fs.existsSync(OWNER_FILE)) return null;
+  return parseOwnerRecord(fs.readFileSync(OWNER_FILE, 'utf8'), OWNER_FILE);
 }
 
-function writeOwner(extra) {
-  fs.mkdirSync(WORK, { recursive: true });
-  fs.writeFileSync(OWNER_FILE, JSON.stringify({ pid: OWNER_PID, startedAt: new Date().toISOString(), tsconfigWasClean, ...extra }, null, 2));
+/**
+ * Sahip kaydını ÖZEL oluşturur (Ö-1): tam içerikli geçici dosya, sonra hard link. Link var olan dosyada EEXIST verir:
+ * iki orkestratör aynı anda başlarsa yalnız biri kazanır, öteki hiçbir şeye dokunmadan durur. Atomik: kayıt ya hiç
+ * yoktur ya da tam içeriğiyle vardır.
+ */
+function createOwnerExclusive(record) {
+  try {
+    createExclusive(OWNER_FILE, JSON.stringify(record, null, 2));
+  } catch (err) {
+    if (err.code === 'EEXIST') throw new Error('aynı anda başka bir parçalı e2e koşusu başladı; bu koşu başlamadı, hiçbir şeye dokunmadı');
+    throw err;
+  }
+  ownerRecord = record;
 }
 
 /**
@@ -454,12 +528,6 @@ function writeOwner(extra) {
  */
 async function clearPrevious(prior) {
   const ownerPid = Number(prior.pid);
-  const ps = spawnSync('ps', ['-p', String(ownerPid), '-o', 'command='], { encoding: 'utf8' });
-  const cmd = (ps.stdout ?? '').trim();
-  const verdict = ownerVerdict({ hasRecord: true, ownerAlive: cmd.length > 0, ownerIsGate: cmd.includes('gate-e2e-parts') });
-  if (verdict === 'live') {
-    throw new Error(`bu ağaçta başka bir parçalı e2e koşusu sürüyor (pid ${ownerPid}); bu koşu başlamadı, hiçbir şeye dokunmadı. Onu bekleyin ya da kendi kararınızla durdurun: kill ${ownerPid}`);
-  }
   const names = docker(['ps', '-a', '--format', '{{.Names}}']).stdout.split('\n').map((s) => s.trim()).filter(Boolean);
   const stale = staleContainers(names, ownerPid);
   for (const n of stale) docker(['rm', '-f', n]);
@@ -472,9 +540,10 @@ async function clearPrevious(prior) {
     await sleep(3000);
     for (const p of taggedPids(ownerPid) ?? []) safeKill(p, 'SIGKILL');
   }
-  if (prior.tsconfigWasClean === true && tsconfigDirty()) {
-    spawnSync('git', ['checkout', '--', 'tsconfig.json'], { cwd: ROOT });
-    log('önceki koşunun tsconfig.json değişikliği geri alındı');
+  if (Array.isArray(prior.tsconfigInserted)) {
+    revertTsconfig(prior.tsconfigInserted, `ölmüş koşu ${ownerPid}`);
+  } else {
+    log(`UYARI: kayıt eski biçimde (tsconfig satırları kayıtlı değil); tsconfig.json'ı elle kontrol edin: git diff -- tsconfig.json`);
   }
   log(`ölmüş önceki koşunun (pid ${ownerPid}) kalıntısı temizlendi: ${stale.length} konteyner, ${tagged.length} süreç`);
 }
@@ -508,23 +577,40 @@ async function main() {
   const requested = Number(process.env.E2E_PARTS ?? DEFAULT_SHARDS);
   if (!Number.isInteger(requested) || requested < 1) throw new Error(`E2E_PARTS geçersiz: ${process.env.E2E_PARTS}`);
   const keep = process.env.E2E_PARTS_KEEP === '1';
-  // S-3: aynı ağaçta ikinci orkestratör, ilkinin dizinini silmeden durur; ölmüş sahibin kalıntısını temizler.
-  const prior = readOwner();
-  if (prior) await clearPrevious(prior);
-  // Bayrak kalıntı temizliğinden SONRA ölçülür: ölmüş koşunun kirli tsconfig'i geri alındıysa bu koşu temiz başlamıştır.
-  tsconfigWasClean = !tsconfigDirty();
-  fs.rmSync(WORK, { recursive: true, force: true });
   fs.mkdirSync(WORK, { recursive: true });
-  writeOwner({ specs, requested });
+  // S-3 / Ö-1: önceki kaydı oku (bozuksa dur). Canlı sahibi varsa dur. Ölmüşse kaydı önce yeniden adlandırarak
+  // SAHİPLENİR: iki orkestratör aynı kalıntıyı temizlemeye kalkarsa yalnız biri kazanır.
+  const prior = readOwner();
+  if (prior) {
+    const ps = spawnSync('ps', ['-p', String(Number(prior.pid)), '-o', 'command='], { encoding: 'utf8' });
+    const cmd = (ps.stdout ?? '').trim();
+    if (ownerVerdict({ hasRecord: true, ownerAlive: cmd.length > 0, ownerIsGate: cmd.includes('gate-e2e-parts') }) === 'live') {
+      throw new Error(`bu ağaçta başka bir parçalı e2e koşusu sürüyor (pid ${prior.pid}); bu koşu başlamadı, hiçbir şeye dokunmadı. Onu bekleyin ya da kendi kararınızla durdurun: kill ${prior.pid}`);
+    }
+    const claimed = `${OWNER_FILE}.stale-${OWNER_PID}`;
+    try {
+      fs.renameSync(OWNER_FILE, claimed);
+    } catch (err) {
+      if (err.code === 'ENOENT') throw new Error('önceki kalıntıyı başka bir koşu sahiplendi; bu koşu başlamadı, hiçbir şeye dokunmadı');
+      throw err;
+    }
+    try {
+      await clearPrevious(prior);
+    } catch (err) {
+      fs.renameSync(claimed, OWNER_FILE); // kaydı geri koy: sonraki koşu yine görür
+      throw err;
+    }
+    fs.rmSync(claimed, { force: true });
+  }
+  // Kendi kaydını özel oluşturur (varsa EEXIST: başka biri önce davrandı, dur). Yalnız bundan sonra dizini temizler.
+  createOwnerExclusive({ pid: OWNER_PID, startedAt: new Date().toISOString(), specs, requested, tsconfigInserted: [] });
   runStarted = true;
+  for (const e of fs.readdirSync(WORK)) {
+    if (e !== path.basename(OWNER_FILE)) fs.rmSync(path.join(WORK, e), { recursive: true, force: true });
+  }
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
 
-  // Listeleme: tam sayı (denetimin referansı). Sıralı yol da bunu kullanır.
-  const listDir = path.join(WORK, 'list');
-  fs.mkdirSync(listDir, { recursive: true });
-  const baseEnv = { ...sanitizeEnv(process.env), E2E_PARTS_OWNER: String(OWNER_PID) };
-  const fullListed = await listCount(specs, { env: baseEnv, dir: listDir });
   const heavyPresent = specs.length === 0 ? fs.existsSync(path.join(ROOT, HEAVY_SPEC)) : specs.includes(HEAVY_SPEC);
 
   // S-4: yük yüksekse karardan önce bir süre bekle, yeniden ölç. Hâlâ yüksekse capShards sıralıya düşürür.
@@ -540,7 +626,18 @@ async function main() {
     dockerOk: dockerReady(),
     extra: heavyPresent ? 1 : 0,
   });
+
+  // Listeleme, koşacak yolun ortamıyla yapılır (B-B): sıralı yolda süzülmez, parçalı yolda süzülür.
+  const listDir = path.join(WORK, 'list');
+  fs.mkdirSync(listDir, { recursive: true });
+  const listEnv = { ...suiteEnv(process.env, { sequential: cap.sequential }), E2E_PARTS_OWNER: String(OWNER_PID) };
+  const fullListed = await listCount(specs, { env: listEnv, dir: listDir });
   log(`karar: ${cap.reason}; tam liste ${fullListed} test`);
+  if (!cap.sequential) {
+    // B-B: süzülen değişkenlerin ADI loglanır, değeri asla.
+    const droppedVars = droppedE2eNames(process.env);
+    if (droppedVars.length) log(`E2E_* değişkenleri parçalara geçmedi (yalnız ad): ${droppedVars.join(' ')}`);
+  }
 
   let results;
   let partListedTotal = fullListed;
@@ -551,7 +648,7 @@ async function main() {
   } else {
     const plan = buildPartPlan({ shards: cap.shards, heavyPresent });
     for (const part of plan) {
-      part.listed = await listCount(partArgs(part, specs), { env: baseEnv, dir: path.join(WORK, part.name) });
+      part.listed = await listCount(partArgs(part, specs), { env: listEnv, dir: path.join(WORK, part.name) });
     }
     const listedAll = plan.map((p) => p.listed);
     const total = auditListing({ fullListed, partListed: listedAll });
@@ -564,6 +661,8 @@ async function main() {
     }
     const { kept, dropped } = keepNonEmptyParts(plan);
     if (dropped.length) log(`boş parça düşürüldü (listelenen test yok): ${dropped.map((p) => p.name).join(' ')}`);
+    // B-A: tsconfig'i tek yazıcı olarak, parçalar başlamadan önce hazırla.
+    prepareTsconfig(kept.map((p) => partDistDir(p.name)));
     // Portlar: her parça kendi boş portunu alır (sırayla, çakışmasız).
     let cursor = Number(process.env.E2E_PORT) || 3400;
     const ports = [];
