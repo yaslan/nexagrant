@@ -32,9 +32,10 @@ export function rateLimited(retryAfter: number): NextResponse {
 
 /**
  * NG-667: the queue has no free place. Sent before the call list is read; the caller gives back the per-minute
- * allowance it took. Retry-After: the measured drain of a full queue is a few seconds (docs/agent-results/NG-667-coe-gnd.md).
+ * allowance it took. Retry-After: the slowest request of a full queue (450 concurrent round) took 6195 ms to
+ * answer, so 7 s covers the measured drain (docs/agent-results/NG-667-coe-gnd-2.md).
  */
-export const OVERLOADED_RETRY_AFTER_SECONDS = 5;
+export const OVERLOADED_RETRY_AFTER_SECONDS = 7;
 
 export function overloaded(): NextResponse {
   return NextResponse.json(

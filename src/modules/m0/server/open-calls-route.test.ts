@@ -89,7 +89,7 @@ describe('GET /api/m0/open-calls under the queue bound (NG-667)', () => {
     try {
       const res = await GET(request());
       expect(res.status).toBe(503);
-      expect(res.headers.get('Retry-After')).toBe('5');
+      expect(res.headers.get('Retry-After')).toBe('7');
       await expect(res.json()).resolves.toEqual({ error: 'overloaded' });
       expect(spies.loadOpenCalls).not.toHaveBeenCalled();
     } finally {

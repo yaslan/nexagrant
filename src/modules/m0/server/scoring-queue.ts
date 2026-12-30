@@ -16,8 +16,9 @@
  */
 
 /**
- * Most requests that may hold a place at once. Chosen from the measurement in docs/agent-results/NG-667-coe-gnd.md:
- * 300 concurrent requests must all be admitted, so the bound is set above that.
+ * Most requests that may hold a place at once. Chosen from the measurement in docs/agent-results/NG-667-coe-gnd-2.md:
+ * 300 concurrent requests (3 rounds) all got 200 with 0 errors, so they must all be admitted; 450 concurrent got
+ * 400 × 200 and 50 × 503. The bound is set at 400, above 300 and at the point where the server still answered.
  */
 export const MAX_PENDING = 400;
 
