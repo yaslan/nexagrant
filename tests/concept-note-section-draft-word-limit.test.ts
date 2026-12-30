@@ -22,7 +22,16 @@ vi.mock('@/lib/ai/prompts/locale', () => ({ promptLocale: vi.fn(async () => 'en'
 vi.mock('@/lib/db', () => ({
   assertTenantScope: vi.fn(),
   prisma: {},
-  withTenant: vi.fn(async () => undefined),
+  // The note-ownership check (NG-672 S-1) and the write both run inside withTenant;
+  // the fake transaction finds the note so a valid draft reaches the model.
+  withTenant: vi.fn(async (_tenantId: string, fn: (tx: unknown) => unknown) =>
+    fn({
+      conceptNote: {
+        findFirst: vi.fn(async () => ({ id: 'note-1', content: {}, version: 1 })),
+        update: vi.fn(async () => undefined),
+      },
+    })
+  ),
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 

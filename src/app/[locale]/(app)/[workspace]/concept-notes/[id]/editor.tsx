@@ -8,6 +8,7 @@ import { EvidenceDrawer } from '@/components/evidence/EvidenceDrawer';
 import { useTranslations } from 'next-intl';
 import { errorMessage } from '@/lib/errors';
 import { invalidTemplateSectionKey } from '@/modules/m2/invalid-section';
+import { isConceptNoteNotFound } from '@/modules/m2/concept-note-not-found';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 
 interface Section {
@@ -84,9 +85,11 @@ export default function ConceptNoteEditor({
       // Production withholds a thrown action's message; the digest carries the section.
       const invalidSection = invalidTemplateSectionKey(err);
       alert(
-        invalidSection !== null
-          ? tDraft('invalidSection', { section: section.labelKey })
-          : errorText(err, () => errorMessage(err) || t('aiFailed'))
+        isConceptNoteNotFound(err)
+          ? tDraft('draftErrors.NOTE_NOT_FOUND')
+          : invalidSection !== null
+            ? tDraft('invalidSection', { section: section.labelKey })
+            : errorText(err, () => errorMessage(err) || t('aiFailed'))
       );
     } finally {
       setAiLoading(null);
