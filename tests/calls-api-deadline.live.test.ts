@@ -1,11 +1,9 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDbClient, prisma } from '@/lib/db';
 import { OPEN_ELIGIBILITY, countryEligibility } from '@/lib/adapters/schemas/common';
 import { envValue } from './helpers/dotenv';
-import { assertAppOwnerRole, skipOrFailInCi } from './helpers/live-db-role';
+import { assertAppOwnerRole, isGithubActions, skipOrFailInCi, usedDatabaseName } from './helpers/live-db-role';
 import { requireId } from './helpers/teardown-guard';
 
 /**
@@ -19,8 +17,28 @@ import { requireId } from './helpers/teardown-guard';
  * `.live`: skips locally when Postgres is unreachable, fails in CI.
  */
 
-const { authenticate } = vi.hoisted(() => ({ authenticate: vi.fn() }));
+const { authenticate, clock } = vi.hoisted(() => ({
+  authenticate: vi.fn(),
+  // jumpMs > 0 moves the fake clock forward while the route's query is running (see the queriedAt test).
+  clock: { jumpMs: 0 },
+}));
 vi.mock('@/lib/api-auth', () => ({ authenticateApiKey: authenticate }));
+
+// Wraps the real withTenant: the fake clock jumps *inside* the query, after the route took `now`.
+// A second `new Date()` read after the query would then differ from `now`, so a regression is visible.
+vi.mock('@/lib/db', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/db')>();
+  const withTenant: typeof actual.withTenant = (tenantId, callback, options) =>
+    actual.withTenant(
+      tenantId,
+      (tx) => {
+        if (clock.jumpMs !== 0) vi.setSystemTime(Date.parse('2026-12-30T12:00:00.000Z') + clock.jumpMs);
+        return callback(tx);
+      },
+      options,
+    );
+  return { ...actual, withTenant };
+});
 
 import { GET } from '@/app/api/v1/calls/route';
 
@@ -32,6 +50,13 @@ const dbReachable =
 const SUITE = 'calls api deadline live test';
 if (dbReachable) await assertAppOwnerRole(prisma, SUITE);
 else skipOrFailInCi(SUITE, 'Postgres is unreachable (`docker compose up -d`)');
+
+// B-5 (NG-660): the suite writes programme/call/topic rows. Like tests/expert-prereg-retention.live.test.ts,
+// it refuses the shared local "fabrika" database (CI runs on a throwaway database, so the guard is off there).
+const DB_NAME = dbReachable && admin ? await usedDatabaseName(prisma, admin, SUITE) : undefined;
+const SHARED = DB_NAME === 'fabrika' && !isGithubActions();
+if (SHARED) skipOrFailInCi(SUITE, 'refusing to write fixtures into the shared "fabrika" database');
+const HAS_DB = DB_NAME !== undefined && !SHARED;
 
 const db = () => admin as PrismaClient;
 
@@ -67,7 +92,7 @@ async function get(query: string): Promise<{ status: number; body: Record<string
 
 const topicIds = (body: { data?: { topicId: string }[] }) => (body.data ?? []).map((r) => r.topicId).sort();
 
-describe.skipIf(!dbReachable)('GET /api/v1/calls on the real database: deadline rule', () => {
+describe.skipIf(!HAS_DB)('GET /api/v1/calls on the real database: deadline rule', () => {
   let callId = '';
 
   beforeAll(async () => {
@@ -151,18 +176,17 @@ describe.skipIf(!dbReachable)('GET /api/v1/calls on the real database: deadline 
     expect(topicIds(de.body)).not.toContain(`${RUN}-PAST_OPEN`);
   });
 
-  it('meta.queriedAt is the same instant the route used for the deadline rule', async () => {
-    const { body } = await get('');
-    expect(body.meta?.queriedAt).toBe(NOW.toISOString());
-  });
-});
-
-describe('GET /api/v1/calls: the route reads its clock once', () => {
-  it('uses the request-time `now` for queriedAt and does not take a second clock reading', () => {
-    const src = readFileSync(resolve(__dirname, '..', 'src/app/api/v1/calls/route.ts'), 'utf8');
-    const afterNow = src.slice(src.indexOf('export async function GET'));
-    expect(afterNow).toMatch(/queriedAt:\s*now\.toISOString\(\)/);
-    const body = afterNow.slice(afterNow.indexOf('const now = new Date()') + 'const now = new Date()'.length);
-    expect(body).not.toMatch(/new Date\(\)/);
+  it('meta.queriedAt is the instant the route took before the query, even if the clock moves during it', async () => {
+    // B-2 (NG-660): the clock jumps 5 s while the query runs. queriedAt must still be the request-time `now`.
+    clock.jumpMs = 5_000;
+    try {
+      const { status, body } = await get('');
+      expect(status).toBe(200);
+      // Proof the clock really moved inside the request: a second reading would now differ from NOW.
+      expect(new Date().toISOString()).toBe(new Date(NOW.getTime() + 5_000).toISOString());
+      expect(body.meta?.queriedAt).toBe(NOW.toISOString());
+    } finally {
+      clock.jumpMs = 0;
+    }
   });
 });
