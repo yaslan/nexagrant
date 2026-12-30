@@ -197,11 +197,16 @@ function systemDbUrl(): string {
   return url;
 }
 
+/**
+ * NG-670: one system-scope pool per process in every NODE_ENV. It used to be stored only outside
+ * production, so every `withSystemScope` and every Auth.jwt membership lookup opened a new
+ * PrismaClient with its own pg pool in production (the "too many clients" and heap-out-of-memory
+ * failures of NG-667). `systemDbUrl()` runs before the client exists, so a missing or wrong-role URL
+ * throws and nothing is stored.
+ */
 export function systemDbClient(): PrismaClient {
-  if (globalForPrisma.systemPool) return globalForPrisma.systemPool;
-  const client = createDbClient(systemDbUrl(), { application_name: 'fabrika-system' });
-  if (process.env.NODE_ENV !== 'production') globalForPrisma.systemPool = client;
-  return client;
+  globalForPrisma.systemPool ??= createDbClient(systemDbUrl(), { application_name: 'fabrika-system' });
+  return globalForPrisma.systemPool;
 }
 
 /**
@@ -227,7 +232,13 @@ export function cookieConsentClient(): PrismaClient {
   return globalForPrisma.cookieConsentPool;
 }
 
-if (process.env.NODE_ENV !== 'production' && env.DATABASE_URL) globalForPrisma.prisma = prisma;
+/**
+ * NG-670: the main client is stored in every NODE_ENV. Stored only outside production, each copy of
+ * this module (a page bundle and an API bundle each carry db.ts) opened its own pool in production
+ * (16 connections under mixed load against a budget of 10). The missing-URL proxy is never stored,
+ * so the missing-URL error is raised again on every use.
+ */
+if (env.DATABASE_URL) globalForPrisma.prisma = prisma;
 
 /**
  * B-1 (TASK-MUO9IFMMVRUDJ, İNCELEME-92): the pool of {@link withTenantLockPool}.
