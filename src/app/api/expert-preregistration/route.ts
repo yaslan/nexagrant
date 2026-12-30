@@ -3,8 +3,8 @@ import { internalError } from '@/lib/api-error';
 import { clientIpFrom } from '@/lib/leads/public-lead';
 import { logger } from '@/lib/logger';
 import { registerExpertPreRegistration } from '@/lib/expert-prereg/server/register';
-
 import { refuseForeignOrigin } from '@/lib/request-origin';
+
 /**
  * FO-19 (TASK-MVBIXPP33UK1B) — POST /api/expert-preregistration. Public, no
  * session. 201 `{ok:true}` · 400 `{errors:{field:code}}` · 409

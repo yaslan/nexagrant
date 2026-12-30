@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { internalError } from '@/lib/api-error';
 import { exportUserData } from '@/actions/user/export-data';
-
 import { refuseForeignOrigin } from '@/lib/request-origin';
+
 /**
  * POST /api/user/export-data — alias of `/api/user/export`.
  *

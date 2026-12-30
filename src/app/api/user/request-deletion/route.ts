@@ -5,8 +5,8 @@ import {
   cancelAccountDeletion,
   getDeletionStatus,
 } from '@/actions/user/request-deletion';
-
 import { refuseForeignOrigin } from '@/lib/request-origin';
+
 /**
  * POST   /api/user/request-deletion — start the 30-day erasure grace period.
  * DELETE /api/user/request-deletion — cancel a pending request.

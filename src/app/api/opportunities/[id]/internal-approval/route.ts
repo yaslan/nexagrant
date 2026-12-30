@@ -4,8 +4,8 @@ import { internalError } from '@/lib/api-error';
 import { gateRecords, moduleWriteRefusal, readJson, refuse } from '@/lib/gates/records-api';
 import { getInternalApproval, InternalApprovalInputSchema, saveInternalApproval } from '@/lib/gates/readiness-records';
 import { isPresentId } from '@/lib/required-id';
-
 import { refuseForeignOrigin } from '@/lib/request-origin';
+
 /**
  * The internal approval of one opportunity (NG-34, spec §17.1).
  *

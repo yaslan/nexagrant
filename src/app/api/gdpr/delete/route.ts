@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { internalError } from '@/lib/api-error';
 import { requestAccountDeletion } from '@/actions/user/request-deletion';
-
 import { refuseForeignOrigin } from '@/lib/request-origin';
+
 /**
  * DELETE /api/gdpr/delete — legacy path kept for links published in the privacy
  * notice. It now starts the 30-day erasure grace period instead of destroying

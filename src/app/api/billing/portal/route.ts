@@ -6,8 +6,8 @@ import { Role } from '@prisma/client';
 import { can } from '@/lib/rbac';
 import { requireTenantApi } from '@/lib/tenant';
 import { publicUrl } from '@/lib/public-url';
-
 import { refuseForeignOrigin } from '@/lib/request-origin';
+
 /**
  * The roles that may manage the tenant's subscription, read from rbac.ts
  * rather than restated: `manage_billing` is the owner's alone. The list here

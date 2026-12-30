@@ -5,8 +5,8 @@ import { internalError } from '@/lib/api-error';
 import { isPresentId } from '@/lib/required-id';
 import { runEvaluation } from '@/modules/m17/server/evaluate';
 import { gateInterreg, refuse } from '@/modules/m17/server/gate';
-
 import { refuseForeignOrigin } from '@/lib/request-origin';
+
 /**
  * Runs the M17 pre-assessment of one of the caller's analyses (FO-188) — the
  * "check the project" button. Synchronous: the answer arrives with the result.

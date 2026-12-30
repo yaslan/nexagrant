@@ -12,8 +12,8 @@ import { readFirstMessageSendEnabled } from '@/lib/email/first-message-send-sett
 import { smtpMailer } from '@/lib/email/mailer';
 import { assertModuleWrite, ModuleAccessError } from '@/lib/modules/access';
 import { requireTenantApi } from '@/lib/tenant';
-
 import { refuseForeignOrigin } from '@/lib/request-origin';
+
 /**
  * NG-97 — POST /api/outreach/first-message: sends ONE approved first message to ONE candidate
  * partner. The coordinator's click on the exact draft is the approval (the body schema, in

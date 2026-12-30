@@ -1,4 +1,3 @@
-import { refuseForeignOrigin } from '@/lib/request-origin';
 /**
  * The dev stand-in for a presigned R2 PUT (TASK-MUNODY0DVDWC5).
  *
@@ -25,6 +24,7 @@ import {
   putObjectBytes,
   tenantObjectKeyOf,
 } from '@/lib/storage';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 export async function PUT(req: Request) {
   const foreignRefusal = refuseForeignOrigin(req);

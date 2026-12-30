@@ -5,8 +5,8 @@ import { recordCookieConsent } from '@/lib/cookie-consent-record';
 import { ReportLimiter } from '@/lib/csp-report';
 import { clientIpFrom, ipBucket } from '@/lib/leads/public-lead';
 import { readCappedBytes } from '@/lib/read-capped';
-
 import { refuseForeignOrigin } from '@/lib/request-origin';
+
 /**
  * NG-9 — POST /api/cookie-consent. Public, no session: the cookie banner records a saved
  * choice here (src/lib/cookie-consent.ts saveConsent). 201 `{ok:true}` · 400 · 413 · 429 · 503 (busy: the

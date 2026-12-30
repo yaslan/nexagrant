@@ -9,8 +9,8 @@ import {
   saveBudgetShare,
 } from '@/lib/gates/readiness-records';
 import { isPresentId } from '@/lib/required-id';
-
 import { refuseForeignOrigin } from '@/lib/request-origin';
+
 /**
  * The budget share range of each seat of one opportunity (NG-34, spec §12 G1).
  *

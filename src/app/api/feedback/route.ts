@@ -1,4 +1,3 @@
-import { refuseForeignOrigin } from '@/lib/request-origin';
 /**
  * POST /api/feedback — in-product beta report intake.
  *
@@ -13,6 +12,7 @@ import { z } from 'zod';
 import { auth } from '@/lib/auth';
 import { logger } from '@/lib/logger';
 import { submitFeedback, type FeedbackScreenshot } from '@/lib/feedback/submit';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 export const runtime = 'nodejs';
 

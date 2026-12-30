@@ -10,8 +10,8 @@ import {
   saveSeatReadiness,
 } from '@/lib/gates/readiness-records';
 import { isPresentId } from '@/lib/required-id';
-
 import { refuseForeignOrigin } from '@/lib/request-origin';
+
 /**
  * An organisation's G0/G1 readiness: PIC present or missing, EU Login, LEAR (NG-34).
  *

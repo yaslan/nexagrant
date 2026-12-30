@@ -9,8 +9,8 @@ import { UserWindowLimiter } from '@/lib/user-rate-limit';
 import { listItemOf, profileGate, scoreOpenCalls } from '@/modules/m0/server/call-fit';
 import { loadOpenCalls, loadTenantProfile } from '@/modules/m0/server/call-fit-data';
 import { callFitRefusal, profileRefusal, rateLimited } from '@/modules/m0/server/http';
-
 import { refuseForeignOrigin } from '@/lib/request-origin';
+
 /** Same number as the list, counted apart: opening a call does not use up the page requests. */
 const limiter = new UserWindowLimiter(30);
 

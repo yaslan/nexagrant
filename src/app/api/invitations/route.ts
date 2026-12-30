@@ -27,8 +27,8 @@ import { contactSubjectHashKey, emailOptOutSecret } from '@/lib/env';
 import { recordAlert } from '@/lib/observability/system-alert';
 import { appUrl } from '@/lib/app-url';
 import { FORBIDDEN_ROLE_DIGEST } from '@/lib/forbidden-role';
-
 import { refuseForeignOrigin } from '@/lib/request-origin';
+
 /**
  * Invites a user into the caller's own tenant.
  *

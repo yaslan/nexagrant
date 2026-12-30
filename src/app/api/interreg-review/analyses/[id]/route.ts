@@ -4,8 +4,8 @@ import { internalError } from '@/lib/api-error';
 import { isPresentId } from '@/lib/required-id';
 import { deleteAnalysis, getAnalysis } from '@/modules/m17/server/analyses';
 import { gateInterreg, refuse } from '@/modules/m17/server/gate';
-
 import { refuseForeignOrigin } from '@/lib/request-origin';
+
 /**
  * One of the caller's M17 analyses (FO-186).
  *

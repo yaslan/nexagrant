@@ -38,6 +38,11 @@ import { env } from '@/lib/env';
  *   `/api/csp-report` (browsers send CSP reports from opaque-origin documents,
  *   e.g. the sandboxed CORDIS iframe, with `Origin: null`; the report carries no
  *   authority, so refusing it would only lose the report).
+ * - Exempt by exact path: the three opt-out routes in `EMAIL_TOKEN_EXEMPT` (NG-659 L-1).
+ *   They have no session; the signed token in the request is the authority. Their
+ *   confirmation pages are `Referrer-Policy: no-referrer`, so the browser sends
+ *   `Origin: null` on the form POST and this guard would refuse every unsubscribe.
+ *   Exact paths only: a route added under /api/email/ is checked unless listed here.
  * - Read-only methods are not checked: GET/HEAD/OPTIONS do not change state here.
  */
 
@@ -46,10 +51,20 @@ export const ORIGIN_CHECKED_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT
 const EXEMPT_PREFIXES = ['/api/auth/', '/api/webhooks/'];
 const EXEMPT_EXACT = new Set(['/api/auth', '/api/webhooks', '/api/csp-report']);
 
+/**
+ * Routes that skip the guard, with the reason. Pinned by request-origin-coverage.test.ts:
+ * a route not listed here must call refuseForeignOrigin.
+ */
+export const EMAIL_TOKEN_EXEMPT: ReadonlyMap<string, string> = new Map([
+  ['/api/email/opt-out', 'signed opt-out token (t); RFC 8058 one-click POST carries no browser context'],
+  ['/api/email/resubscribe', 'signed resubscribe token (t) from the lift link'],
+  ['/api/email/resubscribe-request', 'public address form; no session, the reply never depends on the address'],
+]);
+
 export function isOriginCheckedRequest(method: string, pathname: string): boolean {
   if (!ORIGIN_CHECKED_METHODS.has(method.toUpperCase())) return false;
   if (!(pathname === '/api' || pathname.startsWith('/api/'))) return false;
-  if (EXEMPT_EXACT.has(pathname)) return false;
+  if (EXEMPT_EXACT.has(pathname) || EMAIL_TOKEN_EXEMPT.has(pathname)) return false;
   return !EXEMPT_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
