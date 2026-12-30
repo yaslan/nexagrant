@@ -168,15 +168,25 @@ test.describe('NG-675 review 5: M11 editor, release and heartbeat with the modul
     result.C_heartbeatPostsAfterNoticeSeconds = postsAfterNotice;
     expect(postsAfterNotice, 'heartbeat POSTs after the first refusal, within 50 s').toEqual([]);
 
+    // C2. The first beat after the refusal comes after the 50 s quiet window, near the 60 s poll.
+    // Measured from the notice itself: the gap must be past 50 s and within a 10 s margin of 60 s.
+    await expect
+      .poll(() => posts.some((t) => t > watchFrom), { timeout: 30_000, intervals: [500] })
+      .toBe(true);
+    const firstBeatAfterNotice = Math.min(...posts.filter((t) => t > watchFrom));
+    const firstBeatGapMs = firstBeatAfterNotice - noticeAt;
+    result.C2_firstBeatAfterNoticeSeconds = Math.round(firstBeatGapMs / 1000);
+    expect(firstBeatGapMs, 'first heartbeat POST after the refusal, measured from the notice').toBeGreaterThan(50_000);
+    expect(firstBeatGapMs, 'first heartbeat POST after the refusal, measured from the notice').toBeLessThanOrEqual(70_000);
+
     // D. Module reopened, same page: the notice clears on the next successful beat (60 s poll), and the beat resumes.
     await setM11('ON');
     await expect(heartbeatNotice).toHaveCount(0, { timeout: 75_000 });
     result.D_noticeClearedAfterSeconds = Math.round((Date.now() - noticeAt) / 1000);
-    const resumed = await page.waitForRequest(
+    // The wait itself is the check: waitForRequest rejects after 25 s if no beat resumes.
+    await page.waitForRequest(
       (req) => req.method() === 'POST' && req.headers()['next-action'] !== undefined,
       { timeout: 25_000 },
     );
-    result.D_beatResumedAfterClear = resumed.method() === 'POST';
-    expect(result.D_beatResumedAfterClear).toBe(true);
   });
 });

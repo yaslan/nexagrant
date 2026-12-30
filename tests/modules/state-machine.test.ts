@@ -197,6 +197,7 @@ describe('isOpenToTenantMembers (NG-205, SEC NG-203 D-A2)', () => {
 // the live DB test covers it only through the write path.
 describe('canAccessStatus: partner link viewer (NG-675)', () => {
   const partnerLink: PartnerLinkViewer = {
+    kind: 'partner-link',
     role: 'PARTNER',
     isPlatformAdmin: false,
     isPartnerLink: true,
