@@ -27,10 +27,18 @@ import { displayInteractionKey, scopedInteractionKey } from '@/modules/m9/server
 
 type GenerateBriefResult =
   | { success: true; brief: MeetingBriefRow; aiGenerated: boolean }
-  | { success: false; brief: null; error: 'INVALID_INTERACTION_ID' | 'BRIEF_NOT_PERSISTED' };
+  | {
+      success: false;
+      brief: null;
+      error: 'INVALID_INTERACTION_ID' | 'BRIEF_NOT_PERSISTED' | 'REQUEST_IN_PROGRESS';
+    };
 
-/** NG-679: the run in progress for each tenant-scoped client key (see generateMeetingBrief). */
-const briefsInFlight = new Map<string, Promise<GenerateBriefResult>>();
+/**
+ * NG-679: the run in progress for each tenant-scoped client key (see generateMeetingBrief). `fingerprint`
+ * is the input that shapes the brief (deal, opportunity, locale); a request with the same key and a
+ * different fingerprint is not allowed to share the answer.
+ */
+const briefsInFlight = new Map<string, { fingerprint: string; run: Promise<GenerateBriefResult> }>();
 
 export async function generateMeetingBrief({
   interactionId,
@@ -81,23 +89,32 @@ export async function generateMeetingBrief({
     );
     if (!opp) throw new Error(`Opportunity ${opportunityId} not found in this workspace.`);
   }
-  // NG-679: one model call and one credit per tenant + client key at a time. A second identical
-  // request that arrives while the first is running gets the first one's answer; it does not call
-  // the model again. Process-local: no DB connection or transaction is held across the model call,
-  // and the entry is removed when the run ends, whether it succeeded or failed.
+  // NG-679: the locale and the deal are checked for THIS request, before it can join a run in progress.
+  // Refused (module closed, role without client_pipeline_read, deal not this tenant's) before the model
+  // is paid for, like the opportunity check above. A refused request never reaches the shared run, so
+  // it can neither receive another request's answer nor hand its refusal to a request that is allowed.
+  const locale = await promptLocale();
+  let dealContext: string | null = null;
+  if (dealId !== undefined) {
+    dealContext = await dealBriefContextText(scope, dealId);
+    if (dealContext === null) throw new Error(`Deal ${dealId} not found in this workspace.`);
+  }
+
+  // NG-679: one model call and one credit per tenant + client key at a time. A second request with the
+  // same key, deal, opportunity and locale that arrives while the first is running gets the first one's
+  // answer; it does not call the model again. A request with the same key but different input is refused
+  // (REQUEST_IN_PROGRESS) before the model: it must not be answered with the other input's brief, and it
+  // must not start a second paid run under the same key. Process-local: no DB connection or transaction is
+  // held across the model call, and the entry is removed when the run ends, whether it succeeded or failed.
   const flightKey = scopedInteractionKey(tenantId, interactionId);
-  const running = briefsInFlight.get(flightKey);
-  if (running) return running;
+  const fingerprint = JSON.stringify([dealId ?? null, opportunityId ?? null, locale]);
+  const inFlight = briefsInFlight.get(flightKey);
+  if (inFlight) {
+    if (inFlight.fingerprint === fingerprint) return inFlight.run;
+    return { success: false, brief: null, error: 'REQUEST_IN_PROGRESS' as const };
+  }
 
   const run = (async () => {
-    const locale = await promptLocale();
-    // Refused (module closed, role without client_pipeline_read, deal not this tenant's) before the
-    // model is paid for, like the opportunity check above.
-    let dealContext: string | null = null;
-    if (dealId !== undefined) {
-      dealContext = await dealBriefContextText(scope, dealId);
-      if (dealContext === null) throw new Error(`Deal ${dealId} not found in this workspace.`);
-    }
     const request = separatedPrompt(
       'm9/meeting-brief',
       {},
@@ -187,11 +204,11 @@ export async function generateMeetingBrief({
       return { success: false as const, brief: null, error: 'BRIEF_NOT_PERSISTED' as const };
     }
   })();
-  briefsInFlight.set(flightKey, run);
+  briefsInFlight.set(flightKey, { fingerprint, run });
   try {
     return await run;
   } finally {
-    if (briefsInFlight.get(flightKey) === run) briefsInFlight.delete(flightKey);
+    if (briefsInFlight.get(flightKey)?.run === run) briefsInFlight.delete(flightKey);
   }
 }
 

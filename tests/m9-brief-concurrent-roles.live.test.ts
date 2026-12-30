@@ -1,0 +1,214 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { prisma } from '@/lib/db';
+import { assertAppOwnerRole, skipOrFailInCi } from './helpers/live-db-role';
+import { databaseReachable } from './helpers/database-availability';
+
+/**
+ * NG-679 (B-1, B-2, O-3) — two requests with the same client key, in the same tenant, sent at the
+ * same time, but with different roles or different deals.
+ *
+ * Before the fix the deal check (role `client_pipeline_read`, deal of this tenant) ran inside the
+ * shared run, after the second request had joined it. So:
+ *  - B-1: a request whose role may not read the deal joined an allowed run and received its brief,
+ *    deal context included;
+ *  - B-2: an allowed request joined a run that the unauthorized request had started and received
+ *    that request's `ForbiddenRoleError`.
+ * After the fix every request checks its own role and deal first; a refused request never joins a
+ * run. A request with the same key but a different deal is refused (REQUEST_IN_PROGRESS) before the
+ * model, so it is not answered with the other deal's brief and no second paid run starts.
+ *
+ * The RBAC table grants `edit_proposal` and `client_pipeline_read` to the same roles today, so no
+ * real role reaches the deal check without it. The refusal of `client_pipeline_read` is therefore
+ * simulated with a per-request flag on the scope; everything else (the deal lookup, the run, the
+ * model, the credit ledger) runs for real against the worktree database.
+ */
+
+const SUITE = 'm9 brief concurrent roles live test';
+const reachable = await databaseReachable();
+if (reachable) await assertAppOwnerRole(prisma, SUITE);
+else skipOrFailInCi(SUITE, 'Postgres is unreachable (`pnpm db:setup` on the worktree database)');
+
+type TestScope = { tenantId: string; userId: string; role: string; noPipeline: boolean };
+
+const h = vi.hoisted(() => ({
+  /** Scopes handed to the next requireTenantAction calls, in call order. */
+  scopes: [] as TestScope[],
+  calls: 0,
+  generateText: vi.fn(async (_opts: { tenantId: string }) => '### brief'),
+}));
+
+vi.mock('@/lib/tenant', async (orig) => {
+  const actual = await orig<typeof import('@/lib/tenant')>();
+  return {
+    ...actual,
+    requireTenantAction: async () => {
+      const scope = h.scopes.shift();
+      if (!scope) throw new Error('test: no scope queued for this request');
+      return scope;
+    },
+    assertTenantActionRole: (scope: TestScope, action: Parameters<typeof actual.assertTenantActionRole>[1]) => {
+      if (action === 'client_pipeline_read' && scope.noPipeline) throw new actual.ForbiddenRoleError(action);
+      actual.assertTenantActionRole(scope, action);
+    },
+  };
+});
+vi.mock('@/lib/modules/access', () => ({ assertModuleAccess: async () => undefined }));
+vi.mock('@/lib/calendar/sync', () => ({ syncMeetingBriefToCalendar: async () => undefined }));
+vi.mock('next/cache', () => ({ revalidatePath: () => undefined }));
+vi.mock('@/lib/llm', async (orig) => {
+  const actual = await orig<typeof import('@/lib/llm')>();
+  return { ...actual, generateText: h.generateText };
+});
+
+const { generateMeetingBrief } = await import('@/modules/m9/server/actions');
+const llm = await import('@/lib/llm');
+
+const RUN = `ng679r-${Date.now()}`;
+const PARTNER = `${RUN}-partner`;
+const GRANT = 1000;
+
+/** Fake model: counts the call, waits so the requests overlap, books its price like generateText. */
+h.generateText.mockImplementation(async (opts: { tenantId: string }) => {
+  h.calls += 1;
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  await prisma.$transaction(async (tx) => {
+    await llm.lockTenantCredits(tx, opts.tenantId);
+    await llm.reserveAiAction(tx, { tenantId: opts.tenantId, module: 'M9', purpose: 'meeting_brief', refId: randomUUID() });
+  });
+  return '### brief';
+});
+
+const scope = (tenantId: string, noPipeline = false): TestScope => ({
+  tenantId,
+  userId: 'user-ng679-roles',
+  role: 'WRITER',
+  noPipeline,
+});
+
+const request = (interactionId: string, dealId?: string) => ({
+  interactionId,
+  partnerName: PARTNER,
+  callTopic: 'NG-679 roles topic',
+  meetingScheduledAt: new Date('2026-10-24T12:00:00.000Z'),
+  dealId,
+});
+
+const debitsOf = (tenantId: string) =>
+  prisma.creditLedger.count({ where: { tenantId, reason: 'usage:M9', delta: { lt: 0 } } });
+
+const created: string[] = [];
+
+async function makeTenant(label: string): Promise<string> {
+  const tenant = await prisma.tenant.create({
+    data: { name: `Tenant ${label} ${RUN}`, slug: `${RUN}-${label}`, country: 'TR', orgType: 'SME' },
+  });
+  created.push(tenant.id);
+  await prisma.creditLedger.create({
+    data: { tenantId: tenant.id, delta: GRANT, reason: 'purchase', refId: `${RUN}-${label}-grant` },
+  });
+  return tenant.id;
+}
+
+async function makeDeal(tenantId: string, title: string): Promise<string> {
+  const org = await prisma.leadOrganization.create({ data: { tenantId, name: `${title} org` } });
+  const deal = await prisma.deal.create({ data: { tenantId, organizationId: org.id, title } });
+  return deal.id;
+}
+
+describe.skipIf(!reachable)('MeetingBrief: concurrent requests with different roles or deals', () => {
+  let tenantA = '';
+  let dealA = '';
+  let dealA2 = '';
+
+  beforeAll(async () => {
+    tenantA = await makeTenant('a');
+    dealA = await makeDeal(tenantA, `${RUN}-deal-1`);
+    dealA2 = await makeDeal(tenantA, `${RUN}-deal-2`);
+  });
+
+  afterAll(async () => {
+    if (!reachable || created.length === 0) return;
+    await prisma.meetingBrief.deleteMany({ where: { tenantId: { in: created } } });
+    await prisma.deal.deleteMany({ where: { tenantId: { in: created } } });
+    await prisma.leadOrganization.deleteMany({ where: { tenantId: { in: created } } });
+    await prisma.creditLedger.deleteMany({ where: { tenantId: { in: created } } });
+    await prisma.tenant.deleteMany({ where: { id: { in: created } } });
+  });
+
+  it('(a) same key, different deal, concurrent: one model call and one credit; the second is refused before the model', async () => {
+    const KEY = `int-${RUN}-a`;
+    h.calls = 0;
+    const before = await debitsOf(tenantA);
+    h.scopes.push(scope(tenantA), scope(tenantA));
+
+    const [first, second] = await Promise.all([
+      generateMeetingBrief(request(KEY, dealA)),
+      generateMeetingBrief(request(KEY, dealA2)),
+    ]);
+
+    const debits = (await debitsOf(tenantA)) - before;
+    console.info(
+      `[NG-679] (a) different deal: model calls=${h.calls} debits=${debits} ` +
+        `results=${first.success}/${second.success} second-error=${second.success ? '-' : second.error}`,
+    );
+    expect(first.success).toBe(true);
+    expect(second.success).toBe(false);
+    expect(second.brief).toBeNull();
+    expect(second.success ? '' : second.error).toBe('REQUEST_IN_PROGRESS');
+    expect(h.calls).toBe(1);
+    expect(debits).toBe(1);
+  });
+
+  it('(b) unauthorized request first, authorized second: the refusal stays with its request, the authorized one is served', async () => {
+    const KEY = `int-${RUN}-b`;
+    const tenantB = await makeTenant('b');
+    const dealB = await makeDeal(tenantB, `${RUN}-deal-b`);
+    h.calls = 0;
+    const before = await debitsOf(tenantB);
+    h.scopes.push(scope(tenantB, true), scope(tenantB));
+
+    const [refused, served] = await Promise.allSettled([
+      generateMeetingBrief(request(KEY, dealB)),
+      generateMeetingBrief(request(KEY, dealB)),
+    ]);
+
+    const debits = (await debitsOf(tenantB)) - before;
+    console.info(
+      `[NG-679] (b) unauthorized first: model calls=${h.calls} debits=${debits} ` +
+        `refused=${refused.status} served=${served.status}`,
+    );
+    expect(refused.status).toBe('rejected');
+    expect(refused.status === 'rejected' ? (refused.reason as Error).name : '').toBe('ForbiddenRoleError');
+    expect(served.status).toBe('fulfilled');
+    expect(served.status === 'fulfilled' ? served.value.success : false).toBe(true);
+    expect(h.calls).toBe(1);
+    expect(debits).toBe(1);
+  });
+
+  it('(c) authorized request first, unauthorized second: the unauthorized request gets no brief and no deal context', async () => {
+    const KEY = `int-${RUN}-c`;
+    const tenantC = await makeTenant('c');
+    const dealC = await makeDeal(tenantC, `${RUN}-deal-c`);
+    h.calls = 0;
+    const before = await debitsOf(tenantC);
+    h.scopes.push(scope(tenantC), scope(tenantC, true));
+
+    const [served, refused] = await Promise.allSettled([
+      generateMeetingBrief(request(KEY, dealC)),
+      generateMeetingBrief(request(KEY, dealC)),
+    ]);
+
+    const debits = (await debitsOf(tenantC)) - before;
+    console.info(
+      `[NG-679] (c) authorized first: model calls=${h.calls} debits=${debits} ` +
+        `served=${served.status} refused=${refused.status}`,
+    );
+    expect(served.status).toBe('fulfilled');
+    expect(served.status === 'fulfilled' ? served.value.success : false).toBe(true);
+    expect(refused.status).toBe('rejected');
+    expect(refused.status === 'rejected' ? (refused.reason as Error).name : '').toBe('ForbiddenRoleError');
+    expect(h.calls).toBe(1);
+    expect(debits).toBe(1);
+  });
+});

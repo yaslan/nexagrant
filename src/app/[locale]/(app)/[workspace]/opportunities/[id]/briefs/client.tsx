@@ -232,6 +232,12 @@ export function MeetingBriefsClient({
         opportunityId,
       });
 
+      if (!res.success && res.error === 'REQUEST_IN_PROGRESS') {
+        // Another request with the same key is still writing its brief: nothing was paid for here.
+        setGenerateError(t('generate.inProgress'));
+        return;
+      }
+
       if (!res.brief) {
         // "Succeeded" with nothing to show: the action reports this when the
         // brief was written but the DB row was not persisted. Reporting it as a
