@@ -94,6 +94,7 @@ export class EurostarsAdapter {
       deadlineAt: new Date(entry.deadlineAt).toISOString(),
       now,
       sourceUrl: entry.sourceUrl,
+      opensAt: entry.opensAt ? new Date(entry.opensAt).toISOString() : null,
     });
   }
 
@@ -103,12 +104,16 @@ export class EurostarsAdapter {
     now: Date;
     html?: string;
     sourceUrl?: string;
+    /** Manual entries only: the opening instant, or null when the notice does not give one. */
+    opensAt?: string | null;
   }): EurostarsTopic | null {
-    const { identifier, deadlineAt, now, html, sourceUrl } = args;
+    const { identifier, deadlineAt, now, html, sourceUrl, opensAt = null } = args;
 
     let status: 'FORTHCOMING' | 'OPEN' | 'CLOSED' = 'OPEN';
     if (deadlineAt) {
-      status = new Date(deadlineAt).getTime() < now.getTime() ? 'CLOSED' : 'OPEN';
+      if (new Date(deadlineAt).getTime() < now.getTime()) status = 'CLOSED';
+      else if (opensAt && new Date(opensAt).getTime() > now.getTime()) status = 'FORTHCOMING';
+      else status = 'OPEN';
     } else if (html) {
       const statusMatch = html.match(
         new RegExp(`${identifier.replace(/[-\s]/g, '[-\\s]')}[^]*?(?:open|closed|forthcoming)`, 'i')
@@ -135,7 +140,7 @@ export class EurostarsAdapter {
       isTwoStage: false,
       deadlines,
       nextDeadlineAt: deadlineAt,
-      plannedOpeningDate: null,
+      plannedOpeningDate: opensAt,
       ageInDays: computeAgeInDays(null, now),
       eligibility: {
         ...OPEN_ELIGIBILITY,

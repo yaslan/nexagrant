@@ -142,7 +142,13 @@ pnpm jobs:enqueue -- agency-monthly-report --period 2026-11   # bir işi elle ku
 - `JOBS_CRON_ENABLED` boşsa üretim dışında açıktır; `false` cron'ları kapatır, elle eklenenler yine koşar.
 - Aynı veritabanına birden çok işçi bağlanabilir; her cron tıkı yine bir kez koşar.
 - Bazı işlerin doğrudan betiği de var: `pnpm jobs:k1`, `pnpm jobs:k2 -- --month 2026-09`, `pnpm jobs:partner-search`.
-- Eurostars kaynağı engelli olduğunda (NG-652) çağrılar elle girilir: resmî duyurudan `callNumber`, `deadlineAt` (saat ve ofsetiyle, örn. `2026-09-10T14:00:00+02:00`) ve `sourceUrl` (https) ile bir JSON dizisi hazırlayın; `pnpm jobs:eurostars-manual -- --file scripts/eurostars-manual.example.json --dry-run` önce doğrular, sonra `--dry-run`'sız koşun. Dosyada tek bir hatalı kayıt varsa hiçbir şey yazılmaz.
+- Eurostars kaynağı engelli olduğunda (NG-652) çağrılar elle girilir: resmî duyurudan `callNumber`, `deadlineAt` (saat ve Brüksel'in o günkü ofsetiyle, örn. kışın `2027-03-04T14:00:00+01:00`), isteğe bağlı `opensAt` (açılış; verilmezse açılış tarihi uydurulmaz ve durum açık sayılır) ve `sourceUrl` (https) ile bir JSON dizisi hazırlayın.
+  - Varsayılan koşu deneme koşusudur: `pnpm jobs:eurostars-manual -- --file scripts/eurostars-manual.example.json`. Hedef `host:port/db` olarak basılır (parola ve kullanıcı adı basılmaz), kayıtlar UTC ve Brüksel saatiyle gösterilir, hiçbir şey yazılmaz.
+  - Yazmak için `--apply` eklenir. Yerel olmayan bir hedefe yazmak için ayrıca `--confirm-db <veritabanı-adı>` gerekir; adı yanlışsa yazmadan çıkılır.
+  - Bilinmeyen bayrak (örn. `--dryrun`) hiçbir şey yazmadan çıkış kodu 2 ile durur.
+  - Doğrulama aşamasında bir hata varsa (hatalı alan, takvimde olmayan gün, Brüksel'le uyuşmayan ofset, aynı `callNumber` iki kez) dosyanın tamamı reddedilir ve hiçbir şey yazılmaz (çıkış 1).
+  - Veritabanına yazma kayıt kayıt yapılır, tek işlem değildir: yazma sırasında hata olursa önce yazılan kayıtlar kalır, betik çıkış 1 ile hangi çağrıların yazılamadığını (`yazılamadı / kısmen yazıldı`) basar. Aynı dosyayı yeniden koşmak güvenlidir (idempotent).
+  - Elle giriş, süren Eurostars 403 uyarılarını kapatmaz; kaynak yanıt verene kadar uyarılar açık kalır.
 
 ### Elle kurulmuş fabrika-postgres'i compose'a devretme
 
