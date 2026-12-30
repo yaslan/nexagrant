@@ -130,18 +130,30 @@ test.describe('NG-675 review 5: M11 editor, release and heartbeat with the modul
       if (req.method() === 'POST' && req.headers()['next-action'] !== undefined) posts.push(Date.now());
     });
 
-    // The editor takes its identity from /api/auth/session; a lock clicked before that loads is stored
-    // under an empty id (a separate known race). Wait for the session response before clicking.
-    const sessionLoaded = page.waitForResponse((res) => res.url().includes('/api/auth/session') && res.ok());
+    // The editor takes its identity from /api/auth/session. Hold every such response (the page asks more
+    // than once) until the disabled state has been asserted: the lock button must be disabled while the
+    // identity is unknown, so no lock can be stored under an empty id (NG-675 lock-identity fix).
+    let releaseSession = (): void => undefined;
+    const sessionGate = new Promise<void>((resolve) => {
+      releaseSession = resolve;
+    });
+    await page.route('**/api/auth/session', async (route) => {
+      await sessionGate;
+      await route.continue();
+    });
     await page.goto(`/en/${ULTRA.workspaceSlug}/opportunities/${ULTRA.opportunityId}/application`);
-    await sessionLoaded;
-    await expectHydrated(page.getByRole('button', { name: 'Lock Section' }).first());
+    const lockButton = page.getByRole('button', { name: 'Lock Section' }).first();
+    await expectHydrated(lockButton);
+    await expect(lockButton, 'lock button is disabled until the identity is known').toBeDisabled();
+    releaseSession();
 
-    // A. Lock by a real click.
-    await page.getByRole('button', { name: 'Lock Section' }).first().click();
+    // A. Lock by a real click. Playwright's click waits for the button to enable once the identity arrives.
+    await lockButton.click();
     const release = page.getByRole('button', { name: 'Release Lock' }).first();
     await expect(release).toBeVisible({ timeout: 10_000 });
-    const lockedNow = (await storedLocks(partId)).find((s) => s.lockedBy === ULTRA.userId);
+    const locksNow = await storedLocks(partId);
+    expect(locksNow.filter((s) => s.lockedBy === ''), 'no lock is stored under an empty user id').toEqual([]);
+    const lockedNow = locksNow.find((s) => s.lockedBy === ULTRA.userId);
     expect(lockedNow, 'the stored lock belongs to the editor').toBeDefined();
     const lockedKey = lockedNow!.key;
     result.A_releaseVisibleAfterLock = true;

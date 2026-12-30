@@ -333,7 +333,9 @@ export function PartBCollaborativeEditor({
   const totalEstimatedPages = parseFloat((totalWords / 450).toFixed(1));
   const MAX_PAGE_LIMIT = 45;
 
-  const isLockedByMe = activeSection.lockedBy === currentUserId;
+  // NG-675: until the session says who is here, `currentUserId` is '' — an empty lock owner must
+  // never count as "me", so the identity-less state is not shown as holding the lock.
+  const isLockedByMe = Boolean(currentUserId) && activeSection.lockedBy === currentUserId;
 
   // A lock goes stale 60s after it was taken. Reading `Date.now()` during render made that an
   // impure render that also never re-ran, so an expired lock kept the section greyed out until
@@ -348,6 +350,9 @@ export function PartBCollaborativeEditor({
   );
 
   const handleAcquireLock = async () => {
+    // NG-675: a lock taken before the session loads was stored under an empty id. Refuse here as
+    // well as disabling the button, so no request without an identity is ever sent.
+    if (!currentUserId) return;
     setActionError(null);
     let res: Awaited<ReturnType<typeof acquireSectionLock>>;
     try {
@@ -866,7 +871,8 @@ export function PartBCollaborativeEditor({
                 ) : (
                   <button
                     onClick={handleAcquireLock}
-                    className="bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition"
+                    disabled={!currentUserId}
+                    className="bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Lock className="w-3.5 h-3.5" />
                     <span>{tEditor('acquireLock')}</span>
