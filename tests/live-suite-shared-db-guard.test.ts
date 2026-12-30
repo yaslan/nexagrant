@@ -25,6 +25,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const USED_CONNECTION = [
   'tests/ai-reservation-orphans-race.live.test.ts',
   'tests/ai-reservation-orphans.live.test.ts',
+  'tests/calls-api-deadline.live.test.ts',
   'tests/cookie-consent-retention.live.test.ts',
   'tests/cordis-import-catch-guard.live.test.ts',
   'tests/cordis-write-batches.live.test.ts',
@@ -39,6 +40,7 @@ const USED_CONNECTION = [
   'tests/notification-retention.live.test.ts',
   'tests/public-lead.live.test.ts',
   'tests/public-lead-stuck.live.test.ts',
+  'tests/sitemap-open-calls.live.test.ts',
   'tests/stale-relationship-reminder.live.test.ts',
   'tests/stripe-event-retention.live.test.ts',
   'tests/topic-match-nightly.live.test.ts',
