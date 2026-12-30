@@ -273,13 +273,25 @@ describe('GET /api/m0/open-calls (live, real HTTP)', () => {
 
   test('tenant A: total matches open calls; recommendations first; pages cover the list once', async () => {
     if (guard()) return;
-    const first = await getJson(ids.a, '?page=1&pageSize=10');
-    expect(first.status).toBe(200);
+    // NG-663: the API total and the count below are two reads. Other live suites insert and delete OPEN
+    // topics on this shared database, so a count taken after the request can differ from the total the
+    // request saw (`expected 27 to be 29`). Count before and after the request: when both agree, nothing
+    // changed while it ran, and that count is the snapshot the total must equal. When they differ, sample
+    // again. A total that differs from a stable count still fails.
+    const countOpen = () =>
+      admin!.topic.count({ where: { status: 'OPEN', OR: [{ nextDeadlineAt: null }, { nextDeadlineAt: { gt: new Date() } }] } });
+    let snapshot: { response: Awaited<ReturnType<typeof getJson>>; count: number } | null = null;
+    for (let attempt = 1; attempt <= 5 && !snapshot; attempt++) {
+      const before = await countOpen();
+      const response = await getJson(ids.a, '?page=1&pageSize=10');
+      expect(response.status, `attempt ${attempt}`).toBe(200);
+      const after = await countOpen();
+      if (before === after) snapshot = { response, count: after };
+    }
+    if (!snapshot) throw new Error('NG-663: the open-call count changed during all 5 attempts; nothing stable to compare the total with');
+    const first = snapshot.response;
     const total = first.body.total as number;
-    const expected = await admin!.topic.count({
-      where: { status: 'OPEN', OR: [{ nextDeadlineAt: null }, { nextDeadlineAt: { gt: new Date() } }] },
-    });
-    expect(total).toBe(expected);
+    expect(total).toBe(snapshot.count);
     expect(first.body.recommendedCount).toBeGreaterThanOrEqual(12);
     expect(first.body.unknownKeywords).toEqual(['zeytinyağı']);
 
@@ -295,8 +307,13 @@ describe('GET /api/m0/open-calls (live, real HTTP)', () => {
     let all: Item[] = [];
     let walkTotal = -1;
     let stable = false;
+    // NG-663: the walk is not a rate-limit test (that limit has its own suite). Once the shared catalogue
+    // holds more than 25 pages (the perf and concurrency suites insert about 1064 open calls each, and the
+    // four files run together), one user would exceed 30 requests a minute and the walk would stop at 429.
+    // So each block of 25 pages is read as a user of its own; every request still answers 200 by the same limit.
+    const WALK_PAGES_PER_USER = 25;
     for (let attempt = 1; attempt <= 5 && !stable; attempt++) {
-      ctx.userSuffix = `walk-${attempt}`;
+      ctx.userSuffix = `walk-${attempt}-0`;
       const head = await getJson(ids.a, '?page=1&pageSize=50');
       expect(head.status, `attempt ${attempt}, page 1`).toBe(200);
       walkTotal = head.body.total as number;
@@ -304,6 +321,7 @@ describe('GET /api/m0/open-calls (live, real HTTP)', () => {
       all = [...(head.body.items as Item[])];
       stable = true;
       for (let p = 2; p <= pages; p++) {
+        ctx.userSuffix = `walk-${attempt}-${Math.floor((p - 1) / WALK_PAGES_PER_USER)}`;
         const r = await getJson(ids.a, `?page=${p}&pageSize=50`);
         expect(r.status, `attempt ${attempt}, page ${p}`).toBe(200);
         if (r.body.total !== walkTotal) stable = false;

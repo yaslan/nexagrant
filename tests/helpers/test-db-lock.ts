@@ -92,12 +92,42 @@ export const PARTNER_SEARCH_INGESTION_LOCK = 'PartnerSearch:ingestion';
  * database object in every test. Returns the release; call it in `afterAll`.
  */
 export async function holdTestDbLock(url: string, name: string): Promise<() => Promise<void>> {
+  return holdTestDbLocks(url, [name]);
+}
+
+/**
+ * NG-663: every connection holdTestDbLock(s) opened and has not released. When a file's beforeAll
+ * times out while the lock is still queued, the file never gets its release back, so the queued
+ * session stays. Measured on the NG-663 database: once the holder let go, that session took the
+ * lock and kept it (a third session got pg_try_advisory_lock = false). releaseAbandonedTestDbLocks()
+ * ends them; tests/helpers/release-abandoned-db-locks.ts calls it in an afterAll of every file.
+ */
+const openHeldLocks = new Set<pg.Client>();
+
+async function takeLocks(url: string, names: readonly string[]): Promise<pg.Client> {
   const client = new pg.Client({ connectionString: url });
   await client.connect();
-  await client.query('SELECT pg_advisory_lock(hashtext($1))', [testDbLockKey(name)]);
-  return async () => {
+  openHeldLocks.add(client);
+  try {
+    for (const name of names) await client.query('SELECT pg_advisory_lock(hashtext($1))', [testDbLockKey(name)]);
+  } catch (error) {
+    openHeldLocks.delete(client);
     await client.end().catch(() => {});
-  };
+    throw error;
+  }
+  return client;
+}
+
+async function dropLocks(client: pg.Client): Promise<void> {
+  openHeldLocks.delete(client);
+  await client.end().catch(() => {});
+}
+
+/** Ends every held or queued lock connection that was never released (see openHeldLocks). Safe to call twice. */
+export async function releaseAbandonedTestDbLocks(): Promise<void> {
+  const clients = [...openHeldLocks];
+  openHeldLocks.clear();
+  await Promise.all(clients.map((client) => client.end().catch(() => {})));
 }
 
 /**
@@ -108,17 +138,8 @@ export async function holdTestDbLock(url: string, name: string): Promise<() => P
  * file rewrites that table's policies (the deadlock and the "tenant isolation not applied" run).
  */
 export async function holdTestDbLocks(url: string, names: readonly string[]): Promise<() => Promise<void>> {
-  const client = new pg.Client({ connectionString: url });
-  await client.connect();
-  try {
-    for (const name of names) await client.query('SELECT pg_advisory_lock(hashtext($1))', [testDbLockKey(name)]);
-  } catch (error) {
-    await client.end().catch(() => {});
-    throw error;
-  }
-  return async () => {
-    await client.end().catch(() => {});
-  };
+  const client = await takeLocks(url, names);
+  return () => dropLocks(client);
 }
 
 /**

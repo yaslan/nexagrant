@@ -93,9 +93,15 @@ test.describe.serial('concept note partial draft — one section fails', () => {
     await page.getByRole('button', { name: 'YZ ile Taslak Üret' }).click();
 
     // The notice names the blank section and the reason (UNKNOWN); it is an error band, not a success.
+    // NG-665: the notice comes only after the server has spent its retries on the failing section
+    // (llm.ts withRetry: 1000 + 2000 + 4000 ms backoff, then the failure is recorded), and the response
+    // reaches the page after that. On a slow CI machine the 10 s expect default was too short for that
+    // wait. The window below covers the retry budget plus the response on a slow machine; the expected
+    // text itself is unchanged, and the window is set on this one assertion only.
     const notice = page.getByTestId('concept-note-error');
     await expect(notice).toHaveText(
-      `Taslak kısmen kaydedildi. Yazılamayan bölümler: ${FAILING_LABEL}. Bu bölümleri elle yazın. Yazılabilen bölümlerin kredisi zaten harcandı. Taslak üretilemedi. Lütfen yeniden deneyin; sorun sürerse yöneticinize bildirin.`
+      `Taslak kısmen kaydedildi. Yazılamayan bölümler: ${FAILING_LABEL}. Bu bölümleri elle yazın. Yazılabilen bölümlerin kredisi zaten harcandı. Taslak üretilemedi. Lütfen yeniden deneyin; sorun sürerse yöneticinize bildirin.`,
+      { timeout: 30_000 }
     );
     await expect(page.getByTestId('concept-note-result')).toHaveCount(0);
     await expect(page.locator('body')).not.toContainText('React error');
