@@ -11,18 +11,36 @@
  * The Eurostars page is never contacted: the 403 is produced by a stub `fetch`.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createDbClient } from '@/lib/db';
+import { createDbClient, prisma } from '@/lib/db';
 import { EurostarsAdapter } from '@/lib/adapters/eurostars';
 import type { AdapterResult, BaseTopic } from '@/lib/adapters/schemas/common';
 import { syncK1Topics } from '@/lib/jobs/tasks/k1-daily-calls';
 import { ALERT_DEDUPE_KEY_KEY } from '@/lib/observability/system-alert';
-import { runEurostarsManual, type ManualDeps, type SyncResult } from '../scripts/eurostars-manual-core';
+import { runEurostarsManual, targetOf, type ManualDeps, type SyncResult } from '../scripts/eurostars-manual-core';
 import { suiteHasDatabase } from './helpers/database-availability';
+import { isGithubActions, skipOrFailInCi, usedDatabaseName } from './helpers/live-db-role';
 import { requireId } from './helpers/teardown-guard';
 
 const SUITE = 'eurostars-manual.live';
 const HAS_DB = await suiteHasDatabase(SUITE);
 const admin = HAS_DB ? createDbClient(process.env.DATABASE_URL ?? '') : undefined;
+// The database name the code under test runs on. CI's service container is `fabrika` on a GitHub
+// runner (isGithubActions); anywhere else `fabrika` is the shared dev database, which this suite
+// deletes from and writes to, so it skips there (same rule as topic-match-nightly.live).
+const DB_NAME = HAS_DB && admin ? await usedDatabaseName(prisma, admin, SUITE) : undefined;
+const SHARED = DB_NAME === 'fabrika' && !isGithubActions();
+if (SHARED) skipOrFailInCi(SUITE, 'the run writes and deletes Topic and SystemAlert rows; refusing the shared "fabrika" database');
+const RUN = DB_NAME !== undefined && !SHARED;
+
+/**
+ * `--apply` arguments with `--confirm-db` set to the target computed from DATABASE_URL by the
+ * script's own parser (targetOf). The script refuses `--apply` on a non-test database without it.
+ */
+function applyArgs(): string[] {
+  const target = targetOf(process.env.DATABASE_URL);
+  if (!target.ok) throw new Error(`eurostars-manual live suite: ${target.reason}`);
+  return ['--file', 'calls.json', '--apply', '--confirm-db', target.display];
+}
 
 function db(): NonNullable<typeof admin> {
   if (!admin) throw new Error('eurostars-manual live suite: no database client');
@@ -68,7 +86,7 @@ function scriptDeps(captured: SyncResult[], log: string[], err: string[]): Manua
   };
 }
 
-const live = describe.skipIf(!HAS_DB);
+const live = describe.skipIf(!RUN);
 
 live('manual entry against a real database (NG-652 Ö-4)', () => {
   const originalFetch = globalThis.fetch;
@@ -100,14 +118,14 @@ live('manual entry against a real database (NG-652 Ö-4)', () => {
     const err: string[] = [];
 
     // 1. first apply
-    expect(await runEurostarsManual(['--file', 'calls.json', '--apply'], scriptDeps(captured, log, err))).toBe(0);
+    expect(await runEurostarsManual(applyArgs(), scriptDeps(captured, log, err))).toBe(0);
     expect(captured[0]?.inserted).toBe(1);
     const stored = await db().topic.findUnique({ where: { identifier: ID }, select: { nextDeadlineAt: true, sourceUrl: true } });
     expect(stored?.nextDeadlineAt?.toISOString()).toBe('2027-03-04T13:00:00.000Z');
     expect(stored?.sourceUrl).toBe(OFFICIAL);
 
     // 2. same file again: no new row
-    expect(await runEurostarsManual(['--file', 'calls.json', '--apply'], scriptDeps(captured, log, err))).toBe(0);
+    expect(await runEurostarsManual(applyArgs(), scriptDeps(captured, log, err))).toBe(0);
     expect(captured[1]?.inserted).toBe(0);
     expect(await db().topic.count({ where: { identifier: ID } })).toBe(1);
 
@@ -128,7 +146,7 @@ live('manual entry against a real database (NG-652 Ö-4)', () => {
     expect(beforeCounts.get('k1:source-failed:eurostars') ?? 0).toBeGreaterThanOrEqual(1);
 
     // 4. manual apply again after the 403: the alerts stay open, no row is added
-    expect(await runEurostarsManual(['--file', 'calls.json', '--apply'], scriptDeps(captured, log, err))).toBe(0);
+    expect(await runEurostarsManual(applyArgs(), scriptDeps(captured, log, err))).toBe(0);
     const afterCounts = await openAlertCounts();
     expect(afterCounts).toEqual(beforeCounts);
     expect(await db().topic.count({ where: { identifier: ID } })).toBe(1);

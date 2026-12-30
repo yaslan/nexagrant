@@ -28,6 +28,7 @@ const USED_CONNECTION = [
   'tests/cookie-consent-retention.live.test.ts',
   'tests/cordis-import-catch-guard.live.test.ts',
   'tests/cordis-write-batches.live.test.ts',
+  'tests/eurostars-manual.live.test.ts',
   'tests/expert-prereg-retention.live.test.ts',
   'tests/invitation-retention.live.test.ts',
   'tests/k1-embeddings.live.test.ts',
