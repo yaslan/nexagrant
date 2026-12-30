@@ -32,8 +32,8 @@ describe('SessionViewer', () => {
 
   test('a session cannot forge the partner link flag into the gate without the kind tag (compile-time refusal)', () => {
     // @ts-expect-error — `isPartnerLink: true` without `kind: 'partner-link'` is refused: only the token-link viewer may open PILOT to a partner
-    const forged: ModuleViewer = { ...session, isPartnerLink: true };
+    const forged: ModuleViewer = { ...session, role: 'PARTNER', isPlatformAdmin: false, isPartnerLink: true };
     // The object is still built at runtime; the type is the guard, so only its shape is asserted.
-    expect(forged.role).toBe('TENANT_MEMBER');
+    expect(forged.role).toBe('PARTNER');
   });
 });
