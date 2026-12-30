@@ -32,7 +32,7 @@ const limiter = new UserWindowLimiter(M0_OPEN_CALLS_PER_USER_PER_MINUTE);
  * NG-629: on a plan with a monthly check limit, a call not opened this month is sent `locked` (no verdict,
  * score or reasons; `listItemOf`). Reading the list never uses a check; POST ./check does.
  *
- * Order of refusal: session (401) → queue full (503 `overloaded`, NG-695: early, before any read, reserves
+ * Order of refusal: session (401) → queue full (503 `overloaded`, NG-695: early, before any module, role, plan, rate or call read, reserves
  * nothing) → module M0 (403, `assertModuleAccess`) → role (403) → plan (403 `ngGateResponse`) → rate limit (429) →
  * paging (400) → queue place (503 `overloaded`, NG-667; the binding check) → profile (409 profile_empty /
  * profile_incomplete). Calls are read only after the queue place and the profile pass.

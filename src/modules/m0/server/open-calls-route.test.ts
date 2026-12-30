@@ -347,6 +347,22 @@ describe('GET /api/m0/open-calls: early queue check (NG-695)', () => {
     }
   });
 
+  it('a user who spent the per-minute allowance gets 503 while the queue is full, and 429 once it has room', async () => {
+    spies.userId = 'n-spent';
+    for (let i = 0; i < 30; i += 1) {
+      expect((await GET(request())).status, `read ${i + 1}`).toBe(200);
+    }
+    // The early check answers before the per-minute limiter, so a full queue gives 503 (not 429) to this user.
+    const held = fillQueue();
+    try {
+      expect((await GET(request())).status).toBe(503);
+    } finally {
+      held.forEach((leave) => leave());
+    }
+    // With room in the queue the same user reaches the limiter and is refused by it: 429.
+    expect((await GET(request())).status).toBe(429);
+  });
+
   it('an unauthorized request refused by the module holds no place', async () => {
     spies.refuse = true;
     spies.userId = 'n-no-place';
