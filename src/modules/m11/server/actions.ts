@@ -597,7 +597,6 @@ export async function addWorkPackage(
 // NG-675 (review 4, bulgu 1): the token link is the partner's authority, so the status
 // gate opens PILOT for it (state-machine.ts PartnerLinkViewer). No manager role is given.
 const PARTNER_VIEWER: PartnerLinkViewer = {
-  kind: 'partner-link',
   role: 'PARTNER',
   isPlatformAdmin: false,
   isPartnerLink: true,

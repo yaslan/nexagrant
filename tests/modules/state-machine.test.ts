@@ -8,6 +8,7 @@ import {
   isComingSoon,
   isOpenToTenantMembers,
   type MachineViewer,
+  type PartnerLinkViewer,
 } from '../../src/lib/modules/state-machine';
 import { ModuleId } from '../../src/lib/modules/types';
 
@@ -189,5 +190,30 @@ describe('isOpenToTenantMembers (NG-205, SEC NG-203 D-A2)', () => {
 
   it('a "Yakında" module is never open, whatever its switch says', () => {
     for (const status of ['ON', 'PILOT', 'DEV', 'OFF'] as const) expect(isOpenToTenantMembers('M14', status), status).toBe(false);
+  });
+});
+
+// NG-675 (review 5, D-1): the partner-link branch of canAccessStatus has no other unit test;
+// the live DB test covers it only through the write path.
+describe('canAccessStatus: partner link viewer (NG-675)', () => {
+  const partnerLink: PartnerLinkViewer = {
+    role: 'PARTNER',
+    isPlatformAdmin: false,
+    isPartnerLink: true,
+  };
+  // The same person without the token link: a role that PILOT does not list.
+  const barePartner = { role: 'PARTNER', isPlatformAdmin: false } as const;
+
+  it('PILOT + partner link → allowed', () => {
+    expect(canAccessStatus('PILOT', partnerLink)).toEqual({ allowed: true });
+  });
+
+  it('PILOT + role PARTNER without the link flag → PILOT_MANAGERS_ONLY', () => {
+    expect(canAccessStatus('PILOT', barePartner)).toEqual({ allowed: false, reason: 'PILOT_MANAGERS_ONLY' });
+  });
+
+  it('OFF and DEV + partner link → refused (the link does not open them)', () => {
+    expect(canAccessStatus('OFF', partnerLink)).toEqual({ allowed: false, reason: 'MODULE_OFF' });
+    expect(canAccessStatus('DEV', partnerLink)).toEqual({ allowed: false, reason: 'DEV_INTERNAL_ONLY' });
   });
 });

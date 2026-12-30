@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { encode } from 'next-auth/jwt';
 import type { Role } from '@prisma/client';
 
@@ -12,16 +12,17 @@ import { expectHydrated } from './fixtures/hydration';
 import { e2eAuthSecret } from './fixtures/auth-secret';
 
 /**
- * NG-675 review 4 (bulgu 2 and bulgu 5), measured by a headless browser on a real database.
+ * NG-675 review 5 (B-1, B-2): the M11 editor with the module closed, then reopened, on a real
+ * database in a headless browser. Every step is an assertion; the JSON in NG675_E2E_OUT is only a copy
+ * of the numbers the run measured.
  *
- *   A. Lock (bulgu 5): "Lock Section" by a real click; does "Release Lock" show, and how long does it take?
- *   B. Closed while open (bulgu 5): M11 is switched off with the page open; "Release Lock" is clicked. The
- *      refusal is shown, and the stored lock is read after the 60 s lock TTL.
- *   C. Heartbeat (bulgu 2): with M11 off and the page open, the server-action POSTs are counted over 50 s.
- *      Expected after the fix: no POST after the first refusal.
- *
- * Results go to NG675_E2E_OUT (a JSON file). The spec asserts nothing about the measurements: the
- * numbers are the evidence, and the run is repeated on the branch and on origin/dev.
+ *   A. Lock by a real click: "Release Lock" appears, and the stored lock belongs to the editor's user.
+ *   B. Module closed while the page is open: "Release Lock" is refused (an alert), and the stored lock
+ *      still belongs to the same user.
+ *   C. Heartbeat: the first refusal shows the status notice. From then on, no new heartbeat POST is sent
+ *      for 50 s. The release click's POST is not counted: it was sent before its alert appeared.
+ *   D. Module reopened without a reload: the notice clears on the next successful beat, and the beat
+ *      keeps running (a new POST arrives within 25 s).
  */
 
 const ULTRA = PLAN_E2E.ultra;
@@ -30,11 +31,16 @@ const SECRET = e2eAuthSecret();
 const OUT = process.env.NG675_E2E_OUT ?? path.join(process.cwd(), 'ng675-m11-presence.json');
 const APPROVER_ROLE: Role = 'TENANT_ADMIN';
 const REFUSAL = /not available in your workspace right now/;
-const LOCK_TTL_MS = 60_000;
+/** Heartbeat watch after the first refusal. Fixed on purpose: a "nothing arrives" check cannot be a condition. */
 const WATCH_MS = 50_000;
 
 type Result = Record<string, unknown>;
 const result: Result = {};
+
+interface StoredLock {
+  key: string;
+  lockedBy: string | null;
+}
 
 async function setM11(status: 'ON' | 'OFF'): Promise<void> {
   await prisma.moduleState.upsert({
@@ -42,6 +48,12 @@ async function setM11(status: 'ON' | 'OFF'): Promise<void> {
     update: { status },
     create: { tenantId: ULTRA.tenantId, moduleId: 'M11', status, changedBy: 'ng675 e2e' },
   });
+}
+
+async function storedLocks(partId: string): Promise<StoredLock[]> {
+  const row = await prisma.applicationPart.findUnique({ where: { id: partId }, select: { content: true } });
+  const sections = (row?.content as { sections?: { key: string; lockedBy?: string | null }[] } | null)?.sections ?? [];
+  return sections.map((s) => ({ key: s.key, lockedBy: s.lockedBy ?? null }));
 }
 
 async function mintSession(): Promise<string> {
@@ -67,7 +79,7 @@ async function primeConsent(page: Page): Promise<void> {
   });
 }
 
-test.describe('NG-675 review 4: M11 editor, lock release and heartbeat with the module closed', () => {
+test.describe('NG-675 review 5: M11 editor, release and heartbeat with the module closed, then reopened', () => {
   test.describe.configure({ mode: 'serial' });
   let partId = '';
   let createdPart = false;
@@ -103,73 +115,68 @@ test.describe('NG-675 review 4: M11 editor, lock release and heartbeat with the 
         where: { id: requireId(partId, 'partId'), tenantId: requireId(ULTRA.tenantId, 'tenantId') },
       });
     }
-    await writeFileSync(OUT, JSON.stringify(result, null, 2));
+    writeFileSync(OUT, JSON.stringify(result, null, 2));
     await rollback();
     await prisma.$disconnect();
   });
 
-  test('lock, closed-while-open release, and the heartbeat count', async ({ page, context, baseURL }) => {
-    test.setTimeout(240_000);
+  test('lock, refused release and heartbeat while closed, then reopen clears the notice', async ({ page, context, baseURL }) => {
+    test.setTimeout(300_000);
     await primeConsent(page);
     await setSession(context, await mintSession(), baseURL!);
+
     const posts: number[] = [];
-    let counting = false;
     page.on('request', (req) => {
-      if (counting && req.method() === 'POST' && req.headers()['next-action']) posts.push(Date.now());
+      if (req.method() === 'POST' && req.headers()['next-action'] !== undefined) posts.push(Date.now());
     });
 
+    // The editor takes its identity from /api/auth/session; a lock clicked before that loads is stored
+    // under an empty id (a separate known race). Wait for the session response before clicking.
+    const sessionLoaded = page.waitForResponse((res) => res.url().includes('/api/auth/session') && res.ok());
     await page.goto(`/en/${ULTRA.workspaceSlug}/opportunities/${ULTRA.opportunityId}/application`);
+    await sessionLoaded;
     await expectHydrated(page.getByRole('button', { name: 'Lock Section' }).first());
 
-    // Identity the editor sees (drives lockedBy): what the browser gets from /api/auth/session.
-    result.identitySeenByBrowser = await page.evaluate(async () => {
-      const res = await fetch('/api/auth/session');
-      const body = (await res.json()) as { user?: { id?: string; email?: string } };
-      return { status: res.status, id: body.user?.id ?? null, email: body.user?.email ? 'set' : null };
-    });
-
-    // A. Lock by a real click; the release button should follow.
+    // A. Lock by a real click.
     await page.getByRole('button', { name: 'Lock Section' }).first().click();
-    const t0 = Date.now();
-    const releaseVisible = await page
-      .getByRole('button', { name: 'Release Lock' })
-      .first()
-      .waitFor({ state: 'visible', timeout: 5000 })
-      .then(() => true)
-      .catch(() => false);
-    result.A_releaseVisibleAfterLock = releaseVisible;
-    result.A_msToReleaseButton = releaseVisible ? Date.now() - t0 : null;
-    const dbLockedAfterLock = await prisma.applicationPart.findUnique({ where: { id: partId }, select: { content: true } });
-    result.A_dbLockedByAfterLock = JSON.stringify(
-      ((dbLockedAfterLock?.content as { sections?: { key: string; lockedBy?: string }[] } | null)?.sections ?? []).map((s) => [s.key, s.lockedBy ?? null]),
-    );
-
-    // B. Module closed while the page is open; release is clicked.
-    await setM11('OFF');
-    counting = true;
-    const closedAt = Date.now();
     const release = page.getByRole('button', { name: 'Release Lock' }).first();
-    const canRelease = await release.isVisible().catch(() => false);
-    result.B_releaseButtonVisibleWhileClosed = canRelease;
-    if (canRelease) {
-      await release.click();
-      const refusal = await page.getByText(REFUSAL).first().waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false);
-      result.B_refusalShownOnRelease = refusal;
-    }
+    await expect(release).toBeVisible({ timeout: 10_000 });
+    const lockedNow = (await storedLocks(partId)).find((s) => s.lockedBy === ULTRA.userId);
+    expect(lockedNow, 'the stored lock belongs to the editor').toBeDefined();
+    const lockedKey = lockedNow!.key;
+    result.A_releaseVisibleAfterLock = true;
+    result.A_lockedKey = lockedKey;
 
-    // C. Heartbeat: count the server-action POSTs over 50 s with the module closed.
+    // B. Module closed while the page is open: release is refused and the lock stays with the same user.
+    await setM11('OFF');
+    await release.click();
+    const releaseRefusal = page.getByRole('alert').filter({ hasText: REFUSAL });
+    await expect(releaseRefusal).toBeVisible({ timeout: 10_000 });
+    const releaseAlertAt = Date.now();
+    const lockAfterRelease = (await storedLocks(partId)).find((s) => s.key === lockedKey);
+    expect(lockAfterRelease?.lockedBy).toBe(ULTRA.userId);
+    result.B_releaseRefusedShown = true;
+    result.B_lockedByAfterRelease = lockAfterRelease?.lockedBy ?? null;
+
+    // C. Heartbeat: the first refusal shows the status notice; no further heartbeat POST for 50 s.
+    const heartbeatNotice = page.getByRole('status').filter({ hasText: REFUSAL });
+    await expect(heartbeatNotice).toBeVisible({ timeout: 30_000 });
+    const noticeAt = Date.now();
+    const watchFrom = Math.max(noticeAt, releaseAlertAt);
     await page.waitForTimeout(WATCH_MS);
-    result.C_postsWhileClosed = posts.length;
-    result.C_postsSecondsAfterClosing = posts.map((ts) => Math.round((ts - closedAt) / 1000));
-    result.C_refusalShownByHeartbeat = await page.getByText(REFUSAL).count();
+    const postsAfterNotice = posts.filter((t) => t > watchFrom).map((t) => Math.round((t - noticeAt) / 1000));
+    result.C_heartbeatPostsAfterNoticeSeconds = postsAfterNotice;
+    expect(postsAfterNotice, 'heartbeat POSTs after the first refusal, within 50 s').toEqual([]);
 
-    // B (continued): the lock row after the 60 s TTL, module still closed.
-    const sinceClose = Date.now() - closedAt;
-    if (sinceClose < LOCK_TTL_MS) await page.waitForTimeout(LOCK_TTL_MS - sinceClose + 1000);
-    const dbAfter = await prisma.applicationPart.findUnique({ where: { id: partId }, select: { content: true } });
-    result.B_dbLockedByAfterTtl = JSON.stringify(
-      ((dbAfter?.content as { sections?: { key: string; lockedBy?: string | null; lockedAt?: string | null }[] } | null)?.sections ?? []).map((s) => [s.key, s.lockedBy ?? null, s.lockedAt ?? null]),
+    // D. Module reopened, same page: the notice clears on the next successful beat (60 s poll), and the beat resumes.
+    await setM11('ON');
+    await expect(heartbeatNotice).toHaveCount(0, { timeout: 75_000 });
+    result.D_noticeClearedAfterSeconds = Math.round((Date.now() - noticeAt) / 1000);
+    const resumed = await page.waitForRequest(
+      (req) => req.method() === 'POST' && req.headers()['next-action'] !== undefined,
+      { timeout: 25_000 },
     );
-    await page.screenshot({ path: path.join(path.dirname(OUT), 'm11-closed-editor.png'), fullPage: false });
+    result.D_beatResumedAfterClear = resumed.method() === 'POST';
+    expect(result.D_beatResumedAfterClear).toBe(true);
   });
 });

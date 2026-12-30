@@ -212,7 +212,18 @@ export function PartBCollaborativeEditor({
     // Nothing is announced until the session says who is here: a heartbeat under an empty id
     // would put an anonymous row in every part's presence list.
     if (!currentUserId) return;
+    const HEARTBEAT_MS = 20_000;
+    // NG-675 (review 5, bulgu B-2): with the module closed, the 20 s beat stops and one poll
+    // goes out every 60 s instead. The first successful beat clears the notice and returns to 20 s.
+    const HEARTBEAT_CLOSED_MS = 60_000;
     let cancelled = false;
+    // One pending timer at a time: every schedule replaces the previous one, and cleanup clears it.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = (ms: number) => {
+      if (cancelled) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => void beat(), ms);
+    };
     const beat = async () => {
       try {
         const live = await updatePresenceHeartbeat(
@@ -222,25 +233,31 @@ export function PartBCollaborativeEditor({
           currentUserOrg,
           activeSectionKey
         );
-        if (!cancelled && Array.isArray(live)) setPresenceList(live);
+        if (cancelled) return;
+        if (Array.isArray(live)) setPresenceList(live);
+        // A successful beat means the module answers again: the notice goes away.
+        setHeartbeatRefusal(null);
+        schedule(HEARTBEAT_MS);
       } catch (e) {
+        if (cancelled) return;
         // An expired pilot, or a role without `edit_proposal`, refuses every
         // beat; asking again every 20 s only fills the server log
-        // (TASK-MUN4H2RL79D8B, TASK-MUN80UOUPB2A4). Other failures retry.
-        if (isPilotExpired(e) || isForbiddenRole(e)) clearInterval(interval);
-        // NG-675 (review 4, bulgu 2): a closed module refuses every beat the same way. Stop
-        // the loop at the first refusal and keep the typed text; the notice is shown once.
+        // (TASK-MUN4H2RL79D8B, TASK-MUN80UOUPB2A4). Stop; other failures retry.
+        if (isPilotExpired(e) || isForbiddenRole(e)) return;
+        // NG-675 (review 4, bulgu 2; review 5, B-2): a closed module refuses every beat the
+        // same way. Show the notice, keep the typed text, and poll once a minute.
         if (isModuleUnavailable(e)) {
-          clearInterval(interval);
-          if (!cancelled) setHeartbeatRefusal(e);
+          setHeartbeatRefusal(e);
+          schedule(HEARTBEAT_CLOSED_MS);
+          return;
         }
+        schedule(HEARTBEAT_MS);
       }
     };
-    const interval = setInterval(() => void beat(), 20000);
     void beat();
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      clearTimeout(timer);
     };
   }, [partId, activeSectionKey, currentUserId, currentUserName, currentUserOrg]);
 

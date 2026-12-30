@@ -423,7 +423,6 @@ describe('module open: the write works as before', () => {
  */
 describe('partner link: the module status table, one row each (addBudgetLineByToken)', () => {
   const partnerViewer: PartnerLinkViewer = {
-    kind: 'partner-link',
     role: 'PARTNER',
     isPlatformAdmin: false,
     isPartnerLink: true,

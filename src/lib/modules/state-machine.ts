@@ -161,7 +161,6 @@ export interface SessionViewer {
  * `DEV`, `OFF`, `COMING_SOON`, plan and read-only refusals apply as for anyone else.
  */
 export interface PartnerLinkViewer {
-  kind: 'partner-link';
   role: 'PARTNER';
   isPlatformAdmin: false;
   isMachine?: never;
