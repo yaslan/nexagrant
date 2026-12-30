@@ -192,6 +192,13 @@ describe('CallFitScreen: opening a locked call', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Çağrı A için/ }));
     expect((await screen.findByRole('alert')).textContent).toBe('Bu çağrı artık açık görünmüyor. Listeyi yenileyin.');
   });
+
+  test('NG-667: a 503 from a full queue on the list is said in plain Turkish, not as an error code', async () => {
+    stubFetch(() => json(503, { error: 'overloaded' }, { 'Retry-After': '5' }));
+    renderScreen();
+    expect(await screen.findByText('Şu an çok fazla istek işleniyor. Birkaç saniye sonra tekrar deneyin.')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('overloaded');
+  });
 });
 
 describe('CallFitScreen: list states', () => {

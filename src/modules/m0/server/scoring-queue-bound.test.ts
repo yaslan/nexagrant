@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest';
+import { type CallFitCall, scoreOpenCallsQueued } from '@/modules/m0/server/call-fit';
+import { enqueue, MAX_PENDING, pendingCount, takePlace, yieldTurn } from '@/modules/m0/server/scoring-queue';
+
+const NOW = '2026-12-27T17:56:00.000Z';
+
+const call = (identifier: string): CallFitCall => ({
+  identifier,
+  title: `Turizm agenda ${identifier}`,
+  keywords: ['turizm'],
+  description: 'kırsal turizm ve kültür',
+  callTitle: null,
+  eligibleCountries: ['TR'],
+  eligibleApplicantTypes: [],
+  trl: 5,
+  deadlineAts: ['2027-09-01T17:00:00.000Z'],
+});
+
+const profile = { country: 'TR', orgType: 'SME', trlRange: [4, 7] as const, keywords: ['turizm'] };
+
+describe('scoring queue bound (NG-667)', () => {
+  it('admits exactly `limit` places, refuses the next one, and admits again after a release', () => {
+    const held: Array<() => void> = [];
+    for (let i = 0; i < 3; i += 1) {
+      const leave = takePlace(3);
+      expect(leave).not.toBeNull();
+      held.push(leave!);
+    }
+    expect(takePlace(3)).toBeNull();
+
+    held.pop()!();
+    const again = takePlace(3);
+    expect(again).not.toBeNull();
+    again!();
+    held.forEach((leave) => leave());
+  });
+
+  it('a place is given back once: calling its release twice gives back one place, not two', () => {
+    const before = pendingCount();
+    const leave = takePlace(MAX_PENDING);
+    expect(pendingCount()).toBe(before + 1);
+    leave!();
+    leave!();
+    expect(pendingCount()).toBe(before);
+  });
+
+  it('the default bound admits 300 requests at once (the measured load), and refuses above MAX_PENDING', () => {
+    const before = pendingCount();
+    const held: Array<() => void> = [];
+    for (let i = 0; i < MAX_PENDING; i += 1) {
+      const leave = takePlace();
+      expect(leave).not.toBeNull();
+      held.push(leave!);
+    }
+    expect(MAX_PENDING).toBeGreaterThan(300);
+    expect(takePlace()).toBeNull();
+    expect(pendingCount()).toBe(before + MAX_PENDING);
+    held.forEach((leave) => leave());
+    expect(pendingCount()).toBe(before);
+  });
+
+  it('a place taken by a request that then fails is given back in finally (no leak on the error path)', async () => {
+    const before = pendingCount();
+    const handle = async (): Promise<void> => {
+      const leave = takePlace(MAX_PENDING);
+      try {
+        await Promise.reject(new Error('db down'));
+      } finally {
+        leave!();
+      }
+    };
+    await expect(handle()).rejects.toThrow('db down');
+    expect(pendingCount()).toBe(before);
+  });
+
+  it('a queued job whose client has gone is skipped; the job behind it still runs and gets its result', async () => {
+    const controller = new AbortController();
+    let ranGone = false;
+    const slow = enqueue(async () => {
+      await yieldTurn();
+      await yieldTurn();
+      return 'first';
+    });
+    const gone = enqueue(() => {
+      ranGone = true;
+      return 'never';
+    }, controller.signal);
+    const next = enqueue(async () => 'second');
+    controller.abort();
+
+    await expect(slow).resolves.toBe('first');
+    await expect(gone).rejects.toBeDefined();
+    await expect(next).resolves.toBe('second');
+    expect(ranGone).toBe(false);
+  });
+
+  it('scoring stops between calls when its client goes away, and the next caller still gets its full result', async () => {
+    const calls = Array.from({ length: 60 }, (_, i) => call(`C-${i}`));
+    const controller = new AbortController();
+    const gone = scoreOpenCallsQueued(profile, calls, NOW, controller.signal);
+    setImmediate(() => controller.abort());
+
+    await expect(gone).rejects.toBeDefined();
+
+    const fresh = await scoreOpenCallsQueued(profile, calls, NOW);
+    expect(fresh.items).toHaveLength(60);
+  });
+});

@@ -45,6 +45,11 @@ describe('failureOf: every code the NG-629 contract lists has one screen meaning
     ).toEqual({ key: 'planLimit', allowance });
   });
 
+  test('NG-667: 503 overloaded is its own message, not generic; another 503 stays generic', () => {
+    expect(failureOf(503, { error: 'overloaded' }, '5')).toEqual({ key: 'overloaded' });
+    expect(failureOf(503, { error: 'something_else' }, '5')).toEqual({ key: 'generic' });
+  });
+
   test('429 reads Retry-After; a missing or bad header is generic, not a guess', () => {
     expect(failureOf(429, { error: 'rate_limited' }, '42')).toEqual({ key: 'rateLimited', retryAfter: 42 });
     expect(failureOf(429, { error: 'rate_limited' }, null)).toEqual({ key: 'generic' });
@@ -220,6 +225,7 @@ describe('messages: the callFit namespace is complete in both languages', () => 
     'featureNotInPlan',
     'moduleClosed',
     'rateLimited',
+    'overloaded',
     'profileEmpty',
     'profileIncomplete',
     'profileMissing',

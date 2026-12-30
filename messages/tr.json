@@ -2720,6 +2720,7 @@
       "featureNotInPlan": "Bu özellik mevcut planınızda yok.",
       "moduleClosed": "Bu özellik şu anda kapalı.",
       "rateLimited": "Çok fazla istek gönderildi. {seconds} saniye sonra tekrar deneyin.",
+      "overloaded": "Şu an çok fazla istek işleniyor. Birkaç saniye sonra tekrar deneyin.",
       "profileEmpty": "Uygunluk puanı kuruluş profiline göre hesaplanır. Önce profilinizi doldurun.",
       "profileIncomplete": "Profiliniz eksik olduğu için puan hesaplanamıyor.",
       "profileMissing": "Eksik alanlar: {fields}.",

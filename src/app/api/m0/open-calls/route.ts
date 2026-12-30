@@ -4,7 +4,7 @@ import { readEligibilityChecks } from '@/lib/billing/nexagrant/usage';
 import { withTenant } from '@/lib/db';
 import { requireTenantApi } from '@/lib/tenant';
 import { loadOpenCalls, loadTenantProfile } from '@/modules/m0/server/call-fit-data';
-import { callFitRefusal, profileRefusal, rateLimited } from '@/modules/m0/server/http';
+import { callFitRefusal, overloaded, profileRefusal, rateLimited } from '@/modules/m0/server/http';
 import {
   listItemOf,
   pageOf,
@@ -13,6 +13,7 @@ import {
   scoreOpenCallsQueued,
   unknownKeywords,
 } from '@/modules/m0/server/call-fit';
+import { takePlace } from '@/modules/m0/server/scoring-queue';
 import { UserWindowLimiter } from '@/lib/user-rate-limit';
 
 /**
@@ -32,7 +33,9 @@ const limiter = new UserWindowLimiter(M0_OPEN_CALLS_PER_USER_PER_MINUTE);
  * score or reasons; `listItemOf`). Reading the list never uses a check; POST ./check does.
  *
  * Order of refusal: session (401) → module M0 (403, `assertModuleAccess`) → role (403) → plan (403
- * `ngGateResponse`) → rate limit (429) → paging (400) → profile (409 profile_empty / profile_incomplete). Calls are read only after the profile passes.
+ * `ngGateResponse`) → rate limit (429) → paging (400) → queue full (503 `overloaded`, NG-667) → profile (409
+ * profile_empty / profile_incomplete). Calls are read only after the queue place and the profile pass.
+ * A 503 gives back the per-minute allowance the request took; it reads no call and uses no monthly check.
  * M0 is "Yakında" today, so the module gate refuses every request with 403 until the owner opens it.
  */
 export async function GET(request: NextRequest) {
@@ -44,7 +47,8 @@ export async function GET(request: NextRequest) {
     (await ngGateResponse(tenant.scope, 'search_calls', 'eligibility_check'));
   if (refused) return refused;
 
-  const retryAfter = limiter.take(tenant.scope.userId);
+  const at = Date.now();
+  const retryAfter = limiter.take(tenant.scope.userId, at);
   if (retryAfter !== null) return rateLimited(retryAfter);
 
   const url = new URL(request.url);
@@ -53,28 +57,48 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'invalid_paging', field: paging.field }, { status: 400 });
   }
 
-  const profileInput = await loadTenantProfile(tenant.scope.tenantId);
-  const gate = profileGate(profileInput);
-  if (!gate.ok) return profileRefusal(gate);
+  // NG-667: the place is taken synchronously, before any read of the calls. A full queue is refused here, and the
+  // per-minute allowance taken above is given back: the user did nothing wrong.
+  const leavePlace = takePlace();
+  if (leavePlace === null) {
+    limiter.refund(tenant.scope.userId, at);
+    return overloaded();
+  }
 
-  const now = new Date();
-  const calls = await loadOpenCalls(now);
-  // NG-664: queued, one call per event-loop turn. No database connection is open while it scores.
-  const { items, recommendedCount } = await scoreOpenCallsQueued(gate.profile, calls, now.toISOString());
-  const page = pageOf(items, paging.page, paging.pageSize);
-  const { tenantId } = tenant.scope;
-  const { allowance, opened } = await withTenant(tenantId, (tx) => readEligibilityChecks(tx, tenantId, now));
+  try {
+    const profileInput = await loadTenantProfile(tenant.scope.tenantId);
+    const gate = profileGate(profileInput);
+    if (!gate.ok) return profileRefusal(gate);
 
-  return NextResponse.json({
-    asOf: now.toISOString(),
-    openCalls: calls.length,
-    recommendedCount,
-    unknownKeywords: unknownKeywords(gate.profile.keywords),
-    page: page.page,
-    pageSize: page.pageSize,
-    total: page.total,
-    totalPages: page.totalPages,
-    allowance,
-    items: page.items.map((item) => listItemOf(item, allowance.limit === null || opened.has(item.identifier))),
-  });
+    const now = new Date();
+    const calls = await loadOpenCalls(now);
+    // NG-664: queued, one call per event-loop turn. No database connection is open while it scores.
+    // NG-667: a client that has gone is not scored any further; nothing is sent to it.
+    let scored: Awaited<ReturnType<typeof scoreOpenCallsQueued>>;
+    try {
+      scored = await scoreOpenCallsQueued(gate.profile, calls, now.toISOString(), request.signal);
+    } catch (error) {
+      if (request.signal.aborted) return new NextResponse(null, { status: 499 });
+      throw error;
+    }
+    const { items, recommendedCount } = scored;
+    const page = pageOf(items, paging.page, paging.pageSize);
+    const { tenantId } = tenant.scope;
+    const { allowance, opened } = await withTenant(tenantId, (tx) => readEligibilityChecks(tx, tenantId, now));
+
+    return NextResponse.json({
+      asOf: now.toISOString(),
+      openCalls: calls.length,
+      recommendedCount,
+      unknownKeywords: unknownKeywords(gate.profile.keywords),
+      page: page.page,
+      pageSize: page.pageSize,
+      total: page.total,
+      totalPages: page.totalPages,
+      allowance,
+      items: page.items.map((item) => listItemOf(item, allowance.limit === null || opened.has(item.identifier))),
+    });
+  } finally {
+    leavePlace();
+  }
 }
