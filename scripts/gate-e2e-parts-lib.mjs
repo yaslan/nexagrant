@@ -254,11 +254,99 @@ export function recoveryEntries(names) {
 }
 
 /**
- * Canlı bir sahibi olan ilk girdi (kayıt sahibi ya da sahiplenen kurtarma koşusu yaşıyorsa), yoksa null. `liveOf(pid)`
- * pid'in gerçekten bu betik olarak yaşayıp yaşamadığını söyler. Canlıysa koşu hiçbir şeye dokunmadan durur.
+ * Koşuyu durduran ilk girdi: kayıt sahibi ya da sahiplenen kurtarma koşusu (claimer) yaşıyorsa. `kindOf(pid)` pid'in
+ * ne olduğunu söyler: 'none' (yok ya da bu betik değil), 'this-tree', 'other', 'unknown' (bkz. procLocation). 'none'
+ * dışındaki her değer durdurur. Dönüş: girdi + durduran pid ve konumu; yoksa null. Koşu hiçbir şeye dokunmadan durur.
  */
-export function blockingEntry(entries, liveOf) {
-  return entries.find((e) => liveOf(e.ownerPid) || (e.claimer !== null && liveOf(e.claimer))) ?? null;
+export function blockingEntry(entries, kindOf) {
+  for (const e of entries) {
+    const pids = e.claimer === null ? [e.ownerPid] : [e.claimer, e.ownerPid];
+    for (const pid of pids) {
+      const kind = kindOf(pid);
+      if (kind !== 'none') return { ...e, pid, kind };
+    }
+  }
+  return null;
+}
+
+/**
+ * Yaşayan bir pid'in bu ağacın koşusu olup olmadığı (E-1). `cwd`: /proc/<pid>/cwd (okunamadıysa undefined: /proc yok,
+ * macOS ya da Windows). Okunamıyorsa bilinmiyor ('unknown'); koşu durur ama öldürme önerilmez.
+ */
+export function procLocation({ cwd, root }) {
+  if (cwd === undefined) return 'unknown';
+  return cwd === root ? 'this-tree' : 'other';
+}
+
+/**
+ * Koşuyu durduran girdinin mesajı. Yalnız bu ağacın koşusu ('this-tree') ise `kill <pid>` önerir. Başka ağaç ya da
+ * bilinmeyen süreçte öldürme önerilmez: kayıt bayat olabilir, süreç ilgisiz olabilir; kullanıcı kayıtı elle siler.
+ */
+export function blockedMessage(blocker) {
+  const { pid, kind, claimer, ownerPid } = blocker;
+  const role = pid === claimer ? `kurtarmayı yürüten pid ${pid} (kayıt sahibi ${ownerPid})` : `kayıt sahibi pid ${pid}`;
+  const head = `bu ağaçta başka bir parçalı e2e koşusu ya da kurtarması sürüyor (${role}); bu koşu başlamadı, hiçbir şeye dokunmadı.`;
+  const leftovers = 'Ölmüş bir koşunun konteyner kalıntısı varsa (docker ps -a, fabrika-e2e-…-<pid>) elle kaldırın.';
+  if (kind === 'this-tree') return `${head} Onu bekleyin ya da kendi kararınızla durdurun: kill ${pid}`;
+  if (kind === 'other') {
+    return `${head} Bu pid bu ağacın koşusu değil (başka bir dizinde çalışıyor); kayıt bayat olabilir. Bu süreci öldürmeyin. Ne olduğunu kontrol edin; işi bitmişse .e2e-parts/owner.json* dosyalarını elle silip yeniden koşun. ${leftovers}`;
+  }
+  return `${head} Bu pid'in bu ağacın koşusu olup olmadığı bu platformda doğrulanamadı (/proc yok). Süreç bu ağacın koşusuysa onu bekleyin; değilse .e2e-parts/owner.json* dosyalarını elle silin. Sürecin ne olduğunu kontrol etmeden öldürmeyin. ${leftovers}`;
+}
+
+/** Ölmüş sahibin tsconfig glob'ları geri alma sonrası hâlâ duruyorsa kurtarma kırmızı (N-2): hata metni, yoksa null. */
+export function recoveryTsconfigError(ownerPid, left) {
+  if (left.length === 0) return null;
+  return `ölmüş koşunun (pid ${ownerPid}) tsconfig glob'ları hâlâ duruyor: ${left.join(' ')}. Elle kaldırın (git diff -- tsconfig.json), sonra yeniden koşun.`;
+}
+
+/** Koşunun sonunda tsconfig glob'u hâlâ duruyorsa kırmızı sebebi (N-2): metin, yoksa null. */
+export function tsconfigLeftFailure(left) {
+  if (left.length === 0) return null;
+  return `tsconfig: koşunun glob'ları hâlâ duruyor (${left.join(' ')}); elle kaldırın`;
+}
+
+/**
+ * Koşunun son kararı: parça/sayım sonucuna (verdict) tsconfig kalıntısı eklenir (N-2). Kalıntı varsa kod en az 1 olur.
+ * Dönüş: { code, failed }; çağıran yalnız bu sonucu uygular.
+ */
+export function finishVerdict(verdict, tsconfigLeft) {
+  const failed = [...verdict.failed];
+  let code = verdict.code;
+  const tsErr = tsconfigLeftFailure(tsconfigLeft);
+  if (tsErr) {
+    failed.push(tsErr);
+    code = code || 1;
+  }
+  return { code, failed };
+}
+
+/** Sahip kaydı silinebilir mi: süreçler öldü VE tsconfig'te koşunun glob'u kalmadı (K-1, N-2). */
+export function recordDeletable({ stopOk, tsconfigLeft }) {
+  return stopOk && tsconfigLeft.length === 0;
+}
+
+/** Sıralı yolun günlük satırları: çağıranın E2E_* adları ve adres/veritabanı uyarıları (değer asla yok). */
+export function sequentialWarnings(env) {
+  const { names, risky } = sequentialE2eNames(env);
+  const out = [];
+  if (names.length) out.push(`sıralı yol: çağıranın E2E_* değişkenleri geçti (yalnız ad): ${names.join(' ')}`);
+  for (const n of risky) {
+    out.push(`UYARI: ${n} sıralı koşuya geçiyor; testler bu hedefe gider (parçalı koşudaki izolasyon yok). Değer loglanmadı.`);
+  }
+  return out;
+}
+
+/**
+ * tsconfig geri alma özeti (N-3b). `total`: koşunun eklediği satır sayısı; `missing`: tam biçimiyle bulunamayan.
+ * Hiç satır silinmediyse "korundu" demez: satırlar tam biçimde yoktu (zaten silinmiş ya da biçimi değişmiş).
+ */
+export function revertSummary({ total, missing, reason }) {
+  const removed = total - missing;
+  if (removed === 0) {
+    return `tsconfig.json: koşunun eklediği ${total} include satırı tam biçimiyle bulunamadı (zaten silinmiş ya da biçimi değişmiş) (${reason}); dokunulmadı`;
+  }
+  return `tsconfig.json: koşunun eklediği ${removed} include satırı kaldırıldı (${reason}); kullanıcı düzenlemeleri korundu`;
 }
 
 /** Sıralı yolda çağıranın E2E_* değişken ADLARI (değerler dönmez) ve adres/veritabanı hedefleyenler (B-B, N-1). */

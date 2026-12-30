@@ -37,17 +37,23 @@ import {
   createExclusive,
   droppedE2eNames,
   hasOwnerTag,
+  blockedMessage,
   blockingEntry,
+  finishVerdict,
   keepNonEmptyParts,
   leftoverGlobs,
   liveGroups,
   ownerVerdict,
   parseOwnerRecord,
   planTsconfigInsert,
+  procLocation,
+  recordDeletable,
   recoveryEntries,
+  recoveryTsconfigError,
   removeTsconfigLines,
+  revertSummary,
   sanitizeEnv,
-  sequentialE2eNames,
+  sequentialWarnings,
   settleLoad,
   staleContainers,
   suiteEnv,
@@ -473,7 +479,7 @@ function revertTsconfig(lines, reason) {
   const leftover = leftoverGlobs(next, lines);
   if (next !== text) writeFileAtomic(TSCONFIG, next);
   if (missing) log(`UYARI: tsconfig.json'da koşunun eklediği ${missing} include satırı bulunamadı (yazılmadan önce koşu öldü ya da elle silindi); onlara dokunulmadı`);
-  log(`tsconfig.json: koşunun eklediği ${lines.length - missing} include satırı kaldırıldı (${reason}); kullanıcı düzenlemeleri korundu`);
+  log(revertSummary({ total: lines.length, missing, reason }));
   if (leftover.length) log(`✖ tsconfig.json'da koşunun glob'ları hâlâ duruyor (biçim değişmiş olabilir): ${leftover.join(' ')}; elle kaldırın`);
   return leftover;
 }
@@ -516,12 +522,27 @@ function readRecordFile(file) {
   return parseOwnerRecord(fs.readFileSync(path.join(WORK, file), 'utf8'), file);
 }
 
-/** Bir pid'in bu betik olarak yaşayıp yaşamadığı (komut satırı kontrolü; pid yeniden kullanılmış olabilir). */
-function gateAlive(pid) {
-  if (Number(pid) === process.pid) return false; // pid yeniden kullanılmış: bu süreç başka bir koşu değildir
+/** /proc/<pid>/cwd (Linux). Okunamazsa undefined: /proc yok ya da süreç yok. */
+function procCwd(pid) {
+  try {
+    return fs.readlinkSync(`/proc/${Number(pid)}/cwd`);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Bir pid'in ne olduğu: 'none' (yaşamıyor, ya da bu betik değil: pid yeniden kullanılmış), 'this-tree' (bu ağacın
+ * koşusu), 'other' (başka dizinde bir gate koşusu), 'unknown' (doğrulanamadı). E-1: yalnız komut satırına bakmak
+ * başka bir worktree'nin koşusunu da "sürüyor" sayardı; bu yüzden çalışma dizini de denetlenir.
+ */
+function gateKind(pid) {
+  if (Number(pid) === process.pid) return 'none'; // pid yeniden kullanılmış: bu süreç başka bir koşu değildir
   const ps = spawnSync('ps', ['-p', String(Number(pid)), '-o', 'command='], { encoding: 'utf8' });
   const cmd = (ps.stdout ?? '').trim();
-  return ownerVerdict({ hasRecord: true, ownerAlive: cmd.length > 0, ownerIsGate: cmd.includes('gate-e2e-parts') }) === 'live';
+  const verdict = ownerVerdict({ hasRecord: true, ownerAlive: cmd.length > 0, ownerIsGate: cmd.includes('gate-e2e-parts') });
+  if (verdict !== 'live') return 'none';
+  return procLocation({ cwd: procCwd(pid), root: fs.realpathSync(ROOT) });
 }
 
 /**
@@ -561,7 +582,8 @@ async function clearPrevious(prior) {
   if (Array.isArray(prior.tsconfigInserted)) {
     const left = revertTsconfig(prior.tsconfigInserted, `ölmüş koşu ${ownerPid}`);
     // Glob hâlâ duruyorsa kırmızı: kayıt sahiplenilmiş kalır, sonraki koşu yine bu kalıntıyı görür.
-    if (left.length) throw new Error(`ölmüş koşunun (pid ${ownerPid}) tsconfig glob'ları hâlâ duruyor: ${left.join(' ')}. Elle kaldırın (git diff -- tsconfig.json), sonra yeniden koşun.`);
+    const tsErr = recoveryTsconfigError(ownerPid, left);
+    if (tsErr) throw new Error(tsErr);
   } else {
     log(`UYARI: kayıt eski biçimde (tsconfig satırları kayıtlı değil); tsconfig.json'ı elle kontrol edin: git diff -- tsconfig.json`);
   }
@@ -578,7 +600,7 @@ async function cleanupRun({ keepContainers }) {
   if (!res.ok) log(`UYARI: ölmeyen süreçler var: ${res.left.join(' ')}; sahip kaydı bırakıldı (sonraki koşu temizler)`);
   if (!keepContainers) removeContainers();
   const tsconfigLeft = restoreTsconfig('bitiş');
-  if (res.ok && tsconfigLeft.length === 0) fs.rmSync(OWNER_FILE, { force: true });
+  if (recordDeletable({ stopOk: res.ok, tsconfigLeft })) fs.rmSync(OWNER_FILE, { force: true });
   return { ok: res.ok, tsconfigLeft };
 }
 
@@ -589,9 +611,9 @@ function shutdown(signal) {
   stopTree(signal).then((res) => {
     removeContainers();
     const left = restoreTsconfig(signal);
-    if (res.ok && left.length === 0) fs.rmSync(OWNER_FILE, { force: true });
+    if (recordDeletable({ stopOk: res.ok, tsconfigLeft: left })) fs.rmSync(OWNER_FILE, { force: true });
     else log(`UYARI: ${res.ok ? '' : `ölmeyen süreçler: ${res.left.join(' ')}; `}sahip kaydı bırakıldı (sonraki koşu temizler)`);
-    log(res.ok && left.length === 0 ? 'temizlik tamam' : 'temizlik eksik');
+    log(recordDeletable({ stopOk: res.ok, tsconfigLeft: left }) ? 'temizlik tamam' : 'temizlik eksik');
     process.exit(signal === 'SIGINT' ? 130 : 143);
   });
 }
@@ -611,11 +633,8 @@ async function main() {
     e.record = readRecordFile(e.file);
     e.ownerPid = Number(e.record.pid);
   }
-  const blocker = blockingEntry(entries, gateAlive);
-  if (blocker) {
-    const who = blocker.claimer === null ? `pid ${blocker.ownerPid}` : `kurtarmayı yürüten pid ${blocker.claimer} (kayıt sahibi ${blocker.ownerPid})`;
-    throw new Error(`bu ağaçta başka bir parçalı e2e koşusu ya da kurtarması sürüyor (${who}); bu koşu başlamadı, hiçbir şeye dokunmadı. Onu bekleyin ya da kendi kararınızla durdurun: kill ${blocker.claimer ?? blocker.ownerPid}`);
-  }
+  const blocker = blockingEntry(entries, gateKind);
+  if (blocker) throw new Error(blockedMessage(blocker));
   for (const e of entries) {
     const claimed = `${OWNER_FILE}.stale-${OWNER_PID}`;
     try {
@@ -664,11 +683,7 @@ async function main() {
     if (droppedVars.length) log(`E2E_* değişkenleri parçalara geçmedi (yalnız ad): ${droppedVars.join(' ')}`);
   } else {
     // N-1: sıralı yolda çağıranın E2E_* değerleri aynen geçer (B-B). Yalnız ADLAR loglanır, değerler asla.
-    const seqE2e = sequentialE2eNames(process.env);
-    if (seqE2e.names.length) log(`sıralı yol: çağıranın E2E_* değişkenleri geçti (yalnız ad): ${seqE2e.names.join(' ')}`);
-    for (const n of seqE2e.risky) {
-      log(`UYARI: ${n} sıralı koşuya geçiyor; testler bu hedefe gider (parçalı koşudaki izolasyon yok). Değer loglanmadı.`);
-    }
+    for (const line of sequentialWarnings(process.env)) log(line);
   }
 
   let results;
@@ -714,12 +729,7 @@ async function main() {
   const verdict = aggregate(results, totalAudit);
   const cleaned = await cleanupRun({ keepContainers: keep });
   // N-2: geri almadan sonra koşunun glob'u hâlâ duruyorsa koşu kırmızı; kullanıcının kendi düzenlemesi tek başına değil.
-  const failed = [...verdict.failed];
-  let code = verdict.code;
-  if (cleaned.tsconfigLeft.length) {
-    failed.push(`tsconfig: koşunun glob'ları hâlâ duruyor (${cleaned.tsconfigLeft.join(' ')}); elle kaldırın`);
-    code = code || 1;
-  }
+  const { code, failed } = finishVerdict(verdict, cleaned.tsconfigLeft);
 
   console.log('\ne2e parçalar:');
   for (const r of results) {
