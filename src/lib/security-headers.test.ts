@@ -562,7 +562,8 @@ describe('proxy', () => {
  */
 describe('proxy config.matcher (İNCELEME-57 Y-1 / Y-2)', () => {
   const runs = getMiddlewareRouteMatcher(getMiddlewareMatchers(proxyConfig.matcher, {}));
-  const matches = (pathname: string) => runs(pathname, {} as never, {});
+  // The runtime always passes headers; a `/api` matcher with `has: origin` reads them (NG-659).
+  const matches = (pathname: string) => runs(pathname, { headers: {} } as never, {});
 
   it.each([
     '/',
@@ -681,7 +682,7 @@ describe('CSP reporting (İNCELEME-57 Ö-1)', () => {
  */
 describe('CSP coverage: proxy vs next.config headers (İNCELEME-78 Y-1)', () => {
   const runs = getMiddlewareRouteMatcher(getMiddlewareMatchers(proxyConfig.matcher, {}));
-  const proxyRuns = (pathname: string) => runs(pathname, {} as never, {});
+  const proxyRuns = (pathname: string) => runs(pathname, { headers: {} } as never, {});
   const resolved = (nextConfig as unknown as (phase: string) => Record<string, unknown>)('phase-test');
   type Rule = { source: string; headers: { key: string; value: string }[] };
   const rulesP = (resolved.headers as () => Promise<Rule[]>)();
