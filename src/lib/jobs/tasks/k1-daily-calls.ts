@@ -157,19 +157,25 @@ const BRUSSELS_DAY = new Intl.DateTimeFormat('en-CA', {
   day: '2-digit',
 });
 
-type EurostarsGuard = { kind: 'write'; topic: BaseTopic } | { kind: 'conflict'; manualAt: string; scrapedAt: string };
+type EurostarsGuard =
+  | { kind: 'write'; topic: BaseTopic; agreed: boolean }
+  | { kind: 'conflict'; manualAt: string; scrapedAt: string | null };
 
 /**
- * NG-652 Ö-1. The Eurostars scraper knows only the day of a deadline and writes it as 17:00 UTC. A
- * timed deadline already stored for the same call (the operator's manual entry, or any timed value)
- * must not be overwritten by that placeholder: the stored deadline, its status and its official link are
- * kept. A scrape that names a DIFFERENT day is not written either; the stored entry is kept and the
- * caller raises a warning, so a human decides. A call with no timed value is updated as before.
+ * NG-652 Ö-1 / Ö-2. The Eurostars scraper knows only the day of a deadline and writes it as 17:00 UTC.
+ * A timed deadline already stored for the same call (the operator's manual entry, or any timed value)
+ * must not be overwritten by that placeholder: the stored deadline and its official link are kept.
+ * A scrape that names a DIFFERENT day, or no day at all (Ö-1a: an unparsed month name), is not written
+ * either; the stored entry is kept and the caller raises a warning, so a human decides. When the day
+ * agrees, the warning closes (`agreed`). The status is recomputed from the stored opening and deadline
+ * (Ö-2a), so a call that opened, or closed, after a manual entry changes state. A call with no timed
+ * value is updated as before.
  */
 async function eurostarsManualGuard(incoming: BaseTopic, now: Date): Promise<EurostarsGuard> {
-  const passthrough: EurostarsGuard = { kind: 'write', topic: incoming };
-  if (!incoming.identifier.startsWith('EUROSTARS-CALL-') || !incoming.nextDeadlineAt) return passthrough;
-  if (!isScrapedDayOnlyInstant(incoming.nextDeadlineAt)) return passthrough;
+  const passthrough: EurostarsGuard = { kind: 'write', topic: incoming, agreed: false };
+  if (!incoming.identifier.startsWith('EUROSTARS-CALL-')) return passthrough;
+  // A scrape with a real (not day-only) deadline is not the placeholder: write it as before.
+  if (incoming.nextDeadlineAt && !isScrapedDayOnlyInstant(incoming.nextDeadlineAt)) return passthrough;
 
   const existing = await prisma.topic.findUnique({
     where: { identifier: incoming.identifier },
@@ -179,18 +185,34 @@ async function eurostarsManualGuard(incoming: BaseTopic, now: Date): Promise<Eur
   const storedAt = existing.nextDeadlineAt.toISOString();
   if (isScrapedDayOnlyInstant(storedAt)) return passthrough;
 
-  if (BRUSSELS_DAY.format(existing.nextDeadlineAt) !== BRUSSELS_DAY.format(new Date(incoming.nextDeadlineAt))) {
-    return { kind: 'conflict', manualAt: storedAt, scrapedAt: incoming.nextDeadlineAt };
+  if (
+    !incoming.nextDeadlineAt ||
+    BRUSSELS_DAY.format(existing.nextDeadlineAt) !== BRUSSELS_DAY.format(new Date(incoming.nextDeadlineAt))
+  ) {
+    return { kind: 'conflict', manualAt: storedAt, scrapedAt: incoming.nextDeadlineAt ?? null };
   }
+
+  const call = await prisma.call.findUnique({
+    where: { callIdentifier: incoming.identifier },
+    select: { openDate: true },
+  });
+  const openAt = call?.openDate ?? null;
   const passed = existing.nextDeadlineAt.getTime() < now.getTime();
+  const status: BaseTopic['status'] = passed
+    ? 'CLOSED'
+    : openAt && openAt.getTime() > now.getTime()
+      ? 'FORTHCOMING'
+      : 'OPEN';
   return {
     kind: 'write',
+    agreed: true,
     topic: {
       ...incoming,
       deadlines: existing.deadlines as unknown as BaseTopic['deadlines'],
       nextDeadlineAt: storedAt,
+      plannedOpeningDate: openAt ? openAt.toISOString() : null,
       sourceUrl: existing.sourceUrl ?? undefined,
-      status: passed ? 'CLOSED' : (existing.status as BaseTopic['status']),
+      status,
     },
   };
 }
@@ -272,16 +294,18 @@ export async function syncK1Topics(
   }
 
   // NG-652 Ö-1: calls whose scraped deadline names a different day than the stored manual entry.
-  const manualConflicts: Array<{ identifier: string; manualAt: string; scrapedAt: string }> = [];
+  const manualConflicts: Array<{ identifier: string; manualAt: string; scrapedAt: string | null }> = [];
+  const manualAgreed: string[] = [];
   for (const incoming of allTopics) {
     try {
       const guard: EurostarsGuard = options.fromManualEntry
-        ? { kind: 'write', topic: incoming }
+        ? { kind: 'write', topic: incoming, agreed: false }
         : await eurostarsManualGuard(incoming, new Date());
       if (guard.kind === 'conflict') {
         manualConflicts.push({ identifier: incoming.identifier, manualAt: guard.manualAt, scrapedAt: guard.scrapedAt });
         continue;
       }
+      if (guard.agreed) manualAgreed.push(incoming.identifier);
       const t = guard.topic;
       const callId = extractCallIdentifier(t);
       const programmeId = getProgrammeIdFromTopic(callId);
@@ -398,9 +422,19 @@ export async function syncK1Topics(
     await recordAlert({
       level: 'warn',
       source: 'k1_daily_calls',
-      message: `Eurostars ${c.identifier}: the scraped deadline (${c.scrapedAt}) names a different day than the manual entry (${c.manualAt}); the manual entry is kept.`,
+      message:
+        `Eurostars ${c.identifier}: kaynak tarihi (${c.scrapedAt ?? 'yok, ay adı çözülemedi'}) elle girilen kayıttan (${c.manualAt}) farklı; elle kayıt korunuyor. ` +
+        'Resmî duyuruyu kontrol edin: doğruysa elle kaydı düzeltin (pnpm jobs:eurostars-manual -- --file <dosya> --apply --confirm-db <host:port/db>), ' +
+        'değilse bu uyarı kalır. Tarihler uyuştuğunda uyarı kendiliğinden kapanır.',
       meta: { identifier: c.identifier, manualAt: c.manualAt, scrapedAt: c.scrapedAt },
       dedupeKey: `k1:eurostars-manual-conflict:${c.identifier}`,
+    });
+  }
+  // Ö-1c: the scrape now names the same day as the stored entry, so its conflict warning closes.
+  for (const identifier of manualAgreed) {
+    await resolveAlerts({
+      source: 'k1_daily_calls',
+      meta: { [ALERT_DEDUPE_KEY_KEY]: `k1:eurostars-manual-conflict:${identifier}` },
     });
   }
 

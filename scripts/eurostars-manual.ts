@@ -3,8 +3,7 @@
  * into a JSON file; this script writes them through the same K1 upsert the nightly job uses.
  *
  *   pnpm jobs:eurostars-manual -- --file scripts/eurostars-manual.example.json          (dry run, default)
- *   pnpm jobs:eurostars-manual -- --file <path-to-calls.json> --apply                   (writes)
- *   pnpm jobs:eurostars-manual -- --file <path> --apply --confirm-db <db-name>          (non-local target)
+ *   pnpm jobs:eurostars-manual -- --file <path-to-calls.json> --apply --confirm-db <host:port/db>
  *
  * File shape: a JSON array of
  *   { "callNumber": 12, "deadlineAt": "2027-03-04T14:00:00+01:00",
@@ -21,22 +20,31 @@
  *
  * Exit codes: 0 done or dry run · 1 rejected or write failed · 2 bad usage or unsafe target.
  * The logic lives in `eurostars-manual-core.ts`; this file only wires the real writer and DB config.
+ * Console output (including the writer's own logger) has the DB user name and password replaced.
  */
 import 'dotenv/config';
 
 import { readFileSync } from 'fs';
-import type { AdapterResult, BaseTopic } from '../src/lib/adapters/schemas/common';
 import { env } from '../src/lib/env';
 import { syncK1Topics } from '../src/lib/jobs/tasks/k1-daily-calls';
-import { runEurostarsManual } from './eurostars-manual-core';
+import { runEurostarsManual, scrubber, writerSync } from './eurostars-manual-core';
+
+// Patch the streams, not console.*: the writer's logger and Prisma write to process.stdout/stderr
+// directly, and their error dumps carry the user name (NG-652 B-2 hardening).
+const scrub = scrubber(env.DATABASE_URL);
+for (const stream of [process.stdout, process.stderr]) {
+  const write = stream.write.bind(stream) as (chunk: unknown, ...rest: unknown[]) => boolean;
+  (stream as { write: unknown }).write = (chunk: unknown, ...rest: unknown[]) => {
+    if (typeof chunk === 'string') return write(scrub(chunk), ...rest);
+    if (Buffer.isBuffer(chunk)) return write(scrub(chunk.toString('utf8')), ...rest);
+    return write(chunk, ...rest);
+  };
+}
 
 runEurostarsManual(process.argv.slice(2), {
   readFile: (path) => readFileSync(path, 'utf8'),
   databaseUrl: env.DATABASE_URL,
-  sync: async (sources, options) => {
-    const r = await syncK1Topics(sources as unknown as AdapterResult<BaseTopic>[], options);
-    return { success: r.success, inserted: r.inserted, updated: r.updated ?? 0, errors: r.errors };
-  },
+  sync: writerSync(syncK1Topics),
   now: () => new Date(),
   log: (line) => console.log(line),
   err: (line) => console.error(line),

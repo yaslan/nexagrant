@@ -12,7 +12,16 @@ vi.mock('../src/lib/db', () => ({
   prisma: { systemAlert: { create: vi.fn().mockResolvedValue({}) } },
 }));
 
-import { runEurostarsManual, parseArgs, targetOf, type ManualDeps, type SyncResult } from '../scripts/eurostars-manual-core';
+import {
+  runEurostarsManual,
+  parseArgs,
+  redact,
+  scrubber,
+  targetOf,
+  writerSync,
+  type ManualDeps,
+  type SyncResult,
+} from '../scripts/eurostars-manual-core';
 
 const OFFICIAL = 'https://nif.government.bg/en/news/50';
 const GOOD = { callNumber: 12, deadlineAt: '2027-03-04T14:00:00+01:00', sourceUrl: OFFICIAL };
@@ -153,7 +162,7 @@ describe('runEurostarsManual', () => {
 
   it('a remote target is written only when --confirm-db names its database', async () => {
     const h = harness([GOOD], { databaseUrl: REMOTE_URL });
-    expect(await runEurostarsManual(['--file', 'c.json', '--apply', '--confirm-db', 'fabrika_prod'], h.deps)).toBe(0);
+    expect(await runEurostarsManual(['--file', 'c.json', '--apply', '--confirm-db', 'db.example.com:5432/fabrika_prod'], h.deps)).toBe(0);
     expect(h.sync).toHaveBeenCalledTimes(1);
   });
 
@@ -172,5 +181,117 @@ describe('runEurostarsManual', () => {
     expect(h.text()).toContain('EUROSTARS-CALL-12');
     expect(h.text()).toContain('2027-03-04T13:00:00.000Z');
     expect(h.text()).toContain('2027-03-04 14:00 Europe/Brussels');
+  });
+});
+
+// NG-652 review B-2 (exact --confirm-db on every target), Ö-1b (17:00Z warning), the credential
+// redaction of every printed line, and N14 (the wrapper's writerSync forwards the options).
+const OWN_USER_URL = 'postgresql://ng652user:s3cret-pass@127.0.0.1:5829/fabrika';
+const TEST_DB_URL = 'postgresql://ng652user:s3cret-pass@127.0.0.1:5829/fabrika_test_ng652';
+
+describe('B-2: --apply needs --confirm-db = the printed host:port/db, except a fabrika_test database', () => {
+  it('127.0.0.1/fabrika with --apply and no --confirm-db is refused: exit 2, no writer call', async () => {
+    const h = harness([GOOD], { databaseUrl: OWN_USER_URL });
+    expect(await runEurostarsManual(['--file', 'c.json', '--apply'], h.deps)).toBe(2);
+    expect(h.sync).not.toHaveBeenCalled();
+    expect(h.err.join('\n')).toContain('--confirm-db 127.0.0.1:5829/fabrika');
+  });
+
+  it('a wrong confirmation (the bare database name) is refused: exit 2, no writer call', async () => {
+    const h = harness([GOOD], { databaseUrl: OWN_USER_URL });
+    expect(await runEurostarsManual(['--file', 'c.json', '--apply', '--confirm-db', 'fabrika'], h.deps)).toBe(2);
+    expect(h.sync).not.toHaveBeenCalled();
+  });
+
+  it('the exact host:port/db confirmation writes once', async () => {
+    const h = harness([GOOD], { databaseUrl: OWN_USER_URL });
+    expect(await runEurostarsManual(['--file', 'c.json', '--apply', '--confirm-db', '127.0.0.1:5829/fabrika'], h.deps)).toBe(0);
+    expect(h.sync).toHaveBeenCalledTimes(1);
+  });
+
+  it('a fabrika_test database needs no confirmation', async () => {
+    const h = harness([GOOD], { databaseUrl: TEST_DB_URL });
+    expect(await runEurostarsManual(['--file', 'c.json', '--apply'], h.deps)).toBe(0);
+    expect(h.sync).toHaveBeenCalledTimes(1);
+  });
+
+  it('a loopback target is labelled as a tunnel or the server itself, never plain "local"', () => {
+    const t = targetOf(OWN_USER_URL);
+    expect(t.ok && t.label).toBe('loopback (tünel ya da sunucunun kendisi olabilir)');
+    expect(t.ok && t.isLocal).toBe(true);
+  });
+});
+
+describe('Ö-1b: a hand-typed 17:00Z deadline is flagged as indistinguishable from the scraper placeholder', () => {
+  it('prints the warning for 18:00 Brussels winter time (= 17:00Z)', async () => {
+    const h = harness([{ ...GOOD, deadlineAt: '2027-03-04T18:00:00+01:00' }], { databaseUrl: TEST_DB_URL });
+    expect(await runEurostarsManual(['--file', 'c.json'], h.deps)).toBe(0);
+    expect(h.text()).toContain('ayırt edilemez');
+    expect(h.text()).toContain('ezilebilir');
+  });
+
+  it('no warning for a deadline that is not 17:00Z', async () => {
+    const h = harness([GOOD], { databaseUrl: TEST_DB_URL });
+    expect(await runEurostarsManual(['--file', 'c.json'], h.deps)).toBe(0);
+    expect(h.text()).not.toContain('ayırt edilemez');
+  });
+});
+
+describe('credentials never reach the output (B-2 hardening)', () => {
+  it('a writer error that names the user and password is printed with both replaced', async () => {
+    const leaky = new Error('Authentication failed for user "ng652user" with password s3cret-pass');
+    const h = harness([GOOD], {
+      databaseUrl: TEST_DB_URL,
+    });
+    h.deps.sync = vi.fn(async () => {
+      throw leaky;
+    });
+    expect(await runEurostarsManual(['--file', 'c.json', '--apply'], h.deps)).toBe(1);
+    expect(h.text()).not.toContain('s3cret-pass');
+    expect(h.text()).not.toContain('ng652user');
+    expect(h.text()).toContain('***');
+    expect(h.text()).toContain('127.0.0.1:5829/fabrika_test_ng652');
+  });
+
+  it('the result line (failed calls, JSON) has the user and password replaced too', async () => {
+    const h = harness([GOOD], {
+      databaseUrl: TEST_DB_URL,
+      sync: {
+        success: true,
+        inserted: 1,
+        updated: 0,
+        errors: [{ identifier: 'EUROSTARS-CALL-12', message: 'role ng652user rejected s3cret-pass' }],
+      },
+    });
+    expect(await runEurostarsManual(['--file', 'c.json', '--apply'], h.deps)).toBe(0);
+    expect(h.out.join('\n')).not.toContain('s3cret-pass');
+    expect(h.out.join('\n')).not.toContain('ng652user');
+  });
+
+  it('a percent-encoded password that is not encoded in the URL (raw / ? #) is refused, and its text is not printed', async () => {
+    const raw = 'postgresql://u:12/x#ss@127.0.0.1:5829/fabrika_test_ng652';
+    expect(targetOf(raw).ok).toBe(false);
+    const h = harness([GOOD], { databaseUrl: raw });
+    expect(await runEurostarsManual(['--file', 'c.json', '--apply'], h.deps)).toBe(2);
+    expect(h.sync).not.toHaveBeenCalled();
+    expect(h.text()).not.toContain('12/x');
+  });
+
+  it('redact replaces the secrets and keeps the printed target readable', () => {
+    const scrub = scrubber(TEST_DB_URL);
+    expect(scrub('db 127.0.0.1:5829/fabrika_test_ng652 user ng652user pw s3cret-pass')).toBe(
+      'db 127.0.0.1:5829/fabrika_test_ng652 user *** pw ***'
+    );
+    expect(redact('plain text', [])).toBe('plain text');
+  });
+});
+
+describe('N14: the wrapper forwards the sync options to the real writer', () => {
+  it('writerSync passes resolveSourceAlerts and fromManualEntry through and defaults updated to 0', async () => {
+    const write = vi.fn(async () => ({ success: true, inserted: 1 }));
+    const sync = writerSync(write);
+    const r = await sync([], { resolveSourceAlerts: false, fromManualEntry: true });
+    expect(write).toHaveBeenCalledWith([], { resolveSourceAlerts: false, fromManualEntry: true });
+    expect(r).toEqual({ success: true, inserted: 1, updated: 0, errors: undefined });
   });
 });

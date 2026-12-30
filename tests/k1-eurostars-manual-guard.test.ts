@@ -33,6 +33,7 @@ vi.mock('@/lib/db', () => ({
     },
     programme: { upsert: vi.fn(async ({ create }: { create: StubRow }) => create) },
     call: {
+      findUnique: vi.fn(async ({ where }: { where: { callIdentifier: string } }) => calls.get(where.callIdentifier) ?? null),
       upsert: vi.fn(async ({ where, create, update }: { where: { callIdentifier: string }; create: StubRow; update: StubRow }) => {
         const existing = calls.get(where.callIdentifier);
         if (existing) {
@@ -191,5 +192,85 @@ describe('B-4: a manual entry does not close the source alerts of a failing sour
   it('by default a source that answered still closes its own failure alerts (existing behaviour)', async () => {
     await syncK1Topics([eurostarsSource([eurostarsTopic(MANUAL_AT)])]);
     expect(resolveAlerts).toHaveBeenCalled();
+  });
+});
+
+// NG-652 review Ö-1a (an unparsed scraped date keeps the manual entry), Ö-1c (the warning says what to
+// do and closes when the days agree), Ö-2a (status from the stored opening and deadline), and the
+// N6 mutant (the day comparison is the Brussels day, not the UTC day).
+const CONFLICT_KEY = `k1:eurostars-manual-conflict:${ID}`;
+const resolvedKeys = () => resolveAlerts.mock.calls.map((c) => JSON.stringify(c[0]));
+const conflictAlerts = () =>
+  recordAlert.mock.calls
+    .map((c) => c[0] as { dedupeKey?: string; message?: string })
+    .filter((a) => a.dedupeKey === CONFLICT_KEY);
+
+describe('Ö-1a: a scrape with no parsed date does not erase a timed manual entry', () => {
+  it('keeps the manual deadline and official link, and raises a warning naming the call', async () => {
+    seedManualTopic();
+    await syncK1Topics([eurostarsSource([{ ...eurostarsTopic(''), nextDeadlineAt: null, deadlines: [] } as BaseTopic])]);
+
+    const stored = topics.get(ID)!;
+    expect(stored.nextDeadlineAt).toEqual(new Date(MANUAL_AT));
+    expect(stored.sourceUrl).toBe(OFFICIAL);
+    const alerts = conflictAlerts();
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]?.message).toContain('yok, ay adı çözülemedi');
+  });
+});
+
+describe('Ö-1c: the conflict warning says what to do and closes when the days agree', () => {
+  it('names the official notice and the jobs:eurostars-manual command', async () => {
+    seedManualTopic();
+    await syncK1Topics([eurostarsSource([eurostarsTopic('2027-03-05T17:00:00.000Z')])]);
+    const alerts = conflictAlerts();
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]?.message).toContain('Resmî duyuruyu kontrol edin');
+    expect(alerts[0]?.message).toContain('pnpm jobs:eurostars-manual');
+  });
+
+  it('a scrape that names the same Brussels day closes the open warning (resolveAlerts with the same key)', async () => {
+    seedManualTopic();
+    await syncK1Topics([eurostarsSource([eurostarsTopic('2027-03-04T17:00:00.000Z')])]);
+    expect(resolvedKeys().some((s) => s.includes(CONFLICT_KEY))).toBe(true);
+    expect(conflictAlerts()).toHaveLength(0);
+  });
+});
+
+describe('Ö-2a: the status follows the stored opening and deadline, not the stale FORTHCOMING', () => {
+  it('a call whose opening date has passed becomes OPEN', async () => {
+    seedManualTopic();
+    topics.get(ID)!.status = 'FORTHCOMING';
+    calls.set(ID, { id: 'call-1', callIdentifier: ID, openDate: new Date('2020-01-15T09:00:00.000Z') });
+    await syncK1Topics([eurostarsSource([eurostarsTopic('2027-03-04T17:00:00.000Z')])]);
+    expect(topics.get(ID)!.status).toBe('OPEN');
+  });
+
+  it('a call whose opening date is still ahead stays FORTHCOMING', async () => {
+    seedManualTopic();
+    topics.get(ID)!.status = 'OPEN';
+    calls.set(ID, { id: 'call-1', callIdentifier: ID, openDate: new Date('2099-01-15T09:00:00.000Z') });
+    await syncK1Topics([eurostarsSource([eurostarsTopic('2027-03-04T17:00:00.000Z')])]);
+    expect(topics.get(ID)!.status).toBe('FORTHCOMING');
+  });
+
+  it('a manual entry whose deadline has passed is CLOSED (N12: a past manual record is not left open)', async () => {
+    seedManualTopic();
+    topics.get(ID)!.nextDeadlineAt = new Date('2020-03-04T13:00:00.000Z');
+    topics.get(ID)!.status = 'OPEN';
+    await syncK1Topics([eurostarsSource([eurostarsTopic('2020-03-04T17:00:00.000Z')])]);
+    expect(topics.get(ID)!.status).toBe('CLOSED');
+  });
+});
+
+describe('N6: the same-day test is the Brussels calendar day, not the UTC day', () => {
+  it('23:30Z on 4 March is 00:30 on 5 March in Brussels, so a 5 March scrape agrees and is not a conflict', async () => {
+    seedManualTopic();
+    topics.get(ID)!.nextDeadlineAt = new Date('2027-03-04T23:30:00.000Z');
+    topics.get(ID)!.deadlines = [{ stage: 1, at: '2027-03-04T23:30:00.000Z', tz: 'Europe/Brussels' }];
+    await syncK1Topics([eurostarsSource([eurostarsTopic('2027-03-05T17:00:00.000Z')])]);
+    expect(conflictAlerts()).toHaveLength(0);
+    expect(topics.get(ID)!.nextDeadlineAt).toEqual(new Date('2027-03-04T23:30:00.000Z'));
+    expect(resolvedKeys().some((s) => s.includes(CONFLICT_KEY))).toBe(true);
   });
 });
