@@ -18,12 +18,18 @@ import { displayPlansForModule, grantsFor } from '@/lib/billing/catalog';
 import type { ModuleCategory, ModuleId, PlanTier } from '@/lib/modules/types';
 import type { ModulesPlanView } from './plan-view';
 import { toggleModuleState } from './actions';
+import type { AddonStatus } from '@/lib/billing/addon-status';
 import { errorMessage } from '@/lib/errors';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 
 interface ModulesClientProps {
   /** `null` when the plan could not be read — nothing is shown as active or offered. */
   plan: ModulesPlanView | null;
+  /**
+   * M18 add-on status for the M18 card (NG-624, read only). `null` = could not be read.
+   * No price and no purchase or cancel control exists here: sale is closed.
+   */
+  m18Addon?: { status: AddonStatus; endsAtLabel: string | null } | null;
   /** Module id → English name, shown under the Turkish name on a Turkish page. */
   englishNames?: Partial<Record<ModuleId, string>>;
   tenantName?: string;
@@ -53,6 +59,14 @@ const STATUS_STYLES: Record<ModuleCardStatus | 'UNKNOWN', { badge: string; icon:
   UNKNOWN: { badge: 'bg-ground text-muted border border-border', icon: '?' },
 };
 
+/** Badge colour per add-on status (NG-624). Display only; no status here offers a purchase. */
+const ADDON_STYLES: Record<AddonStatus, string> = {
+  notForSale: 'bg-ground text-muted border-border',
+  purchasable: 'bg-accent/15 text-accent-ink border-accent/30',
+  active: 'bg-ok/15 text-ok-ink border-ok/30',
+  cancelled: 'bg-bad/10 text-bad border-bad/30',
+};
+
 const MODULE_BADGE_STYLES: Record<string, string> = {
   ga: 'bg-ok/10 text-ok-ink border-ok/20',
   beta: 'bg-amber/10 text-amber border-amber/20',
@@ -69,6 +83,7 @@ const nextToastId = () => (toastSequence += 1);
 
 export function ModulesClient({
   plan,
+  m18Addon = null,
   englishNames = {},
   tenantName,
   workspace = 'default',
@@ -576,6 +591,32 @@ export function ModulesClient({
                       </span>
                     )}
                   </div>
+
+                  {mod.id === 'M18' && (
+                    <div className="flex items-center gap-2 flex-wrap pt-1" data-testid="addon-status-block">
+                      <span className="text-muted font-medium">{t('addonStatusLabel')}</span>
+                      {m18Addon ? (
+                        <>
+                          <span
+                            data-testid="addon-status"
+                            data-addon-status={m18Addon.status}
+                            className={`text-[11px] font-bold px-2 py-0.5 rounded border ${ADDON_STYLES[m18Addon.status]}`}
+                          >
+                            {t(`addonStatus.${m18Addon.status}`)}
+                          </span>
+                          {m18Addon.status === 'cancelled' && m18Addon.endsAtLabel && (
+                            <span className="text-ink-2" data-testid="addon-ends-at">
+                              {t('addonEndsAt', { date: m18Addon.endsAtLabel })}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-muted" data-testid="addon-status-unread">
+                          {t('addonStatusUnread')}
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   {quotaParts.length > 0 && (
                     <div className="flex items-center gap-2 flex-wrap" data-testid="module-quota">
