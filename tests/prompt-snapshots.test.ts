@@ -59,7 +59,7 @@ vi.mock('@/lib/llm', () => ({
 vi.mock('@/lib/tenant', () => ({
   requireTenantAction: vi.fn(async () => ({ tenantId: 'tenant-1', userId: 'user-1' })),
 }));
-vi.mock('@/lib/modules/access', () => ({ assertModuleAccess: vi.fn(async () => undefined) }));
+vi.mock('@/lib/modules/access', () => ({ assertModuleAccess: vi.fn(async () => undefined), assertModuleWrite: vi.fn(async () => undefined) }));
 vi.mock('@/lib/db', () => ({
   withTenant: vi.fn(async (_t: string, fn: (tx: unknown) => unknown) => fn(h.tx)),
   assertTenantScope: vi.fn(),

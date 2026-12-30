@@ -27,7 +27,7 @@ vi.mock('@/lib/rag', () => ({ retrieveChunks: vi.fn(async () => []) }));
 vi.mock('@/lib/tenant', () => ({
   requireTenantAction: vi.fn(async () => ({ tenantId: 'tenant-1', userId: 'user-1' })),
 }));
-vi.mock('@/lib/modules/access', () => ({ assertModuleAccess: vi.fn(async () => undefined) }));
+vi.mock('@/lib/modules/access', () => ({ assertModuleAccess: vi.fn(async () => undefined), assertModuleWrite: vi.fn(async () => undefined) }));
 vi.mock('@/lib/ai/prompts/locale', () => ({ promptLocale: vi.fn(async () => 'en') }));
 vi.mock('@/lib/db', () => ({
   assertTenantScope: vi.fn(),

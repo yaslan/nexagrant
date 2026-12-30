@@ -5,7 +5,7 @@ import { requireTenantAction } from '@/lib/tenant';
 import { generateText } from '@/lib/llm';
 import { separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
-import { assertModuleAccess, assertModuleWrite } from '@/lib/modules/access';
+import { assertModuleWrite } from '@/lib/modules/access';
 import {
   submitForDualApproval,
   approveByDepartment,
@@ -50,7 +50,8 @@ export async function generateStandardDoc(
 ) {
   // Module gate: refuse before any side effect — an LLM call writes AiUsageLog
   // and debits CreditLedger, so a closed module checked later still costs credits.
-  await assertModuleAccess('M10');
+  // NG-675: the document is written as a FollowupDoc row, so a read-only plan is refused too.
+  await assertModuleWrite('M10');
   // The kind is client-supplied and `FollowupDoc.kind` is free text: `"NDA "`
   // or `"nda"` was stored verbatim and then signed without the dual approval
   // flow (İNCELEME-65 B-1). Only the closed list is written, and an unknown

@@ -21,7 +21,7 @@ const ADMIN_URL = envValue('DATABASE_URL');
 const RUN = `ng675-${Date.now().toString(36)}`;
 const MODULES = ['M2', 'M10', 'M11'] as const;
 
-const state = vi.hoisted(() => ({ rls: undefined as unknown, readOnlyM2: false }));
+const state = vi.hoisted(() => ({ rls: undefined as unknown, readOnly: [] as string[] }));
 const session = vi.hoisted(() => ({ tenantId: '', userId: '', role: 'TENANT_OWNER' }));
 vi.mock('@/lib/auth', () => ({
   auth: async () => ({ user: { id: session.userId, name: 'Test Yazar' }, tenantId: session.tenantId, role: session.role }),
@@ -37,7 +37,7 @@ vi.mock('@/lib/db', async (importOriginal) => {
   };
 });
 
-// A plan that grants M2 only read only, to test the `readOnly` refusal. No such plan exists in the
+// A plan that grants a module read only, to test the `readOnly` refusal. No such plan exists in the
 // catalogue today (only M1 Discover), so the entitlement read is widened for the test alone.
 vi.mock('@/lib/billing', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/billing')>();
@@ -45,8 +45,9 @@ vi.mock('@/lib/billing', async (importOriginal) => {
     ...actual,
     getEntitlements: async (...args: Parameters<typeof actual.getEntitlements>) => {
       const result = await actual.getEntitlements(...args);
-      if (!state.readOnlyM2) return result;
-      return { ...result, moduleLimits: { ...(result.moduleLimits ?? {}), M2: { readOnly: true } } };
+      if (state.readOnly.length === 0) return result;
+      const limits = Object.fromEntries(state.readOnly.map((moduleId) => [moduleId, { readOnly: true }]));
+      return { ...result, moduleLimits: { ...(result.moduleLimits ?? {}), ...limits } };
     },
   };
 });
@@ -263,11 +264,36 @@ describe('module closed: the write is refused and no row is added or changed', (
   });
 });
 
+/**
+ * The drafts and the concept note save of NG-675 step 2. They are not in `WRITES`: their module
+ * gate runs before the role check (`assertModuleAccess` first, as their comments say), so the role
+ * test would read a closed module as their first answer. Refused with the module closed, and a
+ * read-only plan refuses the write too.
+ */
+const GATED_BY_STEP2: [string, string, (f: Fixture) => Promise<unknown>][] = [
+  ['M2 saveConceptNote', 'M2', (f) => m2.saveConceptNote({ noteId: f.noteId, opportunityId: f.opportunityId, templateId: f.templateId, content: { summary: 'after' } })],
+  ['M2 generateConceptNoteDraft', 'M2', (f) => m2.generateConceptNoteDraft(f.opportunityId, f.templateId, { topic: 'x' })],
+  ['M2 generateSectionDraft', 'M2', (f) => concept.generateSectionDraft(f.noteId, 'summary', 'Summary', 50, 'Title')],
+  ['M10 generateStandardDoc', 'M10', (f) => m10.generateStandardDoc(f.opportunityId, 'NDA')],
+];
+
+describe('module closed: the drafts and the concept note save are refused before any call', () => {
+  for (const [name, moduleId, attempt] of GATED_BY_STEP2) {
+    test(`${name}: refused with MODULE_ACCESS_DENIED and no row changes`, async (ctx) => {
+      if (!ready) return ctx.skip(skipReason);
+      signIn(closed);
+      const before = await snapshot(closed.tenantId);
+      await expect(attempt(closed)).rejects.toMatchObject({ code: 'MODULE_ACCESS_DENIED', moduleId, reason: 'MODULE_OFF' });
+      expect(await snapshot(closed.tenantId)).toBe(before);
+    });
+  }
+});
+
 describe('plan read only: a write is refused, reads are not', () => {
   test('M2 writes are refused with READ_ONLY_PLAN and no row changes', async (ctx) => {
     if (!ready) return ctx.skip(skipReason);
     signIn(open);
-    state.readOnlyM2 = true;
+    state.readOnly = ['M2'];
     try {
       const before = await snapshot(open.tenantId);
       await expect(m2.saveConceptNoteDraft(open.noteId, { summary: 'after' })).rejects.toMatchObject({
@@ -279,9 +305,24 @@ describe('plan read only: a write is refused, reads are not', () => {
       });
       expect(await snapshot(open.tenantId)).toBe(before);
     } finally {
-      state.readOnlyM2 = false;
+      state.readOnly = [];
     }
   });
+
+  for (const [name, moduleId, attempt] of GATED_BY_STEP2) {
+    test(`${name}: refused with READ_ONLY_PLAN and no row changes`, async (ctx) => {
+      if (!ready) return ctx.skip(skipReason);
+      signIn(open);
+      state.readOnly = [moduleId];
+      try {
+        const before = await snapshot(open.tenantId);
+        await expect(attempt(open)).rejects.toMatchObject({ moduleId, reason: 'READ_ONLY_PLAN' });
+        expect(await snapshot(open.tenantId)).toBe(before);
+      } finally {
+        state.readOnly = [];
+      }
+    });
+  }
 });
 
 describe('module open: the write works as before', () => {

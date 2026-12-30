@@ -6994,6 +6994,8 @@
     },
     "input": {
       "saveFailed": "Kayıt yapılamadı; yeniden deneyin.",
+      "moduleClosed": "Bu modül kapalı; kayıt yapılmadı.",
+      "readOnlyPlan": "Planınız bu modülde yalnızca okuma izni veriyor; kayıt yapılmadı.",
       "saving": "Kaydediliyor…",
       "save": "Kaydet",
       "saved": "Kaydedildi",

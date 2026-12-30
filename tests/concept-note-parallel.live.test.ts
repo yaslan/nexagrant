@@ -54,7 +54,7 @@ vi.mock('@/lib/db', async (importOriginal) => {
 vi.mock('@/lib/tenant', () => ({
   requireTenantAction: vi.fn(async () => ({ tenantId: state.session.tenantId, userId: state.session.userId })),
 }));
-vi.mock('@/lib/modules/access', () => ({ assertModuleAccess: vi.fn(async () => undefined) }));
+vi.mock('@/lib/modules/access', () => ({ assertModuleAccess: vi.fn(async () => undefined), assertModuleWrite: vi.fn(async () => undefined) }));
 vi.mock('@/lib/ai/prompts/locale', () => ({ promptLocale: vi.fn(async () => 'en') }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 

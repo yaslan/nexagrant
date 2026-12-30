@@ -6,7 +6,7 @@ import { isPresentId } from '@/lib/required-id';
 import { embeddingConfigured, generateText } from '@/lib/llm';
 import { separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
-import { assertModuleAccess, assertModuleWrite } from '@/lib/modules/access';
+import { assertModuleWrite } from '@/lib/modules/access';
 import { retrieveChunks } from '@/lib/rag';
 import { Document as DocxDocument, Packer, Paragraph, TextRun } from 'docx';
 import { PRODUCT_NAME } from '@/lib/brand';
@@ -93,7 +93,8 @@ export async function generateConceptNoteDraft(
 ): Promise<ConceptDraftResult> {
   // Module gate: refuse before any side effect — an LLM call writes AiUsageLog
   // and debits CreditLedger, so a closed module checked later still costs credits.
-  await assertModuleAccess('M2');
+  // NG-675: the draft is saved as a ConceptNote row, so a read-only plan is refused too.
+  await assertModuleWrite('M2');
   const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
 
   // NG-479: a malformed call is refused before the first lookup or model call.
@@ -357,7 +358,8 @@ const saveConceptNoteInput = z.object({
  * tenant's: `opportunityId` and `templateId` are client-supplied.
  */
 export async function saveConceptNote(input: unknown): Promise<ConceptSaveResult> {
-  await assertModuleAccess('M2');
+  // NG-675: this action writes a ConceptNote row (create or update): a read-only plan is refused.
+  await assertModuleWrite('M2');
   const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
 
   const parsed = saveConceptNoteInput.safeParse(input);

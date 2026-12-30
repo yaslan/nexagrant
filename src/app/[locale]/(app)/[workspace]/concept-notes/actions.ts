@@ -4,7 +4,7 @@ import { withTenant } from '@/lib/db';
 import { requireTenantAction } from '@/lib/tenant';
 import { isPresentId } from '@/lib/required-id';
 import { generateCompletion } from '@/lib/llm';
-import { assertModuleAccess, assertModuleWrite } from '@/lib/modules/access';
+import { assertModuleWrite } from '@/lib/modules/access';
 import { buildRagContext } from '@/lib/rag';
 import { isInstructionCount, separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
@@ -118,7 +118,8 @@ export async function generateSectionDraft(
 ) {
   // Module gate: refuse before any side effect — an LLM call writes AiUsageLog
   // and debits CreditLedger, so a closed module checked later still costs credits.
-  await assertModuleAccess('M2');
+  // NG-675: the draft is auto-saved into the ConceptNote, so a read-only plan is refused too.
+  await assertModuleWrite('M2');
   const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
 
   // An action is a public POST, so `maxWords` can arrive as any type. Only a number

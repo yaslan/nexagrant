@@ -77,6 +77,12 @@ vi.mock('../../src/lib/tenant', async () => {
   return m.tenantModuleStub();
 });
 
+// M11 actions open with assertModuleWrite (NG-675); the real module reaches next-auth headers().
+vi.mock('../../src/lib/modules/access', async () => {
+  const m = await import('../helpers/tenant-scope-mock');
+  return m.moduleAccessStub();
+});
+
 vi.mock('../../src/lib/db', async () => {
   const m = await import('../helpers/tenant-scope-mock');
   return m.dbModuleStub({

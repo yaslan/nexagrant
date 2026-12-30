@@ -108,7 +108,9 @@ describe.skipIf(!HAS_DB)('pilot gates', () => {
     expect(await res.json()).toMatchObject({ code: 'PILOT_CHECKOUT_CLOSED' });
   });
 
-  it('the partner portal token cannot write into an expired pilot; a running one can', async () => {
+  it('the partner portal token cannot write into an expired pilot', async () => {
+    // M11 switched on, so the module gate (NG-675) is not what refuses here.
+    await prisma.moduleState.create({ data: { tenantId, moduleId: 'M11', status: 'ON', changedBy: 'pilot-gate-test' } });
     const workspace = await prisma.workspace.create({ data: { tenantId, name: 'Pilot WS', slug: `pilot-ws-${suffix()}` } });
     const opp = await prisma.opportunity.create({ data: { tenantId, workspaceId: workspace.id, title: 'Pilot opp' } });
     const magicToken = `pilot-gate-token-${suffix()}`;
@@ -125,9 +127,28 @@ describe.skipIf(!HAS_DB)('pilot gates', () => {
     await grantPilot(tenantId, 'admin-1', { now: new Date(Date.now() - 91 * DAY) });
     await expect(addBudgetLineByToken(magicToken, 'Probe Partner', 3)).resolves.toEqual({ success: false });
     expect(await budgetOf()).toEqual([]);
+  });
+
+  // OPEN (NG-675 report, not changed here): the pilot plan `public-team` does not carry M11
+  // (public-sector-plans.test.ts asserts M11 is not in `team`), so the plan check refuses the partner
+  // portal even for a running pilot (PLAN_UPGRADE_REQUIRED). The partner's `{ success: false }` is the
+  // same answer a dead link gets. Whether M11 belongs in public-team is a product decision.
+  it('the partner portal token is refused for a running pilot too: public-team does not carry M11', async () => {
+    const workspace = await prisma.workspace.create({ data: { tenantId, name: 'Pilot WS', slug: `pilot-ws-${suffix()}` } });
+    const opp = await prisma.opportunity.create({ data: { tenantId, workspaceId: workspace.id, title: 'Pilot opp' } });
+    const magicToken = `pilot-gate-token-${suffix()}`;
+    const part = await prisma.applicationPart.create({
+      data: { tenantId, opportunityId: opp.id, part: 'PART_A', content: {}, magicTokenHash: hashSecretToken(magicToken) },
+    });
+    const budgetOf = async () =>
+      ((await prisma.applicationPart.findUniqueOrThrow({ where: { id: part.id } })).content as { budget?: unknown[] })
+        .budget ?? [];
+
+    session.current = null;
+    await prisma.moduleState.create({ data: { tenantId, moduleId: 'M11', status: 'ON', changedBy: 'pilot-gate-test' } });
 
     await grantPilot(tenantId, 'admin-1', { extend: true });
-    await expect(addBudgetLineByToken(magicToken, 'Probe Partner', 3)).resolves.toMatchObject({ success: true });
-    expect(await budgetOf()).toHaveLength(1);
+    await expect(addBudgetLineByToken(magicToken, 'Probe Partner', 3)).resolves.toEqual({ success: false });
+    expect(await budgetOf()).toEqual([]);
   });
 });

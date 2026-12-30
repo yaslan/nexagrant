@@ -9,6 +9,19 @@ type Answer = 'yes' | 'no' | 'unknown';
 const toFlag = (a: Answer): boolean | null => (a === 'yes' ? true : a === 'no' ? false : null);
 
 /**
+ * NG-675 step 4: the internal approval route refuses a write with `{ code, module }` while M5 is
+ * closed (`MODULE_OFF`) or the plan is read only (`READ_ONLY_PLAN`). Each gets its own sentence;
+ * any other refusal keeps the generic save failure.
+ */
+async function refusalKey(res: Response): Promise<'input.moduleClosed' | 'input.readOnlyPlan' | 'input.saveFailed'> {
+  const body: unknown = await res.json().catch(() => null);
+  const code = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).code : undefined;
+  if (code === 'MODULE_OFF') return 'input.moduleClosed';
+  if (code === 'READ_ONLY_PLAN') return 'input.readOnlyPlan';
+  return 'input.saveFailed';
+}
+
+/**
  * A G0 readiness answer (EU Login or LEAR) entered on the gate screen. It writes the organisation's
  * own record through `PUT /api/org-readiness`, the same route the profile uses; no new API.
  */
@@ -136,7 +149,7 @@ export function ParticipationField({
           body: JSON.stringify(body),
         });
         if (!res.ok) {
-          setError(t('input.saveFailed'));
+          setError(t(await refusalKey(res)));
           return;
         }
         setSaved(true);
