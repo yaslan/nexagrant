@@ -18,6 +18,7 @@ import { withTenant } from '@/lib/db';
 import { checkoutBlocker, type CheckoutBlock } from '@/lib/billing/subscription-owner';
 import { appUrl as resolveAppUrl } from '@/lib/app-url';
 
+import { refuseForeignOrigin } from '@/lib/request-origin';
 const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
 const isLiveStripe = Boolean(stripeSecretKey && !stripeSecretKey.includes('mock') && stripeSecretKey.startsWith('sk_'));
 
@@ -95,6 +96,8 @@ const CHECKOUT_CLOSED: Record<CheckoutBlock, { error: string; message: string }>
 };
 
 export async function POST(req: Request) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   try {
     // The gate comes first, before the body is read and before anything is
     // priced. Creating a Stripe Checkout Session is a *chargeable* act, so it

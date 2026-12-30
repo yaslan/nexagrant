@@ -1,3 +1,4 @@
+import { refuseForeignOrigin } from '@/lib/request-origin';
 /**
  * The dev stand-in for a presigned R2 PUT (TASK-MUNODY0DVDWC5).
  *
@@ -26,6 +27,8 @@ import {
 } from '@/lib/storage';
 
 export async function PUT(req: Request) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   if (hasObjectStore || env.NODE_ENV === 'production') {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }

@@ -8,6 +8,7 @@ import { emailOptOutSecret } from '@/lib/env';
 import { clientIpFrom, ipBucket } from '@/lib/leads/public-lead';
 import { logger } from '@/lib/logger';
 
+import { refuseForeignOrigin } from '@/lib/request-origin';
 /**
  * NG-42 — the address in `List-Unsubscribe` and in the body of a first message.
  *
@@ -60,6 +61,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   try {
     const secret = emailOptOutSecret();
     if (!secret) throw new Error('EMAIL_OPTOUT_SECRET and AUTH_SECRET are not set');

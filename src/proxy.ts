@@ -12,24 +12,8 @@ import {
   isCordisWidgetHostPath,
   isCordisWidgetPath,
 } from './lib/security-headers';
-import { isForeignOrigin, isOriginCheckedRequest } from './lib/request-origin';
 
 const handleIntl = createMiddleware(routing);
-
-/**
- * NG-659: refuse a state-changing `/api` request whose `Origin` is not the app's
- * own (src/lib/request-origin.ts holds the rules). Only requests that carry an
- * `Origin` header reach this (matcher `has`), so it is one check for every route.
- */
-function foreignOriginRefusal(request: NextRequest): NextResponse | null {
-  const { pathname } = request.nextUrl;
-  if (!isOriginCheckedRequest(request.method, pathname)) return null;
-  if (!isForeignOrigin(request.headers.get('origin'))) return null;
-  return NextResponse.json(
-    { error: 'Forbidden', code: 'FOREIGN_ORIGIN' },
-    { status: 403, headers: { 'Cache-Control': 'no-store' } }
-  );
-}
 
 /**
  * Was this request made over HTTPS? The request URL's scheme first: when Node
@@ -70,14 +54,6 @@ function isPolicyOnlyPath(pathname: string): boolean {
  * there: src/lib/security-headers.ts.
  */
 export function proxy(request: NextRequest) {
-  const refusal = foreignOriginRefusal(request);
-  if (refusal) return refusal;
-  // `/api` reaches the proxy only with an `Origin` header (matcher `has` below); the
-  // API CSP comes from next.config, so such a request passes through untouched.
-  if (request.nextUrl.pathname === '/api' || request.nextUrl.pathname.startsWith('/api/')) {
-    return NextResponse.next();
-  }
-
   const nonce = generateNonce();
   const cordisWidget = isCordisWidgetPath(request.nextUrl.pathname);
   const csp = buildContentSecurityPolicy({
@@ -111,8 +87,7 @@ export default proxy;
  * own matcher compiler (İNCELEME-57 Y-2): a matcher that stops covering pages
  * leaves them without a CSP and nothing else notices.
  *
- * Left out: `/api/*` (gets `API_CONTENT_SECURITY_POLICY` from next.config; the one
- * exception is a request with an `Origin` header, which the proxy checks, NG-659), Next's
+ * Left out: `/api/*` (gets `API_CONTENT_SECURITY_POLICY` from next.config), Next's
  * internals, and file extensions that are only ever static files — everything in
  * public/ and the favicon. Those need no nonce and should not pay for a proxy
  * call; when no file is behind one, next.config gives the 404 the static
@@ -138,10 +113,6 @@ export const config = {
   matcher: [
     '/',
     '/(tr|en)/:path*',
-    '/((?!api(?:/|$)|_vercel(?:/|$)|_next/static/|_next(?:/[-a-z0-9_./]*)?$|[-a-z0-9_./]*\\.(?:ico|png|jpe?g|gif|webp|avif|svg|txt|xml|webmanifest|woff2?|ttf|css|js|map)$).*)',
-    // NG-659: `/api` only when the request names an Origin (the cross-origin check in
-    // foreignOriginRefusal). Without the `has`, every API call would pay for the proxy.
-    // Last on purpose: the catch-all above stays at index 2, which a test pins.
-    { source: '/api/:path*', has: [{ type: 'header', key: 'origin' }] },
+    '/((?!api(?:/|$)|_vercel(?:/|$)|_next/static/|_next(?:/[-a-z0-9_./]*)?$|[-a-z0-9_./]*\\.(?:ico|png|jpe?g|gif|webp|avif|svg|txt|xml|webmanifest|woff2?|ttf|css|js|map)$).*)'
   ]
 };

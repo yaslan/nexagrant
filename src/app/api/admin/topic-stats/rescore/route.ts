@@ -4,6 +4,7 @@ import { requirePlatformAdminApi } from '@/lib/tenant';
 import { logger } from '@/lib/logger';
 import { rescoreG0ForPrefixes } from '@/lib/k3-topic-stats/importer';
 
+import { refuseForeignOrigin } from '@/lib/request-origin';
 const MAX_PREFIXES = 2000;
 const PREFIX_RE = /^[A-Z0-9][A-Z0-9-]{2,120}$/;
 
@@ -15,6 +16,8 @@ const PREFIX_RE = /^[A-Z0-9][A-Z0-9-]{2,120}$/;
  * opportunities, so an operator starts it after reading the import result.
  */
 export async function POST(req: NextRequest) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   const gate = await requirePlatformAdminApi();
   if (!gate.ok) return gate.response;
 

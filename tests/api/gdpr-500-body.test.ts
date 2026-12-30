@@ -45,7 +45,7 @@ beforeEach(() => {
 });
 
 describe('GDPR routes: a server failure answers with a fixed code', () => {
-  const routes: [string, () => Promise<Response>, string][] = [
+  const routes: [string, (req: Request) => Promise<Response>, string][] = [
     ['POST /api/user/export', userExport, 'export_failed'],
     ['POST /api/user/export-data', userExportData, 'export_failed'],
     ['GET /api/gdpr/export', gdprExport, 'export_failed'],
@@ -56,7 +56,7 @@ describe('GDPR routes: a server failure answers with a fixed code', () => {
 
   for (const [name, handler, code] of routes) {
     test(`${name} → 500 { error: '${code}' }, detail only in the log`, async () => {
-      const res = await handler();
+      const res = await handler(new Request('http://localhost/api/test', { method: 'POST' }));
       expect(res.status).toBe(500);
       const text = await res.text();
       expect(JSON.parse(text)).toEqual({ error: code });
@@ -66,7 +66,7 @@ describe('GDPR routes: a server failure answers with a fixed code', () => {
 
     test(`${name} → 401 without a session`, async () => {
       m.session = null;
-      const res = await handler();
+      const res = await handler(new Request('http://localhost/api/test', { method: 'POST' }));
       expect(res.status).toBe(401);
       expect(await res.json()).toEqual({ error: 'Unauthorized' });
     });

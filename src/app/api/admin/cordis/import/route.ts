@@ -5,7 +5,10 @@ import { generatePartnerProfiles } from '@/lib/k2-cordis/partnerProfileJob';
 import { logger } from '@/lib/logger';
 import { requirePlatformAdminApi } from '@/lib/tenant';
 
+import { refuseForeignOrigin } from '@/lib/request-origin';
 export async function POST(req: NextRequest) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   try {
     // Platform staff only: this import writes the cross-tenant CORDIS corpus
     // and partner profiles every tenant reads, and it is expensive to run. The

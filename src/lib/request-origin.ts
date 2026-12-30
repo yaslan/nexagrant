@@ -1,3 +1,4 @@
+import { NextResponse } from 'next/server';
 import { appUrl, type AppUrlSource } from '@/lib/app-url';
 import { env } from '@/lib/env';
 
@@ -5,13 +6,19 @@ import { env } from '@/lib/env';
  * Cross-site write guard for `/api` (NG-659, NG-631 F3).
  *
  * A state-changing request (POST/PUT/PATCH/DELETE) that names a foreign `Origin`
- * is refused before any route runs. The session cookie is `SameSite=Lax`, so a
- * cross-site POST normally goes out without it; but a `text/plain` form POST from
- * another port or subdomain of the same site still carries the cookie and was
- * accepted. Checking `Origin` against the app's own origin closes that gap for
- * every route at once: this is the only place that decides it, routes do not
- * repeat it. The proxy runs it (src/proxy.ts) for `/api` requests that carry an
- * `Origin` header (matcher `has`), so requests without one never reach it.
+ * is refused before the route reads its body. The session cookie is `SameSite=Lax`,
+ * so a cross-site POST normally goes out without it; but a `text/plain` form POST
+ * from another port or subdomain of the same site still carries the cookie and was
+ * accepted. Checking `Origin` against the app's own origin closes that gap.
+ *
+ * Where it runs: at the top of each session-guarded write handler, through
+ * `refuseForeignOrigin(req)`. It does NOT run in src/proxy.ts. Next.js buffers a
+ * request body (up to `experimental.proxyClientMaxBodySize`, 10 MB by default) for
+ * every request a proxy matches, and hands the route only that prefix: a same-origin
+ * 15 MB upload then reached its route cut at 10 MB (`400 bad_form`), and an
+ * anonymous client could make the server hold ~10 MB per request with an `Origin`
+ * header (measured in docs/agent-results/NG-659-sec-gnd-2.md). A handler runs after
+ * the route has read nothing, so the check costs no buffer.
  *
  * Decisions:
  * - The expected origin is `appUrl()` (NEXT_PUBLIC_APP_URL), never the request
@@ -58,4 +65,37 @@ export function expectedAppOrigin(source: AppUrlSource = env): string {
 export function isForeignOrigin(origin: string | null, source: AppUrlSource = env): boolean {
   if (origin === null) return false;
   return origin !== expectedAppOrigin(source);
+}
+
+/**
+ * Method and path test for a request object. A URL that does not parse falls back to
+ * the method alone, so an unreadable path is still checked (fail closed).
+ */
+function isCheckedWrite(request: Request): boolean {
+  let pathname: string;
+  try {
+    pathname = new URL(request.url).pathname;
+  } catch {
+    return ORIGIN_CHECKED_METHODS.has(request.method.toUpperCase());
+  }
+  return isOriginCheckedRequest(request.method, pathname);
+}
+
+/**
+ * The one call a session-guarded write handler makes first:
+ * `const refused = refuseForeignOrigin(req); if (refused) return refused;`
+ * Returns the 403 for a cross-site write, else null. Reads only headers and the URL,
+ * never the body.
+ */
+export function refuseForeignOrigin(request: Request): NextResponse | null {
+  // No Origin header: nothing to compare (see the decisions above). Checked first so a
+  // request without one never reads the environment or the URL.
+  const origin = request.headers.get('origin');
+  if (origin === null) return null;
+  if (!isCheckedWrite(request)) return null;
+  if (!isForeignOrigin(origin)) return null;
+  return NextResponse.json(
+    { error: 'Forbidden', code: 'FOREIGN_ORIGIN' },
+    { status: 403, headers: { 'Cache-Control': 'no-store' } },
+  );
 }

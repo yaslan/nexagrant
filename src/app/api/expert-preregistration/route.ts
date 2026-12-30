@@ -4,6 +4,7 @@ import { clientIpFrom } from '@/lib/leads/public-lead';
 import { logger } from '@/lib/logger';
 import { registerExpertPreRegistration } from '@/lib/expert-prereg/server/register';
 
+import { refuseForeignOrigin } from '@/lib/request-origin';
 /**
  * FO-19 (TASK-MVBIXPP33UK1B) — POST /api/expert-preregistration. Public, no
  * session. 201 `{ok:true}` · 400 `{errors:{field:code}}` · 409
@@ -11,6 +12,8 @@ import { registerExpertPreRegistration } from '@/lib/expert-prereg/server/regist
  * with a fixed code when the mail cannot go out.
  */
 export async function POST(req: NextRequest) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   const body: unknown = await req.json().catch(() => null);
   try {
     // No salt here: register.ts resolves it (EXPERT_PREREG_IP_SALT, else the AUTH_SECRET-derived key).

@@ -1,3 +1,4 @@
+import { refuseForeignOrigin } from '@/lib/request-origin';
 /**
  * POST /api/feedback — in-product beta report intake.
  *
@@ -29,6 +30,8 @@ const BodySchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   const session = await auth();
   // auth.ts widens the session with tenantId/role in its session callback;
   // next-auth's own Session type does not declare them.

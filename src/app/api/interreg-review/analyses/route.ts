@@ -5,6 +5,7 @@ import { internalError } from '@/lib/api-error';
 import { createAnalysis, listAnalyses } from '@/modules/m17/server/analyses';
 import { gateInterreg, refuse } from '@/modules/m17/server/gate';
 
+import { refuseForeignOrigin } from '@/lib/request-origin';
 /**
  * M17 Interreg pre-assessment (FO-186) — the caller's analyses.
  *
@@ -34,6 +35,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   const gate = await gateInterreg('write');
   if (!gate.ok) return gate.response;
 

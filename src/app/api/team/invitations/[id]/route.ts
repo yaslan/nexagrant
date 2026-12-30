@@ -4,6 +4,7 @@ import { withTenant } from '@/lib/db';
 import { isPresentId } from '@/lib/required-id';
 import { INVITATION_CANCELLED, NO_STORE, requireTeamManager } from '@/lib/team/access';
 
+import { refuseForeignOrigin } from '@/lib/request-origin';
 /**
  * Cancels a pending invitation (TASK-MUPUHBAE811KP, Y-3). The row is deleted,
  * so the link stops working and the seat it held is free at once: the seat
@@ -13,6 +14,8 @@ import { INVITATION_CANCELLED, NO_STORE, requireTeamManager } from '@/lib/team/a
  * The audit row names the invitation by id, never by address.
  */
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const foreignRefusal = refuseForeignOrigin(_req);
+  if (foreignRefusal) return foreignRefusal;
   try {
     const access = await requireTeamManager({ write: true });
     if (!access.ok) return access.response;

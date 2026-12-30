@@ -13,6 +13,7 @@ import { contactSubjectHashKey, emailOptOutSecret } from '@/lib/env';
 import { clientIpFrom, ipBucket } from '@/lib/leads/public-lead';
 import { logger } from '@/lib/logger';
 
+import { refuseForeignOrigin } from '@/lib/request-origin';
 /**
  * NG-502 B-1 (B) — the recipient asks, by address, for a link that lifts a block.
  *
@@ -50,6 +51,8 @@ function pageUrl(req: NextRequest, locale: 'tr' | 'en', query: string): URL {
 }
 
 export async function POST(req: NextRequest) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   try {
     const secret = emailOptOutSecret();
     if (!secret) throw new Error('EMAIL_OPTOUT_SECRET and AUTH_SECRET are not set');

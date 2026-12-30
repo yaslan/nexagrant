@@ -10,6 +10,7 @@ import { listItemOf, profileGate, scoreOpenCalls } from '@/modules/m0/server/cal
 import { loadOpenCalls, loadTenantProfile } from '@/modules/m0/server/call-fit-data';
 import { callFitRefusal, profileRefusal, rateLimited } from '@/modules/m0/server/http';
 
+import { refuseForeignOrigin } from '@/lib/request-origin';
 /** Same number as the list, counted apart: opening a call does not use up the page requests. */
 const limiter = new UserWindowLimiter(30);
 
@@ -24,6 +25,8 @@ const BodySchema = z.object({ identifier: z.string().trim().min(1).max(200) });
  * computed before the check is taken, so a request that has nothing to show never uses one.
  */
 export async function POST(request: NextRequest) {
+  const foreignRefusal = refuseForeignOrigin(request);
+  if (foreignRefusal) return foreignRefusal;
   const tenant = await requireTenantApi();
   if (!tenant.ok) return tenant.response;
 

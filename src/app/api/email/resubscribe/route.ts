@@ -9,6 +9,7 @@ import { takeResubscribeLift } from '@/lib/email/resubscribe-limit';
 import { emailOptOutSecret } from '@/lib/env';
 import { logger } from '@/lib/logger';
 
+import { refuseForeignOrigin } from '@/lib/request-origin';
 /**
  * NG-502 Ö-1 — the recipient lifts their own opt-out (patron K-591715 = C, "all paths").
  *
@@ -62,6 +63,8 @@ function bodyTooLarge(): NextResponse {
 }
 
 export async function POST(req: NextRequest) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   // The page language of every answer; the form's `locale` replaces it once the body is read.
   let locale = localeFrom(req.headers.get('accept-language'));
   try {

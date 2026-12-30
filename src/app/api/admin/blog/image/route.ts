@@ -4,6 +4,7 @@ import { BLOG_IMAGE_MAX_BYTES, blogImageKey, sniffBlogImage } from '@/lib/blog-i
 import { publicAssetStore, putPublicAsset } from '@/lib/storage';
 import { requirePlatformAdminApi } from '@/lib/tenant';
 
+import { refuseForeignOrigin } from '@/lib/request-origin';
 type BlogImageRefusal = 'forbidden' | 'type' | 'size' | 'bad_form';
 
 function refuse(error: BlogImageRefusal, status: 400 | 401 | 403) {
@@ -27,6 +28,8 @@ const uploadFailed = () => internalError({ error: 'upload_failed' });
  * the app directory.
  */
 export async function POST(req: NextRequest) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   // Before the body is read: a refused request must not buffer 5 MB.
   const gate = await requirePlatformAdminApi();
   if (!gate.ok) return refuse('forbidden', gate.response.status === 401 ? 401 : 403);

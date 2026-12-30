@@ -5,6 +5,7 @@ import { revokeAllSeatsOf } from '@/lib/expert-assignment/server/admin';
 import { isPresentId } from '@/lib/required-id';
 import { MEMBER_REMOVED, NO_STORE, requireTeamManager } from '@/lib/team/access';
 
+import { refuseForeignOrigin } from '@/lib/request-origin';
 type Outcome = 'removed' | 'not_found' | 'self' | 'owner_forbidden' | 'last_owner';
 
 /**
@@ -21,6 +22,8 @@ type Outcome = 'removed' | 'not_found' | 'self' | 'owner_forbidden' | 'last_owne
  * membership by id, never the person.
  */
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const foreignRefusal = refuseForeignOrigin(_req);
+  if (foreignRefusal) return foreignRefusal;
   try {
     const access = await requireTeamManager({ write: true });
     if (!access.ok) return access.response;
