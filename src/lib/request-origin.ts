@@ -5,11 +5,11 @@ import { env } from '@/lib/env';
 /**
  * Cross-site write guard for `/api` (NG-659, NG-631 F3).
  *
- * A state-changing request (POST/PUT/PATCH/DELETE) that names a foreign `Origin`
- * is refused before the route reads its body. The session cookie is `SameSite=Lax`,
- * so a cross-site POST normally goes out without it; but a `text/plain` form POST
- * from another port or subdomain of the same site still carries the cookie and was
- * accepted. Checking `Origin` against the app's own origin closes that gap.
+ * A state-changing request (POST/PUT/PATCH/DELETE) that comes from another site is refused
+ * before the route reads its body. The session cookie is `SameSite=Lax`, so a cross-site POST
+ * normally goes out without it; but a `text/plain` form POST from another port or subdomain of
+ * the same site still carries the cookie and was accepted. `Origin` and `Sec-Fetch-Site` close
+ * that gap.
  *
  * Where it runs: at the top of each session-guarded write handler, through
  * `refuseForeignOrigin(req)`. It does NOT run in src/proxy.ts. Next.js buffers a
@@ -20,29 +20,32 @@ import { env } from '@/lib/env';
  * header (measured in docs/agent-results/NG-659-sec-gnd-2.md). A handler runs after
  * the route has read nothing, so the check costs no buffer.
  *
- * Decisions:
- * - The expected origin is `appUrl()` (NEXT_PUBLIC_APP_URL), never the request
- *   `Host`: behind the TLS proxy the browser's `Origin` is the public domain, and a
- *   `Host` the client can influence would be a weaker reference. In e2e the
- *   server gets NEXT_PUBLIC_APP_URL = its own BASE_URL (playwright.config.ts), so
- *   the port follows E2E_PORT.
- * - A missing `Origin` is ALLOWED. Every browser sends it on a cross-origin
- *   POST/PUT/PATCH/DELETE, so the attack this guards against always carries one;
- *   a request without it is a non-browser client (webhook, cron, server-to-server)
- *   or an older same-origin browser that omits it. Refusing those would break
- *   them for no gain against CSRF.
- * - The literal `Origin: null` (sandboxed iframe, redirect, privacy modes) is a
- *   foreign origin and is refused.
- * - Exempt: `/api/auth/*` (Auth.js keeps its own CSRF token and Google's return
- *   trip), `/api/webhooks/*` (Stripe/iyzico, signed payloads, no browser), and
- *   `/api/csp-report` (browsers send CSP reports from opaque-origin documents,
- *   e.g. the sandboxed CORDIS iframe, with `Origin: null`; the report carries no
- *   authority, so refusing it would only lose the report).
- * - Exempt by exact path: the three opt-out routes in `EMAIL_TOKEN_EXEMPT` (NG-659 L-1).
- *   They have no session; the signed token in the request is the authority. Their
- *   confirmation pages are `Referrer-Policy: no-referrer`, so the browser sends
- *   `Origin: null` on the form POST and this guard would refuse every unsubscribe.
- *   Exact paths only: a route added under /api/email/ is checked unless listed here.
+ * Decision table (lead's decision, NG-659 B-1/B-3). `Origin` decides first; `Sec-Fetch-Site`
+ * only where `Origin` is missing or `null`:
+ * - `Origin` = the app's own origin (NEXT_PUBLIC_APP_URL): allowed, whatever Sec-Fetch-Site says.
+ * - `Origin` = any other origin: 403, whatever Sec-Fetch-Site says.
+ * - `Origin: null` (sandboxed iframe, redirect, no-referrer page): allowed ONLY with
+ *   `Sec-Fetch-Site: same-origin` (our own no-referrer form). Otherwise 403. Consequence: an
+ *   older browser that sends `Origin: null` without Sec-Fetch-Site is refused too.
+ * - `Origin` missing: 403 if `Sec-Fetch-Site` is `cross-site` or `same-site` (a browser that
+ *   stripped `Origin`, B-3); allowed if it is `same-origin`, `none` or absent (webhook, cron,
+ *   server-side clients, an older same-origin browser). An unknown Sec-Fetch-Site value counts
+ *   as absent.
+ * - The expected origin is `appUrl()` (NEXT_PUBLIC_APP_URL), never the request `Host`: behind
+ *   the TLS proxy the browser's `Origin` is the public domain, and a `Host` the client can
+ *   influence would be a weaker reference. In e2e the server gets NEXT_PUBLIC_APP_URL = its own
+ *   BASE_URL (playwright.config.ts), so the port follows E2E_PORT.
+ * - Exempt: `/api/auth/*` (Auth.js keeps its own CSRF token and Google's return trip),
+ *   `/api/webhooks/*` (Stripe/iyzico, signed payloads, no browser), and `/api/csp-report`
+ *   (browsers send CSP reports from opaque-origin documents, e.g. the sandboxed CORDIS iframe,
+ *   with `Origin: null`; the report carries no authority, so refusing it would only lose the
+ *   report).
+ * - Exempt by exact path: the two signed-token routes in `EMAIL_TOKEN_EXEMPT`. They have no
+ *   session; the signed token in the request is the authority. Their confirmation pages are
+ *   `Referrer-Policy: no-referrer`, so the form POST arrives with `Origin: null`; the RFC 8058
+ *   one-click POST arrives with no `Origin`. Exact paths only: a route added under /api/email/
+ *   is checked unless listed here. `/api/email/resubscribe-request` (public address form, B-4)
+ *   is NOT exempt: its own no-referrer form is same-origin and passes the table above.
  * - Read-only methods are not checked: GET/HEAD/OPTIONS do not change state here.
  */
 
@@ -58,7 +61,6 @@ const EXEMPT_EXACT = new Set(['/api/auth', '/api/webhooks', '/api/csp-report']);
 export const EMAIL_TOKEN_EXEMPT: ReadonlyMap<string, string> = new Map([
   ['/api/email/opt-out', 'signed opt-out token (t); RFC 8058 one-click POST carries no browser context'],
   ['/api/email/resubscribe', 'signed resubscribe token (t) from the lift link'],
-  ['/api/email/resubscribe-request', 'public address form; no session, the reply never depends on the address'],
 ]);
 
 export function isOriginCheckedRequest(method: string, pathname: string): boolean {
@@ -74,12 +76,28 @@ export function expectedAppOrigin(source: AppUrlSource = env): string {
 }
 
 /**
- * True when the request names an origin other than the app's own. No `Origin`
- * header (null) is not foreign; see the decisions above.
+ * True when the request names an origin other than the app's own. Raw comparison only: the
+ * literal `null` counts as foreign here; whether a `null` is refused depends on Sec-Fetch-Site,
+ * which is decided in isRefusedByOrigin.
  */
 export function isForeignOrigin(origin: string | null, source: AppUrlSource = env): boolean {
   if (origin === null) return false;
   return origin !== expectedAppOrigin(source);
+}
+
+/**
+ * The decision table above, as a pure function of the two headers. `true` = refuse (403).
+ * Headers only; the body and the URL are never read here.
+ *
+ * `source` is optional and is only read when an Origin header is present: the app URL
+ * (`env`) is not touched for a request without Origin, as before NG-659, so a test that
+ * mocks `@/lib/env` without that key keeps working.
+ */
+export function isRefusedByOrigin(origin: string | null, secFetchSite: string | null, source?: AppUrlSource): boolean {
+  if (origin !== null && origin !== 'null') return isForeignOrigin(origin, source);
+  const site = secFetchSite?.trim().toLowerCase() ?? null;
+  if (origin === 'null') return site !== 'same-origin';
+  return site === 'cross-site' || site === 'same-site';
 }
 
 /**
@@ -100,15 +118,12 @@ function isCheckedWrite(request: Request): boolean {
  * The one call a session-guarded write handler makes first:
  * `const refused = refuseForeignOrigin(req); if (refused) return refused;`
  * Returns the 403 for a cross-site write, else null. Reads only headers and the URL,
- * never the body.
+ * never the body. The URL is read only once the headers already call for a refusal.
  */
 export function refuseForeignOrigin(request: Request): NextResponse | null {
-  // No Origin header: nothing to compare (see the decisions above). Checked first so a
-  // request without one never reads the environment or the URL.
-  const origin = request.headers.get('origin');
-  if (origin === null) return null;
+  const refuse = isRefusedByOrigin(request.headers.get('origin'), request.headers.get('sec-fetch-site'));
+  if (!refuse) return null;
   if (!isCheckedWrite(request)) return null;
-  if (!isForeignOrigin(origin)) return null;
   return NextResponse.json(
     { error: 'Forbidden', code: 'FOREIGN_ORIGIN' },
     { status: 403, headers: { 'Cache-Control': 'no-store' } },
