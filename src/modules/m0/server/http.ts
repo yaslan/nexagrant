@@ -30,6 +30,19 @@ export function rateLimited(retryAfter: number): NextResponse {
   );
 }
 
+/**
+ * NG-667: the queue has no free place. Sent before the call list is read; the caller gives back the per-minute
+ * allowance it took. Retry-After: the measured drain of a full queue is a few seconds (docs/agent-results/NG-667-coe-gnd.md).
+ */
+export const OVERLOADED_RETRY_AFTER_SECONDS = 5;
+
+export function overloaded(): NextResponse {
+  return NextResponse.json(
+    { error: 'overloaded' },
+    { status: 503, headers: { 'Retry-After': String(OVERLOADED_RETRY_AFTER_SECONDS) } },
+  );
+}
+
 /** The 409 of a profile that cannot be scored. */
 export function profileRefusal(gate: Extract<ProfileGate, { ok: false }>): NextResponse {
   if (gate.status === 'profile_incomplete') {

@@ -328,20 +328,24 @@ export function scoreOpenCalls(
  * NG-664: the same result as `scoreOpenCalls`, computed in the process-wide scoring queue. Each call is scored
  * in its own turn of the event loop (`yieldTurn` between calls), so 300 requests do not block the loop for
  * seconds at a time. Holds no database connection: the caller reads the calls before, and writes after.
+ * NG-667: `signal` is the request's signal. A job whose client has gone is skipped before it starts, and stops
+ * between two calls if the client goes while it runs. Only that job stops; the queue goes on.
  */
 export async function scoreOpenCallsQueued(
   profile: RuleProfile,
   calls: readonly CallFitCall[],
   now: string,
+  signal?: AbortSignal,
 ): Promise<{ items: CallFitItem[]; recommendedCount: number }> {
   return enqueue(async () => {
     const scored: ScoredCall[] = [];
     for (const call of calls) {
+      if (signal?.aborted) throw signal.reason;
       scored.push(scoreCallItem(profile, call, now));
       await yieldTurn();
     }
     return orderScored(scored);
-  });
+  }, signal);
 }
 
 export interface PageResult<T> {

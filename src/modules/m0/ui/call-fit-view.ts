@@ -35,6 +35,7 @@ export type CallFitErrorKey =
   | 'profileIncomplete'
   | 'callNotOpen'
   | 'planLimit'
+  | 'overloaded'
   | 'network'
   | 'generic';
 
@@ -110,6 +111,8 @@ export function failureOf(status: number, body: unknown, retryAfter: string | nu
     if (error === 'profile_empty') return { key: 'profileEmpty' };
   }
   if (status === 404 && error === 'call_not_open') return { key: 'callNotOpen' };
+  // NG-667: the scoring queue is full. Nothing was used; the user can try again in a few seconds.
+  if (status === 503 && error === 'overloaded') return { key: 'overloaded' };
   return { key: 'generic' };
 }
 
