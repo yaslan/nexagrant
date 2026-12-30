@@ -211,4 +211,60 @@ describe.skipIf(!reachable)('MeetingBrief: concurrent requests with different ro
     expect(h.calls).toBe(1);
     expect(debits).toBe(1);
   });
+
+  // NG-679 (fingerprint): the run is shared only when every input that shapes the brief is the same.
+  // Same key, same deal, but a different partner, topic or meeting time is another brief: refused
+  // before the model, so it is not answered with the first brief and no second paid run starts.
+  it.each([
+    ['partner', 'partnerName', { partnerName: `${PARTNER}-other` }],
+    ['topic', 'callTopic', { callTopic: 'NG-679 another topic' }],
+    ['time', 'meetingScheduledAt', { meetingScheduledAt: new Date('2026-10-25T09:00:00.000Z') }],
+    ['notime', 'meetingScheduledAt (null)', { meetingScheduledAt: undefined }],
+    ['tz', 'meetingScheduledTz', { meetingScheduledTz: 'Europe/Istanbul' }],
+  ])('(d) same key and deal, different %s, concurrent: one model call and one credit; the second is refused', async (tag, _label, override) => {
+    const KEY = `int-${RUN}-d-${tag}`;
+    const tenantD = await makeTenant(`d-${tag}`);
+    const dealD = await makeDeal(tenantD, `${RUN}-deal-d`);
+    h.calls = 0;
+    const before = await debitsOf(tenantD);
+    h.scopes.push(scope(tenantD), scope(tenantD));
+
+    const [first, second] = await Promise.all([
+      generateMeetingBrief(request(KEY, dealD)),
+      generateMeetingBrief({ ...request(KEY, dealD), ...override }),
+    ]);
+
+    const debits = (await debitsOf(tenantD)) - before;
+    console.info(
+      `[NG-679] (d) ${_label}: model calls=${h.calls} debits=${debits} ` +
+        `results=${first.success}/${second.success} second-error=${second.success ? '-' : second.error}`,
+    );
+    expect(first.success).toBe(true);
+    expect(second.success).toBe(false);
+    expect(second.brief).toBeNull();
+    expect(second.success ? '' : second.error).toBe('REQUEST_IN_PROGRESS');
+    expect(h.calls).toBe(1);
+    expect(debits).toBe(1);
+  });
+
+  it('(e) same key, same deal, identical input, concurrent: both get the one brief; one model call, one credit', async () => {
+    const KEY = `int-${RUN}-e`;
+    const tenantE = await makeTenant('e');
+    const dealE = await makeDeal(tenantE, `${RUN}-deal-e`);
+    h.calls = 0;
+    const before = await debitsOf(tenantE);
+    h.scopes.push(scope(tenantE), scope(tenantE));
+
+    const [first, second] = await Promise.all([
+      generateMeetingBrief(request(KEY, dealE)),
+      generateMeetingBrief(request(KEY, dealE)),
+    ]);
+
+    const debits = (await debitsOf(tenantE)) - before;
+    console.info(`[NG-679] (e) identical input: model calls=${h.calls} debits=${debits} results=${first.success}/${second.success}`);
+    if (!first.success || !second.success) throw new Error('(e): both identical requests must succeed');
+    expect(second.brief.id).toBe(first.brief.id);
+    expect(h.calls).toBe(1);
+    expect(debits).toBe(1);
+  });
 });

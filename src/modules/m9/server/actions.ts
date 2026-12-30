@@ -101,13 +101,22 @@ export async function generateMeetingBrief({
   }
 
   // NG-679: one model call and one credit per tenant + client key at a time. A second request with the
-  // same key, deal, opportunity and locale that arrives while the first is running gets the first one's
-  // answer; it does not call the model again. A request with the same key but different input is refused
-  // (REQUEST_IN_PROGRESS) before the model: it must not be answered with the other input's brief, and it
-  // must not start a second paid run under the same key. Process-local: no DB connection or transaction is
-  // held across the model call, and the entry is removed when the run ends, whether it succeeded or failed.
+  // same key and the same brief input (partner, topic, meeting time and zone, deal, opportunity, locale)
+  // that arrives while the first is running gets the first one's answer; it does not call the model
+  // again. A request with the same key but any other input is refused (REQUEST_IN_PROGRESS) before the
+  // model: it must not be answered with another input's brief, and it must not start a second paid run
+  // under the same key. Process-local: no DB connection or transaction is held across the model call, and
+  // the entry is removed when the run ends, whether it succeeded or failed.
   const flightKey = scopedInteractionKey(tenantId, interactionId);
-  const fingerprint = JSON.stringify([dealId ?? null, opportunityId ?? null, locale]);
+  const fingerprint = JSON.stringify([
+    partnerName,
+    callTopic,
+    meetingScheduledAt && !Number.isNaN(meetingScheduledAt.getTime()) ? meetingScheduledAt.toISOString() : null,
+    meetingScheduledTz,
+    dealId ?? null,
+    opportunityId ?? null,
+    locale,
+  ]);
   const inFlight = briefsInFlight.get(flightKey);
   if (inFlight) {
     if (inFlight.fingerprint === fingerprint) return inFlight.run;
