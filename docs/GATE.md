@@ -149,6 +149,23 @@ D-B2 uyarısı (NG-206): NG-188 (`e511961d`) zaten `origin/dev`'de. NG-52'nin `e
 
 `E2E_SHOTS_ROOT=docs/agent-results` e2e kanıtını (ör. `lead-transfer-consent` → `NG-179-evidence/`) bilerek git'te izlenen klasöre yazar; varsayılan koşu yalnız git-ignored `test-artifacts/` altına yazar (NG-217).
 
+## Yerel parçalı e2e (NG-688)
+
+`pnpm gate:core` içindeki e2e adımı artık `pnpm test:e2e:parts` (`scripts/gate-e2e-parts.mjs`). CI'deki `e2e` işinin yerel karşılığı: `E2E_PARTS` (varsayılan 4) shard + ağır spec (`tests/e2e/guest-partner-direct-url.spec.ts`) ayrı parça. Her parça:
+
+- kendi Postgres (`pgvector/pgvector:pg16`, `-c max_connections=300`), mailpit (SMTP ve HTTP portu dinamik) ve MinIO konteynerini açar; portlar `docker port` ile okunur (çakışma yok);
+- kendi `next dev` sunucusunu alır: `E2E_PORT` boş port olarak (sırayla) seçilir;
+- kendi veritabanını alır: `pnpm db:setup`, sonra `pnpm storage:setup`. `DATABASE_URL_RLS_TEST` ve `DATABASE_URL_SYSTEM` parça başına verilir: `db:rls-role` parolayı checkout'un `.env`'inden okuyup yoksa oraya yazar, parçalar bunu paylaşırsa bir parçanın rol parolası ötekine sızar (NG-688'de shard-2 bu yüzden `db:setup`'ta düştü). Bu yüzden orkestratör `.env`'e dokunmaz;
+- kendi `distDir`'ini (`.e2e-parts/<parça>/next`, `next.config.ts` `E2E_DIST_DIR`) ve çıktı dizinini (`.e2e-parts/<parça>/results`, `playwright.config.ts` `E2E_OUTPUT_DIR`) kullanır; posta SMTP portu `E2E_SMTP_PORT` ile gelir.
+
+Yük sınırı (`capShards`): eşzamanlı sunucu sayısı `MemAvailable` ve parça başına 7000 MiB payla sınırlanır (6144 MiB pay); 1 dk yük / çekirdek > 0,8 ise ya da docker yoksa, ya da sınır 2'nin altındaysa **sıralı koşuya düşer**: gate'in mevcut ortamında tek `playwright test` (bugünkü davranış). Karar çıktıda `karar:` satırıdır.
+
+Sayım denetimi: her parçanın listelenen sayısı (`playwright test --list`) toplandığında tam listeye eşit olmalı; her parçanın koşan sayısı (JSON raporu: geçen + düşen + atlanan + bayraklı) kendi listelenenine eşit olmalı. Biri tutmazsa gate kırmızı. Düşen test, sinyalle ölen parça (örn. SIGKILL) ya da çıkış kodu sıfır olmayan parça da kırmızıdır; çıkış kodu ilk kırmızı parçanınkidir. Saf karar fonksiyonları `scripts/gate-e2e-parts-lib.mjs` (birim testi: `tests/gate-e2e-parts.test.ts`).
+
+Temizlik: her parçanın konteynerleri koşu sonunda ve SIGINT/SIGTERM'de silinir (`E2E_PARTS_KEEP=1` hariç). Kullanılmış log ve raporlar `.e2e-parts/` altında (git-ignored). Makine çapı gate kilidi (`gate-lock.mjs`) değişmedi.
+
+Sınırlar: parçalı düzen Playwright'a `--shard` ile verir, testlere dokunmaz; atlanan test sayısı yalnız koşulla atlanan testlerdir. Ağır spec ayrı sunucuda koştuğu için tek sunucu RSS'i CI ile aynı kalır.
+
 ## CI e2e: bellek eşiği ve kırmızı artefaktı (NG-288)
 
 Yapı (3. tur, `ci.yml` `e2e` işi; parça sayısı bugün 4 + heavy, aşağıya bakın): E2E adımı `build-and-test`'ten ayrı bir matrix işi. Her shard kendi `next dev` sunucusunu, kendi Postgres/mailpit/MinIO servislerini ve kendi `pnpm db:setup`'ını alır; hiçbir shard başka shard'ın sunucusunu ya da veritabanını paylaşmaz. Her shard `pnpm test:e2e --shard=<n>/<toplam>` ile koşar; tüm testler koşar, hiçbiri atlanmaz. `e2e-gate` işi tüm shard sonuçlarını toplar; shard sayısı değişse de required check adı `e2e-gate` kalır. Shard sayısı yalnız matrix'te (`strategy.matrix.shard`) tutulur.
