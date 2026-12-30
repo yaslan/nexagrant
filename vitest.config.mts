@@ -49,6 +49,8 @@ export default defineConfig({
       TAX_ID_ENCRYPTION_KEY:
         process.env.TAX_ID_ENCRYPTION_KEY ?? '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
     },
+    // NG-663 — ends the test-DB lock connections a file abandoned (see tests/helpers/test-db-lock.ts).
+    setupFiles: [path.resolve(root, 'tests/helpers/release-abandoned-db-locks.ts')],
     // TASK-MUNSRKW0HJYBV (İNCELEME-63 Ö-C) — vitest's 5 s default is a
     // budget for one test on an idle machine. The property sweeps
     // (withholding-rounding, vat-by-country, invoice-writer: every amount × every
@@ -57,8 +59,6 @@ export default defineConfig({
     // load average of 40–120 on the shared machine, and a full run showed 31
     // "Test timed out in 5000ms" reds that pass alone. A test with its own
     // budget still sets it; a test that hangs still fails.
-    // NG-663 — ends the test-DB lock connections a file abandoned (see tests/helpers/test-db-lock.ts).
-    setupFiles: [path.resolve(root, 'tests/helpers/release-abandoned-db-locks.ts')],
     testTimeout: 30_000,
     hookTimeout: 60_000,
     // NG-470 — the gate's worktree Postgres keeps the image default

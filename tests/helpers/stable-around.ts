@@ -15,7 +15,7 @@ export interface Triple<S, T> {
   after: S;
 }
 
-export type StableAroundResult<S, T> = { ok: true; value: Triple<S, T> } | { ok: false; triples: Triple<S, T>[] };
+export type StableAroundResult<S, T> = { ok: true; value: Triple<S, T>; attempt: number } | { ok: false; triples: Triple<S, T>[] };
 
 function summarize(value: unknown): string {
   if (Array.isArray(value)) return `[${value.length} rows]`;
@@ -29,6 +29,8 @@ export async function stableAround<S, T>(opts: {
   snapshot: () => Promise<S>;
   during: (attempt: number) => Promise<T>;
   agree: (triple: Triple<S, T>) => boolean;
+  /** Called for every trial that is not accepted, with its attempt number (for a log line; it does not decide). */
+  rejected?: (triple: Triple<S, T>, attempt: number) => void;
 }): Promise<StableAroundResult<S, T>> {
   const triples: Triple<S, T>[] = [];
   for (let attempt = 1; attempt <= opts.attempts; attempt++) {
@@ -36,7 +38,8 @@ export async function stableAround<S, T>(opts: {
     const during = await opts.during(attempt);
     const after = await opts.snapshot();
     const triple = { before, during, after };
-    if (opts.agree(triple)) return { ok: true, value: triple };
+    if (opts.agree(triple)) return { ok: true, value: triple, attempt };
+    opts.rejected?.(triple, attempt);
     triples.push(triple);
   }
   return { ok: false, triples };

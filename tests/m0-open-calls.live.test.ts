@@ -291,10 +291,19 @@ describe('GET /api/m0/open-calls (live, real HTTP)', () => {
         return getJson(ids.a, '?page=1&pageSize=10');
       },
       agree: ({ before, during, after }) => during.status === 200 && during.body.total === before && before === after,
+      // NG-663 B-2: a trial that is refused although the count was equal before and after is the case the
+      // 10-trial rule can hide (an intermittent wrong total passes when a later trial is clean). Logged with its
+      // triple, so a green run still shows it; a refused trial with a moving count is normal and not logged.
+      rejected: ({ before, during, after }, attempt) => {
+        if (before === after) {
+          console.warn(`NG-663 B-2: trial ${attempt} refused with before === after=${before}: status=${during.status} total=${String(during.body.total)} (triple: before=${before} during.total=${String(during.body.total)} after=${after})`);
+        }
+      },
     });
     if (!settled.ok) {
       throw new Error(`NG-663: no trial had the open-call count and the API total agree (10 trials, before/during/after):\n${describeTriples(settled.triples)}`);
     }
+    console.warn(`NG-663 B-2: accepted trial ${settled.attempt} of 10`);
     const first = settled.value.during;
     const total = first.body.total as number;
     expect(total).toBe(settled.value.before);
