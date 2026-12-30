@@ -14,6 +14,7 @@ import {
 import type { StorefrontPlanCards, TierScheduleRow } from '@/lib/billing/storefront';
 import { formatMoney } from '@/lib/money';
 import { planCardCopy } from '@/lib/billing/plan-copy';
+import { hasCampaign } from '@/lib/billing/campaign';
 import type { LifetimeScarcity } from '@/lib/billing/lifetime-licence';
 
 const PRICING_BULLETS = ['f1', 'f2', 'f3', 'f4', 'f5', 'f6'] as const;
@@ -153,20 +154,23 @@ export default function PricingClient({
               <h2 className="text-lg font-bold text-white mt-0.5">{t('tierScheduleTitle')}</h2>
             </div>
 
-            <div className="bg-slate-900 border border-slate-700 px-3.5 py-1.5 rounded-xl text-xs font-mono font-bold text-accent-ink flex items-center gap-2 self-start sm:self-auto">
-              <span>{t('activeCode')}</span>
-              <span className="text-amber-300 font-extrabold" data-testid="active-tier-code">
-                {activeTier.code}
-              </span>
-              <button
-                onClick={() => handleCopyCoupon(activeTier.code)}
-                className="hover:text-white transition"
-                title={t('copyCode')}
-                aria-label={t('copyCode')}
-              >
-                {copiedCoupon ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-              </button>
-            </div>
+            {/* NG-662: no campaign, no active-code box or copy button (the raw "NONE" code never reaches the visitor). */}
+            {hasCampaign(activeTier) && (
+              <div className="bg-slate-900 border border-slate-700 px-3.5 py-1.5 rounded-xl text-xs font-mono font-bold text-accent-ink flex items-center gap-2 self-start sm:self-auto">
+                <span>{t('activeCode')}</span>
+                <span className="text-amber-300 font-extrabold" data-testid="active-tier-code">
+                  {activeTier.code}
+                </span>
+                <button
+                  onClick={() => handleCopyCoupon(activeTier.code)}
+                  className="hover:text-white transition"
+                  title={t('copyCode')}
+                  aria-label={t('copyCode')}
+                >
+                  {copiedCoupon ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Tier bar — display only. Rank tells past from live from upcoming. */}
@@ -204,7 +208,10 @@ export default function PricingClient({
           <div className="mt-4 pt-3 border-t border-slate-800/80 flex flex-col sm:flex-row justify-between items-center text-xs font-mono text-slate-400 gap-2">
             <div>
               <span className="text-amber-400 font-bold">▶ {t(`tiers.${activeTier.code}`)}:</span>{' '}
-              <span>{t('tierApplied', { percent: activeTier.percentOff, code: activeTier.code })}</span>
+              {/* NG-662: "%0 indirim uygulanıyor (NONE)" only when a campaign applies. */}
+              {hasCampaign(activeTier) && (
+                <span>{t('tierApplied', { percent: activeTier.percentOff, code: activeTier.code })}</span>
+              )}
             </div>
             <div className="text-accent-ink text-[11px] font-bold">{t('tierServerNote')}</div>
           </div>
@@ -331,10 +338,13 @@ export default function PricingClient({
                       {t('vatExclusiveNote')}
                     </div>
 
-                    <div className="mt-2 text-[10px] font-mono text-accent-ink bg-accent/40 border border-accent/30 rounded-lg p-2 flex items-center justify-between">
-                      <span>{t('couponLabel', { code: charged.campaignCode })}</span>
-                      <span>{t('renewalRate', { percent: charged.percentOff })}</span>
-                    </div>
+                    {/* NG-662: no campaign, no coupon bar (the raw "Kupon: NONE" and "-%0" never reach the visitor). */}
+                    {hasCampaign({ code: charged.campaignCode, percentOff: charged.percentOff }) && (
+                      <div className="mt-2 text-[10px] font-mono text-accent-ink bg-accent/40 border border-accent/30 rounded-lg p-2 flex items-center justify-between">
+                        <span>{t('couponLabel', { code: charged.campaignCode })}</span>
+                        <span>{t('renewalRate', { percent: charged.percentOff })}</span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Lifetime option, shown on the plan the licence covers */}
