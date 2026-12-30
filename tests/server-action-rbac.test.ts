@@ -43,7 +43,10 @@ vi.mock('@/lib/db', () => ({
   prisma: new Proxy({}, { get: reached }),
   withTenant: m.withTenant,
 }));
-vi.mock('@/lib/modules/access', () => ({ assertModuleAccess: vi.fn(async () => undefined) }));
+vi.mock('@/lib/modules/access', () => ({
+  assertModuleAccess: vi.fn(async () => undefined),
+  assertModuleWrite: vi.fn(async () => undefined),
+}));
 vi.mock('@/lib/llm', () => ({ generateText: vi.fn(reached), generateCompletion: vi.fn(reached) }));
 vi.mock('@/lib/rag', () => ({ buildRagContext: vi.fn(reached), retrieveChunks: vi.fn(reached) }));
 vi.mock('@/lib/storage', async (importOriginal) => {

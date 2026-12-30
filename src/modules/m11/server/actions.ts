@@ -2,6 +2,10 @@
 
 import { withTenant } from '@/lib/db';
 import { requireTenantAction } from '@/lib/tenant';
+import { assertModuleWrite } from '@/lib/modules/access';
+import { ModuleAccessError } from '@/lib/modules/access-error';
+import { assertModuleWriteForTenant } from '@/lib/modules/tenant-access';
+import type { SessionViewer } from '@/lib/modules/state-machine';
 import { assertTenantWritable, PilotExpiredError } from '@/lib/billing/pilot';
 import { revalidatePath } from 'next/cache';
 import { hashSecretToken, secretTokenMatches } from '@/lib/secret-token';
@@ -80,6 +84,7 @@ async function savePartContent(tenantId: string, partId: string, content: PartCo
 
 export async function createApplicationPart(opportunityId: string, part: string) {
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+  await assertModuleWrite('M11');
 
   const createdPart = await withTenant<ApplicationPartRow | null>(tenantId, async (tx) => {
     // The opportunity must belong to this tenant; its id is guessable.
@@ -162,6 +167,7 @@ export async function acquireSectionLock(
   authorOrg: string
 ) {
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+  await assertModuleWrite('M11');
   if (!isPresentId(partId)) return { success: false };
   const now = new Date().toISOString();
 
@@ -203,6 +209,7 @@ export async function acquireSectionLock(
 
 export async function releaseSectionLock(partId: string, sectionKey: string, userId: string) {
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+  await assertModuleWrite('M11');
   if (!isPresentId(partId)) return { success: false };
 
   try {
@@ -237,6 +244,7 @@ export async function updateSectionContent(
   changeSummary?: string
 ) {
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+  await assertModuleWrite('M11');
   if (!isPresentId(partId)) return { success: false };
   const now = new Date().toISOString();
   const wordCount = newContent.trim().split(/\s+/).filter(Boolean).length;
@@ -302,6 +310,7 @@ export async function addSectionComment(
   };
 
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+  await assertModuleWrite('M11');
 
   try {
     const part = await loadPart(tenantId, partId);
@@ -321,6 +330,7 @@ export async function addSectionComment(
 
 export async function resolveSectionComment(partId: string, sectionKey: string, commentId: string) {
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+  await assertModuleWrite('M11');
   if (!isPresentId(partId)) return { success: false };
 
   try {
@@ -345,6 +355,7 @@ export async function resolveSectionComment(partId: string, sectionKey: string, 
 
 export async function restoreSectionRevision(partId: string, sectionKey: string, revisionId: string) {
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+  await assertModuleWrite('M11');
   if (!isPresentId(partId)) return { success: false };
 
   try {
@@ -401,6 +412,7 @@ export async function updatePresenceHeartbeat(
   // write needs `edit_proposal` (TASK-MUN80UOUPB2A4); a role without it is
   // refused too, and the editor stops on that as well.
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+  await assertModuleWrite('M11');
 
   try {
     const part = await loadPart(tenantId, partId);
@@ -437,6 +449,7 @@ export async function generateSectionDraftAi(
   // No data and no cost today (a fixed template), but it is an unauthenticated
   // endpoint the moment a real model call lands here (TASK-MUMJ2ERCFP964).
   await requireTenantAction({ readOnly: true });
+  await assertModuleWrite('M11');
   // Horizon Europe Section Prompt Generator logic
   const generatedDraft = `### ${sectionTitle}
 
@@ -497,6 +510,7 @@ export async function addBudgetLine(
   travel: number = 0
 ) {
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+  await assertModuleWrite('M11');
   const requestedTotal = lumpSumTotal(pm, countryCoefficient, subcontracting, travel);
 
   let updatedPart: ApplicationPartRow | null = null;
@@ -540,6 +554,7 @@ export async function addWorkPackage(
   }
 ) {
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+  await assertModuleWrite('M11');
 
   let updatedPart: ApplicationPartRow | null = null;
   try {
@@ -578,6 +593,9 @@ export async function addWorkPackage(
  * only place an ApplicationPart is resolved without a session, and it is
  * deliberately narrow — token only, Part A only, budget lines only.
  */
+/** The partner is not a member of the tenant: no role, not staff. Used only for the module status read. */
+const PARTNER_VIEWER: SessionViewer = { role: 'PARTNER', isPlatformAdmin: false };
+
 export async function addBudgetLineByToken(
   magicToken: string,
   partnerName: string,
@@ -621,10 +639,14 @@ export async function addBudgetLineByToken(
   // pilot read-only for every other action — never runs. The token's tenant
   // gets the same gate (TASK-MUMABL78X5JLX, review B-1): a partner link handed
   // out during the pilot must not keep writing into the workspace after it.
+  // NG-675: the same for the module. The partner has no session, so the module is read for the
+  // token's tenant. A closed module (or a plan that reads only) refuses here, and the partner
+  // gets the same `{ success: false }` as a dead link: nothing about the module leaks.
   try {
     await assertTenantWritable(part.tenantId);
+    await assertModuleWriteForTenant(part.tenantId, 'M11', PARTNER_VIEWER);
   } catch (e) {
-    if (e instanceof PilotExpiredError) return { success: false };
+    if (e instanceof PilotExpiredError || e instanceof ModuleAccessError) return { success: false };
     throw e;
   }
 

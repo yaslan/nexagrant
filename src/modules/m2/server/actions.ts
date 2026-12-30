@@ -6,7 +6,7 @@ import { isPresentId } from '@/lib/required-id';
 import { embeddingConfigured, generateText } from '@/lib/llm';
 import { separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
-import { assertModuleAccess } from '@/lib/modules/access';
+import { assertModuleAccess, assertModuleWrite } from '@/lib/modules/access';
 import { retrieveChunks } from '@/lib/rag';
 import { Document as DocxDocument, Packer, Paragraph, TextRun } from 'docx';
 import { PRODUCT_NAME } from '@/lib/brand';
@@ -419,6 +419,7 @@ export async function saveConceptNote(input: unknown): Promise<ConceptSaveResult
 
 export async function saveConceptNoteDraft(noteId: string, content: ConceptNoteContent) {
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+  await assertModuleWrite('M2');
   // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18).
   if (!isPresentId(noteId)) return { success: false };
 

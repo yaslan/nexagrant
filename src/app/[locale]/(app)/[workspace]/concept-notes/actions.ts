@@ -4,7 +4,7 @@ import { withTenant } from '@/lib/db';
 import { requireTenantAction } from '@/lib/tenant';
 import { isPresentId } from '@/lib/required-id';
 import { generateCompletion } from '@/lib/llm';
-import { assertModuleAccess } from '@/lib/modules/access';
+import { assertModuleAccess, assertModuleWrite } from '@/lib/modules/access';
 import { buildRagContext } from '@/lib/rag';
 import { isInstructionCount, separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
@@ -29,7 +29,7 @@ export async function createConceptNote(
 ) {
   const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
   // NG-666: the module gate (M2, the module that owns ConceptNote), after the role check and before any write.
-  await assertModuleAccess('M2');
+  await assertModuleWrite('M2');
 
   // A platform template or one this tenant owns — `templateId` is a server
   // action argument, so an unscoped lookup by id read another tenant's row
@@ -82,7 +82,7 @@ export async function saveSectionContent(
   markdown: string
 ) {
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
-  await assertModuleAccess('M2'); // NG-666
+  await assertModuleWrite('M2'); // NG-666
   // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18),
   // so a missing noteId would match the tenant's first note (NG-672).
   if (!isPresentId(noteId)) return { success: false };
@@ -198,7 +198,7 @@ export async function generateSectionDraft(
  */
 export async function updateNoteStatus(noteId: string, status: string) {
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
-  await assertModuleAccess('M2'); // NG-666
+  await assertModuleWrite('M2'); // NG-666
   // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18).
   if (!isPresentId(noteId)) return { success: false };
 

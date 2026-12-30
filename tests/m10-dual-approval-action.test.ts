@@ -129,6 +129,10 @@ vi.mock('@/lib/tenant', () => ({
   requireTenantAction: requireTenantActionMock,
   TenantScopeError: class TenantScopeError extends Error {},
 }));
+vi.mock('@/lib/modules/access', () => ({
+  assertModuleAccess: vi.fn(async () => undefined),
+  assertModuleWrite: vi.fn(async () => undefined),
+}));
 vi.mock('@/lib/db', () => ({ withTenant: withTenantMock, prisma: {} }));
 vi.mock('@/lib/llm', () => ({ generateText: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));

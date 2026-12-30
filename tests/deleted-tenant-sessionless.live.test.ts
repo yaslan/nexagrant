@@ -164,6 +164,9 @@ describe('Partner REST API key (authenticateApiKey)', () => {
 describe('Partner portal magic link', () => {
   async function portalFixture(tag: string) {
     const tenantId = await makeTenant(tag);
+    // Partner writes need M11 on and a plan that includes it (NG-675 gate).
+    await admin.subscription.create({ data: { tenantId, planId: 'ultra', status: 'ACTIVE' } });
+    await admin.moduleState.create({ data: { tenantId, moduleId: 'M11', status: 'ON' } });
     const oppId = await makeOpportunity(tenantId, `${RUN} portal opp ${tag}`);
     const raw = lib.token.generateSecretToken();
     const part = await admin.applicationPart.create({

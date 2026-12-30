@@ -31,7 +31,11 @@ import { requireId } from './helpers/teardown-guard';
 const s = vi.hoisted(() => ({ session: null as Record<string, unknown> | null }));
 vi.mock('@/lib/auth', () => ({ auth: vi.fn(async () => s.session) }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
-vi.mock('@/lib/modules/access', async (orig) => ({ ...(await orig<object>()), assertModuleAccess: vi.fn(async () => {}) }));
+vi.mock('@/lib/modules/access', async (orig) => ({
+  ...(await orig<object>()),
+  assertModuleAccess: vi.fn(async () => {}),
+  assertModuleWrite: vi.fn(async () => {}),
+}));
 const llm = vi.hoisted(() => ({ generateText: vi.fn(async () => 'GİZLİLİK SÖZLEŞMESİ (NDA) — taraflar …') }));
 vi.mock('@/lib/llm', async (orig) => ({ ...(await orig<object>()), generateText: llm.generateText }));
 
