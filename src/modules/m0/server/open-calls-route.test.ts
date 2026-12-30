@@ -175,6 +175,7 @@ describe('GET /api/m0/open-calls under the queue bound (NG-667)', () => {
     spies.tenantId = 'a';
     spies.profileGate = gate.promise;
     const blocked: Array<Promise<Response>> = [];
+    const probes: Array<Promise<Response>> = [];
     // One user per request: the per-user allowance (30 a minute) is not what this test measures.
     for (let i = 0; i < MAX_PENDING_PER_TENANT; i += 1) {
       spies.userId = `a-user-${i}`;
@@ -184,9 +185,20 @@ describe('GET /api/m0/open-calls under the queue bound (NG-667)', () => {
       await settle();
       expect(tenantPendingCount('a')).toBe(MAX_PENDING_PER_TENANT);
 
-      const refusedA = await GET(request());
-      expect(refusedA.status).toBe(503);
-      expect(refusedA.headers.get('Retry-After')).toBe('7');
+      // The 101st request of "a" must be refused at once. Without the cap it is admitted and waits on the same gate,
+      // so a bounded wait turns that into a clear failure in about 2 s, not a 30 s test timeout.
+      const probeA = GET(request());
+      probes.push(probeA);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stillPending = new Promise<'still-pending'>((resolve) => {
+        timer = setTimeout(() => resolve('still-pending'), 2000);
+      });
+      const early = await Promise.race([probeA, stillPending]).finally(() => clearTimeout(timer));
+      if (early === 'still-pending') {
+        throw new Error('NG-680 per-tenant: the 101st request of tenant "a" was admitted while "a" holds its cap of 100');
+      }
+      expect(early.status).toBe(503);
+      expect(early.headers.get('Retry-After')).toBe('7');
 
       spies.tenantId = 'b';
       spies.userId = 'b-user';
@@ -194,6 +206,8 @@ describe('GET /api/m0/open-calls under the queue bound (NG-667)', () => {
       expect(servedB.status).toBe(200);
     } finally {
       gate.resolve();
+      // A probe that was admitted (only if the cap is broken) must not stay pending after the test.
+      await Promise.all(probes);
       for (const res of await Promise.all(blocked)) expect(res.status).toBe(200);
       spies.blockTenant = null;
     }
