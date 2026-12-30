@@ -22,27 +22,63 @@
  */
 export const MAX_PENDING = 400;
 
+/**
+ * Most places one tenant may hold at once (NG-680, Ö-B). Without it, about 14 users of one tenant could fill the
+ * 400 places and turn every other tenant away with 503.
+ *
+ * 100 is a reasoned choice, not a measured optimum: a quarter of MAX_PENDING, which leaves 300 places for the other
+ * tenants. NG-667's measurement (300 concurrent requests, all 200, 0 errors) was taken without tenant separation,
+ * so it does not by itself show that those 300 places serve other tenants. The per-tenant check on the compiled
+ * server (docs/agent-results/NG-680-coe-gnd.md, Ö-B): tenant A with 400 concurrent requests got 200 x 100 and
+ * 503 x 300 (Retry-After 7); tenant B with 40 requests, started 30 ms later, got 200 x 40. B was measured only at
+ * 40 requests, not at 300.
+ */
+export const MAX_PENDING_PER_TENANT = 100;
+
 let tail: Promise<void> = Promise.resolve();
 let pending = 0;
+/** Places held per tenant. An entry exists only while the tenant holds at least one place. */
+const pendingByTenant = new Map<string, number>();
 
 /**
- * Takes one place, or null when `limit` places are already held. Synchronous on purpose: the caller checks and
- * reserves in the same turn. The returned function gives the place back; calling it again does nothing.
+ * Takes one place for `tenantId`, or null when the whole queue (`total`) or the tenant's share (`perTenant`) is
+ * full. Synchronous on purpose: the caller checks and reserves in the same turn. The returned function gives the
+ * place back; calling it again does nothing.
  */
-export function takePlace(limit: number = MAX_PENDING): (() => void) | null {
-  if (pending >= limit) return null;
+export function takePlace(
+  tenantId: string,
+  limits: { total?: number; perTenant?: number } = {},
+): (() => void) | null {
+  const total = limits.total ?? MAX_PENDING;
+  const perTenant = limits.perTenant ?? MAX_PENDING_PER_TENANT;
+  const mine = pendingByTenant.get(tenantId) ?? 0;
+  if (pending >= total || mine >= perTenant) return null;
   pending += 1;
+  pendingByTenant.set(tenantId, mine + 1);
   let held = true;
   return () => {
     if (!held) return;
     held = false;
     pending -= 1;
+    const left = (pendingByTenant.get(tenantId) ?? 1) - 1;
+    if (left > 0) pendingByTenant.set(tenantId, left);
+    else pendingByTenant.delete(tenantId);
   };
 }
 
 /** Requests holding a place right now (admitted, response not yet sent). */
 export function pendingCount(): number {
   return pending;
+}
+
+/** Places one tenant holds right now. 0 once its requests have all given their places back. */
+export function tenantPendingCount(tenantId: string): number {
+  return pendingByTenant.get(tenantId) ?? 0;
+}
+
+/** Tenants with an entry in the counter map (0 when the bound keeps no residue). Test and measurement only. */
+export function trackedTenantCount(): number {
+  return pendingByTenant.size;
 }
 
 /**
