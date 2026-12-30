@@ -4,6 +4,7 @@
  * bindings.test.ts reads it.
  */
 import { NextResponse } from 'next/server';
+import { internalError } from '@/lib/api-error';
 import { assertModuleAccess, ModuleAccessError } from '@/lib/modules/access';
 import { asRole, can } from '@/lib/rbac';
 import type { ProfileGate } from '@/modules/m0/server/call-fit';
@@ -38,7 +39,7 @@ export function rateLimited(retryAfter: number): NextResponse {
 export const OVERLOADED_RETRY_AFTER_SECONDS = 7;
 
 export function overloaded(): NextResponse {
-  return NextResponse.json(
+  return internalError(
     { error: 'overloaded' },
     { status: 503, headers: { 'Retry-After': String(OVERLOADED_RETRY_AFTER_SECONDS) } },
   );
