@@ -158,7 +158,7 @@ describe('CallFitScreen: opening a locked call', () => {
     expect(net.posts()).toHaveLength(1);
   });
 
-  test('403 NG_PLAN_LIMIT_REACHED shows used / limit and the renewal date, and no check is spent by the page', async () => {
+  test('403 NG_PLAN_LIMIT_REACHED: no red alert; the row keeps the used-up line; the live region says it once; focus stays on the row', async () => {
     const net = stubFetch((url) => {
       if (url.includes('/check')) {
         return json(403, { error: 'Forbidden', code: 'NG_PLAN_LIMIT_REACHED', feature: 'eligibility_check', allowance: { limit: 3, used: 3, remaining: 0, renewsAt } });
@@ -167,10 +167,13 @@ describe('CallFitScreen: opening a locked call', () => {
     });
     renderScreen();
     fireEvent.click(await screen.findByRole('button', { name: /Çağrı A için/ }));
-    const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain('3 / 3');
-    expect(alert.textContent).toMatch(/Haklar .+ tarihinde yenilenir/);
-    expect(alert.textContent).not.toMatch(/NG_PLAN_LIMIT_REACHED/);
+    const exhausted = await screen.findByTestId('call-fit-exhausted');
+    expect(exhausted.textContent).toMatch(/Bu ay kontrol hakkınız bitti\. Haklar .+ tarihinde yenilenir/);
+    expect(screen.queryByRole('alert')).toBeNull();
+    const live = document.querySelector('[aria-live="polite"]');
+    expect(live?.textContent).toMatch(/Bu ay kontrol hakkınız bitti\. Haklar .+ tarihinde yenilenir/);
+    await waitFor(() => expect(document.activeElement?.id).toBe('call-fit-A'));
+    expect(screen.queryByRole('button', { name: /Çağrı A için/ })).toBeNull();
     expect(net.posts()).toHaveLength(1);
   });
 

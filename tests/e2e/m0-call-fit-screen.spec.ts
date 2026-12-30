@@ -409,8 +409,12 @@ test.describe('capped plan: ng-free, 3 checks a month', () => {
     // the first tab; re-opening a paid call is free (server answers "not charged"), so the probe targets the last
     // call, which nobody has opened yet. The server refuses it with planLimit.
     await other.locator('[data-testid="call-fit-row"][data-locked="true"]').last().getByRole('button').click();
-    await expect(failure(other)).toContainText('Bu ay kontrol hakkının tamamı kullanıldı (3 / 3). Haklar ');
+    // NG-661: a 403 on the allowance shows no red alert. The row keeps the used-up line, the live region says it once,
+    // and focus moves to the row heading so it is not lost when the open button goes.
+    await expect(failure(other)).toHaveCount(0);
     await expect(other.getByTestId('call-fit-exhausted').first()).toBeVisible();
+    await expect(other.locator('[aria-live="polite"]')).toContainText('Bu ay kontrol hakkınız bitti. Haklar ');
+    await expect.poll(() => other.evaluate(() => document.activeElement?.tagName)).toBe('H2');
     expect(await checkRows(FREE)).toBe(3);
     await shot(other, { path: `${SHOTS}/iki-sekme-hak-bitti-tr-1440.png`, fullPage: true });
     await other.close();

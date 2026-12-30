@@ -98,6 +98,8 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
   const [lastOpenedId, setLastOpenedId] = useState<string | null>(null);
   // Set after an opening so the opened row takes the keyboard focus (its button is gone) (NG-630 A-3).
   const [focusId, setFocusId] = useState<string | null>(null);
+  // NG-661: a 403 "allowance used up" shows no red alert in the row. Its sentence goes once to the live region.
+  const [exhaustedAnnounce, setExhaustedAnnounce] = useState<string | null>(null);
   // Synchronous guards: a double click, or a render between two clicks, must not send a second POST.
   const openingRef = useRef<string | null>(null);
   const pagingRef = useRef(false);
@@ -252,6 +254,7 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
     openingRef.current = identifier;
     setOpeningId(identifier);
     setNotice(null);
+    setExhaustedAnnounce(null);
     try {
       const res = await fetch('/api/m0/open-calls/check', {
         method: 'POST',
@@ -265,6 +268,13 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
         if (failure.allowance) {
           allowanceEpochRef.current += 1;
           setAllowance(failure.allowance);
+        }
+        if (failure.key === 'planLimit' && failure.allowance) {
+          // NG-661: the row keeps only its "allowance used up" line. The sentence is announced once in the live region,
+          // and focus moves to the row heading, because the open button is replaced by that line.
+          setExhaustedAnnounce(t('exhausted', { date: renewsOf(failure.allowance.renewsAt) }));
+          setFocusId(identifier);
+          return;
         }
         setRowFailures((prev) => ({ ...prev, [identifier]: failure }));
         return;
@@ -344,6 +354,7 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
             {noticeText}
           </p>
         )}
+        {exhaustedAnnounce && <p className="sr-only">{exhaustedAnnounce}</p>}
       </div>
 
       {loadingFirst && (
