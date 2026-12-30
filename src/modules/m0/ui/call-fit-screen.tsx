@@ -38,6 +38,8 @@ const RENEWS_ZONE = 'Europe/Istanbul';
 
 interface ListResponse {
   asOf: string;
+  /** Open calls in the tenant, before the profile filter. 0 means there is no open call at all. */
+  openCalls: number;
   recommendedCount: number;
   page: number;
   totalPages: number;
@@ -78,6 +80,7 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
   const [total, setTotal] = useState(0);
   const [allowance, setAllowance] = useState<CallFitAllowance | null>(null);
   const [recommendedCount, setRecommendedCount] = useState(0);
+  const [openCalls, setOpenCalls] = useState(0);
   const [listFailure, setListFailure] = useState<CallFitFailure | null>(null);
   const [ready, setReady] = useState(false);
   const [loadingFirst, setLoadingFirst] = useState(true);
@@ -114,6 +117,7 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
     setTotal(data.total);
     setAllowance(data.allowance);
     setRecommendedCount(data.recommendedCount);
+    setOpenCalls(data.openCalls);
     setListFailure(null);
     setMoreFailure(null);
     setRowFailures({});
@@ -354,7 +358,7 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
 
       {!loadingFirst && !listFailure && ready && rows.length === 0 && (
         <p data-testid="call-fit-empty" className="mt-6 text-sm text-ink-2">
-          {t('noCalls')}
+          {openCalls === 0 ? t('noOpenCalls') : t('noCalls')}
         </p>
       )}
 
@@ -466,7 +470,6 @@ function CallFitRowView({
           {deadline}
         </p>
         {missing}
-        <p className="mt-3 text-sm text-ink-2">{t('lockedBody')}</p>
         <div className="mt-3 flex flex-col items-start gap-2">
           {exhaustedText ? (
             <p data-testid="call-fit-exhausted" className="text-sm font-semibold text-ink-2">
@@ -474,6 +477,7 @@ function CallFitRowView({
             </p>
           ) : (
             <>
+              <p className="text-sm text-ink-2">{t('lockedBody')}</p>
               <button
                 type="button"
                 onClick={onOpen}

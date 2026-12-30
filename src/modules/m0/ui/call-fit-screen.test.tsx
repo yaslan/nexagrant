@@ -31,6 +31,7 @@ function lockedRow(identifier: string, title: string) {
 function listBody(items: unknown[], extra: Record<string, unknown> = {}) {
   return {
     asOf: '2026-12-28T00:00:00.000Z',
+    openCalls: items.length,
     recommendedCount: 1,
     page: 1,
     totalPages: 1,
@@ -218,8 +219,14 @@ describe('CallFitScreen: list states', () => {
     expect(box.textContent).toContain('Eksik alanlar: ülke ve TRL aralığı.');
   });
 
-  test('no open calls shows the empty sentence', async () => {
-    stubFetch(() => json(200, listBody([], { total: 0, recommendedCount: 0 })));
+  test('no open calls at all says so, not the profile sentence', async () => {
+    stubFetch(() => json(200, listBody([], { total: 0, recommendedCount: 0, openCalls: 0 })));
+    renderScreen();
+    expect((await screen.findByTestId('call-fit-empty')).textContent).toBe('Şu an açık çağrı yok.');
+  });
+
+  test('open calls exist but none fits the profile shows the profile sentence', async () => {
+    stubFetch(() => json(200, listBody([], { total: 0, recommendedCount: 0, openCalls: 4 })));
     renderScreen();
     expect((await screen.findByTestId('call-fit-empty')).textContent).toBe('Profilinize uygun açık çağrı bulunmuyor.');
   });
@@ -299,6 +306,9 @@ describe('CallFitScreen: NG-630 review fixes', () => {
     expect(within(row).queryByRole('button')).toBeNull();
     expect(within(row).getByTestId('call-fit-exhausted').textContent).toMatch(/^Bu ay kontrol hakkınız bitti\. Haklar .+ tarihinde yenilenir\.$/);
     expect(row.textContent).not.toContain('Kalan hak: 0');
+    // One line only: no "use one check" sentence and no second copy of the exhausted text.
+    expect(row.textContent).not.toContain('Açmak için bir kontrol hakkı kullanılır');
+    expect(row.textContent?.match(/kontrol hakkınız bitti/g)).toHaveLength(1);
     expect(net.posts()).toHaveLength(0);
   });
 

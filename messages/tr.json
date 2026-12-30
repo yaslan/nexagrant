@@ -2673,6 +2673,7 @@
     "internalLabel": "iç ön değerlendirme",
     "noGuarantee": "Seçilme garantisi değildir.",
     "loading": "Çağrılar yükleniyor…",
+    "noOpenCalls": "Şu an açık çağrı yok.",
     "noCalls": "Profilinize uygun açık çağrı bulunmuyor.",
     "pageInfo": "{shown} / {total} çağrı gösteriliyor",
     "recommendedCount": "{count} önerilen",

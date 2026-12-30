@@ -456,7 +456,8 @@ test.describe('capped plan: ng-free, 3 checks a month', () => {
     await closeOpenCalls();
     try {
       await page.goto(`/tr/${FREE.ws}/modules/call-fit`);
-      await expect(page.getByTestId('call-fit-empty')).toHaveText('Profilinize uygun açık çağrı bulunmuyor.');
+      // NG-661: no open call at all is its own sentence; "none fits the profile" is only for open calls that do not match.
+      await expect(page.getByTestId('call-fit-empty')).toHaveText('Şu an açık çağrı yok.');
       await shot(page, { path: `${SHOTS}/acik-cagri-yok-tr-1440.png`, fullPage: true });
     } finally {
       await reopenOpenCalls();

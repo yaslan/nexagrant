@@ -2673,6 +2673,7 @@
     "internalLabel": "internal pre-assessment",
     "noGuarantee": "This is not a guarantee of selection.",
     "loading": "Loading calls…",
+    "noOpenCalls": "There are no open calls right now.",
     "noCalls": "No open calls match your profile.",
     "pageInfo": "Showing {shown} of {total} calls",
     "recommendedCount": "{count} recommended",
