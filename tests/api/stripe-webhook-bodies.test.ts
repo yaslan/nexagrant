@@ -86,4 +86,21 @@ describe('stripe webhook failure bodies', () => {
     await post('whsec_test');
     expect((await handlers()).syncStripeSubscription).toHaveBeenLastCalledWith(object, 'evt_3', new Date(1_800_000_001_000));
   });
+
+  test('checkout.session.completed hands the sync the event time too (NG-681)', async () => {
+    const subscription = { id: 'sub_c' };
+    const handlers = () => import('@/lib/billing/subscription-sync');
+    m.retrieve.mockResolvedValue(subscription);
+
+    m.constructEvent.mockReturnValue({
+      id: 'evt_c',
+      created: 1_800_000_002,
+      type: 'checkout.session.completed',
+      data: { object: { subscription: 'sub_c' } },
+    });
+    await post('whsec_test');
+
+    expect(m.retrieve).toHaveBeenCalledWith('sub_c');
+    expect((await handlers()).syncStripeSubscription).toHaveBeenLastCalledWith(subscription, 'evt_c', new Date(1_800_000_002_000));
+  });
 });

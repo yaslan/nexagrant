@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type Stripe from 'stripe';
 import type { PrismaClient } from '@prisma/client';
-import { createDbClient } from '@/lib/db';
+import { createDbClient, type TenantTx } from '@/lib/db';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { requireId } from './helpers/teardown-guard';
@@ -34,6 +34,7 @@ vi.mock('@/lib/db', async (importOriginal) => {
 const { withTenant } = await import('@/lib/db');
 const { getEntitlements } = await import('@/lib/billing');
 const { readAddonStatus } = await import('@/lib/billing/addon-status');
+const { lockPilotRow } = await import('@/lib/billing/pilot');
 const { handleSubscriptionCancellation, syncStripeSubscription } = await import(
   '@/lib/billing/subscription-sync'
 );
@@ -308,5 +309,74 @@ describe.skipIf(!reachable)('scheduled cancellation on the add-on (live)', () =>
       status: 'ending',
       endsAt: at(PERIOD_END_S),
     });
+  });
+
+  it('a changed date replaces the one already on the row', async () => {
+    const custom = NOW_S + 50 * DAY;
+    await syncStripeSubscription(subscription(A, SCHEDULED), eventId(), at(NOW_S));
+    await syncStripeSubscription(subscription(A, { cancel_at: custom }), eventId(), at(NOW_S + 10));
+
+    expect(await rows(A)).toMatchObject([{ cancelAt: at(custom), endedAt: null }]);
+  });
+
+  it('a cancellation event counts as newer: a late "scheduled" does not write its date on the new row', async () => {
+    await syncStripeSubscription(subscription(A), eventId(), at(NOW_S));
+    await handleSubscriptionCancellation(subscription(A, { status: 'canceled' }), eventId(), at(NOW_S + 20));
+    await syncStripeSubscription(subscription(A, SCHEDULED), eventId(), at(NOW_S + 10)); // late
+
+    const live = (await rows(A)).filter((row) => row.endedAt === null);
+    expect(live).toMatchObject([{ cancelAt: null }]);
+  });
+
+  it('a call without an event time still writes its date', async () => {
+    await syncStripeSubscription(subscription(A), eventId(), at(NOW_S + 20)); // taken back, newer
+    await syncStripeSubscription(subscription(A, SCHEDULED), eventId()); // no time: nothing to order by
+
+    expect(await rows(A)).toMatchObject([{ cancelAt: at(PERIOD_END_S), endedAt: null }]);
+  });
+
+  it('the tenant lock keeps the order: a late event that waited for the lock cannot write its date', async () => {
+    await syncStripeSubscription(subscription(A), eventId(), at(NOW_S));
+
+    // Hold the lock the handlers take, from outside them.
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((resolve) => (locked = resolve));
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const holder = admin!.$transaction(
+      async (tx) => {
+        await lockPilotRow(tx as unknown as TenantTx, A);
+        locked();
+        await released;
+      },
+      { timeout: 60_000, maxWait: 10_000 }
+    );
+    await lockTaken;
+
+    // Waits until the database reports that many sessions blocked on an advisory lock.
+    const blockedOnLock = async (count: number) => {
+      const deadline = Date.now() + 15_000;
+      for (;;) {
+        const [row] = await admin!.$queryRaw<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'`;
+        const n = row?.n ?? 0;
+        if (n >= count) return;
+        if (Date.now() > deadline) throw new Error(`${n} of ${count} sessions waiting on the lock`);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    };
+
+    // The newer "taken back" queues first, so it takes the lock first; then the late "scheduled".
+    const newer = syncStripeSubscription(subscription(A), eventId(), at(NOW_S + 20));
+    await blockedOnLock(1);
+    const late = syncStripeSubscription(subscription(A, SCHEDULED), eventId(), at(NOW_S + 10));
+    await blockedOnLock(2);
+
+    release();
+    await holder;
+    await Promise.all([newer, late]);
+
+    expect(await rows(A)).toMatchObject([{ cancelAt: null, endedAt: null }]);
   });
 });

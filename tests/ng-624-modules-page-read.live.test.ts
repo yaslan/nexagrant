@@ -62,6 +62,6 @@ describe('NG-624 — modules page read: add-on failure is isolated from the plan
 
     expect(state.plan).not.toBeNull();
     expect(state.tenantName).toBe(TENANT_NAME);
-    expect(state.m18Addon).toEqual({ status: 'notForSale', endsAtLabel: null });
+    expect(state.m18Addon).toEqual({ status: 'notForSale', endsAtLabel: null, endsInPast: false });
   });
 });

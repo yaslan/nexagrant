@@ -1508,8 +1508,8 @@
         "cancelled": "İptal edildi"
       },
       "addonEndsAt": "{date} tarihinde kapandı (Brüksel saati)",
-      "addonEndsOn": "{date} tarihinde (Brüksel saati)",
-      "addonEndsPast": "{date} (Brüksel saati)",
+      "addonEndsOn": "{date} tarihinde sona erecek (Brüksel saati)",
+      "addonEndsPast": "Bitiş tarihi {date} (Brüksel saati)",
       "addonStatusUnread": "Eklenti durumu okunamadı.",
       "soonLink": "Ne getirecek? →",
       "enable": "Aç",

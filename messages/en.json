@@ -1508,8 +1508,8 @@
         "cancelled": "Cancelled"
       },
       "addonEndsAt": "Ended on {date} (Brussels time)",
-      "addonEndsOn": "on {date} (Brussels time)",
-      "addonEndsPast": "{date} (Brussels time)",
+      "addonEndsOn": "Ends on {date} (Brussels time)",
+      "addonEndsPast": "End date {date} (Brussels time)",
       "addonStatusUnread": "The add-on status could not be read.",
       "soonLink": "What will it do? →",
       "enable": "Switch on",

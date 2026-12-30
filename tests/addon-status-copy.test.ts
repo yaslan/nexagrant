@@ -46,4 +46,15 @@ describe.each([
       expect(text as string, key).toContain('{date}');
     }
   });
+
+  it('never says "will end" for a date that has already passed', () => {
+    // The past-date key is shown while access is still open: it must not promise an end.
+    const past = block.addonEndsPast as string;
+    expect(past, 'addonEndsPast').not.toMatch(/sona erecek|will end|ends on|ended on/i);
+  });
+
+  it('says the end is still ahead for a future end date', () => {
+    const future = block.addonEndsOn as string;
+    expect(future, 'addonEndsOn').toMatch(/sona erecek|Ends on/);
+  });
 });
