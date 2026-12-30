@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { addonStatusOf, readAddonStatus } from './addon-status';
+import { addonEndsLabel, addonStatusOf, readAddonStatus } from './addon-status';
 import type { TenantTx } from '@/lib/db';
 
 /** NG-624: the four statuses and their boundaries. Pure; no database. */
@@ -82,5 +82,34 @@ describe('readAddonStatus', () => {
 
     expect(await readAddonStatus(tx, 'tenant-a', 'M2')).toEqual({ status: 'notForSale', endsAt: null });
     expect(findMany).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * NG-624 (fix F6): the end date is shown in Brussels time, not UTC and not the viewer's zone.
+ * The instants are chosen so that the UTC date and the Brussels date differ.
+ */
+describe('addonEndsLabel (Europe/Brussels)', () => {
+  it('winter (CET): 23:30 UTC on 31 Dec is already 1 Jan in Brussels', () => {
+    const endsAt = new Date('2026-12-31T23:30:00Z');
+    expect(addonEndsLabel(endsAt, 'tr')).toBe('1 Ocak 2027');
+    expect(addonEndsLabel(endsAt, 'en')).toBe('1 January 2027');
+  });
+
+  it('summer (CEST): 22:30 UTC on 31 Jul is already 1 Aug in Brussels', () => {
+    const endsAt = new Date('2026-07-31T22:30:00Z');
+    expect(addonEndsLabel(endsAt, 'tr')).toBe('1 Ağustos 2026');
+    expect(addonEndsLabel(endsAt, 'en')).toBe('1 August 2026');
+  });
+
+  it('a midday instant keeps its day in both locales', () => {
+    const endsAt = new Date('2026-12-15T10:00:00Z');
+    expect(addonEndsLabel(endsAt, 'tr')).toBe('15 Aralık 2026');
+    expect(addonEndsLabel(endsAt, 'en')).toBe('15 December 2026');
+  });
+
+  it('shows only the day, month and year (no clock time in the label)', () => {
+    const endsAt = new Date('2026-12-15T23:59:00Z');
+    expect(addonEndsLabel(endsAt, 'en')).not.toMatch(/\d{1,2}:\d{2}/);
   });
 });

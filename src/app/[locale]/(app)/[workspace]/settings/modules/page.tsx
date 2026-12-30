@@ -1,13 +1,10 @@
-import { withTenant } from '@/lib/db';
 import { requireTenantPage } from '@/lib/tenant';
-import { readModulesPlanView, type ModulesPlanView } from './plan-view';
 import { ModulesClient } from './client';
 import { can } from '@/lib/rbac';
 import type { Role } from '@prisma/client';
-import { errorMessage } from '@/lib/errors';
 import { getTranslations } from 'next-intl/server';
 import { getAllManifests } from '@/lib/modules/registry';
-import { addonEndsLabel, readAddonStatus, type AddonStatus } from '@/lib/billing/addon-status';
+import { readModulesPageState } from './read-state';
 
 export default async function ModulesSettingsPage({
   params
@@ -34,40 +31,15 @@ export default async function ModulesSettingsPage({
   // No fallback plan and no fallback module list (TASK-MUMH6W5I1W9WC): both
   // come from the same read the settings action decides on. A read that fails
   // leaves `plan` null and the client says so instead of inventing a Pro plan.
-  let tenantName: string | null = null;
-  let plan: ModulesPlanView | null = null;
-  // The M18 add-on card (NG-624): status and, for a cancelled add-on, the end date as text.
-  // `null` when the read fails, so the card says it could not be read.
-  let m18Addon: { status: AddonStatus; endsAtLabel: string | null } | null = null;
-
-  try {
-    // Tenant comes from the session only. The old chain (session → workspace
-    // slug → `findFirst()`) meant a session without a tenant was shown, and
-    // could edit, whichever tenant happened to be first in the table.
-    const read = await withTenant(tenantId, async (tx) => {
-      const tenant = await tx.tenant.findFirst({ where: { id: tenantId } });
-      if (!tenant) return null;
-      // The viewer is the session member, so an unsold beta's preview shows to the
-      // same people the module gate lets in (decideModuleAccess).
-      const viewer = { role, isPlatformAdmin };
-      const addon = await readAddonStatus(tx, tenantId, 'M18');
-      return {
-        name: tenant.name as string,
-        plan: await readModulesPlanView(tenantId, tx, locale, new Date(), viewer),
-        addon,
-      };
-    });
-    if (read) {
-      tenantName = read.name;
-      plan = read.plan;
-      m18Addon = {
-        status: read.addon.status,
-        endsAtLabel: read.addon.endsAt ? addonEndsLabel(read.addon.endsAt, locale) : null,
-      };
-    }
-  } catch (err) {
-    console.warn(`[ModulesSettings] plan/module read failed: ${errorMessage(err)}`);
-  }
+  // The M18 add-on card (NG-624) is read separately (see read-state.ts): if it
+  // fails, only its own row says so and the plan and module cards stay.
+  // Tenant comes from the session only (requireTenantPage), never from the URL.
+  const { tenantName, plan, m18Addon } = await readModulesPageState({
+    tenantId,
+    role,
+    isPlatformAdmin,
+    locale,
+  });
 
   // The Turkish card shows the English name under the Turkish one; the client
   // only has its own locale's catalogue, so the English names are read here.

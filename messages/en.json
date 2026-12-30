@@ -1501,7 +1501,7 @@
       "addonStatusLabel": "Sales add-on:",
       "addonStatus": {
         "notForSale": "Not for sale",
-        "purchasable": "On sale · purchasing is not available on this screen yet",
+        "purchasable": "Sales being prepared · no actions on this screen",
         "active": "Active",
         "cancelled": "Cancelled"
       },

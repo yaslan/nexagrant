@@ -1501,7 +1501,7 @@
       "addonStatusLabel": "Satış eklentisi:",
       "addonStatus": {
         "notForSale": "Satışta değil",
-        "purchasable": "Satışa açık · satın alma bu ekranda henüz yok",
+        "purchasable": "Satış hazırlanıyor · bu ekranda işlem yok",
         "active": "Aktif",
         "cancelled": "İptal edildi"
       },
