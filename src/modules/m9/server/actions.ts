@@ -25,6 +25,13 @@ import { displayInteractionKey, scopedInteractionKey } from '@/modules/m9/server
  * now read from the session inside the action and cannot be overridden.
  */
 
+type GenerateBriefResult =
+  | { success: true; brief: MeetingBriefRow; aiGenerated: boolean }
+  | { success: false; brief: null; error: 'INVALID_INTERACTION_ID' | 'BRIEF_NOT_PERSISTED' };
+
+/** NG-679: the run in progress for each tenant-scoped client key (see generateMeetingBrief). */
+const briefsInFlight = new Map<string, Promise<GenerateBriefResult>>();
+
 export async function generateMeetingBrief({
   interactionId,
   partnerName,
@@ -51,7 +58,7 @@ export async function generateMeetingBrief({
    * contract (src/core/contracts/deal-brief-context.ts) — M9 does not import M18.
    */
   dealId?: string;
-}) {
+}): Promise<GenerateBriefResult> {
   // Module gate: refuse before any side effect — an LLM call writes AiUsageLog
   // and debits CreditLedger, so a closed module checked later still costs credits.
   await assertModuleAccess('M9');
@@ -74,101 +81,117 @@ export async function generateMeetingBrief({
     );
     if (!opp) throw new Error(`Opportunity ${opportunityId} not found in this workspace.`);
   }
-  const locale = await promptLocale();
-  // Refused (module closed, role without client_pipeline_read, deal not this tenant's) before the
-  // model is paid for, like the opportunity check above.
-  let dealContext: string | null = null;
-  if (dealId !== undefined) {
-    dealContext = await dealBriefContextText(scope, dealId);
-    if (dealContext === null) throw new Error(`Deal ${dealId} not found in this workspace.`);
-  }
-  const request = separatedPrompt(
-    'm9/meeting-brief',
-    {},
-    { partner_name: partnerName, call_topic: callTopic, deal_context: dealContext ?? 'none' },
-    locale,
-  );
+  // NG-679: one model call and one credit per tenant + client key at a time. A second identical
+  // request that arrives while the first is running gets the first one's answer; it does not call
+  // the model again. Process-local: no DB connection or transaction is held across the model call,
+  // and the entry is removed when the run ends, whether it succeeded or failed.
+  const flightKey = scopedInteractionKey(tenantId, interactionId);
+  const running = briefsInFlight.get(flightKey);
+  if (running) return running;
 
-  // `aiGenerated` decides two things below: whether an AI credit is debited, and
-  // whether the brief is stored as a template draft. A brief the model never
-  // wrote must not be charged for or presented as one.
-  let aiGenerated = true;
-  let briefContent = '';
-  try {
-    briefContent = await generateText({
-      tenantId,
-      userId,
-      module: 'M9',
-      purpose: 'meeting_brief',
-      ...request,
-    });
-  } catch (e) {
-    console.warn('[M9 generateMeetingBrief] LLM call fallback:', errorMessage(e));
-    aiGenerated = false;
-    briefContent = templateBrief({ partnerName, callTopic });
-  }
+  const run = (async () => {
+    const locale = await promptLocale();
+    // Refused (module closed, role without client_pipeline_read, deal not this tenant's) before the
+    // model is paid for, like the opportunity check above.
+    let dealContext: string | null = null;
+    if (dealId !== undefined) {
+      dealContext = await dealBriefContextText(scope, dealId);
+      if (dealContext === null) throw new Error(`Deal ${dealId} not found in this workspace.`);
+    }
+    const request = separatedPrompt(
+      'm9/meeting-brief',
+      {},
+      { partner_name: partnerName, call_topic: callTopic, deal_context: dealContext ?? 'none' },
+      locale,
+    );
 
-  try {
-    // NG-678: the column is globally unique, so the stored value carries the
-    // tenant (see interaction-key.ts). Rows written before that are matched on
-    // the bare key, inside this tenant only.
-    const storedKey = scopedInteractionKey(tenantId, interactionId);
-    const saved = await withTenant<MeetingBriefRow>(tenantId, async (tx) => {
-      const existing =
-        (await tx.meetingBrief.findFirst({
-          where: { interactionId: storedKey, tenantId },
-          select: { id: true },
-        })) ??
-        (await tx.meetingBrief.findFirst({
-          where: { interactionId, tenantId },
-          select: { id: true },
-        }));
+    // `aiGenerated` decides two things below: whether an AI credit is debited, and
+    // whether the brief is stored as a template draft. A brief the model never
+    // wrote must not be charged for or presented as one.
+    let aiGenerated = true;
+    let briefContent = '';
+    try {
+      briefContent = await generateText({
+        tenantId,
+        userId,
+        module: 'M9',
+        purpose: 'meeting_brief',
+        ...request,
+      });
+    } catch (e) {
+      console.warn('[M9 generateMeetingBrief] LLM call fallback:', errorMessage(e));
+      aiGenerated = false;
+      briefContent = templateBrief({ partnerName, callTopic });
+    }
 
-      if (existing) {
-        return tx.meetingBrief.update({
-          where: { id: existing.id },
+    try {
+      // NG-678: the column is globally unique, so the stored value carries the
+      // tenant (see interaction-key.ts). Rows written before that are matched on
+      // the bare key, inside this tenant only.
+      const storedKey = scopedInteractionKey(tenantId, interactionId);
+      const saved = await withTenant<MeetingBriefRow>(tenantId, async (tx) => {
+        const existing =
+          (await tx.meetingBrief.findFirst({
+            where: { interactionId: storedKey, tenantId },
+            select: { id: true },
+          })) ??
+          (await tx.meetingBrief.findFirst({
+            where: { interactionId, tenantId },
+            select: { id: true },
+          }));
+
+        if (existing) {
+          return tx.meetingBrief.update({
+            where: { id: existing.id },
+            data: {
+              content: briefContent,
+              partnerName,
+              meetingScheduledAt,
+              meetingScheduledTz,
+              ...(opportunityId !== undefined ? { opportunityId } : {}),
+            },
+          });
+        }
+
+        return tx.meetingBrief.create({
           data: {
+            tenantId,
+            interactionId: storedKey,
             content: briefContent,
             partnerName,
             meetingScheduledAt,
             meetingScheduledTz,
-            ...(opportunityId !== undefined ? { opportunityId } : {}),
+            opportunityId: opportunityId ?? null,
           },
         });
+      });
+
+      try {
+        revalidatePath('/[locale]/(app)/[workspace]/opportunities/[id]/briefs', 'page');
+      } catch (_e) {}
+
+      // Sync brief to connected calendar providers
+      try {
+        await withTenant(tenantId, async (tx) => {
+          await syncMeetingBriefToCalendar(tx, tenantId, userId, saved);
+        });
+      } catch (e) {
+        console.warn('[M9 generateMeetingBrief] Calendar sync failed (non-critical):', errorMessage(e));
       }
 
-      return tx.meetingBrief.create({
-        data: {
-          tenantId,
-          interactionId: storedKey,
-          content: briefContent,
-          partnerName,
-          meetingScheduledAt,
-          meetingScheduledTz,
-          opportunityId: opportunityId ?? null,
-        },
-      });
-    });
-
-    try {
-      revalidatePath('/[locale]/(app)/[workspace]/opportunities/[id]/briefs', 'page');
-    } catch (_e) {}
-
-    // Sync brief to connected calendar providers
-    try {
-      await withTenant(tenantId, async (tx) => {
-        await syncMeetingBriefToCalendar(tx, tenantId, userId, saved);
-      });
+      // The screen gets the key it sent, not the stored, tenant-prefixed value.
+      const brief = { ...saved, interactionId: displayInteractionKey(saved.interactionId, tenantId) };
+      return { success: true as const, brief, aiGenerated };
     } catch (e) {
-      console.warn('[M9 generateMeetingBrief] Calendar sync failed (non-critical):', errorMessage(e));
+      console.warn('[M9 generateMeetingBrief] DB write failed:', errorMessage(e));
+      return { success: false as const, brief: null, error: 'BRIEF_NOT_PERSISTED' as const };
     }
-
-    // The screen gets the key it sent, not the stored, tenant-prefixed value.
-    const brief = { ...saved, interactionId: displayInteractionKey(saved.interactionId, tenantId) };
-    return { success: true, brief, aiGenerated };
-  } catch (e) {
-    console.warn('[M9 generateMeetingBrief] DB write failed:', errorMessage(e));
-    return { success: false, brief: null, error: 'BRIEF_NOT_PERSISTED' };
+  })();
+  briefsInFlight.set(flightKey, run);
+  try {
+    return await run;
+  } finally {
+    if (briefsInFlight.get(flightKey) === run) briefsInFlight.delete(flightKey);
   }
 }
 
