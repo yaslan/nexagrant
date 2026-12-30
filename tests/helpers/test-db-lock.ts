@@ -106,6 +106,7 @@ const openHeldLocks = new Map<pg.Client, { url: string; pid: number }>();
 
 async function takeLocks(url: string, names: readonly string[]): Promise<pg.Client> {
   const client = new pg.Client({ connectionString: url });
+  client.on('error', (error) => onLockConnectionError(client, error));
   await client.connect();
   try {
     // The backend pid is needed before the first lock query: a queued request cannot be asked for it later.
@@ -140,16 +141,31 @@ async function terminateBackend(url: string, pid: number): Promise<void> {
   }
 }
 
+/**
+ * NG-663 measurement: pg_terminate_backend ends a backend that holds an idle lock connection (or a queued one)
+ * and the pg.Client then emits 'error' ("terminating connection due to administrator command", "Connection
+ * terminated unexpectedly"). With no 'error' listener Node throws it as an uncaught exception, which fails the
+ * file that calls the release. Clients being released are listed here; their error is expected.
+ */
+const abandoning = new WeakSet<pg.Client>();
+
+function onLockConnectionError(client: pg.Client, error: Error): void {
+  if (abandoning.has(client)) return;
+  console.error(`test-db-lock: a held lock connection failed and lost its lock: ${error.message}`);
+}
+
 /** Ends every held or queued lock connection that was never released (see openHeldLocks). Safe to call twice. */
 export async function releaseAbandonedTestDbLocks(): Promise<void> {
   const entries = [...openHeldLocks];
   openHeldLocks.clear();
-  await Promise.all(
-    entries.map(async ([client, { url, pid }]) => {
-      await terminateBackend(url, pid).catch(() => {});
-      await client.end().catch(() => {});
-    }),
-  );
+  for (const [client] of entries) abandoning.add(client);
+  // Newest first, one at a time: a queued waiter is registered after the holder it waits for, so it is
+  // ended before the holder releases the lock. Ended in parallel, a waiter could be granted the lock in the
+  // instant the holder's backend dies (NG-663 probe: the waiter then resolved as if it held the lock).
+  for (const [client, { url, pid }] of entries.reverse()) {
+    await terminateBackend(url, pid).catch(() => {});
+    await client.end().catch(() => {});
+  }
 }
 
 /**
