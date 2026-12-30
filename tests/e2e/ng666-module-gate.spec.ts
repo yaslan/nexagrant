@@ -180,6 +180,9 @@ test('participation decision: saved while M5 is open, refused with a message onc
   await expect(page.getByRole('status')).toContainText('Kaydedildi', { timeout: 30_000 });
   expect(await approvalRow()).toMatchObject({ councilDecisionRef: 'KRL-NG666-01' });
   expect((await approvalRow())?.approvedAt).not.toBeNull();
+  // The save and the page refresh share one transition: the button stays disabled until the refresh
+  // has rendered. Wait for that before M5 goes off, or the refresh lands on the closed module's gate.
+  await expect(page.getByTestId('gate-input-participation-save')).toBeEnabled({ timeout: 30_000 });
   await page.screenshot({ path: `${SHOTS}/tr-1440-internal-approval-m5-open-saved.png`, fullPage: true });
 
   await setModule('M5', 'OFF');
