@@ -26,14 +26,7 @@ export function testDbLockKey(name: string): string {
  * connection dies. Hold it for the whole read-act-restore (or create-drop).
  */
 export async function withTestDbLock<T>(url: string, name: string, fn: () => Promise<T>): Promise<T> {
-  const client = new pg.Client({ connectionString: url });
-  await client.connect();
-  try {
-    await client.query('SELECT pg_advisory_lock(hashtext($1))', [testDbLockKey(name)]);
-    return await fn();
-  } finally {
-    await client.end().catch(() => {});
-  }
+  return withTestDbLocks(url, [name], fn);
 }
 
 /**
@@ -43,14 +36,19 @@ export async function withTestDbLock<T>(url: string, name: string, fn: () => Pro
  * COOKIE_CONSENT_RECORD_LOCK → EXPERT_PREREG_ATTEMPT_LOCK).
  */
 export async function withTestDbLocks<T>(url: string, names: readonly string[], fn: () => Promise<T>): Promise<T> {
-  const client = new pg.Client({ connectionString: url });
-  await client.connect();
+  // NG-663 (B-3): the same registration and release as holdTestDbLocks, so a body that times out while
+  // the lock is still queued is ended by releaseAbandonedTestDbLocks like any other held lock.
+  const client = await takeLocks(url, names);
+  let result: T;
   try {
-    for (const name of names) await client.query('SELECT pg_advisory_lock(hashtext($1))', [testDbLockKey(name)]);
-    return await fn();
-  } finally {
-    await client.end().catch(() => {});
+    result = await fn();
+  } catch (error) {
+    // The body's own error is the one to report; a lost lock is reported by the release only on success.
+    await dropLocks(client).catch(() => {});
+    throw error;
   }
+  await dropLocks(client);
+  return result;
 }
 
 /** The shared counter behind note_agency_invite_rejection() for unknown codes. */
@@ -92,12 +90,119 @@ export const PARTNER_SEARCH_INGESTION_LOCK = 'PartnerSearch:ingestion';
  * database object in every test. Returns the release; call it in `afterAll`.
  */
 export async function holdTestDbLock(url: string, name: string): Promise<() => Promise<void>> {
+  return holdTestDbLocks(url, [name]);
+}
+
+/**
+ * NG-663: every connection holdTestDbLock(s) opened and has not released. When a file's beforeAll
+ * times out while the lock is still queued, the file never gets its release back, so the queued
+ * session stays. Measured on the NG-663 database: once the holder let go, that session took the
+ * lock and kept it (a third session got pg_try_advisory_lock = false). releaseAbandonedTestDbLocks()
+ * ends them; tests/helpers/release-abandoned-db-locks.ts calls it in an afterAll of every file.
+ */
+interface HeldLock {
+  url: string;
+  /** The backend this connection runs in, while it is alive: pid plus backend_start, so a reused pid is never ended. */
+  backend: { pid: number; started: string } | null;
+  /** The error that ended the connection while it still held or was queued for the lock (NG-663 B-1). */
+  lostError: Error | null;
+}
+
+const openHeldLocks = new Map<pg.Client, HeldLock>();
+
+async function takeLocks(url: string, names: readonly string[]): Promise<pg.Client> {
   const client = new pg.Client({ connectionString: url });
+  client.on('error', (error) => onLockConnectionError(client, error));
   await client.connect();
-  await client.query('SELECT pg_advisory_lock(hashtext($1))', [testDbLockKey(name)]);
-  return async () => {
+  try {
+    // The backend pid is needed before the first lock query: a queued request cannot be asked for it later.
+    // backend_start tells a later check that the pid still is this connection (NG-663 B-5).
+    const { rows } = await client.query<{ pid: number; started: string }>(
+      'SELECT pg_backend_pid() AS pid, (SELECT backend_start::text FROM pg_stat_activity WHERE pid = pg_backend_pid()) AS started',
+    );
+    const row = rows[0]!;
+    openHeldLocks.set(client, { url, backend: { pid: row.pid, started: row.started }, lostError: null });
+    for (const name of names) await client.query('SELECT pg_advisory_lock(hashtext($1))', [testDbLockKey(name)]);
+  } catch (error) {
+    openHeldLocks.delete(client);
     await client.end().catch(() => {});
-  };
+    throw error;
+  }
+  return client;
+}
+
+/**
+ * Ends the lock connection. If it was lost while it held or waited for the lock, the lock was not held for the
+ * whole body, so this throws (NG-663 B-1). The call is not a release of an abandoned connection: those are ended
+ * by releaseAbandonedTestDbLocks, which does not throw for them.
+ */
+async function dropLocks(client: pg.Client): Promise<void> {
+  const held = openHeldLocks.get(client);
+  openHeldLocks.delete(client);
+  await client.end().catch(() => {});
+  if (held?.lostError) throw lostLockError(held.lostError);
+}
+
+function lostLockError(cause: Error): Error {
+  return new Error(`test-db-lock: a held test DB lock was lost before it was released: ${cause.message}`, { cause });
+}
+
+/**
+ * Ends the backend of a connection that is still queued. `client.end()` alone does not reach it: a backend
+ * waiting in pg_advisory_lock does not read its socket, so the Terminate message waits until the lock is
+ * granted (NG-663 measurement: the queued session stayed in pg_stat_activity until the holder let go).
+ * It ends the backend only if the pid still has the recorded backend_start (NG-663 B-5).
+ */
+async function terminateBackend(url: string, backend: { pid: number; started: string }): Promise<void> {
+  const admin = new pg.Client({ connectionString: url });
+  await admin.connect();
+  try {
+    await admin.query(
+      'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid = $1 AND backend_start::text = $2',
+      [backend.pid, backend.started],
+    );
+  } finally {
+    await admin.end().catch(() => {});
+  }
+}
+
+/**
+ * NG-663 measurement: pg_terminate_backend ends a backend that holds an idle lock connection (or a queued one)
+ * and the pg.Client then emits 'error' ("terminating connection due to administrator command", "Connection
+ * terminated unexpectedly"). With no 'error' listener Node throws it as an uncaught exception, which fails the
+ * file that calls the release. Clients this module ends on purpose are listed here; their error is expected.
+ * Any other error is kept on the record (lostError) and reported by the release (NG-663 B-1).
+ */
+const abandoning = new WeakSet<pg.Client>();
+
+function onLockConnectionError(client: pg.Client, error: Error): void {
+  if (abandoning.has(client)) return;
+  const held = openHeldLocks.get(client);
+  if (!held) return;
+  held.lostError ??= error;
+  held.backend = null; // the connection is gone: its pid is no longer one to end
+  console.error(`test-db-lock: a held lock connection failed and lost its lock: ${error.message}`);
+}
+
+/**
+ * Ends every held or queued lock connection that was never released (see openHeldLocks). Safe to call twice.
+ * Throws if a connection was lost while it held or waited for the lock and no release call reported it (NG-663 B-1).
+ */
+export async function releaseAbandonedTestDbLocks(): Promise<void> {
+  const entries = [...openHeldLocks];
+  openHeldLocks.clear();
+  for (const [client] of entries) abandoning.add(client);
+  const lost: Error[] = [];
+  // Newest first, one at a time: a queued waiter is registered after the holder it waits for, so it is
+  // ended before the holder releases the lock. Ended in parallel, a waiter could be granted the lock in the
+  // instant the holder's backend dies (NG-663 probe: the waiter then resolved as if it held the lock).
+  for (const [client, held] of entries.reverse()) {
+    if (held.lostError) lost.push(held.lostError);
+    if (held.backend) await terminateBackend(held.url, held.backend).catch(() => {});
+    await client.end().catch(() => {});
+  }
+  const first = lost[0];
+  if (first) throw lostLockError(first);
 }
 
 /**
@@ -108,17 +213,8 @@ export async function holdTestDbLock(url: string, name: string): Promise<() => P
  * file rewrites that table's policies (the deadlock and the "tenant isolation not applied" run).
  */
 export async function holdTestDbLocks(url: string, names: readonly string[]): Promise<() => Promise<void>> {
-  const client = new pg.Client({ connectionString: url });
-  await client.connect();
-  try {
-    for (const name of names) await client.query('SELECT pg_advisory_lock(hashtext($1))', [testDbLockKey(name)]);
-  } catch (error) {
-    await client.end().catch(() => {});
-    throw error;
-  }
-  return async () => {
-    await client.end().catch(() => {});
-  };
+  const client = await takeLocks(url, names);
+  return () => dropLocks(client);
 }
 
 /**

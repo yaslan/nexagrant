@@ -16,6 +16,7 @@ import { createDbClient } from '@/lib/db';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { presentIds } from './helpers/teardown-guard';
+import { describeTriples, stableAround } from './helpers/stable-around';
 
 const SUITE = 'm0-open-calls.live';
 const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
@@ -273,13 +274,39 @@ describe('GET /api/m0/open-calls (live, real HTTP)', () => {
 
   test('tenant A: total matches open calls; recommendations first; pages cover the list once', async () => {
     if (guard()) return;
-    const first = await getJson(ids.a, '?page=1&pageSize=10');
-    expect(first.status).toBe(200);
-    const total = first.body.total as number;
-    const expected = await admin!.topic.count({
-      where: { status: 'OPEN', OR: [{ nextDeadlineAt: null }, { nextDeadlineAt: { gt: new Date() } }] },
+    // NG-663: the API total and the count below are two reads. Other live suites insert and delete OPEN
+    // topics on this shared database, so the count can differ from the total the request saw (`expected 27
+    // to be 29`). Count before the request, request, count after: a trial counts only when the count before,
+    // the total the request returned, and the count after are all equal (the stableAround helper explains why
+    // equal counts alone are not enough: a topic added and removed inside the window leaves them equal). A
+    // permanently wrong total disagrees on every trial and fails with the triples listed.
+    const countOpen = () =>
+      admin!.topic.count({ where: { status: 'OPEN', OR: [{ nextDeadlineAt: null }, { nextDeadlineAt: { gt: new Date() } }] } });
+    const settled = await stableAround({
+      attempts: 10,
+      snapshot: countOpen,
+      // Each trial is its own user: the request limit (30 a minute per user) is not the thing under test.
+      during: async (attempt) => {
+        ctx.userSuffix = `count-${attempt}`;
+        return getJson(ids.a, '?page=1&pageSize=10');
+      },
+      agree: ({ before, during, after }) => during.status === 200 && during.body.total === before && before === after,
+      // NG-663 B-2: a trial that is refused although the count was equal before and after is the case the
+      // 10-trial rule can hide (an intermittent wrong total passes when a later trial is clean). Logged with its
+      // triple, so a green run still shows it; a refused trial with a moving count is normal and not logged.
+      rejected: ({ before, during, after }, attempt) => {
+        if (before === after) {
+          console.warn(`NG-663 B-2: trial ${attempt} refused with before === after=${before}: status=${during.status} total=${String(during.body.total)} (triple: before=${before} during.total=${String(during.body.total)} after=${after})`);
+        }
+      },
     });
-    expect(total).toBe(expected);
+    if (!settled.ok) {
+      throw new Error(`NG-663: no trial had the open-call count and the API total agree (10 trials, before/during/after):\n${describeTriples(settled.triples)}`);
+    }
+    console.warn(`NG-663 B-2: accepted trial ${settled.attempt} of 10`);
+    const first = settled.value.during;
+    const total = first.body.total as number;
+    expect(total).toBe(settled.value.before);
     expect(first.body.recommendedCount).toBeGreaterThanOrEqual(12);
     expect(first.body.unknownKeywords).toEqual(['zeytinyağı']);
 
@@ -295,8 +322,13 @@ describe('GET /api/m0/open-calls (live, real HTTP)', () => {
     let all: Item[] = [];
     let walkTotal = -1;
     let stable = false;
+    // NG-663: the walk is not a rate-limit test (that limit has its own suite). Once the shared catalogue
+    // holds more than 25 pages (the perf and concurrency suites insert about 1064 open calls each, and the
+    // four files run together), one user would exceed 30 requests a minute and the walk would stop at 429.
+    // So each block of 25 pages is read as a user of its own; every request still answers 200 by the same limit.
+    const WALK_PAGES_PER_USER = 25;
     for (let attempt = 1; attempt <= 5 && !stable; attempt++) {
-      ctx.userSuffix = `walk-${attempt}`;
+      ctx.userSuffix = `walk-${attempt}-0`;
       const head = await getJson(ids.a, '?page=1&pageSize=50');
       expect(head.status, `attempt ${attempt}, page 1`).toBe(200);
       walkTotal = head.body.total as number;
@@ -304,6 +336,7 @@ describe('GET /api/m0/open-calls (live, real HTTP)', () => {
       all = [...(head.body.items as Item[])];
       stable = true;
       for (let p = 2; p <= pages; p++) {
+        ctx.userSuffix = `walk-${attempt}-${Math.floor((p - 1) / WALK_PAGES_PER_USER)}`;
         const r = await getJson(ids.a, `?page=${p}&pageSize=50`);
         expect(r.status, `attempt ${attempt}, page ${p}`).toBe(200);
         if (r.body.total !== walkTotal) stable = false;

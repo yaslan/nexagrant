@@ -49,6 +49,8 @@ export default defineConfig({
       TAX_ID_ENCRYPTION_KEY:
         process.env.TAX_ID_ENCRYPTION_KEY ?? '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
     },
+    // NG-663 — ends the test-DB lock connections a file abandoned (see tests/helpers/test-db-lock.ts).
+    setupFiles: [path.resolve(root, 'tests/helpers/release-abandoned-db-locks.ts')],
     // TASK-MUNSRKW0HJYBV (İNCELEME-63 Ö-C) — vitest's 5 s default is a
     // budget for one test on an idle machine. The property sweeps
     // (withholding-rounding, vat-by-country, invoice-writer: every amount × every
