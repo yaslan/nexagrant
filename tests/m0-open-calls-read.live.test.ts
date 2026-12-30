@@ -13,6 +13,7 @@ import { createDbClient } from '@/lib/db';
 import { envValue } from './helpers/dotenv';
 import { skipOrFailInCi } from './helpers/live-db-role';
 import { presentIds } from './helpers/teardown-guard';
+import { describeTriples, stableAround } from './helpers/stable-around';
 
 const SUITE = 'm0-open-calls-read.live';
 const ADMIN_URL = envValue('DATABASE_URL');
@@ -158,20 +159,19 @@ describe('loadOpenCalls: one SQL statement returns what the former Prisma read r
     const now = new Date();
 
     // NG-663: the two reads are separate statements on a catalogue other live suites change while they run.
-    // Read the reference before and after the loader: when both references agree, nothing changed around the
-    // loader's read, and the loader must equal that reference. Otherwise sample again; a real mismatch on a
-    // stable catalogue still fails.
-    const settled = await (async () => {
-      for (let attempt = 1; attempt <= 5; attempt++) {
-        const before = await referenceRead(now);
-        const next = await loadOpenCalls(now);
-        const reference = await referenceRead(now);
-        if (JSON.stringify(before) === JSON.stringify(reference)) return { next, reference };
-      }
-      return null;
-    })();
-    if (!settled) throw new Error('NG-663: the open-call catalogue changed during all 5 attempts; nothing stable to compare');
-    const { next, reference } = settled;
+    // A trial counts only when the reference before the loader, the loader's rows, and the reference after it
+    // are all equal: equal references alone miss a topic added and removed inside the window (stableAround).
+    const settled = await stableAround({
+      attempts: 10,
+      snapshot: () => referenceRead(now),
+      during: () => loadOpenCalls(now),
+      agree: ({ before, during, after }) => JSON.stringify(before) === JSON.stringify(during) && JSON.stringify(during) === JSON.stringify(after),
+    });
+    if (!settled.ok) {
+      throw new Error(`NG-663: no trial had the reference and the loader agree (10 trials, before/during/after):\n${describeTriples(settled.triples)}`);
+    }
+    const next = settled.value.during;
+    const reference = settled.value.before;
     expect(next).toEqual(reference);
     const ours = next.map((c) => c.identifier).filter((id) => id.startsWith(RUN));
     expect(ours).toEqual([`${RUN}-TA`, `${RUN}-TB`, `${RUN}-TE`]);

@@ -102,13 +102,15 @@ export async function holdTestDbLock(url: string, name: string): Promise<() => P
  * lock and kept it (a third session got pg_try_advisory_lock = false). releaseAbandonedTestDbLocks()
  * ends them; tests/helpers/release-abandoned-db-locks.ts calls it in an afterAll of every file.
  */
-const openHeldLocks = new Set<pg.Client>();
+const openHeldLocks = new Map<pg.Client, { url: string; pid: number }>();
 
 async function takeLocks(url: string, names: readonly string[]): Promise<pg.Client> {
   const client = new pg.Client({ connectionString: url });
   await client.connect();
-  openHeldLocks.add(client);
   try {
+    // The backend pid is needed before the first lock query: a queued request cannot be asked for it later.
+    const { rows } = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+    openHeldLocks.set(client, { url, pid: rows[0]!.pid });
     for (const name of names) await client.query('SELECT pg_advisory_lock(hashtext($1))', [testDbLockKey(name)]);
   } catch (error) {
     openHeldLocks.delete(client);
@@ -123,11 +125,31 @@ async function dropLocks(client: pg.Client): Promise<void> {
   await client.end().catch(() => {});
 }
 
+/**
+ * Ends the backend of a connection that is still queued. `client.end()` alone does not reach it: a backend
+ * waiting in pg_advisory_lock does not read its socket, so the Terminate message waits until the lock is
+ * granted (NG-663 measurement: the queued session stayed in pg_stat_activity until the holder let go).
+ */
+async function terminateBackend(url: string, pid: number): Promise<void> {
+  const admin = new pg.Client({ connectionString: url });
+  await admin.connect();
+  try {
+    await admin.query('SELECT pg_terminate_backend($1)', [pid]);
+  } finally {
+    await admin.end().catch(() => {});
+  }
+}
+
 /** Ends every held or queued lock connection that was never released (see openHeldLocks). Safe to call twice. */
 export async function releaseAbandonedTestDbLocks(): Promise<void> {
-  const clients = [...openHeldLocks];
+  const entries = [...openHeldLocks];
   openHeldLocks.clear();
-  await Promise.all(clients.map((client) => client.end().catch(() => {})));
+  await Promise.all(
+    entries.map(async ([client, { url, pid }]) => {
+      await terminateBackend(url, pid).catch(() => {});
+      await client.end().catch(() => {});
+    }),
+  );
 }
 
 /**

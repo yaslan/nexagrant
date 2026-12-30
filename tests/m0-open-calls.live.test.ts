@@ -16,6 +16,7 @@ import { createDbClient } from '@/lib/db';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
 import { presentIds } from './helpers/teardown-guard';
+import { describeTriples, stableAround } from './helpers/stable-around';
 
 const SUITE = 'm0-open-calls.live';
 const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
@@ -274,24 +275,29 @@ describe('GET /api/m0/open-calls (live, real HTTP)', () => {
   test('tenant A: total matches open calls; recommendations first; pages cover the list once', async () => {
     if (guard()) return;
     // NG-663: the API total and the count below are two reads. Other live suites insert and delete OPEN
-    // topics on this shared database, so a count taken after the request can differ from the total the
-    // request saw (`expected 27 to be 29`). Count before and after the request: when both agree, nothing
-    // changed while it ran, and that count is the snapshot the total must equal. When they differ, sample
-    // again. A total that differs from a stable count still fails.
+    // topics on this shared database, so the count can differ from the total the request saw (`expected 27
+    // to be 29`). Count before the request, request, count after: a trial counts only when the count before,
+    // the total the request returned, and the count after are all equal (the stableAround helper explains why
+    // equal counts alone are not enough: a topic added and removed inside the window leaves them equal). A
+    // permanently wrong total disagrees on every trial and fails with the triples listed.
     const countOpen = () =>
       admin!.topic.count({ where: { status: 'OPEN', OR: [{ nextDeadlineAt: null }, { nextDeadlineAt: { gt: new Date() } }] } });
-    let snapshot: { response: Awaited<ReturnType<typeof getJson>>; count: number } | null = null;
-    for (let attempt = 1; attempt <= 5 && !snapshot; attempt++) {
-      const before = await countOpen();
-      const response = await getJson(ids.a, '?page=1&pageSize=10');
-      expect(response.status, `attempt ${attempt}`).toBe(200);
-      const after = await countOpen();
-      if (before === after) snapshot = { response, count: after };
+    const settled = await stableAround({
+      attempts: 10,
+      snapshot: countOpen,
+      // Each trial is its own user: the request limit (30 a minute per user) is not the thing under test.
+      during: async (attempt) => {
+        ctx.userSuffix = `count-${attempt}`;
+        return getJson(ids.a, '?page=1&pageSize=10');
+      },
+      agree: ({ before, during, after }) => during.status === 200 && during.body.total === before && before === after,
+    });
+    if (!settled.ok) {
+      throw new Error(`NG-663: no trial had the open-call count and the API total agree (10 trials, before/during/after):\n${describeTriples(settled.triples)}`);
     }
-    if (!snapshot) throw new Error('NG-663: the open-call count changed during all 5 attempts; nothing stable to compare the total with');
-    const first = snapshot.response;
+    const first = settled.value.during;
     const total = first.body.total as number;
-    expect(total).toBe(snapshot.count);
+    expect(total).toBe(settled.value.before);
     expect(first.body.recommendedCount).toBeGreaterThanOrEqual(12);
     expect(first.body.unknownKeywords).toEqual(['zeytinyağı']);
 
