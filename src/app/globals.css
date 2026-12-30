@@ -98,14 +98,15 @@
 }
 
 /* Page gutter below sm (640px): the only horizontal space between the screen
-   edge and the page content on a phone (TASK-MUNU027UKJ2AD). It generates
+   edge and the page content on a phone (TASK-MUNU027UKJ2AD; raised 2px → 16px
+   by the owner's decision on 31.12.2026, NG-661). It generates
    `px-edge`, which the app/admin <main> and the outermost container of every
    layout-less public page use as their mobile inline padding; from sm up they
    keep their own values. Nested page roots add no horizontal padding below sm
    (tests/mobile-edge-gutter.test.ts), so the gutter never stacks. Cards keep
    their inner padding; this is the outer edge only. */
 @theme {
-  --spacing-edge: 2px;
+  --spacing-edge: 16px;
 }
 
 body {
