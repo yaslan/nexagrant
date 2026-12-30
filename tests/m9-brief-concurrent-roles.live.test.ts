@@ -116,6 +116,20 @@ async function makeDeal(tenantId: string, title: string): Promise<string> {
   return deal.id;
 }
 
+type BriefResult = Awaited<ReturnType<typeof generateMeetingBrief>>;
+
+/**
+ * Both requests do their own access checks (database reads) before they reach the run key, so either one
+ * may take it first. Which one wins is not part of the contract; that exactly one is served and the other
+ * is refused without a brief is.
+ */
+function expectOneServedOneRefused(first: BriefResult, second: BriefResult) {
+  expect([first.success, second.success].sort()).toEqual([false, true]);
+  const refused = first.success ? second : first;
+  expect(refused.brief).toBeNull();
+  expect(refused.success ? '' : refused.error).toBe('REQUEST_IN_PROGRESS');
+}
+
 describe.skipIf(!reachable)('MeetingBrief: concurrent requests with different roles or deals', () => {
   let tenantA = '';
   let dealA = '';
@@ -136,7 +150,7 @@ describe.skipIf(!reachable)('MeetingBrief: concurrent requests with different ro
     await prisma.tenant.deleteMany({ where: { id: { in: created } } });
   });
 
-  it('(a) same key, different deal, concurrent: one model call and one credit; the second is refused before the model', async () => {
+  it('(a) same key, different deal, concurrent: one model call and one credit; the other is refused before the model', async () => {
     const KEY = `int-${RUN}-a`;
     h.calls = 0;
     const before = await debitsOf(tenantA);
@@ -150,12 +164,9 @@ describe.skipIf(!reachable)('MeetingBrief: concurrent requests with different ro
     const debits = (await debitsOf(tenantA)) - before;
     console.info(
       `[NG-679] (a) different deal: model calls=${h.calls} debits=${debits} ` +
-        `results=${first.success}/${second.success} second-error=${second.success ? '-' : second.error}`,
+        `results=${first.success}/${second.success} errors=${first.success ? '-' : first.error}/${second.success ? '-' : second.error}`,
     );
-    expect(first.success).toBe(true);
-    expect(second.success).toBe(false);
-    expect(second.brief).toBeNull();
-    expect(second.success ? '' : second.error).toBe('REQUEST_IN_PROGRESS');
+    expectOneServedOneRefused(first, second);
     expect(h.calls).toBe(1);
     expect(debits).toBe(1);
   });
@@ -221,7 +232,7 @@ describe.skipIf(!reachable)('MeetingBrief: concurrent requests with different ro
     ['time', 'meetingScheduledAt', { meetingScheduledAt: new Date('2026-10-25T09:00:00.000Z') }],
     ['notime', 'meetingScheduledAt (null)', { meetingScheduledAt: undefined }],
     ['tz', 'meetingScheduledTz', { meetingScheduledTz: 'Europe/Istanbul' }],
-  ])('(d) same key and deal, different %s, concurrent: one model call and one credit; the second is refused', async (tag, _label, override) => {
+  ])('(d) same key and deal, different %s, concurrent: one model call and one credit; the other is refused', async (tag, _label, override) => {
     const KEY = `int-${RUN}-d-${tag}`;
     const tenantD = await makeTenant(`d-${tag}`);
     const dealD = await makeDeal(tenantD, `${RUN}-deal-d`);
@@ -237,12 +248,9 @@ describe.skipIf(!reachable)('MeetingBrief: concurrent requests with different ro
     const debits = (await debitsOf(tenantD)) - before;
     console.info(
       `[NG-679] (d) ${_label}: model calls=${h.calls} debits=${debits} ` +
-        `results=${first.success}/${second.success} second-error=${second.success ? '-' : second.error}`,
+        `results=${first.success}/${second.success} errors=${first.success ? '-' : first.error}/${second.success ? '-' : second.error}`,
     );
-    expect(first.success).toBe(true);
-    expect(second.success).toBe(false);
-    expect(second.brief).toBeNull();
-    expect(second.success ? '' : second.error).toBe('REQUEST_IN_PROGRESS');
+    expectOneServedOneRefused(first, second);
     expect(h.calls).toBe(1);
     expect(debits).toBe(1);
   });
