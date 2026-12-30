@@ -3,7 +3,7 @@ import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tsconfigGlobs } from '../scripts/gate-e2e-parts-lib.mjs';
 
 // NG-688 kurtarma turu 4, B-1: ana betikteki kapı kararlarının BAĞLANTISI kilitli (kararın kendisi lib'de, birim
@@ -151,5 +151,121 @@ describe.skipIf(process.platform !== 'linux')('ana betik alt süreçle koşulur:
     // Kayıt sahiplenilmiş kalır (K-1): sonraki koşu bu kalıntıyı görür.
     const files = fs.readdirSync(path.join(root, '.e2e-parts'));
     expect(files.some((f) => f.startsWith('owner.json.stale-'))).toBe(true);
+  });
+
+  // NG-688 tur 5, P1: kapanış yolu (SIGINT/SIGTERM, `shutdown`) kayıt korumasını kendi satırında uygular. Kaynak
+  // denetimi bu satırı görmez; burada gerçek SIGINT, parçalı yolda, tsconfig'e glob yazıldıktan sonra gönderilir.
+  describe('kapanış (SIGINT): sahip kaydı yalnız tsconfig temizse silinir (K-1, N-2)', () => {
+    const GLOB = tsconfigGlobs('.e2e-parts/shard-1/next')[0] as string;
+
+    /**
+     * Parçalı yolun tsconfig yazımına kadar giden sahte kurulum. Kapasite kararı makinenin yükünden ve belleğinden
+     * etkilenir: preload ile 16 çekirdek, sıfır yük ve bol bellek verilir (karar her makinede `4 shard`). Sahte pnpm tam
+     * listeyi 4, her parçayı 1 test sayar (sayım tutar). Sahte docker konteyner "açar" ama postgres hiç hazır olmaz:
+     * koşu tsconfig'e glob'u yazdıktan sonra 90 sn bekler; test bu pencerede SIGINT yollar.
+     */
+    function partsSandbox(): string {
+      const root = sandbox(TS_OK);
+      fs.writeFileSync(
+        path.join(root, 'preload-env.mjs'),
+        [
+          "import fs from 'node:fs';",
+          "import os from 'node:os';",
+          'os.loadavg = () => [0, 0, 0];',
+          'os.cpus = () => Array.from({ length: 16 }, () => ({ model: "sahte", speed: 0, times: { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 } }));',
+          'const readReal = fs.readFileSync;',
+          "fs.readFileSync = (file, ...rest) => (file === '/proc/meminfo' ? 'MemAvailable:  62914560 kB\\n' : readReal(file, ...rest));",
+          '',
+        ].join('\n'),
+      );
+      fs.writeFileSync(
+        path.join(root, 'bin/docker'),
+        ['#!/bin/sh', 'case "$1" in', '  port) echo "127.0.0.1:55432" ;;', '  exec) exit 1 ;;', 'esac', 'exit 0', ''].join('\n'),
+        { mode: 0o755 },
+      );
+      fs.writeFileSync(
+        path.join(root, 'bin/pnpm'),
+        [
+          '#!/bin/sh',
+          'case "$PLAYWRIGHT_JSON_OUTPUT_NAME" in',
+          '  */list/list.json) n=4 ;;',
+          '  *) n=1 ;;',
+          'esac',
+          'tests=""; i=0',
+          'while [ "$i" -lt "$n" ]; do tests="$tests{},"; i=$((i + 1)); done',
+          'tests="${tests%,}"',
+          'printf \'{"suites":[{"specs":[{"tests":[%s]}]}]}\' "$tests" > "$PLAYWRIGHT_JSON_OUTPUT_NAME"',
+          'exit 0',
+          '',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      return root;
+    }
+
+    /**
+     * Parçalı koşuyu başlatır. tsconfig'e ilk glob yazılınca `beforeSignal` çalışır, sonra SIGINT gider. Dönüş: çıkış
+     * kodu (süre dolarsa 'timeout') ve süreç çıktısı.
+     */
+    async function interruptPartsRun(root: string, beforeSignal: () => void) {
+      const env = Object.fromEntries(
+        Object.entries(process.env).filter(([k, v]) => v !== undefined && !k.startsWith('E2E_')),
+      ) as NodeJS.ProcessEnv;
+      env.PATH = `${path.join(root, 'bin')}${path.delimiter}${process.env.PATH ?? ''}`;
+      const child = spawn(
+        process.execPath,
+        ['--import', pathToFileURL(path.join(root, 'preload-env.mjs')).href, path.join(root, 'scripts/gate-e2e-parts.mjs')],
+        { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+      children.push(child);
+      let out = '';
+      child.stdout?.on('data', (d: Buffer) => {
+        out += d.toString();
+      });
+      child.stderr?.on('data', (d: Buffer) => {
+        out += d.toString();
+      });
+      const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+      const tsconfig = path.join(root, 'tsconfig.json');
+      const started = Date.now();
+      while (!fs.readFileSync(tsconfig, 'utf8').includes(`"${GLOB}"`)) {
+        if (child.exitCode !== null || Date.now() - started > 60_000) {
+          child.kill('SIGKILL');
+          throw new Error(`parçalı koşu tsconfig'e yazmadan çıktı ya da süre doldu:\n${out}`);
+        }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      beforeSignal();
+      child.kill('SIGINT');
+      const code = await Promise.race([
+        exited,
+        new Promise<'timeout'>((r) => setTimeout(() => r('timeout'), 30_000)),
+      ]);
+      return { code, out };
+    }
+
+    it('glob satırı biçimi değişip kalmışsa kayıt YERİNDE kalır; süreç 130 ile çıkar (P1)', async () => {
+      const root = partsSandbox();
+      const tsconfig = path.join(root, 'tsconfig.json');
+      const res = await interruptPartsRun(root, () => {
+        // Biçimleyici satırı sekmeyle yeniden girintiledi: tam satır eşleşmez, geri alma bu glob'u silemez.
+        fs.writeFileSync(tsconfig, fs.readFileSync(tsconfig, 'utf8').replace(`    "${GLOB}",`, `\t"${GLOB}",`));
+      });
+      expect(res.out).toContain('karar: 4 shard');
+      expect(res.code).toBe(130);
+      expect(res.out).toContain('sahip kaydı bırakıldı');
+      expect(fs.existsSync(path.join(root, '.e2e-parts/owner.json'))).toBe(true);
+      expect(fs.readFileSync(tsconfig, 'utf8')).toContain(`\t"${GLOB}",`);
+    }, 90_000);
+
+    it('tsconfig temiz geri alınınca (kalıntı yok) kayıt silinir ve tsconfig baytı baytına döner', async () => {
+      const root = partsSandbox();
+      const res = await interruptPartsRun(root, () => undefined);
+      expect(res.out).toContain('karar: 4 shard');
+      expect(res.code).toBe(130);
+      expect(res.out).toContain('temizlik tamam');
+      expect(fs.existsSync(path.join(root, '.e2e-parts/owner.json'))).toBe(false);
+      expect(fs.readFileSync(path.join(root, 'tsconfig.json'), 'utf8')).toBe(TS_OK);
+    }, 90_000);
   });
 });
