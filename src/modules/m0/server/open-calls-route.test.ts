@@ -21,14 +21,21 @@ const spies = vi.hoisted(() => ({
   /** Tenant whose profile read waits on `profileGate` (keeps its place open). */
   blockTenant: null as string | null,
   profileGate: null as Promise<void> | null,
+  /** NG-695: false = no session (401). */
+  session: true,
+  /** NG-695: true = the module/role gate refuses the request (403). */
+  refuse: false,
 }));
 
-vi.mock('@/lib/tenant', () => ({
-  requireTenantApi: async () => ({
-    ok: true,
-    scope: { tenantId: spies.tenantId, userId: spies.userId, role: 'MEMBER' },
-  }),
-}));
+vi.mock('@/lib/tenant', async () => {
+  const { NextResponse } = await import('next/server');
+  return {
+    requireTenantApi: async () =>
+      spies.session
+        ? { ok: true, scope: { tenantId: spies.tenantId, userId: spies.userId, role: 'MEMBER' } }
+        : { ok: false, response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) },
+  };
+});
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve: () => void = () => undefined;
@@ -72,7 +79,12 @@ vi.mock('@/lib/modules/access', () => ({
 
 vi.mock('@/modules/m0/server/http', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/modules/m0/server/http')>();
-  return { ...real, callFitRefusal: async () => null };
+  const { NextResponse } = await import('next/server');
+  return {
+    ...real,
+    callFitRefusal: async () =>
+      spies.refuse ? NextResponse.json({ error: 'forbidden', code: 'ROLE' }, { status: 403 }) : null,
+  };
 });
 
 vi.mock('@/modules/m0/server/call-fit-data', () => ({
@@ -264,5 +276,105 @@ describe('GET /api/m0/open-calls under the queue bound (NG-667)', () => {
     const res = await GET(request(controller.signal));
     expect(res.status).toBe(499);
     expect(pendingCount()).toBe(before);
+  });
+});
+
+describe('GET /api/m0/open-calls: early queue check (NG-695)', () => {
+  beforeEach(() => {
+    spies.loadOpenCalls.mockReset();
+    spies.loadOpenCalls.mockResolvedValue(CALLS);
+    spies.tenantId = 't-1';
+    spies.blockTenant = null;
+    spies.profileGate = null;
+    spies.session = true;
+    spies.refuse = false;
+  });
+
+  it('a full queue answers 503 before the module and role gate, so an unauthorized user is not told 403', async () => {
+    spies.refuse = true;
+    spies.userId = 'n-full';
+    const held = fillQueue();
+    try {
+      const res = await GET(request());
+      expect(res.status).toBe(503);
+      expect(res.headers.get('Retry-After')).toBe('7');
+      await expect(res.json()).resolves.toEqual({ error: 'overloaded' });
+      expect(spies.loadOpenCalls).not.toHaveBeenCalled();
+    } finally {
+      held.forEach((leave) => leave());
+    }
+  });
+
+  it('with room in the queue, the module refusal is still 403 (the refusal order is unchanged when not full)', async () => {
+    spies.refuse = true;
+    spies.userId = 'n-room';
+    const before = pendingCount();
+    const res = await GET(request());
+    expect(res.status).toBe(403);
+    expect(spies.loadOpenCalls).not.toHaveBeenCalled();
+    expect(pendingCount()).toBe(before);
+  });
+
+  it('a request without a session is 401, whether the queue is full or not', async () => {
+    spies.session = false;
+    spies.userId = 'n-anon-open';
+    expect((await GET(request())).status).toBe(401);
+
+    spies.userId = 'n-anon-full';
+    const held = fillQueue();
+    try {
+      expect((await GET(request())).status).toBe(401);
+    } finally {
+      held.forEach((leave) => leave());
+    }
+  });
+
+  it('an early 503 reserves no place and takes no per-minute allowance: 31 refused requests, then 30 reads are served', async () => {
+    spies.userId = 'n-allow';
+    const held = fillQueue();
+    const before = pendingCount();
+    try {
+      // More than the 30 per minute: were the early 503 to count, the reads after the queue drains would hit 429.
+      for (let i = 0; i < 31; i += 1) {
+        expect((await GET(request())).status, `refused ${i + 1}`).toBe(503);
+      }
+      expect(pendingCount()).toBe(before);
+    } finally {
+      held.forEach((leave) => leave());
+    }
+    for (let i = 0; i < 30; i += 1) {
+      expect((await GET(request())).status, `read ${i + 1}`).toBe(200);
+    }
+  });
+
+  it('an unauthorized request refused by the module holds no place', async () => {
+    spies.refuse = true;
+    spies.userId = 'n-no-place';
+    const before = pendingCount();
+    const tenantBefore = tenantPendingCount('t-1');
+    expect((await GET(request())).status).toBe(403);
+    expect(pendingCount()).toBe(before);
+    expect(tenantPendingCount('t-1')).toBe(tenantBefore);
+  });
+
+  it('a tenant at its share is refused early, and another tenant is not refused by the early check', async () => {
+    const held: Array<() => void> = [];
+    for (let i = 0; i < MAX_PENDING_PER_TENANT; i += 1) {
+      const leave = takePlace('share-a');
+      if (leave === null) throw new Error(`share place ${i} refused`);
+      held.push(leave);
+    }
+    try {
+      spies.refuse = true;
+      spies.tenantId = 'share-a';
+      spies.userId = 'n-share-a';
+      expect((await GET(request())).status).toBe(503);
+
+      spies.tenantId = 'share-b';
+      spies.userId = 'n-share-b';
+      expect((await GET(request())).status).toBe(403);
+    } finally {
+      held.forEach((leave) => leave());
+    }
   });
 });
