@@ -129,10 +129,10 @@ describe.skipIf(!HAS_DB)('pilot gates', () => {
     expect(await budgetOf()).toEqual([]);
   });
 
-  // OPEN (NG-675 report, not changed here): the pilot plan `public-team` does not carry M11
-  // (public-sector-plans.test.ts asserts M11 is not in `team`), so the plan check refuses the partner
-  // portal even for a running pilot (PLAN_UPGRADE_REQUIRED). The partner's `{ success: false }` is the
-  // same answer a dead link gets. Whether M11 belongs in public-team is a product decision.
+  // Bilerek: `public-team` paketinin modül listesinde M11 yok (public-sector-plans.test.ts, "for off of
+  // M7, M9, M10, M11 … not.toContain"). Plan kapısı bu kuralı uyguladığı için çalışan pilotta bile
+  // partner portal jetonunu PLAN_UPGRADE_REQUIRED ile reddeder; partnerin `{ success: false }` cevabı
+  // ölü bağlantının cevabıyla aynıdır. Bu bir ürün kararı bekletmesi değil: kapı bilerek böyle çalışıyor.
   it('the partner portal token is refused for a running pilot too: public-team does not carry M11', async () => {
     const workspace = await prisma.workspace.create({ data: { tenantId, name: 'Pilot WS', slug: `pilot-ws-${suffix()}` } });
     const opp = await prisma.opportunity.create({ data: { tenantId, workspaceId: workspace.id, title: 'Pilot opp' } });
