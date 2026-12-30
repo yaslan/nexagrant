@@ -1498,6 +1498,15 @@
       "addOnSku": "SKU: {sku}",
       "missingDependencies": "Missing dependency: {ids}",
       "soonNotice": "This module is in preparation; once it is released you can enable it here.",
+      "addonStatusLabel": "Sales add-on:",
+      "addonStatus": {
+        "notForSale": "Not for sale",
+        "purchasable": "On sale · purchasing is not available on this screen yet",
+        "active": "Active",
+        "cancelled": "Cancelled"
+      },
+      "addonEndsAt": "Ended on {date} (Brussels time)",
+      "addonStatusUnread": "The add-on status could not be read.",
       "soonLink": "What will it do? →",
       "enable": "Switch on",
       "disable": "Switch off",

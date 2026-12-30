@@ -1498,6 +1498,15 @@
       "addOnSku": "SKU: {sku}",
       "missingDependencies": "Eksik bağımlılık: {ids}",
       "soonNotice": "Bu modül hazırlanıyor; kullanıma açıldığında buradan etkinleştirebilirsiniz.",
+      "addonStatusLabel": "Satış eklentisi:",
+      "addonStatus": {
+        "notForSale": "Satışta değil",
+        "purchasable": "Satışa açık · satın alma bu ekranda henüz yok",
+        "active": "Aktif",
+        "cancelled": "İptal edildi"
+      },
+      "addonEndsAt": "{date} tarihinde kapandı (Brüksel saati)",
+      "addonStatusUnread": "Eklenti durumu okunamadı.",
       "soonLink": "Ne getirecek? →",
       "enable": "Aç",
       "disable": "Kapat",

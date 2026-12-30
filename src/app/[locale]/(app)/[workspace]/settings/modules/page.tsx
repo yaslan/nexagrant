@@ -7,6 +7,7 @@ import type { Role } from '@prisma/client';
 import { errorMessage } from '@/lib/errors';
 import { getTranslations } from 'next-intl/server';
 import { getAllManifests } from '@/lib/modules/registry';
+import { addonEndsLabel, readAddonStatus, type AddonStatus } from '@/lib/billing/addon-status';
 
 export default async function ModulesSettingsPage({
   params
@@ -35,6 +36,9 @@ export default async function ModulesSettingsPage({
   // leaves `plan` null and the client says so instead of inventing a Pro plan.
   let tenantName: string | null = null;
   let plan: ModulesPlanView | null = null;
+  // The M18 add-on card (NG-624): status and, for a cancelled add-on, the end date as text.
+  // `null` when the read fails, so the card says it could not be read.
+  let m18Addon: { status: AddonStatus; endsAtLabel: string | null } | null = null;
 
   try {
     // Tenant comes from the session only. The old chain (session → workspace
@@ -46,11 +50,20 @@ export default async function ModulesSettingsPage({
       // The viewer is the session member, so an unsold beta's preview shows to the
       // same people the module gate lets in (decideModuleAccess).
       const viewer = { role, isPlatformAdmin };
-      return { name: tenant.name as string, plan: await readModulesPlanView(tenantId, tx, locale, new Date(), viewer) };
+      const addon = await readAddonStatus(tx, tenantId, 'M18');
+      return {
+        name: tenant.name as string,
+        plan: await readModulesPlanView(tenantId, tx, locale, new Date(), viewer),
+        addon,
+      };
     });
     if (read) {
       tenantName = read.name;
       plan = read.plan;
+      m18Addon = {
+        status: read.addon.status,
+        endsAtLabel: read.addon.endsAt ? addonEndsLabel(read.addon.endsAt, locale) : null,
+      };
     }
   } catch (err) {
     console.warn(`[ModulesSettings] plan/module read failed: ${errorMessage(err)}`);
@@ -64,6 +77,7 @@ export default async function ModulesSettingsPage({
   return (
     <ModulesClient
       plan={plan}
+      m18Addon={m18Addon}
       englishNames={englishNames}
       tenantName={tenantName ?? workspace}
       workspace={workspace}
