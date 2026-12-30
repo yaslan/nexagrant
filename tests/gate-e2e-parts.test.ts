@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  HEAVY_GREP,
   HEAVY_SPEC,
   aggregate,
   auditListing,
@@ -63,7 +64,7 @@ describe('buildPartPlan: CI düzeni', () => {
   it('ağır spec varken shardlar onu dışarıda bırakır; ayrı bir heavy parça açar', () => {
     const plan = buildPartPlan({ shards: 4, heavyPresent: true });
     expect(plan.map((p) => p.name)).toEqual(['shard-1', 'shard-2', 'shard-3', 'shard-4', 'heavy']);
-    expect(plan[0]?.args).toEqual(['--shard', '1/4', '--grep-invert', HEAVY_SPEC]);
+    expect(plan[0]?.args).toEqual(['--shard', '1/4', '--grep-invert', HEAVY_GREP]);
     expect(plan[4]?.args).toEqual([HEAVY_SPEC]);
     expect(plan[4]?.heavy).toBe(true);
   });

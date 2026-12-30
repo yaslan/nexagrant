@@ -5,12 +5,17 @@
 //   node scripts/gate-e2e-parts.mjs tests/e2e/a.spec.ts   # yalnız verilen spec'ler (doğrulama için)
 //
 // Her parça kendi Postgres, mailpit ve MinIO konteynerini, kendi `next dev` sunucusunu (E2E_PORT), kendi
-// veritabanını (`pnpm db:setup`), kendi `distDir`'ini (.e2e-parts/<parça>/next) ve kendi çıktı dizinini alır.
+// veritabanını (`pnpm db:setup`), kendi `distDir`'ini (.e2e-parts/<parça>/next) ve kendi çıktı/ekran dizinini alır.
 // Karar mantığı scripts/gate-e2e-parts-lib.mjs'te (saf fonksiyonlar, birim testli).
-// Sıralı koşuya düşülürse (docker yok, yük/bellek yetersiz) gate'in mevcut ortamında tek `playwright test`
-// koşar: bugünkü davranış.
-// Kırmızılık: bir parça düşerse, ölürse ya da listelenen test koşmazsa çıkış kodu kırmızıdır.
-// Konteynerler her durumda silinir (E2E_PARTS_KEEP=1 hariç).
+// Sıralı koşuya düşülürse (docker yok, yük/bellek yetersiz) tek `playwright test` koşar; o da `--list` sayımıyla
+// aynı denetimden geçer.
+// Kırmızılık: bir parça düşerse, ölürse, rapor okunamazsa ya da listelenen test koşmazsa çıkış kodu kırmızıdır.
+//
+// Süreç sahipliği: her çocuk (POSIX) kendi süreç grubunda koşar ve her çocuğa `E2E_PARTS_OWNER=<orkestratör pid>`
+// etiketi verilir; etiket torunlara da geçer. SIGINT/SIGTERM'de bu koşunun grupları ve etiketli süreçleri öldürülür.
+// SIGKILL yakalanamaz: sonraki koşu `.e2e-parts/owner.json`'dan ölmüş sahibi tanır, yalnız o sahibin etiketli
+// süreçlerini ve `-<pid>` konteynerlerini temizler, tsconfig'i (koşu öncesi temizse) geri alır. Sahip hâlâ
+// yaşıyorsa durur. Başka ağaca, başka koşuya ve etiketsiz süreçlere dokunmaz.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -22,15 +27,25 @@ import {
   aggregate,
   auditListing,
   auditPart,
+  auditRun,
   buildPartPlan,
   capShards,
   classifyPart,
   countListed,
+  hasOwnerTag,
+  keepNonEmptyParts,
+  ownerVerdict,
+  sanitizeEnv,
+  settleLoad,
+  staleContainers,
   timingSlack,
 } from './gate-e2e-parts-lib.mjs';
 
 const ROOT = path.join(import.meta.dirname, '..');
 const WORK = path.join(ROOT, '.e2e-parts');
+const OWNER_FILE = path.join(WORK, 'owner.json');
+const OWNER_PID = process.pid;
+const IS_WIN = process.platform === 'win32';
 const DB_NAME = 'fabrika_gate';
 // CI ile aynı görüntüler; MinIO ve mailpit digest ile sabitlenmiş (ci.yml).
 const PG_IMAGE = 'pgvector/pgvector:pg16';
@@ -41,12 +56,21 @@ const CREDS = {
   AUTH_SECRET: 'ci-vitest-auth-secret-fixture-not-for-any-deployment',
   TAX_ID_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
 };
+const KILL_GRACE_MS = 5000;
+const KILL_DEADLINE_MS = 20000;
 
 const children = new Set();
+// POSIX'te her çocuğun süreç grubu kendi pid'i (detached). Grup, torunlarla birlikte ölçülür.
+const groups = new Set();
 const containers = new Set();
-let interrupted = null;
+let shuttingDown = null;
+let tsconfigWasClean = true;
+// Yalnız bu koşu sahip kaydını yazıp başladıysa temizlik yapılır. Reddedilen (canlı sahibi olan) koşu başka
+// koşunun tsconfig'ine ve kaydına dokunmaz.
+let runStarted = false;
 
 const log = (msg) => console.log(`${new Date().toISOString()} [e2e-parts] ${msg}`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function docker(args) {
   return spawnSync('docker', args, { encoding: 'utf8' });
@@ -91,8 +115,6 @@ async function freePort(from) {
   return p;
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
 async function waitUntil(check, { tries, label }) {
   for (let i = 0; i < tries; i += 1) {
     if (await check()) return;
@@ -114,9 +136,133 @@ function startContainer(name, args) {
   containers.add(name);
 }
 
+/** ps tablosu (pid, ppid, pgid, zombi). POSIX'te; Windows'ta null. Linux ve macOS'ta aynı komut. */
+function psTable() {
+  if (IS_WIN) return null;
+  const r = spawnSync('ps', ['-axo', 'pid=,ppid=,pgid=,stat='], { encoding: 'utf8' });
+  if (r.status !== 0) return null;
+  const rows = [];
+  for (const line of r.stdout.split('\n')) {
+    const f = line.trim().split(/\s+/);
+    if (f.length < 4) continue;
+    rows.push({ pid: Number(f[0]), ppid: Number(f[1]), pgid: Number(f[2]), zombie: f[3].startsWith('Z') });
+  }
+  return rows;
+}
+
+/** Bu sahibin etiketini ortamında taşıyan süreçler (Linux, /proc). /proc yoksa null: bilinmiyor. */
+function taggedPids(ownerPid) {
+  if (IS_WIN || !fs.existsSync('/proc/self/environ')) return null;
+  const out = [];
+  for (const d of fs.readdirSync('/proc')) {
+    if (!/^\d+$/.test(d)) continue;
+    const pid = Number(d);
+    if (pid === process.pid) continue;
+    let env;
+    try {
+      env = fs.readFileSync(`/proc/${pid}/environ`, 'utf8');
+    } catch {
+      continue;
+    }
+    if (hasOwnerTag(env, ownerPid)) out.push(pid);
+  }
+  return out;
+}
+
+function descendants(table, roots) {
+  const kids = new Map();
+  for (const r of table) {
+    if (!kids.has(r.ppid)) kids.set(r.ppid, []);
+    kids.get(r.ppid).push(r.pid);
+  }
+  const out = new Set();
+  const stack = [...roots];
+  while (stack.length) {
+    const p = stack.pop();
+    for (const c of kids.get(p) ?? []) {
+      if (!out.has(c)) {
+        out.add(c);
+        stack.push(c);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Bu koşunun bütün süreç ağacını bitirir: çocukların grupları, çocukların torunları ve etiketli süreçler.
+ * Önce `firstSignal`, 5 sn sonra SIGKILL. Ölen süreç (zombi dahil) sayılmaz. 20 sn'de hâlâ yaşayan varsa
+ * { ok: false, left } döner. Yalnız bu koşunun pid'lerine ve gruplarına gönderir.
+ */
+async function stopTree(firstSignal) {
+  const started = Date.now();
+  let sig = firstSignal;
+  for (;;) {
+    const raw = psTable();
+    const table = raw ? raw.filter((r) => !r.zombie) : null;
+    const alive = table ? new Set(table.map((r) => r.pid)) : null;
+    const roots = [...children].map((c) => c.pid).filter(Number.isInteger);
+    const members = new Set(roots);
+    if (table) {
+      for (const r of table) if (groups.has(r.pgid)) members.add(r.pid);
+      for (const d of descendants(table, roots)) members.add(d);
+    }
+    for (const t of taggedPids(OWNER_PID) ?? []) members.add(t);
+    members.delete(process.pid);
+    for (const g of [...groups]) {
+      const gAlive = table ? table.some((r) => r.pgid === g) : groupAlive(g);
+      if (!gAlive) groups.delete(g);
+    }
+    const survivors = [...members].filter((p) => (alive ? alive.has(p) : pidAlive(p)));
+    if (survivors.length === 0 && groups.size === 0) return { ok: true, left: [] };
+    if (Date.now() - started > KILL_DEADLINE_MS) return { ok: false, left: survivors, groups: [...groups] };
+    if (Date.now() - started > KILL_GRACE_MS) sig = 'SIGKILL';
+    if (!IS_WIN) for (const g of groups) safeKill(-g, sig);
+    for (const c of children) {
+      try {
+        c.kill(sig);
+      } catch {
+        // zaten çıkmış
+      }
+    }
+    for (const p of survivors) safeKill(p, sig);
+    await sleep(500);
+  }
+}
+
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === 'EPERM';
+  }
+}
+
+function groupAlive(g) {
+  try {
+    process.kill(-g, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function safeKill(target, sig) {
+  try {
+    process.kill(target, sig);
+  } catch {
+    // süreç zaten yok
+  }
+}
+
 /** Bir süreci çalıştırır, çıktısını log dosyasına yazar. Çıkış kodu ya da sinyal döner. */
 function runLogged(cmd, args, { env, logFile }) {
   return new Promise((resolve) => {
+    if (shuttingDown) {
+      resolve({ code: 1, signal: null, skipped: true });
+      return;
+    }
     const out = fs.openSync(logFile, 'a');
     let done = false;
     const finish = (res) => {
@@ -128,11 +274,14 @@ function runLogged(cmd, args, { env, logFile }) {
     };
     const child = spawn(cmd, args, {
       cwd: ROOT,
-      env,
+      env: { ...env, E2E_PARTS_OWNER: String(OWNER_PID) },
       stdio: ['ignore', out, out],
-      shell: process.platform === 'win32',
+      shell: IS_WIN,
+      // POSIX: çocuk kendi süreç grubunda; Ctrl-C ya da terminal yalnız orkestratöre ulaşır, ağaç bizim öldürmemizle biter.
+      detached: !IS_WIN,
     });
     children.add(child);
+    if (!IS_WIN && child.pid) groups.add(child.pid);
     child.on('error', (err) => {
       fs.appendFileSync(logFile, `spawn hatası: ${err.message}\n`);
       finish({ code: 1, signal: null });
@@ -166,16 +315,17 @@ function partArgs(part, specs) {
   return part.heavy ? part.args : [...part.args, ...specs];
 }
 
+/**
+ * Parçanın ortamı. Çağıranın E2E_* değişkenleri sanitizeEnv ile süzülür (E2E_BASE_URL, E2E_SHOTS_ROOT vb.
+ * parçaya geçmez); adres ve çıktı yollarını orkestratör parça başına kendisi verir.
+ */
 function partEnv({ name, e2ePort, pgPort, smtpPort, mailHttp, minioPort }) {
   const dir = path.join(WORK, name);
   const dbUrl = `postgresql://fabrika:fabrika@127.0.0.1:${pgPort}/${DB_NAME}`;
   const minio = `http://127.0.0.1:${minioPort}`;
   const cpus = os.cpus().length;
-  // E2E_DATABASE_URL playwright.config.ts'te DATABASE_URL'i ezer; bu parçanın kendi veritabanı önce gelmeli.
-  const inherited = { ...process.env };
-  delete inherited.E2E_DATABASE_URL;
   return {
-    ...inherited,
+    ...sanitizeEnv(process.env),
     ...CREDS,
     DATABASE_URL: dbUrl,
     DATABASE_URL_RLS_TEST: `postgresql://fabrika_app:fabrika_app_ci@127.0.0.1:${pgPort}/${DB_NAME}`,
@@ -188,6 +338,8 @@ function partEnv({ name, e2ePort, pgPort, smtpPort, mailHttp, minioPort }) {
     E2E_SMTP_PORT: String(smtpPort),
     E2E_MAILPIT_URL: `http://127.0.0.1:${mailHttp}`,
     E2E_OUTPUT_DIR: path.join(dir, 'results'),
+    // Ekran görüntüleri parçaya özel: varsayılan `test-artifacts` tek bir paylaşımlı dizin olurdu.
+    E2E_SHOTS_ROOT: path.join(dir, 'shots'),
     E2E_DIST_DIR: path.posix.join('.e2e-parts', name, 'next'),
     R2_ACCOUNT_ID: 'ci-minio',
     R2_ENDPOINT: minio,
@@ -200,12 +352,13 @@ function partEnv({ name, e2ePort, pgPort, smtpPort, mailHttp, minioPort }) {
     DB_TX_MAX_WAIT_MS: '10000',
     TEST_TIMING_SLACK: process.env.TEST_TIMING_SLACK ?? String(timingSlack(os.loadavg()[0], cpus)),
     PLAYWRIGHT_JSON_OUTPUT_NAME: path.join(dir, 'report.json'),
+    E2E_PARTS_OWNER: String(OWNER_PID),
   };
 }
 
 /** Parçanın konteynerlerini açar, hazır olmasını bekler. Hepsi açıksa portları döner. */
 async function startPartServices(name) {
-  const cname = (suffix) => `fabrika-e2e-${name}-${suffix}-${process.pid}`;
+  const cname = (suffix) => `fabrika-e2e-${name}-${suffix}-${OWNER_PID}`;
   const pg = cname('pg');
   const mail = cname('mail');
   const minio = cname('minio');
@@ -250,29 +403,104 @@ async function runPart(part, specs, ports) {
   return { name: part.name, ok: verdict.ok, code: verdict.code, reason: verdict.reason, listed: part.listed, logFile };
 }
 
-/** Sıralı koşu: gate'in mevcut ortamında tek `playwright test`, bugünkü davranış. */
-async function runSequential(specs) {
+/**
+ * Sıralı koşu: tek `playwright test`. `fullListed` koşudan ÖNCE --list ile alınmıştır; aynı denetim (auditRun)
+ * koşunun raporunu bu sayıyla karşılaştırır: rapor yoksa ya da koşan ≠ listelenen ise kırmızı.
+ * Ortam parça yolu gibi süzülür; gate'in seçtiği E2E_PORT (gate-lock) korunur.
+ */
+async function runSequential(specs, fullListed) {
   const dir = path.join(WORK, 'seq');
   fs.mkdirSync(dir, { recursive: true });
-  const env = { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: path.join(dir, 'report.json') };
-  const run = await runLogged('pnpm', ['exec', 'playwright', 'test', '--reporter=list,json', ...specs],
-    { env, logFile: path.join(dir, 'run.log') });
+  const env = {
+    ...sanitizeEnv(process.env),
+    ...(process.env.E2E_PORT ? { E2E_PORT: process.env.E2E_PORT } : {}),
+    PLAYWRIGHT_JSON_OUTPUT_NAME: path.join(dir, 'report.json'),
+  };
+  const logFile = path.join(dir, 'run.log');
+  const run = await runLogged('pnpm', ['exec', 'playwright', 'test', '--reporter=list,json', ...specs], { env, logFile });
   const report = readJson(env.PLAYWRIGHT_JSON_OUTPUT_NAME);
-  const listed = countListed(report);
-  const audit = auditPart({ listed, stats: report?.stats });
+  const audit = auditRun({ listed: fullListed, report });
   const verdict = classifyPart({ code: run.code, signal: run.signal, audit });
-  return { results: [{ name: 'seq', ok: verdict.ok, code: verdict.code, reason: verdict.reason, listed, logFile: path.join(dir, 'run.log') }], listed };
+  return {
+    results: [{ name: 'seq', ok: verdict.ok, code: verdict.code, reason: verdict.reason, listed: fullListed, logFile }],
+    listed: fullListed,
+  };
 }
 
 function tsconfigDirty() {
   return spawnSync('git', ['diff', '--quiet', '--', 'tsconfig.json'], { cwd: ROOT }).status !== 0;
 }
 
-function killChildrenAndExit(signal) {
-  interrupted = signal;
-  for (const c of children) c.kill(signal);
-  removeContainers();
-  process.exit(signal === 'SIGINT' ? 130 : 143);
+/** Koşu öncesi tsconfig temizse ve şimdi kirliyse (next dev yeniden yazdı) geri alır; koşu öncesi kirliyse dokunmaz. */
+function restoreTsconfig(reason) {
+  if (!tsconfigWasClean || !tsconfigDirty()) return;
+  spawnSync('git', ['checkout', '--', 'tsconfig.json'], { cwd: ROOT });
+  log(`tsconfig.json geri alındı (${reason}; next dev yeniden yazmıştı)`);
+}
+
+function readOwner() {
+  return readJson(OWNER_FILE);
+}
+
+function writeOwner(extra) {
+  fs.mkdirSync(WORK, { recursive: true });
+  fs.writeFileSync(OWNER_FILE, JSON.stringify({ pid: OWNER_PID, startedAt: new Date().toISOString(), tsconfigWasClean, ...extra }, null, 2));
+}
+
+/**
+ * Önceki koşunun sahibi kaydı. Yaşıyorsa (komut satırı bu betik) bu koşu DURUR; hiçbir şeye dokunmaz.
+ * Ölmüşse: etiketli süreçleri ve `-<pid>` konteynerlerini temizler, tsconfig'i (sahip temizken başladıysa) geri alır.
+ * /proc yoksa (macOS, Windows) etiketli süreçler görülemez: bu durumda durur ve elle temizlik tarif eder.
+ */
+async function clearPrevious(prior) {
+  const ownerPid = Number(prior.pid);
+  const ps = spawnSync('ps', ['-p', String(ownerPid), '-o', 'command='], { encoding: 'utf8' });
+  const cmd = (ps.stdout ?? '').trim();
+  const verdict = ownerVerdict({ hasRecord: true, ownerAlive: cmd.length > 0, ownerIsGate: cmd.includes('gate-e2e-parts') });
+  if (verdict === 'live') {
+    throw new Error(`bu ağaçta başka bir parçalı e2e koşusu sürüyor (pid ${ownerPid}); bu koşu başlamadı, hiçbir şeye dokunmadı. Onu bekleyin ya da kendi kararınızla durdurun: kill ${ownerPid}`);
+  }
+  const names = docker(['ps', '-a', '--format', '{{.Names}}']).stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+  const stale = staleContainers(names, ownerPid);
+  for (const n of stale) docker(['rm', '-f', n]);
+  let tagged = taggedPids(ownerPid);
+  if (tagged === null) {
+    throw new Error(`ölmüş bir koşunun (pid ${ownerPid}) süreçleri olabilir, ama bu platformda /proc yok ve etiketli süreç taranamıyor. Elle: ps -Eww -axo pid,command | grep "E2E_PARTS_OWNER=${ownerPid}" ile bakın, bulunanları kill edin, sonra .e2e-parts/owner.json'ı silip yeniden koşun. Bu koşu başlamadı.`);
+  }
+  if (tagged.length) {
+    for (const p of tagged) safeKill(p, 'SIGTERM');
+    await sleep(3000);
+    for (const p of taggedPids(ownerPid) ?? []) safeKill(p, 'SIGKILL');
+  }
+  if (prior.tsconfigWasClean === true && tsconfigDirty()) {
+    spawnSync('git', ['checkout', '--', 'tsconfig.json'], { cwd: ROOT });
+    log('önceki koşunun tsconfig.json değişikliği geri alındı');
+  }
+  log(`ölmüş önceki koşunun (pid ${ownerPid}) kalıntısı temizlendi: ${stale.length} konteyner, ${tagged.length} süreç`);
+}
+
+/** Koşunun sonu: süreçler, konteynerler, tsconfig. Sahip kaydı yalnız süreçler gerçekten öldüyse silinir. */
+async function cleanupRun({ keepContainers }) {
+  const res = await stopTree('SIGTERM');
+  if (!res.ok) log(`UYARI: ölmeyen süreçler var: ${res.left.join(' ')}; sahip kaydı bırakıldı (sonraki koşu temizler)`);
+  if (!keepContainers) removeContainers();
+  restoreTsconfig('bitiş');
+  if (res.ok) fs.rmSync(OWNER_FILE, { force: true });
+  return res.ok;
+}
+
+function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = signal;
+  log(`${signal} alındı: bu koşunun süreç ağacı ve konteynerleri temizleniyor`);
+  stopTree(signal).then((res) => {
+    removeContainers();
+    restoreTsconfig(signal);
+    if (res.ok) fs.rmSync(OWNER_FILE, { force: true });
+    else log(`UYARI: ölmeyen süreçler: ${res.left.join(' ')}; sahip kaydı bırakıldı (sonraki koşu temizler)`);
+    log(res.ok ? 'temizlik tamam' : 'temizlik eksik');
+    process.exit(signal === 'SIGINT' ? 130 : 143);
+  });
 }
 
 async function main() {
@@ -280,78 +508,86 @@ async function main() {
   const requested = Number(process.env.E2E_PARTS ?? DEFAULT_SHARDS);
   if (!Number.isInteger(requested) || requested < 1) throw new Error(`E2E_PARTS geçersiz: ${process.env.E2E_PARTS}`);
   const keep = process.env.E2E_PARTS_KEEP === '1';
-  const tsconfigWasClean = !tsconfigDirty();
+  // S-3: aynı ağaçta ikinci orkestratör, ilkinin dizinini silmeden durur; ölmüş sahibin kalıntısını temizler.
+  const prior = readOwner();
+  if (prior) await clearPrevious(prior);
+  // Bayrak kalıntı temizliğinden SONRA ölçülür: ölmüş koşunun kirli tsconfig'i geri alındıysa bu koşu temiz başlamıştır.
+  tsconfigWasClean = !tsconfigDirty();
   fs.rmSync(WORK, { recursive: true, force: true });
   fs.mkdirSync(WORK, { recursive: true });
-  process.on('SIGINT', () => killChildrenAndExit('SIGINT'));
-  process.on('SIGTERM', () => killChildrenAndExit('SIGTERM'));
+  writeOwner({ specs, requested });
+  runStarted = true;
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
 
-  // Listeleme: tam sayı (denetimin referansı) ve parçalı düzenin sayısı.
+  // Listeleme: tam sayı (denetimin referansı). Sıralı yol da bunu kullanır.
   const listDir = path.join(WORK, 'list');
   fs.mkdirSync(listDir, { recursive: true });
-  const baseEnv = { ...process.env };
+  const baseEnv = { ...sanitizeEnv(process.env), E2E_PARTS_OWNER: String(OWNER_PID) };
   const fullListed = await listCount(specs, { env: baseEnv, dir: listDir });
   const heavyPresent = specs.length === 0 ? fs.existsSync(path.join(ROOT, HEAVY_SPEC)) : specs.includes(HEAVY_SPEC);
+
+  // S-4: yük yüksekse karardan önce bir süre bekle, yeniden ölç. Hâlâ yüksekse capShards sıralıya düşürür.
+  const cpus = os.cpus().length;
+  const load = await settleLoad({ sample: () => os.loadavg()[0], cpus, sleep, log });
+  if (load.waitedMs > 0) log(`yük beklemesi: ${Math.round(load.waitedMs / 1000)} sn; ilk ${load.firstLoad1.toFixed(2)}, son ${load.load1.toFixed(2)}`);
 
   const cap = capShards({
     requested,
     memAvailMiB: availableMemMiB(),
-    cpus: os.cpus().length,
-    load1: os.loadavg()[0],
+    cpus,
+    load1: load.load1,
     dockerOk: dockerReady(),
     extra: heavyPresent ? 1 : 0,
   });
   log(`karar: ${cap.reason}; tam liste ${fullListed} test`);
-  const plan = buildPartPlan({ shards: cap.shards, heavyPresent });
 
   let results;
   let partListedTotal = fullListed;
   if (cap.sequential) {
-    const seq = await runSequential(specs);
+    const seq = await runSequential(specs, fullListed);
     results = seq.results;
     partListedTotal = seq.listed;
   } else {
-    const partListed = [];
+    const plan = buildPartPlan({ shards: cap.shards, heavyPresent });
     for (const part of plan) {
       part.listed = await listCount(partArgs(part, specs), { env: baseEnv, dir: path.join(WORK, part.name) });
-      partListed.push(part.listed);
     }
-    const total = auditListing({ fullListed, partListed });
-    log(`sayım: ${plan.map((p) => `${p.name}=${p.listed}`).join(' ')} → toplam ${partListed.reduce((a, b) => a + b, 0)} / tam ${fullListed}`);
+    const listedAll = plan.map((p) => p.listed);
+    const total = auditListing({ fullListed, partListed: listedAll });
+    log(`sayım: ${plan.map((p) => `${p.name}=${p.listed}`).join(' ')} → toplam ${listedAll.reduce((a, b) => a + b, 0)} / tam ${fullListed}`);
     if (!total.ok) {
       log(`✖ sayım denetimi kırmızı: ${total.reason}`);
-      removeContainers();
+      await cleanupRun({ keepContainers: keep });
       process.exitCode = 1;
       return;
     }
+    const { kept, dropped } = keepNonEmptyParts(plan);
+    if (dropped.length) log(`boş parça düşürüldü (listelenen test yok): ${dropped.map((p) => p.name).join(' ')}`);
     // Portlar: her parça kendi boş portunu alır (sırayla, çakışmasız).
     let cursor = Number(process.env.E2E_PORT) || 3400;
     const ports = [];
-    for (let i = 0; i < plan.length; i += 1) {
+    for (let i = 0; i < kept.length; i += 1) {
       const e2ePort = await freePort(cursor);
       cursor = e2ePort + 1;
       ports.push({ e2ePort });
     }
-    const settled = await Promise.all(plan.map((part, i) => runPart(part, specs, ports[i]).catch((err) => ({
+    results = await Promise.all(kept.map((part, i) => runPart(part, specs, ports[i]).catch((err) => ({
       name: part.name, ok: false, code: 1, reason: err.message, listed: part.listed, ran: null,
     }))));
-    results = settled;
-    partListedTotal = fullListed;
   }
 
-  const totalAudit = auditListing({ fullListed, partListed: results.map((r) => r.listed ?? 0) });
-  const verdict = aggregate(results, cap.sequential ? { ok: true } : totalAudit);
-  if (!keep) removeContainers();
-  if (tsconfigWasClean && tsconfigDirty()) {
-    spawnSync('git', ['checkout', '--', 'tsconfig.json'], { cwd: ROOT });
-    log('tsconfig.json geri alındı (next dev yeniden yazmıştı)');
-  }
+  const totalAudit = cap.sequential
+    ? null
+    : auditListing({ fullListed, partListed: results.map((r) => r.listed ?? 0) });
+  const verdict = aggregate(results, totalAudit);
+  await cleanupRun({ keepContainers: keep });
 
   console.log('\ne2e parçalar:');
   for (const r of results) {
     console.log(`  ${r.ok ? '✔' : '✖'} ${r.name}: listelenen ${r.listed}, ${r.ok ? 'hepsi koştu' : r.reason}${r.logFile ? `  (${r.logFile})` : ''}`);
   }
-  console.log(`  sayım: tam liste ${partListedTotal}, toplam denetim ${cap.sequential ? 'tek parça' : totalAudit.ok ? 'tamam' : totalAudit.reason}`);
+  console.log(`  sayım: tam liste ${partListedTotal}, toplam denetim ${cap.sequential ? 'tek sıralı koşu' : totalAudit.ok ? 'tamam' : totalAudit.reason}`);
   if (verdict.failed.length) {
     console.log(`✖ e2e parçalı koşu kırmızı:\n  ${verdict.failed.join('\n  ')}`);
     process.exitCode = verdict.code;
@@ -359,11 +595,10 @@ async function main() {
     console.log(`✔ e2e parçalı koşu yeşil (${results.length} parça, ${partListedTotal} test)`);
     process.exitCode = 0;
   }
-  if (interrupted) process.exitCode = interrupted === 'SIGINT' ? 130 : 143;
 }
 
-main().catch((err) => {
+main().catch(async (err) => {
   console.error(`✖ e2e parçalı koşu: ${err.message}`);
-  removeContainers();
+  if (runStarted && !shuttingDown) await cleanupRun({ keepContainers: false });
   process.exit(1);
 });
