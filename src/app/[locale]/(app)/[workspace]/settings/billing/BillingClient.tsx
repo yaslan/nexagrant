@@ -515,14 +515,16 @@ export function BillingClient({
                       >
                         {money(charged.monthlyEquivalentMinor, charged.currency)}
                       </span>
-                      <span className="text-sm text-muted line-through font-medium">
-                        {money(list.monthlyEquivalentMinor, list.currency)}
-                      </span>
-                      {/* NG-662: no campaign, no "-0%" badge (list price is the charge). */}
+                      {/* NG-662: no campaign, no struck-through list price and no "-0%" badge (list price is the charge). */}
                       {hasCampaign({ code: charged.campaignCode, percentOff: charged.percentOff }) && (
-                        <span className="text-xs bg-accent/15 text-accent font-extrabold px-1.5 py-0.5 rounded font-mono">
-                          -{charged.percentOff}%
-                        </span>
+                        <>
+                          <span className="text-sm text-muted line-through font-medium">
+                            {money(list.monthlyEquivalentMinor, list.currency)}
+                          </span>
+                          <span className="text-xs bg-accent/15 text-accent font-extrabold px-1.5 py-0.5 rounded font-mono">
+                            -{charged.percentOff}%
+                          </span>
+                        </>
                       )}
                       <span className="text-xs text-muted">{t('perMonth')}</span>
                     </div>

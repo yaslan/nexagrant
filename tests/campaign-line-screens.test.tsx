@@ -223,3 +223,61 @@ describe('admin billing: no campaign hides the campaign note (NG-662)', () => {
     expect(screen.getByText(new RegExp(`${ILK5.code} kampanyasına göre gösteriliyor`))).toBeTruthy();
   });
 });
+
+/**
+ * NG-662 (strikethrough): with no campaign the charged price IS the list price, so the struck-through
+ * list price beside it would read as a discount. It is shown only with a campaign. The price row is the
+ * parent of the price testid; with no campaign the price text appears once in that row.
+ */
+function priceRow(testId: string): Element {
+  const row = screen.getByTestId(testId).parentElement;
+  if (!row) throw new Error(`${testId} has no price row`);
+  return row;
+}
+
+describe('list price strikethrough only with a campaign (NG-662)', () => {
+  test('pricing plan card, no campaign: no line-through and the price shows once', () => {
+    render(pricingWithPlanCard(NO_DISCOUNT_TIER));
+
+    const row = priceRow('plan-price-pro');
+    const price = screen.getByTestId('plan-price-pro').textContent ?? '';
+    expect(row.querySelector('.line-through')).toBeNull();
+    expect(row.textContent?.split(price).length).toBe(2);
+  });
+
+  test('pricing plan card, campaign running: the list price is struck through', () => {
+    render(pricingWithPlanCard(ILK5));
+
+    expect(priceRow('plan-price-pro').querySelector('.line-through')).not.toBeNull();
+  });
+
+  test('billing settings plan card, no campaign: no line-through and the price shows once', () => {
+    render(settingsBilling(NO_DISCOUNT_TIER, priceStorefront([PRO_PLAN], NO_DISCOUNT_TIER, NO_DISCOUNT_TIER)));
+
+    const row = priceRow('settings-plan-price-pro');
+    const price = screen.getByTestId('settings-plan-price-pro').textContent ?? '';
+    expect(row.querySelector('.line-through')).toBeNull();
+    expect(row.textContent?.split(price).length).toBe(2);
+  });
+
+  test('billing settings plan card, campaign running: the list price is struck through', () => {
+    render(settingsBilling(ILK5, priceStorefront([PRO_PLAN], ILK5, NO_DISCOUNT_TIER)));
+
+    expect(priceRow('settings-plan-price-pro').querySelector('.line-through')).not.toBeNull();
+  });
+
+  test('admin billing plan card, no campaign: no line-through and the price shows once', () => {
+    render(adminBilling(NO_DISCOUNT_TIER, priceStorefront([PRO_PLAN], NO_DISCOUNT_TIER, NO_DISCOUNT_TIER)));
+
+    const row = priceRow('admin-plan-price-pro');
+    const price = screen.getByTestId('admin-plan-price-pro').textContent ?? '';
+    expect(row.querySelector('.line-through')).toBeNull();
+    expect(row.textContent?.split(price).length).toBe(2);
+  });
+
+  test('admin billing plan card, campaign running: the list price is struck through', () => {
+    render(adminBilling(ILK5, priceStorefront([PRO_PLAN], ILK5, NO_DISCOUNT_TIER)));
+
+    expect(priceRow('admin-plan-price-pro').querySelector('.line-through')).not.toBeNull();
+  });
+});

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
 
 import trMessages from '../messages/tr.json';
@@ -147,5 +147,45 @@ describe('cart drawer campaign line (NG-662)', () => {
     expect(screen.getByText(/Aktif indirim katmanı/)).toBeTruthy();
     expect(screen.getByText(new RegExp(`Kademeli indirim \\(${ilk5.code}\\)`))).toBeTruthy();
     expect(total.textContent).toBe(EXPECTED_TOTAL);
+  });
+});
+
+/** Opens the drawer only (no checkout) and waits for the quote, so the cart line is rendered from it. */
+async function openLines(activeTier: DiscountTier, answer: DiscountTier) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const body = String(input).includes('/api/billing/quote') ? quoteAnswer(answer) : checkoutAnswer(answer);
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  render(
+    <NextIntlClientProvider locale="tr" messages={trMessages} timeZone="Europe/Istanbul">
+      <CartProvider activeTier={activeTier}>
+        <CartDrawer locale="tr" />
+      </CartProvider>
+    </NextIntlClientProvider>
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'Sepeti aç' }));
+  await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/api/billing/quote'))).toBe(true));
+  // The quote answer lands a tick after the fetch call; let the drawer render the priced line.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+}
+
+describe('cart line: no campaign shows no strikethrough and no "-0%" badge (NG-662)', () => {
+  test('no campaign: the cart line shows its price once, with no line-through and no "-0%" badge', async () => {
+    await openLines(NO_DISCOUNT_TIER, NO_DISCOUNT_TIER);
+
+    const drawer = document.body;
+    expect(drawer.querySelector('.line-through')).toBeNull();
+    expect(screen.queryByText('-0%')).toBeNull();
+  });
+
+  test('campaign running: the cart line strikes through the list price and shows the campaign badge', async () => {
+    const ilk5 = findTierByCode('ILK5');
+    if (!ilk5) throw new Error('ILK5 is missing from the catalogue');
+
+    await openLines(ilk5, ilk5);
+
+    expect(document.body.querySelector('.line-through')).not.toBeNull();
+    expect(screen.getByText(`-${ilk5.percentOff}%`)).toBeTruthy();
   });
 });
