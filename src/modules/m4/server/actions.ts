@@ -71,6 +71,17 @@ export async function createRelationship(data: RelationshipCreateInput): Promise
   const input = parsed.data;
 
   const id = await withTenant<string>(tenantId, async (tx) => {
+    // NG-678 / S-2: the partner id comes from the client. The schema has no
+    // foreign key on Relationship.partnerOrgId, so the existence and tenant
+    // check is done here.
+    if (input.partnerOrgId !== undefined) {
+      const org = await tx.partnerOrg.findFirst({
+        where: { id: input.partnerOrgId, tenantId },
+        select: { id: true },
+      });
+      if (!org) throw new Error('partnerOrgId: not found in this workspace.');
+    }
+
     if (input.organizationId) {
       // Transaction-scoped: released at commit, so a second request for the same
       // PIC waits here and then sees the first request's row.

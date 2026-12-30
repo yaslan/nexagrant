@@ -97,6 +97,7 @@ async function seed() {
 
 async function cleanup() {
   await db.relationship.deleteMany({ where: { tenantId: { in: [ids.tenantA, ids.tenantB] } } });
+  await db.partnerOrg.deleteMany({ where: { tenantId: { in: [ids.tenantA, ids.tenantB] } } });
   await db.membership.deleteMany({ where: { tenantId: { in: [ids.tenantA, ids.tenantB] } } });
   await db.tenant.deleteMany({ where: { id: { in: [ids.tenantA, ids.tenantB] } } });
   await db.user.deleteMany({ where: { id: { in: [ids.userA, ids.userB] } } });
@@ -184,6 +185,42 @@ describe.skipIf(!HAS_DB)('createRelationship — M4 gate, input, one row per PIC
     expect(id).toBeTruthy();
     expect(await rowsFor(ids.tenantB, PIC)).toHaveLength(1);
     expect(await rowsFor(ids.tenantA, PIC)).toHaveLength(1);
+  });
+
+  // NG-678 / S-2: `partnerOrgId` is a client-supplied id of a PartnerOrg. It must
+  // belong to the session's tenant, like every other id a client sends.
+  test('a partnerOrgId of another tenant is refused and no row is written', async () => {
+    const foreignOrg = await db.partnerOrg.create({ data: { tenantId: ids.tenantB, name: 'Org of B' } });
+    signIn(ids.userA, ids.tenantA);
+    const before = await rowCount(ids.tenantA);
+
+    await expect(
+      createRelationship({ kind: 'partner', partnerOrgId: foreignOrg.id, counterpartName: 'Cross tenant' }),
+    ).rejects.toThrow();
+
+    expect(await rowCount(ids.tenantA)).toBe(before);
+    expect(await db.relationship.count({ where: { tenantId: ids.tenantA, partnerOrgId: foreignOrg.id } })).toBe(0);
+  });
+
+  test('a partnerOrgId that does not exist is refused', async () => {
+    signIn(ids.userA, ids.tenantA);
+    const before = await rowCount(ids.tenantA);
+
+    await expect(
+      createRelationship({ kind: 'partner', partnerOrgId: 'no-such-org-ng678', counterpartName: 'Ghost' }),
+    ).rejects.toThrow();
+
+    expect(await rowCount(ids.tenantA)).toBe(before);
+  });
+
+  test("a partnerOrgId of this tenant is stored on the relationship", async () => {
+    const ownOrg = await db.partnerOrg.create({ data: { tenantId: ids.tenantA, name: 'Org of A' } });
+    signIn(ids.userA, ids.tenantA);
+
+    const id = await createRelationship({ kind: 'partner', partnerOrgId: ownOrg.id, counterpartName: 'Own org' });
+
+    const row = await db.relationship.findUnique({ where: { id }, select: { tenantId: true, partnerOrgId: true } });
+    expect(row).toEqual({ tenantId: ids.tenantA, partnerOrgId: ownOrg.id });
   });
 
   test('a PIC-less request with a name is accepted (the announcement screen sends this)', async () => {

@@ -142,7 +142,7 @@ describe('M9 Meeting Briefs Module', () => {
 
     // The existing-brief lookup and the insert are both keyed on the session tenant.
     expect(meetingBriefFindFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { interactionId: 'int-123', tenantId: 'tenant-1' } })
+      expect.objectContaining({ where: { interactionId: 'tenant-1:int-123', tenantId: 'tenant-1' } })
     );
     expect(meetingBriefCreate).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ tenantId: 'tenant-1' }) })

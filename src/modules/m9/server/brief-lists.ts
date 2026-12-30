@@ -1,4 +1,5 @@
 import type { TenantTx } from '@/lib/db';
+import { displayInteractionKey } from '@/modules/m9/server/interaction-key';
 
 /** The MeetingBrief columns the briefs page shows. */
 export const BRIEF_LIST_SELECT = {
@@ -38,5 +39,8 @@ export async function listBriefsForOpportunity(tx: TenantTx, tenantId: string, o
       orderBy: { createdAt: 'desc' },
     }),
   ]);
-  return { linked, unlinked };
+  // NG-678: show the key the client sent, not the tenant-prefixed stored value.
+  const shown = <T extends { interactionId: string }>(rows: T[]) =>
+    rows.map((row) => ({ ...row, interactionId: displayInteractionKey(row.interactionId, tenantId) }));
+  return { linked: shown(linked), unlinked: shown(unlinked) };
 }

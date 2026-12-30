@@ -12,6 +12,8 @@ import { errorMessage } from '@/lib/errors';
 import type { MeetingBriefRow } from '@/types/db-rows';
 import { templateBrief } from '@/modules/m9/brief-template';
 import { dealBriefContextText } from '@/lib/ports/deal-brief-context';
+import { isPresentId } from '@/lib/required-id';
+import { displayInteractionKey, scopedInteractionKey } from '@/modules/m9/server/interaction-key';
 
 /**
  * M9 meeting briefs.
@@ -55,6 +57,13 @@ export async function generateMeetingBrief({
   await assertModuleAccess('M9');
   const scope = await requireTenantAction({ can: 'edit_proposal' });
   const { tenantId, userId } = scope;
+
+  // NG-678: the key comes from the client, whatever its type says. A missing,
+  // blank or non-string key is refused here, before the opportunity and deal
+  // checks, the model call and the credit debit.
+  if (!isPresentId(interactionId)) {
+    return { success: false, brief: null, error: 'INVALID_INTERACTION_ID' as const };
+  }
 
   // The FK only checks that the opportunity exists, not whose it is (constraint
   // checks run without RLS), and the id comes from the client. Refused here,
@@ -100,14 +109,20 @@ export async function generateMeetingBrief({
   }
 
   try {
-    const brief = await withTenant<MeetingBriefRow>(tenantId, async (tx) => {
-      // interactionId is globally unique, so an upsert keyed on it alone would
-      // let one tenant overwrite another tenant's brief. Existing rows are
-      // matched on (interactionId, tenantId) first.
-      const existing = await tx.meetingBrief.findFirst({
-        where: { interactionId, tenantId },
-        select: { id: true },
-      });
+    // NG-678: the column is globally unique, so the stored value carries the
+    // tenant (see interaction-key.ts). Rows written before that are matched on
+    // the bare key, inside this tenant only.
+    const storedKey = scopedInteractionKey(tenantId, interactionId);
+    const saved = await withTenant<MeetingBriefRow>(tenantId, async (tx) => {
+      const existing =
+        (await tx.meetingBrief.findFirst({
+          where: { interactionId: storedKey, tenantId },
+          select: { id: true },
+        })) ??
+        (await tx.meetingBrief.findFirst({
+          where: { interactionId, tenantId },
+          select: { id: true },
+        }));
 
       if (existing) {
         return tx.meetingBrief.update({
@@ -125,7 +140,7 @@ export async function generateMeetingBrief({
       return tx.meetingBrief.create({
         data: {
           tenantId,
-          interactionId,
+          interactionId: storedKey,
           content: briefContent,
           partnerName,
           meetingScheduledAt,
@@ -142,12 +157,14 @@ export async function generateMeetingBrief({
     // Sync brief to connected calendar providers
     try {
       await withTenant(tenantId, async (tx) => {
-        await syncMeetingBriefToCalendar(tx, tenantId, userId, brief);
+        await syncMeetingBriefToCalendar(tx, tenantId, userId, saved);
       });
     } catch (e) {
       console.warn('[M9 generateMeetingBrief] Calendar sync failed (non-critical):', errorMessage(e));
     }
 
+    // The screen gets the key it sent, not the stored, tenant-prefixed value.
+    const brief = { ...saved, interactionId: displayInteractionKey(saved.interactionId, tenantId) };
     return { success: true, brief, aiGenerated };
   } catch (e) {
     console.warn('[M9 generateMeetingBrief] DB write failed:', errorMessage(e));

@@ -76,7 +76,8 @@ function fakeTx(existing: { id: string } | null) {
       },
       update: async (args: { where: unknown; data: Record<string, unknown> }) => {
         calls.update.push(args);
-        return { id: (args.where as { id: string }).id, ...args.data };
+        // Prisma's update returns the whole row, the key included (NG-678).
+        return { id: (args.where as { id: string }).id, interactionId: `${SESSION_TENANT}:int-1`, ...args.data };
       },
     },
   };
@@ -125,7 +126,10 @@ describe('generateMeetingBrief — persistence', () => {
     // The tenant comes from the session; the action takes no tenantId argument,
     // so a POST cannot aim the write at somebody else's tenant.
     expect(written.tenantId).toBe(SESSION_TENANT);
-    expect(written.interactionId).toBe('int-1');
+    // NG-678: stored under the tenant (the column is globally unique); the
+    // result shows the key the client sent.
+    expect(written.interactionId).toBe(`${SESSION_TENANT}:int-1`);
+    expect(result.brief?.interactionId).toBe('int-1');
     expect(written.partnerName).toBe('Fraunhofer Institute');
     expect(written.meetingScheduledAt).toEqual(INPUT.meetingScheduledAt);
     expect(written.meetingScheduledTz).toBe('Europe/Brussels');
@@ -154,7 +158,7 @@ describe('generateMeetingBrief — persistence', () => {
     expect(result.success).toBe(true);
     // `interactionId` is globally unique. Looking it up on its own would let one
     // tenant's generate overwrite another tenant's brief.
-    expect(calls.findFirst[0]!.where).toEqual({ interactionId: 'int-1', tenantId: SESSION_TENANT });
+    expect(calls.findFirst[0]!.where).toEqual({ interactionId: `${SESSION_TENANT}:int-1`, tenantId: SESSION_TENANT });
     expect(calls.update).toHaveLength(1);
     expect(calls.create).toHaveLength(0);
     expect(calls.update[0]!.where).toEqual({ id: 'brief-existing' });
