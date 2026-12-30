@@ -3,60 +3,65 @@ import { describe, expect, it, vi } from 'vitest';
 import { addonEndsLabel, addonStatusOf, readAddonStatus } from './addon-status';
 import type { TenantTx } from '@/lib/db';
 
-/** NG-624: the four statuses and their boundaries. Pure; no database. */
+/** NG-624, NG-681: the five statuses and their boundaries. Pure; no database. */
 describe('addonStatusOf', () => {
   const earlier = new Date('2026-11-01T10:00:00Z');
   const later = new Date('2026-12-01T10:00:00Z');
+  const now = new Date('2026-12-15T10:00:00Z');
+  const soon = new Date('2027-01-10T10:00:00Z');
+  const afterSoon = new Date('2027-02-10T10:00:00Z');
+
+  const row = (endedAt: Date | null, cancelAt: Date | null = null) => ({ endedAt, cancelAt });
+  const statusOf = (rows: ReturnType<typeof row>[], purchasable = false) =>
+    addonStatusOf({ purchasable, rows, now });
 
   it('notForSale: no rows and the sale switch closed', () => {
-    expect(addonStatusOf({ purchasable: false, rows: [] })).toEqual({
-      status: 'notForSale',
-      endsAt: null,
-    });
+    expect(statusOf([])).toEqual({ status: 'notForSale', endsAt: null });
   });
 
   it('purchasable: no rows and the sale switch open; no end date', () => {
-    expect(addonStatusOf({ purchasable: true, rows: [] })).toEqual({
-      status: 'purchasable',
-      endsAt: null,
-    });
+    expect(statusOf([], true)).toEqual({ status: 'purchasable', endsAt: null });
   });
 
   it('active: one live row (endedAt null), whatever the sale switch says', () => {
-    expect(addonStatusOf({ purchasable: false, rows: [{ endedAt: null }] })).toEqual({
-      status: 'active',
-      endsAt: null,
-    });
-    expect(addonStatusOf({ purchasable: true, rows: [{ endedAt: null }] })).toEqual({
-      status: 'active',
-      endsAt: null,
-    });
+    expect(statusOf([row(null)])).toEqual({ status: 'active', endsAt: null });
+    expect(statusOf([row(null)], true)).toEqual({ status: 'active', endsAt: null });
   });
 
   it('active wins over an older ended row (re-activated after a cancellation)', () => {
-    expect(
-      addonStatusOf({ purchasable: false, rows: [{ endedAt: earlier }, { endedAt: null }] })
-    ).toEqual({ status: 'active', endsAt: null });
+    expect(statusOf([row(earlier), row(null)])).toEqual({ status: 'active', endsAt: null });
   });
 
   it('cancelled: only ended rows; endsAt is the latest endedAt', () => {
-    expect(
-      addonStatusOf({ purchasable: false, rows: [{ endedAt: earlier }, { endedAt: later }] })
-    ).toEqual({ status: 'cancelled', endsAt: later });
+    expect(statusOf([row(earlier), row(later)])).toEqual({ status: 'cancelled', endsAt: later });
   });
 
   it('cancelled wins over purchasable: a past buyer sees the cancellation', () => {
-    expect(addonStatusOf({ purchasable: true, rows: [{ endedAt: earlier }] })).toEqual({
-      status: 'cancelled',
-      endsAt: earlier,
-    });
+    expect(statusOf([row(earlier)], true)).toEqual({ status: 'cancelled', endsAt: earlier });
   });
 
-  it('boundary: endedAt equal to an earlier one is not "later" (keeps the same instant)', () => {
-    const same = new Date(later.getTime());
-    expect(
-      addonStatusOf({ purchasable: false, rows: [{ endedAt: later }, { endedAt: same }] })
-    ).toEqual({ status: 'cancelled', endsAt: later });
+  it('ending: a live row with cancelAt; endsAt is cancelAt', () => {
+    expect(statusOf([row(null, soon)])).toEqual({ status: 'ending', endsAt: soon });
+  });
+
+  it('ending: a cancelAt already past does not end the row; only endedAt does', () => {
+    expect(statusOf([row(null, later)])).toEqual({ status: 'ending', endsAt: later });
+  });
+
+  it('several live rows: ending only when all are scheduled, with the latest date', () => {
+    expect(statusOf([row(null, soon), row(null)])).toEqual({ status: 'active', endsAt: null });
+    expect(statusOf([row(null, afterSoon), row(null, soon)])).toEqual({ status: 'ending', endsAt: afterSoon });
+  });
+
+  it('an ended row keeps its cancelAt and is still cancelled, dated by endedAt', () => {
+    expect(statusOf([row(earlier, later)])).toEqual({ status: 'cancelled', endsAt: earlier });
+    expect(statusOf([row(earlier, soon), row(null)])).toEqual({ status: 'active', endsAt: null });
+  });
+
+  it('endedAt boundary: future is live, equal to now is cancelled', () => {
+    expect(statusOf([row(new Date(now.getTime() + 1))])).toEqual({ status: 'active', endsAt: null });
+    expect(statusOf([row(now)])).toEqual({ status: 'cancelled', endsAt: now });
+    expect(statusOf([row(new Date(now.getTime() - 1))]).status).toBe('cancelled');
   });
 });
 
@@ -71,7 +76,7 @@ describe('readAddonStatus', () => {
 
     expect(findMany).toHaveBeenCalledWith({
       where: { tenantId: 'tenant-a', sku: 'addon_m18' },
-      select: { endedAt: true },
+      select: { endedAt: true, cancelAt: true },
     });
     expect(result).toEqual({ status: 'notForSale', endsAt: null });
   });

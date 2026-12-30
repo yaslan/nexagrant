@@ -36,6 +36,9 @@ export async function POST(request: Request) {
     return new NextResponse('invalid_signature', { status: 400 });
   }
 
+  // Stripe does not deliver in order; the sync uses this to spot a late event (NG-681).
+  const eventCreatedAt = new Date(event.created * 1000);
+
   try {
     switch (event.type) {
       case 'checkout.session.completed': {
@@ -48,7 +51,7 @@ export async function POST(request: Request) {
             subscriptionId
           );
 
-          const result = await syncStripeSubscription(subscription, event.id);
+          const result = await syncStripeSubscription(subscription, event.id, eventCreatedAt);
 
           console.log(
             `Checkout completed: tenant=${result.tenantId}, plan=${result.planId}, credits=${result.creditsGranted}`
@@ -71,7 +74,7 @@ export async function POST(request: Request) {
       case 'customer.subscription.updated': {
         const subscription = event.data.object as Stripe.Subscription;
 
-        const result = await syncStripeSubscription(subscription, event.id);
+        const result = await syncStripeSubscription(subscription, event.id, eventCreatedAt);
 
         console.log(
           `Subscription updated: tenant=${result.tenantId}, plan=${result.planId}, status=${result.status}, added=${result.addedAddOns.length}, removed=${result.removedAddOns.length}`
@@ -84,7 +87,8 @@ export async function POST(request: Request) {
 
         const result = await handleSubscriptionCancellation(
           subscription,
-          event.id
+          event.id,
+          eventCreatedAt
         );
 
         console.log(`Subscription canceled: tenant=${result.tenantId}`);

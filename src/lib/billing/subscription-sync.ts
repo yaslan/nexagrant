@@ -210,6 +210,33 @@ function priceLockUpdate(
   return decision.action === 'write' ? decision.columns : null;
 }
 
+/**
+ * When this subscription is set to be cancelled, or `null` when it is not (NG-681).
+ *
+ * `cancel_at` and `cancel_at_period_end` are fields of the subscription; Stripe has no
+ * "cancel at period end" for a single item. `cancel_at` is the date itself and is read first.
+ * The fallback, for a payload with only the flag, is the end of the period: on the items in the
+ * API version this SDK is built for, on the subscription in the older versions a webhook
+ * endpoint can still be pinned to. Items with different periods: the latest, so the date never
+ * promises an end earlier than the last paid period.
+ */
+export function scheduledCancelAt(subscription: Stripe.Subscription): Date | null {
+  if (typeof subscription.cancel_at === 'number') return new Date(subscription.cancel_at * 1000);
+  if (!subscription.cancel_at_period_end) return null;
+
+  const legacy = (subscription as { current_period_end?: unknown }).current_period_end;
+  const ends = [...(subscription.items?.data ?? []).map((item) => item.current_period_end), legacy].filter(
+    (end): end is number => typeof end === 'number'
+  );
+  if (ends.length === 0) {
+    logger.warn('Subscription cancels at period end but carries no period end; no date recorded', {
+      stripeSubscriptionId: subscription.id,
+    });
+    return null;
+  }
+  return new Date(Math.max(...ends) * 1000);
+}
+
 /** Which webhook wrote a `StripeEventLog` row. */
 type WebhookHandler = 'subscription.sync' | 'subscription.cancel' | 'invoice.payment';
 
@@ -264,17 +291,43 @@ async function claimStripeEvent(
   tx: TenantTx,
   tenantId: string,
   eventId: string,
-  handler: WebhookHandler
+  handler: WebhookHandler,
+  eventCreatedAt?: Date
 ): Promise<boolean> {
   try {
     await tx.stripeEventLog.create({
-      data: { tenantId, stripeEventId: eventId, handler },
+      data: { tenantId, stripeEventId: eventId, handler, eventCreatedAt },
     });
     return true;
   } catch (error) {
     if (isUniqueViolation(error)) return false;
     throw error;
   }
+}
+
+/**
+ * Has a subscription event newer than this one already been processed for the tenant (NG-681)?
+ *
+ * Stripe does not deliver in order, and an event carries the subscription as it was when the
+ * event was created. Call it after `lockPilotRow`, which makes the tenant's handlers take turns:
+ * under READ COMMITTED the event that held the lock before us is then visible here.
+ * Same second is not "newer" (Stripe's clock has no finer step), so delivery order decides.
+ */
+async function newerEventProcessed(
+  tx: TenantTx,
+  tenantId: string,
+  eventCreatedAt: Date | undefined
+): Promise<boolean> {
+  if (!eventCreatedAt) return false;
+  const newer = await tx.stripeEventLog.findFirst({
+    where: {
+      tenantId,
+      handler: { in: ['subscription.sync', 'subscription.cancel'] satisfies WebhookHandler[] },
+      eventCreatedAt: { gt: eventCreatedAt },
+    },
+    select: { id: true },
+  });
+  return newer !== null;
 }
 
 /** Prisma's unique-constraint violation. */
@@ -347,10 +400,14 @@ class StripeEventAlreadyClaimed extends Error {
  * Handles plan changes, add-on changes, and credit grants.
  * Logs audit events for all changes.
  * Idempotent: using event.id as idempotency key.
+ *
+ * `eventCreatedAt` is Stripe's `event.created`. It orders `AddOn.cancelAt` only: a late event
+ * leaves that date alone and is otherwise synced as before. Without it nothing is ordered.
  */
 export async function syncStripeSubscription(
   subscription: Stripe.Subscription,
-  eventId: string
+  eventId: string,
+  eventCreatedAt?: Date
 ): Promise<SubscriptionSyncResult> {
   // The tenant is resolved before the idempotency check, not after it.
   //
@@ -452,6 +509,8 @@ export async function syncStripeSubscription(
       ? new Date(stripeSubscription.current_period_end * 1000)
       : null;
 
+  const cancelAt = scheduledCancelAt(subscription);
+
   const billingInterval = subscription.billing_cycle_anchor ? 'year' : 'month';
 
   // The price the tenant joined at, kept — see src/lib/billing/price-lock.ts.
@@ -526,7 +585,7 @@ export async function syncStripeSubscription(
   // the key missing, and Stripe's redelivery then granted the monthly allowance
   // again. There is no longer an order of events that produces that state.
   const outcome = await withTenant(tenantId, async (tx) => {
-    if (!(await claimStripeEvent(tx, tenantId, eventId, 'subscription.sync'))) {
+    if (!(await claimStripeEvent(tx, tenantId, eventId, 'subscription.sync', eventCreatedAt))) {
       // A concurrent delivery of the same event committed the claim while this
       // one was in flight. Roll back rather than write over its work.
       throw new StripeEventAlreadyClaimed();
@@ -626,6 +685,17 @@ export async function syncStripeSubscription(
       }
     }
 
+    // NG-681: the scheduled cancellation, on every live row, because Stripe schedules it on the
+    // whole subscription. `null` clears a cancellation that was taken back. Information only:
+    // `endedAt` is not touched, so access lasts until Stripe ends the subscription.
+    const cancelAtIsStale = await newerEventProcessed(tx, tenantId, eventCreatedAt);
+    if (!cancelAtIsStale) {
+      await tx.addOn.updateMany({
+        where: { tenantId, endedAt: null },
+        data: { cancelAt },
+      });
+    }
+
     // Grant credits on successful subscription (only on initial setup or re-activation)
     let granted = 0;
 
@@ -687,6 +757,7 @@ export async function syncStripeSubscription(
           addedAddOns: added,
           removedAddOns: removed,
           creditsGranted: granted,
+          cancelAt: cancelAtIsStale ? 'unchanged' : (cancelAt?.toISOString() ?? null),
           planChanged: existingSubscription?.planId !== planId,
           // The lock is a column, not a table, so this is where its history lives:
           // "what rate did we lock, and when" stays answerable after an upgrade or
@@ -756,7 +827,8 @@ export async function syncStripeSubscription(
  */
 export async function handleSubscriptionCancellation(
   subscription: Stripe.Subscription,
-  eventId: string
+  eventId: string,
+  eventCreatedAt?: Date
 ): Promise<SubscriptionSyncResult> {
   const tenantId =
     subscription.metadata?.tenantId || subscription.description || '';
@@ -808,7 +880,7 @@ export async function handleSubscriptionCancellation(
   // the audit row are inside it now, so a cancellation that lands leaves its
   // key behind and a cancellation that fails leaves nothing at all.
   const claimed = await withTenant(tenantId, async (tx) => {
-    if (!(await claimStripeEvent(tx, tenantId, eventId, 'subscription.cancel'))) {
+    if (!(await claimStripeEvent(tx, tenantId, eventId, 'subscription.cancel', eventCreatedAt))) {
       throw new StripeEventAlreadyClaimed();
     }
 

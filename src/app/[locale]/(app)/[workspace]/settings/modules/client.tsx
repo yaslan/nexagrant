@@ -64,6 +64,7 @@ const ADDON_STYLES: Record<AddonStatus, string> = {
   notForSale: 'bg-ground text-muted border-border',
   purchasable: 'bg-accent/15 text-accent-ink border-accent/30',
   active: 'bg-ok/15 text-ok-ink border-ok/30',
+  ending: 'bg-amber/15 text-amber border-amber/30',
   cancelled: 'bg-bad/10 text-bad border-bad/30',
 };
 
