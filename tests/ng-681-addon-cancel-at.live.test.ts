@@ -229,6 +229,31 @@ describe.skipIf(!reachable)('scheduled cancellation on the add-on (live)', () =>
     expect(await rows(A)).toEqual([ended]);
   });
 
+  it('an ended row keeps its date when the add-on comes back without a cancellation', async () => {
+    await syncStripeSubscription(subscription(A, SCHEDULED), eventId(), at(NOW_S));
+    await syncStripeSubscription(subscription(A, SCHEDULED, false), eventId(), at(NOW_S + 10));
+    const [ended] = await rows(A);
+    expect(ended).toMatchObject({ cancelAt: at(PERIOD_END_S), endedAt: expect.any(Date) });
+
+    await syncStripeSubscription(subscription(A), eventId(), at(NOW_S + 20));
+
+    const after = await rows(A);
+    expect(after).toHaveLength(2);
+    expect(after.find((row) => row.id === ended!.id)).toEqual(ended);
+    expect(after.find((row) => row.id !== ended!.id)).toMatchObject({ cancelAt: null, endedAt: null });
+  });
+
+  it('both handlers record the event time that later events are ordered against', async () => {
+    const [synced, cancelled] = [eventId(), eventId()];
+    await syncStripeSubscription(subscription(A), synced, at(NOW_S));
+    await handleSubscriptionCancellation(subscription(A, { status: 'canceled' }), cancelled, at(NOW_S + 10));
+    const log = await admin!.stripeEventLog.findMany({ where: { tenantId: A }, orderBy: { eventCreatedAt: 'asc' } });
+    expect(log).toMatchObject([
+      { stripeEventId: synced, handler: 'subscription.sync', eventCreatedAt: at(NOW_S) },
+      { stripeEventId: cancelled, handler: 'subscription.cancel', eventCreatedAt: at(NOW_S + 10) },
+    ]);
+  });
+
   it('two events of the same second: the later delivery wins', async () => {
     await syncStripeSubscription(subscription(A), eventId(), at(NOW_S));
     await syncStripeSubscription(subscription(A, SCHEDULED), eventId(), at(NOW_S));
