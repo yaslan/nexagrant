@@ -6,6 +6,7 @@ import { Role } from '@prisma/client';
 import { can } from '@/lib/rbac';
 import { requireTenantApi } from '@/lib/tenant';
 import { publicUrl } from '@/lib/public-url';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 /**
  * The roles that may manage the tenant's subscription, read from rbac.ts
@@ -16,6 +17,8 @@ import { publicUrl } from '@/lib/public-url';
 const BILLING_ROLES = Object.values(Role).filter((role) => can(role, 'manage_billing'));
 
 export async function POST(request: NextRequest) {
+  const foreignRefusal = refuseForeignOrigin(request);
+  if (foreignRefusal) return foreignRefusal;
   try {
     const tenant = await requireTenantApi();
     if (!tenant.ok) return tenant.response;

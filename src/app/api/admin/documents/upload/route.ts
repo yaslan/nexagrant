@@ -9,6 +9,7 @@ import {
 } from '@/lib/rag-upload';
 import { requirePlatformAdminApi } from '@/lib/tenant';
 
+import { refuseForeignOrigin } from '@/lib/request-origin';
 function refuse(error: RagUploadError, status: 400 | 409 | 413 | 415 | 422, extra: Record<string, unknown> = {}) {
   return NextResponse.json({ error, ...extra }, { status });
 }
@@ -31,6 +32,8 @@ function refuse(error: RagUploadError, status: 400 | 409 | 413 | 415 | 422, extr
  * poll, and the worker's hosting is still open (ADR-0008 §4).
  */
 export async function POST(req: NextRequest) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   try {
     // This route stores the document with `tenantId: null` — the shared corpus
     // that `retrieveChunks` mixes into *every* tenant's RAG

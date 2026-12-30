@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { auth } from '@/lib/auth';
 import { logger } from '@/lib/logger';
 import { submitFeedback, type FeedbackScreenshot } from '@/lib/feedback/submit';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 export const runtime = 'nodejs';
 
@@ -29,6 +30,8 @@ const BodySchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   const session = await auth();
   // auth.ts widens the session with tenantId/role in its session callback;
   // next-auth's own Session type does not declare them.

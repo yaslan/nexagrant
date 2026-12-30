@@ -5,6 +5,7 @@ import { withTenant } from '@/lib/db';
 import { requireTenantApi } from '@/lib/tenant';
 import { SavedSearchFiltersSchema } from '@/lib/saved-search-filters';
 import type { SavedSearchRow } from '@/types/db-rows';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 /**
  * `/calls`'daki "Aramayı Kaydet" düğmesi eskiden sadece 500ms bekleyip bir
@@ -54,6 +55,8 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   const scope = await requireTenantApi({ write: true });
   if (!scope.ok) return scope.response;
   const { tenantId, userId } = scope.scope;

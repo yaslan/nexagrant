@@ -1,12 +1,15 @@
 import { NextResponse } from 'next/server';
 import { internalError } from '@/lib/api-error';
 import { exportUserData } from '@/actions/user/export-data';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 /**
  * POST /api/user/export — KVKK md.11 / GDPR art.20 data portability.
  * Returns the signed-in subject's data as a downloadable JSON document.
  */
-export async function POST() {
+export async function POST(req: Request) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   const result = await exportUserData();
 
   if (!result.success || !result.data) {

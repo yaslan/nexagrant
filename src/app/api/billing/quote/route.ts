@@ -7,6 +7,7 @@ import { UnsupportedCycleError, type PricedLine } from '@/lib/billing/catalog';
 import { PlanNotAvailableError, priceLineForTenant } from '@/lib/billing/storefront';
 import { getActiveTier } from '@/lib/billing/active-tier';
 import { tierForTenant } from '@/lib/billing/tenant-tier';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 /**
  * What a cart costs — the same answer `POST /api/billing/checkout` will give,
@@ -35,6 +36,8 @@ const QuoteBodySchema = z.object({
 });
 
 export async function POST(req: Request) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   try {
     const session = await auth();
     const tenantId = session?.tenantId ?? null;

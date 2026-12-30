@@ -5,6 +5,7 @@ import {
   cancelAccountDeletion,
   getDeletionStatus,
 } from '@/actions/user/request-deletion';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 /**
  * POST   /api/user/request-deletion — start the 30-day erasure grace period.
@@ -12,7 +13,9 @@ import {
  * GET    /api/user/request-deletion — read the current erasure state.
  */
 
-export async function POST() {
+export async function POST(req: Request) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   const result = await requestAccountDeletion();
 
   if (!result.success) {
@@ -30,7 +33,9 @@ export async function POST() {
   );
 }
 
-export async function DELETE() {
+export async function DELETE(req: Request) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   const result = await cancelAccountDeletion();
 
   if (!result.success) {

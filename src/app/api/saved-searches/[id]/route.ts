@@ -6,12 +6,15 @@ import { requireTenantApi } from '@/lib/tenant';
 import type { SavedSearchRow } from '@/types/db-rows';
 import { isPresentId } from '@/lib/required-id';
 
+import { refuseForeignOrigin } from '@/lib/request-origin';
 const UpdateSavedSearchSchema = z.object({
   notify: z.boolean(),
 });
 
 /** Toggles the `notify` flag on one of the caller's own saved searches. */
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   const scope = await requireTenantApi({ write: true });
   if (!scope.ok) return scope.response;
   const { tenantId, userId } = scope.scope;
@@ -58,6 +61,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 
 /** Deletes one of the caller's own saved searches. Scoped by tenantId + userId, not id alone. */
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const foreignRefusal = refuseForeignOrigin(_req);
+  if (foreignRefusal) return foreignRefusal;
   const scope = await requireTenantApi({ write: true });
   if (!scope.ok) return scope.response;
   const { tenantId, userId } = scope.scope;

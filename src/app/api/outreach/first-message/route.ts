@@ -12,6 +12,7 @@ import { readFirstMessageSendEnabled } from '@/lib/email/first-message-send-sett
 import { smtpMailer } from '@/lib/email/mailer';
 import { assertModuleWrite, ModuleAccessError } from '@/lib/modules/access';
 import { requireTenantApi } from '@/lib/tenant';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 /**
  * NG-97 — POST /api/outreach/first-message: sends ONE approved first message to ONE candidate
@@ -25,6 +26,8 @@ import { requireTenantApi } from '@/lib/tenant';
  */
 
 export async function POST(req: Request) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   const scope = await requireTenantApi({ write: true });
   if (!scope.ok) return scope.response;
   const { tenantId, userId, role } = scope.scope;

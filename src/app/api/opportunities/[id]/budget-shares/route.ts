@@ -9,6 +9,7 @@ import {
   saveBudgetShare,
 } from '@/lib/gates/readiness-records';
 import { isPresentId } from '@/lib/required-id';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 /**
  * The budget share range of each seat of one opportunity (NG-34, spec §12 G1).
@@ -40,6 +41,8 @@ export async function GET(_req: Request, { params }: Params) {
 }
 
 export async function PUT(req: Request, { params }: Params) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   const gate = await gateRecords('manage_workspaces', 'write');
   if (!gate.ok) return gate.response;
   const closed = await moduleWriteRefusal('M8');

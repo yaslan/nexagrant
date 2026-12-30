@@ -10,6 +10,7 @@ import { getAnalysis, saveDocument } from '@/modules/m17/server/analyses';
 import { extractInterregDocument, InterregExtractError } from '@/modules/m17/server/extract';
 import { gateInterreg, refuse } from '@/modules/m17/server/gate';
 import { acceptsUpload } from '@/modules/m17/server/status';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 /**
  * Upload the call guide (`kind=call`) or the project file (`kind=project`) of an
@@ -57,6 +58,8 @@ const STATUS_OF: Record<string, 400 | 413 | 415 | 422> = {
 };
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   // Gates first: a refused request must not read or parse a byte of the body.
   const gate = await gateInterreg('write');
   if (!gate.ok) return gate.response;

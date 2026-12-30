@@ -10,6 +10,7 @@ import {
   saveSeatReadiness,
 } from '@/lib/gates/readiness-records';
 import { isPresentId } from '@/lib/required-id';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 /**
  * An organisation's G0/G1 readiness: PIC present or missing, EU Login, LEAR (NG-34).
@@ -41,6 +42,8 @@ export async function GET(req: Request) {
 }
 
 export async function PUT(req: Request) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   const seatId = seatIdOf(req);
   const gate = await gateRecords(seatId === null ? 'manage_users' : 'manage_workspaces', 'write');
   if (!gate.ok) return gate.response;

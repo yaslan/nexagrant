@@ -27,6 +27,7 @@ import { contactSubjectHashKey, emailOptOutSecret } from '@/lib/env';
 import { recordAlert } from '@/lib/observability/system-alert';
 import { appUrl } from '@/lib/app-url';
 import { FORBIDDEN_ROLE_DIGEST } from '@/lib/forbidden-role';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 /**
  * Invites a user into the caller's own tenant.
@@ -72,6 +73,8 @@ const UNPARSABLE_BODY = Symbol('unparsable-body');
 const CAN_INVITE = new Set(['TENANT_OWNER', 'TENANT_ADMIN']);
 
 export async function POST(req: Request) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   try {
     const scope = await requireTenantApi({ write: true });
     if (!scope.ok) return scope.response;

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { internalError } from '@/lib/api-error';
 import { exportUserData } from '@/actions/user/export-data';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 /**
  * POST /api/user/export-data — alias of `/api/user/export`.
@@ -10,7 +11,9 @@ import { exportUserData } from '@/actions/user/export-data';
  * opportunities, efforts and AI logs to any member who called it; a data
  * subject export must be scoped to the subject alone.
  */
-export async function POST() {
+export async function POST(req: Request) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   const result = await exportUserData();
 
   if (!result.success || !result.data) {

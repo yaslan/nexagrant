@@ -24,8 +24,11 @@ import {
   putObjectBytes,
   tenantObjectKeyOf,
 } from '@/lib/storage';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 export async function PUT(req: Request) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   if (hasObjectStore || env.NODE_ENV === 'production') {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }

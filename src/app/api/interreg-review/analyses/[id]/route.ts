@@ -4,6 +4,7 @@ import { internalError } from '@/lib/api-error';
 import { isPresentId } from '@/lib/required-id';
 import { deleteAnalysis, getAnalysis } from '@/modules/m17/server/analyses';
 import { gateInterreg, refuse } from '@/modules/m17/server/gate';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 /**
  * One of the caller's M17 analyses (FO-186).
@@ -33,6 +34,8 @@ export async function GET(_req: Request, { params }: Params) {
 }
 
 export async function DELETE(_req: Request, { params }: Params) {
+  const foreignRefusal = refuseForeignOrigin(_req);
+  if (foreignRefusal) return foreignRefusal;
   const gate = await gateInterreg('write');
   if (!gate.ok) return gate.response;
   const { id } = await params;

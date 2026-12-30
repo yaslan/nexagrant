@@ -5,6 +5,7 @@ import { internalError } from '@/lib/api-error';
 import { isPresentId } from '@/lib/required-id';
 import { runEvaluation } from '@/modules/m17/server/evaluate';
 import { gateInterreg, refuse } from '@/modules/m17/server/gate';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 /**
  * Runs the M17 pre-assessment of one of the caller's analyses (FO-188) — the
@@ -24,6 +25,8 @@ type Params = { params: Promise<{ id: string }> };
 export const maxDuration = 300;
 
 export async function POST(_req: Request, { params }: Params) {
+  const foreignRefusal = refuseForeignOrigin(_req);
+  if (foreignRefusal) return foreignRefusal;
   const gate = await gateInterreg('write');
   if (!gate.ok) return gate.response;
   const { id } = await params;

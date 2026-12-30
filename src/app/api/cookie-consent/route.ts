@@ -5,6 +5,7 @@ import { recordCookieConsent } from '@/lib/cookie-consent-record';
 import { ReportLimiter } from '@/lib/csp-report';
 import { clientIpFrom, ipBucket } from '@/lib/leads/public-lead';
 import { readCappedBytes } from '@/lib/read-capped';
+import { refuseForeignOrigin } from '@/lib/request-origin';
 
 /**
  * NG-9 — POST /api/cookie-consent. Public, no session: the cookie banner records a saved
@@ -38,6 +39,8 @@ function parseJson(bytes: Uint8Array): unknown {
 }
 
 export async function POST(req: NextRequest) {
+  const foreignRefusal = refuseForeignOrigin(req);
+  if (foreignRefusal) return foreignRefusal;
   const declared = Number(req.headers.get('content-length') ?? '0');
   if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
     return NextResponse.json({ error: 'too_large' }, { status: 413 });
