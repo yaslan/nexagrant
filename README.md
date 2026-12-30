@@ -142,6 +142,17 @@ pnpm jobs:enqueue -- agency-monthly-report --period 2026-11   # bir işi elle ku
 - `JOBS_CRON_ENABLED` boşsa üretim dışında açıktır; `false` cron'ları kapatır, elle eklenenler yine koşar.
 - Aynı veritabanına birden çok işçi bağlanabilir; her cron tıkı yine bir kez koşar.
 - Bazı işlerin doğrudan betiği de var: `pnpm jobs:k1`, `pnpm jobs:k2 -- --month 2026-09`, `pnpm jobs:partner-search`.
+- Eurostars kaynağı engelli olduğunda (NG-652) çağrılar elle girilir: resmî duyurudan `callNumber`, `deadlineAt` (saat ve Brüksel'in o günkü ofsetiyle, örn. kışın `2027-03-04T14:00:00+01:00`), isteğe bağlı `opensAt` (açılış; verilmezse açılış tarihi uydurulmaz ve durum açık sayılır) ve `sourceUrl` (https) ile bir JSON dizisi hazırlayın.
+  - Varsayılan koşu deneme koşusudur: `pnpm jobs:eurostars-manual -- --file scripts/eurostars-manual.example.json`. Hedef `host:port/db` olarak basılır (parola ve kullanıcı adı basılmaz), kayıtlar UTC ve Brüksel saatiyle gösterilir, hiçbir şey yazılmaz.
+  - Yazmak için `--apply` eklenir. Her hedefte `--confirm-db` ekrana basılan tam `host:port/db` değeri olmalıdır (örn. `--confirm-db 127.0.0.1:5432/fabrika`); eksik ya da yanlışsa yazmadan çıkış 2. Tek istisna veritabanı adı `fabrika_test` ile başlayan test veritabanıdır. `127.0.0.1` / `localhost` hedefi "loopback" olarak etiketlenir: bu bir SSH tüneli ya da sunucunun kendisi olabilir, yerel makine olduğu anlamına gelmez.
+  - Bilinmeyen bayrak (örn. `--dryrun`) hiçbir şey yazmadan çıkış kodu 2 ile durur.
+  - Doğrulama aşamasında bir hata varsa (hatalı alan, takvimde olmayan gün, Brüksel'le uyuşmayan ofset, aynı `callNumber` iki kez) dosyanın tamamı reddedilir ve hiçbir şey yazılmaz (çıkış 1).
+  - Veritabanına yazma kayıt kayıt yapılır, tek işlem değildir: yazma sırasında hata olursa önce yazılan kayıtlar kalır, betik çıkış 1 ile hangi çağrıların yazılamadığını (`yazılamadı / kısmen yazıldı`) basar. Aynı dosyayı yeniden koşmak güvenlidir (idempotent).
+  - Elle giriş, süren Eurostars 403 uyarılarını kapatmaz; kaynak yanıt verene kadar uyarılar açık kalır.
+  - Kaynak kazıyıcısı yalnız günü bilir ve saati 17:00Z yazar. Elle girilmiş bir son tarih korunur: kazıma aynı Brüksel gününü veriyorsa elle kayıt ve resmî bağlantı kalır; farklı bir gün ya da tarih çözülemezse (ay adı tanınmıyorsa) kayıt ezilmez, `k1:eurostars-manual-conflict` uyarısı açılır. Uyarının mesajı ne yapılacağını söyler: resmî duyuruyu kontrol edin; elle kayıt yanlışsa betiği düzeltilmiş dosyayla yeniden koşun. Tarihler uyuştuğunda uyarı kendiliğinden kapanır.
+  - Durum açılış ve son tarihten yeniden hesaplanır: açılış geçince `OPEN`, son tarih geçince `CLOSED`. Açılış günü ile kazıma arasında bir gecikme olursa, açılış günü betiği ya da `pnpm jobs:k1` bir kez daha koşmak durumu günceller.
+  - Bilinen sınır (NG-652 Ö-1b): elle girilen saat tam `17:00Z` ise (kışın `18:00`, yazın `19:00` Brüksel) betik bunu uyarır; bu saat kazıma değerinden ayırt edilemez. Kaynak geri gelirse böyle bir kayıt ezilebilir; gerçek saati resmî duyuruda doğrulayın.
+  - Betik çıktısında (kendi satırları, yazıcı ve Prisma hata dökümleri dahil) veritabanı kullanıcı adı ve parola `***` ile değiştirilir. Parolası kodlanmamış bir adres (`/ ? #` içeren) reddedilir; parolayı yüzde-kodlayın.
 
 ### Elle kurulmuş fabrika-postgres'i compose'a devretme
 

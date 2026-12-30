@@ -14,6 +14,7 @@ import {
   EUROSTARS_CALL_PATTERNS,
   EUROSTARS_CARD_PATTERN,
   EurostarsTopicSchema,
+  type ManualEurostarsCall,
   parseLongDate,
   type EurostarsTopic,
 } from './schemas/eurostars';
@@ -80,17 +81,39 @@ export class EurostarsAdapter {
     return [...byIdentifier.values()];
   }
 
+  /**
+   * Manual entry path (NG-652, option E): one call copied by hand from an
+   * official notice. Same normalisation as a scraped call, so the K1 upsert and
+   * the status rule (CLOSED once the deadline has passed) stay in one place.
+   * Returns null when the entry fails the schema — the caller reports it.
+   */
+  topicFromManualCall(entry: ManualEurostarsCall, now: Date = new Date()): EurostarsTopic | null {
+    const identifier = `EUROSTARS-CALL-${entry.callNumber}`;
+    return this.buildTopic({
+      identifier,
+      deadlineAt: new Date(entry.deadlineAt).toISOString(),
+      now,
+      sourceUrl: entry.sourceUrl,
+      opensAt: entry.opensAt ? new Date(entry.opensAt).toISOString() : null,
+    });
+  }
+
   private buildTopic(args: {
     identifier: string;
     deadlineAt: string | null;
     now: Date;
     html?: string;
+    sourceUrl?: string;
+    /** Manual entries only: the opening instant, or null when the notice does not give one. */
+    opensAt?: string | null;
   }): EurostarsTopic | null {
-    const { identifier, deadlineAt, now, html } = args;
+    const { identifier, deadlineAt, now, html, sourceUrl, opensAt = null } = args;
 
     let status: 'FORTHCOMING' | 'OPEN' | 'CLOSED' = 'OPEN';
     if (deadlineAt) {
-      status = new Date(deadlineAt).getTime() < now.getTime() ? 'CLOSED' : 'OPEN';
+      if (new Date(deadlineAt).getTime() < now.getTime()) status = 'CLOSED';
+      else if (opensAt && new Date(opensAt).getTime() > now.getTime()) status = 'FORTHCOMING';
+      else status = 'OPEN';
     } else if (html) {
       const statusMatch = html.match(
         new RegExp(`${identifier.replace(/[-\s]/g, '[-\\s]')}[^]*?(?:open|closed|forthcoming)`, 'i')
@@ -117,7 +140,7 @@ export class EurostarsAdapter {
       isTwoStage: false,
       deadlines,
       nextDeadlineAt: deadlineAt,
-      plannedOpeningDate: null,
+      plannedOpeningDate: opensAt,
       ageInDays: computeAgeInDays(null, now),
       eligibility: {
         ...OPEN_ELIGIBILITY,
@@ -127,7 +150,7 @@ export class EurostarsAdapter {
       keywords: ['research', 'innovation', 'eurostars', 'eureka', 'sme'],
       description:
         'Eurostars supports transnational R&D projects driven by SMEs in cooperation with research organisations',
-      sourceUrl: this.callsUrl,
+      sourceUrl: sourceUrl ?? this.callsUrl,
     });
 
     if (!parsed.success) {

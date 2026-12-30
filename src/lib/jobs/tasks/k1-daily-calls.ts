@@ -8,6 +8,7 @@ import { TubitakAdapter } from '@/lib/adapters/tubitak';
 import type { AdapterResult, BaseTopic } from '@/lib/adapters/schemas/common';
 import { K1_FETCH_RETRY } from '@/lib/adapters/fetch-retry';
 import { ALERT_DEDUPE_KEY_KEY, recordAlert, resolveAlerts } from '@/lib/observability/system-alert';
+import { isScrapedDayOnlyInstant } from '@/lib/adapters/schemas/eurostars';
 import { enqueueJob } from '../enqueue';
 import {
   TOPIC_CHANGE_SELECT,
@@ -148,6 +149,74 @@ export const k1DailyCallsTask = defineJob('k1-daily-calls', async ({ helpers }):
   });
 });
 
+/** Brussels calendar day (`YYYY-MM-DD`) of an instant: the day a call's deadline falls on. */
+const BRUSSELS_DAY = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/Brussels',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+type EurostarsGuard =
+  | { kind: 'write'; topic: BaseTopic; agreed: boolean }
+  | { kind: 'conflict'; manualAt: string; scrapedAt: string | null };
+
+/**
+ * NG-652 Ö-1 / Ö-2. The Eurostars scraper knows only the day of a deadline and writes it as 17:00 UTC.
+ * A timed deadline already stored for the same call (the operator's manual entry, or any timed value)
+ * must not be overwritten by that placeholder: the stored deadline and its official link are kept.
+ * A scrape that names a DIFFERENT day, or no day at all (Ö-1a: an unparsed month name), is not written
+ * either; the stored entry is kept and the caller raises a warning, so a human decides. When the day
+ * agrees, the warning closes (`agreed`). The status is recomputed from the stored opening and deadline
+ * (Ö-2a), so a call that opened, or closed, after a manual entry changes state. A call with no timed
+ * value is updated as before.
+ */
+async function eurostarsManualGuard(incoming: BaseTopic, now: Date): Promise<EurostarsGuard> {
+  const passthrough: EurostarsGuard = { kind: 'write', topic: incoming, agreed: false };
+  if (!incoming.identifier.startsWith('EUROSTARS-CALL-')) return passthrough;
+  // A scrape with a real (not day-only) deadline is not the placeholder: write it as before.
+  if (incoming.nextDeadlineAt && !isScrapedDayOnlyInstant(incoming.nextDeadlineAt)) return passthrough;
+
+  const existing = await prisma.topic.findUnique({
+    where: { identifier: incoming.identifier },
+    select: { status: true, deadlines: true, nextDeadlineAt: true, sourceUrl: true },
+  });
+  if (!existing?.nextDeadlineAt) return passthrough;
+  const storedAt = existing.nextDeadlineAt.toISOString();
+  if (isScrapedDayOnlyInstant(storedAt)) return passthrough;
+
+  if (
+    !incoming.nextDeadlineAt ||
+    BRUSSELS_DAY.format(existing.nextDeadlineAt) !== BRUSSELS_DAY.format(new Date(incoming.nextDeadlineAt))
+  ) {
+    return { kind: 'conflict', manualAt: storedAt, scrapedAt: incoming.nextDeadlineAt ?? null };
+  }
+
+  const call = await prisma.call.findUnique({
+    where: { callIdentifier: incoming.identifier },
+    select: { openDate: true },
+  });
+  const openAt = call?.openDate ?? null;
+  const passed = existing.nextDeadlineAt.getTime() < now.getTime();
+  const status: BaseTopic['status'] = passed
+    ? 'CLOSED'
+    : openAt && openAt.getTime() > now.getTime()
+      ? 'FORTHCOMING'
+      : 'OPEN';
+  return {
+    kind: 'write',
+    agreed: true,
+    topic: {
+      ...incoming,
+      deadlines: existing.deadlines as unknown as BaseTopic['deadlines'],
+      nextDeadlineAt: storedAt,
+      plannedOpeningDate: openAt ? openAt.toISOString() : null,
+      sourceUrl: existing.sourceUrl ?? undefined,
+      status,
+    },
+  };
+}
+
 /**
  * Normalize + persist the topics an adapter run produced.
  *
@@ -157,7 +226,13 @@ export const k1DailyCallsTask = defineJob('k1-daily-calls', async ({ helpers }):
  */
 export async function syncK1Topics(
   sources: AdapterResult<BaseTopic>[],
-  options: { scheduledSince?: ScheduledSince } = {}
+  options: {
+    scheduledSince?: ScheduledSince;
+    /** Default true. A manual entry passes false: it must not close the open alerts of a failing source (NG-652 B-4). */
+    resolveSourceAlerts?: boolean;
+    /** Manual entry only: writes the topics as given, without the scraper's day-only guard (NG-652 Ö-1). */
+    fromManualEntry?: boolean;
+  } = {}
 ): Promise<K1DailyCallsOutput> {
   const { topics: allTopics, duplicateIdentifiers } = dedupeByIdentifier(
     sources.flatMap((s) => s.topics)
@@ -206,7 +281,8 @@ export async function syncK1Topics(
 
   // NG-639: a source that answered closes its own open failure alerts, the job's and the
   // adapter's. Another source's failure, a schema drift or a duplicate alert stays open.
-  for (const s of sources.filter((s) => s.status === 'ok')) {
+  const answeringSources = options.resolveSourceAlerts === false ? [] : sources.filter((s) => s.status === 'ok');
+  for (const s of answeringSources) {
     await resolveAlerts({
       source: 'k1_daily_calls',
       meta: { [ALERT_DEDUPE_KEY_KEY]: `k1:source-failed:${s.source}` },
@@ -217,8 +293,20 @@ export async function syncK1Topics(
     });
   }
 
-  for (const t of allTopics) {
+  // NG-652 Ö-1: calls whose scraped deadline names a different day than the stored manual entry.
+  const manualConflicts: Array<{ identifier: string; manualAt: string; scrapedAt: string | null }> = [];
+  const manualAgreed: string[] = [];
+  for (const incoming of allTopics) {
     try {
+      const guard: EurostarsGuard = options.fromManualEntry
+        ? { kind: 'write', topic: incoming, agreed: false }
+        : await eurostarsManualGuard(incoming, new Date());
+      if (guard.kind === 'conflict') {
+        manualConflicts.push({ identifier: incoming.identifier, manualAt: guard.manualAt, scrapedAt: guard.scrapedAt });
+        continue;
+      }
+      if (guard.agreed) manualAgreed.push(incoming.identifier);
+      const t = guard.topic;
       const callId = extractCallIdentifier(t);
       const programmeId = getProgrammeIdFromTopic(callId);
       const source =
@@ -319,8 +407,8 @@ export async function syncK1Topics(
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      logger.error(`Failed to upsert topic ${t.identifier}:`, error);
-      errors.push({ identifier: t.identifier, message: msg });
+      logger.error(`Failed to upsert topic ${incoming.identifier}:`, error);
+      errors.push({ identifier: incoming.identifier, message: msg });
     }
   }
 
@@ -328,6 +416,27 @@ export async function syncK1Topics(
   const callChanges = await carryCallChanges(changeEvents, 'k1_daily_calls', undefined, {
     scheduledSince: options.scheduledSince,
   });
+
+  // One open warning per call: the stored manual entry stays, a human resolves which day is right.
+  for (const c of manualConflicts) {
+    await recordAlert({
+      level: 'warn',
+      source: 'k1_daily_calls',
+      message:
+        `Eurostars ${c.identifier}: kaynak tarihi (${c.scrapedAt ?? 'yok, ay adı çözülemedi'}) elle girilen kayıttan (${c.manualAt}) farklı; elle kayıt korunuyor. ` +
+        'Resmî duyuruyu kontrol edin: doğruysa elle kaydı düzeltin (pnpm jobs:eurostars-manual -- --file <dosya> --apply --confirm-db <host:port/db>), ' +
+        'değilse bu uyarı kalır. Tarihler uyuştuğunda uyarı kendiliğinden kapanır.',
+      meta: { identifier: c.identifier, manualAt: c.manualAt, scrapedAt: c.scrapedAt },
+      dedupeKey: `k1:eurostars-manual-conflict:${c.identifier}`,
+    });
+  }
+  // Ö-1c: the scrape now names the same day as the stored entry, so its conflict warning closes.
+  for (const identifier of manualAgreed) {
+    await resolveAlerts({
+      source: 'k1_daily_calls',
+      meta: { [ALERT_DEDUPE_KEY_KEY]: `k1:eurostars-manual-conflict:${identifier}` },
+    });
+  }
 
   const drift = sources.flatMap((s) => s.schemaDrift);
   if (drift.length > 0) {
