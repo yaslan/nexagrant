@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import * as ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { EMAIL_TOKEN_EXEMPT, expectedAppOrigin, refuseForeignOrigin } from './request-origin';
+import { EMAIL_TOKEN_EXEMPT, expectedAppOrigin, isExemptPath, refuseForeignOrigin } from './request-origin';
 
 // NG-659 (B-2): the origin guard lives at the top of each write handler, not in src/proxy.ts.
 // This test audits EACH exported write handler (POST/PUT/PATCH/DELETE) with the TypeScript AST:
@@ -15,7 +15,9 @@ const API_ROOT = join(process.cwd(), 'src', 'app', 'api');
 const WRITE_NAMES: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const GUARD_MODULE = '@/lib/request-origin';
 const GUARD_EXPORT = 'refuseForeignOrigin';
-const EXEMPT = [`${sep}auth${sep}`, `${sep}webhooks${sep}`, `${sep}csp-report${sep}`];
+
+/** A plain function: its own parameters and block body. */
+type PlainFn = { params: ts.NodeArray<ts.ParameterDeclaration>; body: ts.Block };
 
 /** One exported write name in a file. `problem` is null when the guard is correct. */
 type ExportedWrite = { name: string; problem: string | null };
@@ -38,19 +40,24 @@ function guardLocalName(sf: ts.SourceFile): string | null {
   return null;
 }
 
-/** Block body of a plain function (declaration or expression); null for anything else. */
-function plainFunctionBody(expr: ts.Expression): ts.Block | null {
-  if ((ts.isArrowFunction(expr) || ts.isFunctionExpression(expr)) && ts.isBlock(expr.body)) return expr.body;
+/** A plain function (arrow or function expression) with a block body; null for anything else. */
+function plainFunction(expr: ts.Expression): PlainFn | null {
+  if ((ts.isArrowFunction(expr) || ts.isFunctionExpression(expr)) && ts.isBlock(expr.body)) {
+    return { params: expr.parameters, body: expr.body };
+  }
   return null;
 }
 
 /**
- * Null when the body starts with `const x = refuseForeignOrigin(req); if (x) return x;`;
- * otherwise the first thing that is wrong.
+ * Null when the body starts with `const x = refuseForeignOrigin(<own first param>); if (x) return x;`;
+ * otherwise the first thing that is wrong. The guard's argument must be the handler's OWN first
+ * parameter (B-2): a module-level `req`, a parameterless handler, or any other object is refused.
  */
-function guardProblem(body: ts.Block, guard: string | null): string | null {
+function guardProblem(fn: PlainFn, guard: string | null): string | null {
   if (guard === null) return 'refuseForeignOrigin is not imported from @/lib/request-origin';
-  const [first, second] = body.statements;
+  const own = fn.params[0]?.name;
+  if (!own || !ts.isIdentifier(own)) return 'the handler has no request parameter of its own (first parameter)';
+  const [first, second] = fn.body.statements;
   const decl =
     first && ts.isVariableStatement(first) && first.declarationList.declarations.length === 1
       ? first.declarationList.declarations[0]
@@ -61,6 +68,10 @@ function guardProblem(body: ts.Block, guard: string | null): string | null {
   const call = decl.initializer;
   if (!ts.isIdentifier(call.expression) || call.expression.text !== guard || call.arguments.length !== 1) {
     return 'the first statement is not a refuseForeignOrigin(req) call';
+  }
+  const arg = call.arguments[0];
+  if (!arg || !ts.isIdentifier(arg) || arg.text !== own.text) {
+    return `the guard argument is not the handler's own request parameter (${own.text})`;
   }
   if (!second || !ts.isIfStatement(second) || !ts.isIdentifier(second.expression) || second.expression.text !== decl.name.text) {
     return 'the guard result is not checked right after the call';
@@ -80,12 +91,12 @@ export function auditExportedWrites(file: string, text: string): ExportedWrite[]
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const guard = guardLocalName(sf);
   // Top-level functions by name: a function body, or null when the binding is not a plain function.
-  const locals = new Map<string, ts.Block | null>();
+  const locals = new Map<string, PlainFn | null>();
   for (const st of sf.statements) {
-    if (ts.isFunctionDeclaration(st) && st.name) locals.set(st.name.text, st.body ?? null);
+    if (ts.isFunctionDeclaration(st) && st.name) locals.set(st.name.text, st.body ? { params: st.parameters, body: st.body } : null);
     if (ts.isVariableStatement(st)) {
       for (const d of st.declarationList.declarations) {
-        if (ts.isIdentifier(d.name)) locals.set(d.name.text, d.initializer ? plainFunctionBody(d.initializer) : null);
+        if (ts.isIdentifier(d.name)) locals.set(d.name.text, d.initializer ? plainFunction(d.initializer) : null);
       }
     }
   }
@@ -93,12 +104,12 @@ export function auditExportedWrites(file: string, text: string): ExportedWrite[]
   const UNRECOGNISED = 'unrecognised export form: not a plain function with a block body';
   for (const st of sf.statements) {
     if (ts.isFunctionDeclaration(st) && isExported(st) && st.name && WRITE_NAMES.has(st.name.text)) {
-      out.push({ name: st.name.text, problem: st.body ? guardProblem(st.body, guard) : UNRECOGNISED });
+      out.push({ name: st.name.text, problem: st.body ? guardProblem({ params: st.parameters, body: st.body }, guard) : UNRECOGNISED });
     } else if (ts.isVariableStatement(st) && isExported(st)) {
       for (const d of st.declarationList.declarations) {
         if (!ts.isIdentifier(d.name) || !WRITE_NAMES.has(d.name.text)) continue;
-        const body = d.initializer ? plainFunctionBody(d.initializer) : null;
-        out.push({ name: d.name.text, problem: body ? guardProblem(body, guard) : UNRECOGNISED });
+        const fn = d.initializer ? plainFunction(d.initializer) : null;
+        out.push({ name: d.name.text, problem: fn ? guardProblem(fn, guard) : UNRECOGNISED });
       }
     } else if (ts.isExportDeclaration(st) && !st.isTypeOnly) {
       if (st.moduleSpecifier) {
@@ -239,6 +250,36 @@ export async function POST(req: Request) {
   it('refuses an expression-bodied handler (no block to check)', () => {
     expect(summary(`${IMPORT}export const DELETE = async (req: Request) => new Response('ok');`)).toEqual([['DELETE', false]]);
   });
+
+  // NG-659 B-2: the guard's argument must be the handler's own first parameter.
+  it('refuses a guard fed a foreign request object (not the handler parameter)', () => {
+    const src = `${IMPORT}const other = new Request('http://x/');
+export async function POST(req: Request) {
+  const refused = refuseForeignOrigin(other);
+  if (refused) return refused;
+  return new Response('ok');
+}`;
+    expect(summary(src)).toEqual([['POST', false]]);
+  });
+
+  it('refuses a guard fed a module-level req when the handler takes no parameter', () => {
+    const src = `${IMPORT}const req = new Request('http://x/');
+export async function POST() {
+  const refused = refuseForeignOrigin(req);
+  if (refused) return refused;
+  return new Response('ok');
+}`;
+    expect(summary(src)).toEqual([['POST', false]]);
+  });
+
+  it('passes a handler whose own first parameter is named _req', () => {
+    const src = `${IMPORT}export async function POST(_req: Request) {
+  const refused = refuseForeignOrigin(_req);
+  if (refused) return refused;
+  return new Response('ok');
+}`;
+    expect(summary(src)).toEqual([['POST', true]]);
+  });
 });
 
 const writeRoutes = routeFiles(API_ROOT)
@@ -267,7 +308,8 @@ describe('origin guard covers every session write route (NG-659)', () => {
   });
 
   for (const route of writeRoutes) {
-    const exempt = EMAIL_TOKEN_EXEMPT.has(route.path) || EXEMPT.some((part) => route.file.includes(part));
+    // Same rule as the runtime guard (B-1): the path decides, never the file's location on disk.
+    const exempt = isExemptPath(route.path);
     if (exempt) {
       it(`${route.rel} is exempt (own auth, signature or no browser)`, () => {
         expect(route.text).not.toContain('refuseForeignOrigin(');

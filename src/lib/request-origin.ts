@@ -63,11 +63,20 @@ export const EMAIL_TOKEN_EXEMPT: ReadonlyMap<string, string> = new Map([
   ['/api/email/resubscribe', 'signed resubscribe token (t) from the lift link'],
 ]);
 
+/**
+ * True when the request path is exempt from the guard (own auth, signed webhooks, CSP reports,
+ * the two signed-token routes). The one place this decision lives: the runtime check below and
+ * the route audit in request-origin-coverage.test.ts both call it, on the request pathname.
+ */
+export function isExemptPath(pathname: string): boolean {
+  if (EXEMPT_EXACT.has(pathname) || EMAIL_TOKEN_EXEMPT.has(pathname)) return true;
+  return EXEMPT_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
+
 export function isOriginCheckedRequest(method: string, pathname: string): boolean {
   if (!ORIGIN_CHECKED_METHODS.has(method.toUpperCase())) return false;
   if (!(pathname === '/api' || pathname.startsWith('/api/'))) return false;
-  if (EXEMPT_EXACT.has(pathname) || EMAIL_TOKEN_EXEMPT.has(pathname)) return false;
-  return !EXEMPT_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+  return !isExemptPath(pathname);
 }
 
 /** The app's own origin as a browser sends it (scheme, host, port). */
