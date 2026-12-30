@@ -2451,6 +2451,7 @@
       "partnerRequired": "Enter the partner or organisation name before you generate a brief.",
       "failed": "The brief could not be generated. What you typed is still in the form — check your connection and try again. Tell your administrator if this keeps happening.",
       "notSaved": "The brief was written but could not be saved, so it is not in the list. What you typed is still in the form — please try again.",
+      "inProgress": "A brief for this meeting is already being written. Wait for it to finish, then try again.",
       "retry": "Try again",
       "generating": "Preparing AI Brief...",
       "submit": "Generate AI Brief"

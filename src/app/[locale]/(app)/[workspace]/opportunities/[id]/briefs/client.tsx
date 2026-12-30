@@ -119,6 +119,19 @@ const dateToUTC = (dateStr: string, timeStr: string): Date => {
   return new Date(local.getTime());
 };
 
+/**
+ * NG-679: a client key per request, unique across users and clicks (two users in one tenant can click in
+ * the same millisecond). `crypto.randomUUID` exists only in a secure context (https or localhost); on a
+ * plain-http LAN address `getRandomValues` is still there, so it is the fallback.
+ */
+const newInteractionId = (): string => {
+  const c = globalThis.crypto;
+  if (typeof c.randomUUID === 'function') return `int-${c.randomUUID()}`;
+  const bytes = new Uint8Array(16);
+  c.getRandomValues(bytes);
+  return `int-${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+};
+
 export function MeetingBriefsClient({
   opportunityId,
   locale,
@@ -220,7 +233,7 @@ export function MeetingBriefsClient({
 
     setIsGenerating(true);
     try {
-      const interactionId = `int-${Date.now()}`;
+      const interactionId = newInteractionId();
       const meetingScheduledAt = schedule.scheduledAt;
 
       const res = await generateMeetingBrief({
@@ -231,6 +244,12 @@ export function MeetingBriefsClient({
         meetingScheduledTz: 'Europe/Brussels',
         opportunityId,
       });
+
+      if (!res.success && res.error === 'REQUEST_IN_PROGRESS') {
+        // Another request with the same key is still writing its brief: nothing was paid for here.
+        setGenerateError(t('generate.inProgress'));
+        return;
+      }
 
       if (!res.brief) {
         // "Succeeded" with nothing to show: the action reports this when the

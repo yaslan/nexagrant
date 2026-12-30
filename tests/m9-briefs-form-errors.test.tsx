@@ -320,3 +320,42 @@ describe('TASK-MTQURC2H4E0WF — brief generation never fails in silence', () =>
     consoleError.mockRestore();
   });
 });
+
+describe('NG-679 — each generate click has its own interaction key', () => {
+  const KEY = /^int-[0-9a-f-]{32,}$/;
+
+  const submitOnce = async () => {
+    generateMeetingBrief.mockResolvedValueOnce({ success: true, brief: null });
+    renderClient();
+    fillName();
+    fireEvent.click(submit());
+    await waitFor(() => expect(generateMeetingBrief).toHaveBeenCalled());
+    const key = generateMeetingBrief.mock.calls.at(-1)![0].interactionId as string;
+    cleanup();
+    return key;
+  };
+
+  it('two requests in the same millisecond get different keys, each with the int- prefix', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    const first = await submitOnce();
+    const second = await submitOnce();
+    now.mockRestore();
+    expect(first).toMatch(KEY);
+    expect(second).toMatch(KEY);
+    expect(second).not.toBe(first);
+  });
+
+  it('without crypto.randomUUID (plain-http origin) the key is still unique and prefixed', async () => {
+    const realCrypto = globalThis.crypto;
+    vi.stubGlobal('crypto', { getRandomValues: realCrypto.getRandomValues.bind(realCrypto) });
+    try {
+      const first = await submitOnce();
+      const second = await submitOnce();
+      expect(first).toMatch(KEY);
+      expect(second).toMatch(KEY);
+      expect(second).not.toBe(first);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
