@@ -7,6 +7,11 @@ import { errorMessage } from '@/lib/errors';
 export interface M18AddonCard {
   status: AddonStatus;
   endsAtLabel: string | null;
+  /**
+   * NG-681: `ending` whose end date is not in the future. The row stays live until Stripe's end
+   * event arrives, so the card must not say "will end" for it.
+   */
+  endsInPast: boolean;
 }
 
 export interface ModulesPageState {
@@ -63,6 +68,7 @@ export async function readModulesPageState(input: ModulesPageReadInput): Promise
     m18Addon = {
       status: addon.status,
       endsAtLabel: addon.endsAt ? addonEndsLabel(addon.endsAt, locale) : null,
+      endsInPast: addon.status === 'ending' && addon.endsAt !== null && addon.endsAt.getTime() <= now.getTime(),
     };
   } catch (err) {
     console.warn(`[ModulesSettings] M18 add-on read failed: ${errorMessage(err)}`);
