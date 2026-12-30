@@ -274,7 +274,8 @@ export async function GET(req: Request) {
           ? null
           : { min: filters.trlMin ?? null, max: filters.trlMax ?? null, includeUnknown: filters.includeUnknownTrl ?? false },
       ideaTrl: filters.ideaTrl ?? null,
-      queriedAt: new Date().toISOString(),
+      // NG-660: the same `now` the deadline rule used, not a second clock reading.
+      queriedAt: now.toISOString(),
       authenticatedTenant: authRes.data.tenantId,
     },
     data: calls,
