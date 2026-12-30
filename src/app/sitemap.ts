@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db';
 import { appUrl } from '@/lib/app-url';
 import { getBlogPosts } from '@/lib/blog';
 import { blogContentShownIn } from '@/lib/blog-shared';
+import { notPastDeadlineWhere } from '@/lib/call-display';
 
 // Hardcoded regions matching src/app/[locale]/(public)/calls/[region]/regions.ts
 const REGIONS: Record<string, { name: string; code: string }> = {
@@ -89,13 +90,16 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     console.error('[sitemap] getBlogPosts failed:', err);
   }
 
-  // 4. Open calls (individual topics) — OPEN status only
+  // 4. Open calls (individual topics) — stored OPEN and deadline not passed (NG-660).
+  // The deadline rule is the shared one in src/lib/call-display.ts (NG-653): a topic
+  // whose deadline has passed is CLOSED for a visitor, so it does not belong here.
   // Query failures are silently skipped to prevent deployment failures when the
   // database is temporarily unavailable. Incomplete sitemap entries are acceptable;
   // search engines will fetch the page anyway if referenced elsewhere.
   try {
+    const now = new Date();
     const openTopics = await prisma.topic.findMany({
-      where: { status: 'OPEN' },
+      where: { status: 'OPEN', ...notPastDeadlineWhere(now) },
       select: { identifier: true, updatedAt: true },
       take: 5000, // Safety limit
     });
