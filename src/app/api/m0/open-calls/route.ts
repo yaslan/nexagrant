@@ -59,14 +59,20 @@ export async function GET(request: NextRequest) {
 
   // NG-667: the place is taken synchronously, before any read of the calls. A full queue is refused here, and the
   // per-minute allowance taken above is given back: the user did nothing wrong.
-  const leavePlace = takePlace();
+  // NG-680: the place is also capped per tenant, so one tenant cannot fill the queue for the others.
+  const { tenantId } = tenant.scope;
+  const leavePlace = takePlace(tenantId);
   if (leavePlace === null) {
     limiter.refund(tenant.scope.userId, at);
     return overloaded();
   }
 
+  // NG-680: a client that goes away while its job waits in the queue gives its place back at once. Only from the
+  // queue on: while the profile and call reads run, the place stays until they end (no database work is left
+  // uncounted). The queued job is skipped when its turn comes (enqueue), so no CPU work is left behind either.
+  const onAbort = (): void => leavePlace();
   try {
-    const profileInput = await loadTenantProfile(tenant.scope.tenantId);
+    const profileInput = await loadTenantProfile(tenantId);
     const gate = profileGate(profileInput);
     if (!gate.ok) return profileRefusal(gate);
 
@@ -75,15 +81,17 @@ export async function GET(request: NextRequest) {
     // NG-664: queued, one call per event-loop turn. No database connection is open while it scores.
     // NG-667: a client that has gone is not scored any further; nothing is sent to it.
     let scored: Awaited<ReturnType<typeof scoreOpenCallsQueued>>;
+    request.signal.addEventListener('abort', onAbort, { once: true });
     try {
       scored = await scoreOpenCallsQueued(gate.profile, calls, now.toISOString(), request.signal);
     } catch (error) {
       if (request.signal.aborted) return new NextResponse(null, { status: 499 });
       throw error;
+    } finally {
+      request.signal.removeEventListener('abort', onAbort);
     }
     const { items, recommendedCount } = scored;
     const page = pageOf(items, paging.page, paging.pageSize);
-    const { tenantId } = tenant.scope;
     const { allowance, opened } = await withTenant(tenantId, (tx) => readEligibilityChecks(tx, tenantId, now));
 
     return NextResponse.json({

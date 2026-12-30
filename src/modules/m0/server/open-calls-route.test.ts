@@ -5,19 +5,54 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
-import { pendingCount, takePlace, MAX_PENDING } from '@/modules/m0/server/scoring-queue';
+import {
+  enqueue,
+  MAX_PENDING,
+  MAX_PENDING_PER_TENANT,
+  pendingCount,
+  takePlace,
+  tenantPendingCount,
+} from '@/modules/m0/server/scoring-queue';
 
 const spies = vi.hoisted(() => ({
   loadOpenCalls: vi.fn(),
   userId: 'u-default',
+  tenantId: 't-1',
+  /** Tenant whose profile read waits on `profileGate` (keeps its place open). */
+  blockTenant: null as string | null,
+  profileGate: null as Promise<void> | null,
 }));
 
 vi.mock('@/lib/tenant', () => ({
   requireTenantApi: async () => ({
     ok: true,
-    scope: { tenantId: 't-1', userId: spies.userId, role: 'MEMBER' },
+    scope: { tenantId: spies.tenantId, userId: spies.userId, role: 'MEMBER' },
   }),
 }));
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+/** Lets pending microtasks and I/O callbacks run (a few macrotask turns). */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 10; i += 1) await new Promise<void>((r) => setImmediate(r));
+}
+
+/** Takes MAX_PENDING places spread over tenants, each at its own cap, so the queue is full. */
+function fillQueue(): Array<() => void> {
+  const held: Array<() => void> = [];
+  for (let i = 0; i < MAX_PENDING; i += 1) {
+    const leave = takePlace(`f-${Math.floor(i / MAX_PENDING_PER_TENANT)}`);
+    if (leave === null) throw new Error(`place ${i} refused`);
+    held.push(leave);
+  }
+  return held;
+}
 
 vi.mock('@/lib/billing/nexagrant/route-gate', () => ({ ngGateResponse: async () => null }));
 
@@ -41,7 +76,10 @@ vi.mock('@/modules/m0/server/http', async (importOriginal) => {
 });
 
 vi.mock('@/modules/m0/server/call-fit-data', () => ({
-  loadTenantProfile: async () => ({}),
+  loadTenantProfile: async (tenantId: string) => {
+    if (spies.blockTenant === tenantId && spies.profileGate) await spies.profileGate;
+    return {};
+  },
   loadOpenCalls: (...args: unknown[]) => spies.loadOpenCalls(...args),
 }));
 
@@ -80,12 +118,14 @@ describe('GET /api/m0/open-calls under the queue bound (NG-667)', () => {
   beforeEach(() => {
     spies.loadOpenCalls.mockReset();
     spies.loadOpenCalls.mockResolvedValue(CALLS);
+    spies.tenantId = 't-1';
+    spies.blockTenant = null;
+    spies.profileGate = null;
   });
 
   it('a full queue answers 503 with Retry-After before the call list is read', async () => {
     spies.userId = 'u-full';
-    const held: Array<() => void> = [];
-    for (let i = 0; i < MAX_PENDING; i += 1) held.push(takePlace()!);
+    const held = fillQueue();
     try {
       const res = await GET(request());
       expect(res.status).toBe(503);
@@ -99,8 +139,7 @@ describe('GET /api/m0/open-calls under the queue bound (NG-667)', () => {
 
   it('the per-minute allowance of a refused request is given back: 30 successful reads still follow one 503', async () => {
     spies.userId = 'u-refund';
-    const held: Array<() => void> = [];
-    for (let i = 0; i < MAX_PENDING; i += 1) held.push(takePlace()!);
+    const held = fillQueue();
     expect((await GET(request())).status).toBe(503);
     held.forEach((leave) => leave());
 
@@ -122,11 +161,85 @@ describe('GET /api/m0/open-calls under the queue bound (NG-667)', () => {
 
   it('after the queue drains, admission works again (a request below the bound is served)', async () => {
     spies.userId = 'u-drain';
-    const held: Array<() => void> = [];
-    for (let i = 0; i < MAX_PENDING; i += 1) held.push(takePlace()!);
+    const held = fillQueue();
     expect((await GET(request())).status).toBe(503);
     held.forEach((leave) => leave());
     expect((await GET(request())).status).toBe(200);
+  });
+
+  it('NG-680 per-tenant: one tenant holding its cap does not turn another tenant away', async () => {
+    // Tenant "a" blocks inside its profile read, so its requests keep their places. It fills its cap (100); the
+    // next request of "a" is refused, and tenant "b" is still served: 400 places shared by many tenants, not one.
+    const gate = deferred();
+    spies.blockTenant = 'a';
+    spies.tenantId = 'a';
+    spies.profileGate = gate.promise;
+    const blocked: Array<Promise<Response>> = [];
+    // One user per request: the per-user allowance (30 a minute) is not what this test measures.
+    for (let i = 0; i < MAX_PENDING_PER_TENANT; i += 1) {
+      spies.userId = `a-user-${i}`;
+      blocked.push(GET(request()));
+    }
+    try {
+      await settle();
+      expect(tenantPendingCount('a')).toBe(MAX_PENDING_PER_TENANT);
+
+      const refusedA = await GET(request());
+      expect(refusedA.status).toBe(503);
+      expect(refusedA.headers.get('Retry-After')).toBe('7');
+
+      spies.tenantId = 'b';
+      spies.userId = 'b-user';
+      const servedB = await GET(request());
+      expect(servedB.status).toBe(200);
+    } finally {
+      gate.resolve();
+      for (const res of await Promise.all(blocked)) expect(res.status).toBe(200);
+      spies.blockTenant = null;
+    }
+    expect(tenantPendingCount('a')).toBe(0);
+  });
+
+  it('NG-680 abort: a client that goes away while its calls are being read keeps its place until the read ends', async () => {
+    const gate = deferred();
+    spies.blockTenant = 'c';
+    spies.tenantId = 'c';
+    spies.userId = 'c-user';
+    spies.profileGate = gate.promise;
+    const before = pendingCount();
+    const controller = new AbortController();
+    const pending = GET(request(controller.signal));
+    await settle();
+    controller.abort();
+    await settle();
+    expect(pendingCount()).toBe(before + 1);
+    gate.resolve();
+    expect((await pending).status).toBe(499);
+    expect(pendingCount()).toBe(before);
+  });
+
+  it('NG-680 abort: a client that goes away while its job waits in the queue gives its place back at once', async () => {
+    const queueGate = deferred();
+    const blocker = enqueue(() => queueGate.promise);
+    spies.blockTenant = null;
+    spies.tenantId = 'd';
+    spies.userId = 'd-user';
+    const before = pendingCount();
+    const controller = new AbortController();
+    try {
+      const pending = GET(request(controller.signal));
+      await settle();
+      expect(pendingCount()).toBe(before + 1);
+      controller.abort();
+      await settle();
+      expect(pendingCount()).toBe(before);
+      queueGate.resolve();
+      await blocker;
+      expect((await pending).status).toBe(499);
+    } finally {
+      queueGate.resolve();
+      await blocker;
+    }
   });
 
   it('a client that has gone away gets no scored body (499) and its place is given back', async () => {
