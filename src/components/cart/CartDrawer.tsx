@@ -8,10 +8,19 @@ import { useCart } from './CartContext';
 import { formatMoney } from '@/lib/money';
 import { getPublicRoute } from '@/lib/routes';
 import { errorMessage as toErrorMessage } from '@/lib/errors';
+import { NO_DISCOUNT_TIER } from '@/lib/billing/catalog';
 
 interface CartDrawerProps {
   locale?: string;
   workspace?: string;
+}
+
+/**
+ * NG-662: a campaign line is shown only when a discount applies. With no campaign the server answers the
+ * "NONE" tier at 0%; that is list price, so no line. Display only: the amounts come from the server as before.
+ */
+function hasCampaign<T extends { code: string; percentOff: number }>(tier: T | undefined): tier is T {
+  return tier !== undefined && tier.percentOff > 0 && tier.code !== NO_DISCOUNT_TIER.code;
 }
 
 /** The amounts checkout answered with — the figures actually being charged. */
@@ -178,7 +187,8 @@ export function CartDrawer({ locale = 'tr', workspace = 'default' }: CartDrawerP
 
               {/* Items List Scroll Area */}
               <div className="flex-1 overflow-y-auto p-5 space-y-4">
-                {/* Active campaign — shown, never chosen here. */}
+                {/* Active campaign — shown, never chosen here. Hidden when none runs (NG-662). */}
+                {hasCampaign(activeTier) && (
                 <div className="bg-ground border border-accent/30 rounded-xl p-3.5 text-xs font-mono space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-muted flex items-center gap-1">
@@ -191,6 +201,7 @@ export function CartDrawer({ locale = 'tr', workspace = 'default' }: CartDrawerP
                   </div>
                   <p className="text-[10px] text-muted leading-snug">{t('tierIsServerSide')}</p>
                 </div>
+                )}
 
                 {lines.length === 0 ? (
                   <div className="text-center py-16 text-muted space-y-3">
@@ -289,10 +300,13 @@ export function CartDrawer({ locale = 'tr', workspace = 'default' }: CartDrawerP
                       <span>{measured ? money(subtotalMinor) : '—'}</span>
                     </div>
 
-                    <div className="flex justify-between text-amber-500 dark:text-amber-400 font-bold">
-                      <span>{t('tierDiscount', { code: activeTier.code })}</span>
-                      <span>{measured ? `-${money(discountMinor)}` : '—'}</span>
-                    </div>
+                    {/* NG-662: no campaign, no discount row (the raw code "NONE" and a "-0" amount never reach the visitor). */}
+                    {hasCampaign(activeTier) && (
+                      <div className="flex justify-between text-amber-500 dark:text-amber-400 font-bold">
+                        <span>{t('tierDiscount', { code: activeTier.code })}</span>
+                        <span>{measured ? `-${money(discountMinor)}` : '—'}</span>
+                      </div>
+                    )}
 
                     <div className="flex justify-between items-center text-sm font-bold text-ink pt-2.5 border-t border-line font-mono">
                       <span>{t('totalDue')}</span>
@@ -371,7 +385,8 @@ export function CartDrawer({ locale = 'tr', workspace = 'default' }: CartDrawerP
                 <span>{t('serverTotal')}</span>
                 <span data-testid="checkout-total">{money(quote.totalMinor, quote.currency)}</span>
               </div>
-              {quote.activeTier && (
+              {/* NG-662: no campaign, no "priced under" line (the raw code "NONE" never reaches the visitor). */}
+              {hasCampaign(quote.activeTier) && (
                 <div className="text-[10px] text-muted">
                   {t('pricedUnder', {
                     code: quote.activeTier.code,
