@@ -226,6 +226,50 @@ export function removeTsconfigLines(text, insertedLines) {
 }
 
 /**
+ * Koşunun eklediği glob'lardan (tam satırlardan) hâlâ tsconfig metninde DURANLARIN listesi (N-2). Satır tam
+ * eşleşmeyle silinmişse glob metinde görünmez; biçimi değişip satır eşleşmediyse glob yine durur ve kırmızı sayılır.
+ * Kullanıcının kendi satırları bu glob'ları (`.e2e-parts/…/next/types`) içermediği sürece tek başına kırmızı yapmaz.
+ */
+export function leftoverGlobs(text, insertedLines) {
+  const globs = insertedLines.map((l) => /"([^"]+)"/.exec(l)?.[1]).filter((g) => typeof g === 'string');
+  return globs.filter((g) => text.includes(`"${g}"`));
+}
+
+/** Kayıt dosyası adı, sahiplenilmiş biçimde: `owner.json.stale-<pid>`. Pid, sahiplenen kurtarma koşusunun pid'i. */
+const STALE_RE = /^owner\.json\.stale-(\d+)$/;
+
+/**
+ * Kurtarılacak kayıt girdileri (K-1): `owner.json` (sahiplenilmemiş) ve sahiplenilmiş `owner.json.stale-<pid>`
+ * kalıntıları (tümü, pid sırasıyla). `claimer`: sahiplenen kurtarma koşusunun pid'i (sahiplenilmemişse null).
+ * Ölmüş bir kurtarma koşusunun yarıda kalan kalıntısı da böyle bulunur: sonraki koşu onu temizler.
+ */
+export function recoveryEntries(names) {
+  const entries = [];
+  if (names.includes('owner.json')) entries.push({ file: 'owner.json', claimer: null });
+  for (const n of names) {
+    const m = STALE_RE.exec(n);
+    if (m) entries.push({ file: n, claimer: Number(m[1]) });
+  }
+  return entries.sort((a, b) => (a.claimer ?? 0) - (b.claimer ?? 0));
+}
+
+/**
+ * Canlı bir sahibi olan ilk girdi (kayıt sahibi ya da sahiplenen kurtarma koşusu yaşıyorsa), yoksa null. `liveOf(pid)`
+ * pid'in gerçekten bu betik olarak yaşayıp yaşamadığını söyler. Canlıysa koşu hiçbir şeye dokunmadan durur.
+ */
+export function blockingEntry(entries, liveOf) {
+  return entries.find((e) => liveOf(e.ownerPid) || (e.claimer !== null && liveOf(e.claimer))) ?? null;
+}
+
+/** Sıralı yolda çağıranın E2E_* değişken ADLARI (değerler dönmez) ve adres/veritabanı hedefleyenler (B-B, N-1). */
+export const SEQ_RISKY_E2E = ['E2E_BASE_URL', 'E2E_DATABASE_URL'];
+
+export function sequentialE2eNames(env) {
+  const names = Object.keys(env).filter((k) => k.startsWith('E2E_')).sort();
+  return { names, risky: names.filter((n) => SEQ_RISKY_E2E.includes(n)) };
+}
+
+/**
  * Parça planı. shards = 1 ise tek parça ve tüm suite (ağır spec dahil) — sıralı koşu.
  * @returns {Array<{ name: string, args: string[], heavy: boolean }>}
  */
