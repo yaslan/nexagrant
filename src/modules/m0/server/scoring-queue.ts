@@ -53,7 +53,7 @@ function admits(tenantId: string, limits: { total?: number; perTenant?: number }
 
 /**
  * NG-695: an early, non-reserving check. The route calls it right after the session check, so a full queue answers
- * 503 before the module, role and plan reads. It is only a refusal, never a reservation: the binding check stays
+ * 503 ahead of the module, role and plan reads. It is only a refusal, never a reservation: the binding check stays
  * `takePlace`, after those reads, because another request may take the last place in between.
  */
 export function hasRoom(tenantId: string, limits: { total?: number; perTenant?: number } = {}): boolean {

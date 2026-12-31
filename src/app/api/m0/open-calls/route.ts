@@ -44,7 +44,7 @@ export async function GET(request: NextRequest) {
   const tenant = await requireTenantApi();
   if (!tenant.ok) return tenant.response;
 
-  // NG-695: a full queue answers 503 before the module, role and plan reads below. It reserves nothing and takes no
+  // NG-695: a full queue answers 503 ahead of the module, role and plan reads below. It reserves nothing and takes no
   // per-minute allowance; the binding check is `takePlace` further down, after those reads.
   if (!hasRoom(tenant.scope.tenantId)) return overloaded();
 

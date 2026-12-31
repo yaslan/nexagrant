@@ -290,7 +290,7 @@ describe('GET /api/m0/open-calls: early queue check (NG-695)', () => {
     spies.refuse = false;
   });
 
-  it('a full queue answers 503 before the module and role gate, so an unauthorized user is not told 403', async () => {
+  it('a full queue answers 503 ahead of the module and role gate, so an unauthorized user is not told 403', async () => {
     spies.refuse = true;
     spies.userId = 'n-full';
     const held = fillQueue();
