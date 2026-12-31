@@ -18,7 +18,8 @@ import {
 import { errorMessage } from '@/lib/errors';
 import { isPresentId } from '@/lib/required-id';
 import { rescoreOpportunityG0 } from '@/lib/scoring/g0-compute';
-import { canonicalTopicRef, normalizeTopicRef } from '@/lib/calls/topic-ref';
+import { canonicalTopicRef, findTopicByRef, normalizeTopicRef } from '@/lib/calls/topic-ref';
+import { effectiveTopicStatus } from '@/lib/call-display';
 import { withTenant } from '@/lib/db';
 import { createOpportunityNote, createFirstOpportunityNote } from '@/lib/k5-pipeline/opportunity-notes';
 import { findScopedWorkspace, isWorkspaceSlug } from '@/lib/workspaces';
@@ -60,6 +61,8 @@ const WORKSPACE_REFUSED = { success: false as const, error: 'WORKSPACE_NOT_FOUND
 const INVALID_INPUT = { success: false as const, error: 'INVALID_INPUT' as const };
 const CREATE_FAILED = { success: false as const, error: 'CREATE_FAILED' as const };
 const DATABASE_UNAVAILABLE = { success: false as const, error: 'DATABASE_UNAVAILABLE' as const };
+/** NG-700: the call is closed in the database (`effectiveTopicStatus`). A refusal, not an outage. */
+const CALL_CLOSED = { success: false as const, error: 'CALL_CLOSED' as const };
 
 /** One effort row covers at most a week of hours — above that it is a typo, not a fact. */
 const MAX_EFFORT_HOURS = 24 * 7;
@@ -268,6 +271,9 @@ export async function createOpportunity(input: {
   let workspaceRefused = false;
   // NG-658: set when the call button finds a live opportunity for the same call (nothing is written).
   let existingOpportunityId: string | null = null;
+  // NG-700: set when the stored call is closed. Read as a flag, not thrown, so the catch below
+  // cannot take it for an outage and the buffer cannot take the row.
+  let callClosed = false;
 
   try {
     // The slug is client input (the URL segment). It must name a live workspace
@@ -286,6 +292,17 @@ export async function createOpportunity(input: {
 
       // NG-417 K3-4: the topic's own spelling, so the G0 score and call changes find it.
       const topicRef = await canonicalTopicRef(tx, topicId);
+      // NG-700: a call that is closed in the database takes no new opportunity, from any of the three
+      // entries (detail button, list link, manual form). The stored row decides, not the client's
+      // status; a passed deadline counts as closed (`effectiveTopicStatus`). A code the database does
+      // not store, and no call at all, are accepted as before.
+      if (topicRef) {
+        const stored = await findTopicByRef(tx, topicRef, { status: true, nextDeadlineAt: true });
+        if (stored && effectiveTopicStatus(stored, new Date()) === 'CLOSED') {
+          callClosed = true;
+          return null;
+        }
+      }
       if (fromCall && topicRef) {
         // NG-658: one live opportunity per call and workspace. The lock is taken before the check
         // so a second request for the same call waits here and then sees this transaction's row.
@@ -379,12 +396,18 @@ export async function createOpportunity(input: {
     }
     // NG-666 (Ö-11): the call button promises one live opportunity per call. The buffer cannot check
     // that, so during an outage the click fails instead of adding a card beside the stored one.
-    if (fromCall) {
+    // NG-700: the same holds for any call-bearing create. The buffer cannot see whether the call is
+    // closed, so a call-bearing row is not buffered during an outage: it fails as an outage, and
+    // the closed-call refusal is never bypassed through the buffer.
+    if (fromCall || normalizeTopicRef(topicId)) {
       console.warn(`[createOpportunity] database unavailable, call button create not buffered: ${errorMessage(err)}`);
       return DATABASE_UNAVAILABLE;
     }
     console.warn('[createOpportunity] DB query bypassed, stored in resilient pipeline store:', errorMessage(err));
   }
+
+  // NG-700: the stored call is closed. Refused before the buffer below can take the row.
+  if (callClosed) return CALL_CLOSED;
 
   // NG-658: the call already has a live opportunity here. Answer with it; never buffer a second one.
   if (existingOpportunityId) {

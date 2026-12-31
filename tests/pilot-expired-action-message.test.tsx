@@ -156,6 +156,7 @@ describe('client side: one sentence instead of "try again"', () => {
       buttonLabel: 'Ekle',
       addingLabel: 'Ekleniyor',
       errorLabel: 'Fırsat eklenemedi. Lütfen tekrar deneyin.',
+      closedLabel: 'Bu çağrı kapandı.',
     };
     render(withIntl(<AddToPipelineButton {...props} />));
     fireEvent.click(screen.getByRole('button', { name: 'Ekle' }));
@@ -172,7 +173,7 @@ describe('client side: one sentence instead of "try again"', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     render(
       withIntl(
-        <AddToPipelineButton workspace="default" locale="en" title="Call" topicId="X" buttonLabel="Add" addingLabel="Adding" errorLabel="Failed" />,
+        <AddToPipelineButton workspace="default" locale="en" title="Call" topicId="X" buttonLabel="Add" addingLabel="Adding" errorLabel="Failed" closedLabel="Closed" />,
         'en'
       )
     );

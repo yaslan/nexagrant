@@ -561,6 +561,9 @@ export default function KanbanBoard({
             notes: '',
           });
           showToast(t('board.createdToast', { title: res.opportunity.title, owner: member?.name || '' }), 'success');
+        } else if (!res.success && 'error' in res && res.error === 'CALL_CLOSED') {
+          // NG-700: a closed call takes no new opportunity; the form stays open, nothing was written.
+          showToast(t('createClosedCall'), 'error');
         } else if (!res.success) {
           // e.g. WORKSPACE_NOT_FOUND (TASK-MUO12A7NHANOT): a refusal is a value, not a throw.
           showToast(t('createRefused'), 'error');
