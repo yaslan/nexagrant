@@ -28,6 +28,7 @@ import type { DecisionKind, OppStatus } from '@prisma/client';
 import { z } from 'zod';
 
 import { withTenant, type TenantTx } from '@/lib/db';
+import { asRole, can } from '@/lib/rbac';
 import { canonicalTopicRef } from '@/lib/calls/topic-ref';
 import { findLiveCallOpportunityId, lockCallOpportunityRef } from '@/lib/k5-pipeline/call-opportunity';
 import { ARCHIVE_ROLES, canArchiveOpportunity } from '@/lib/pipeline/archive';
@@ -236,11 +237,14 @@ export type ReactivationInput = Scope & {
  * NG-658 B-1: when the opportunity is linked to a call, the reactivation takes the same advisory
  * lock as the call button (`lockCallOpportunityRef`, taken before the row is written, so the order
  * never inverts) and refuses with CALL_ALREADY_HAS_LIVE, naming the live opportunity, when another
- * live one exists for that call. `allowLiveDuplicate` lets the user decide otherwise. Opportunities
- * with no call are not checked. The origin (from a call or by hand) does not matter.
+ * live one exists for that call. `allowLiveDuplicate` lets the user decide otherwise, but only a role
+ * with `view_proposal` may: it is the choice to add a second live card, and only someone who can see
+ * the live one can make it (NG-674, NG-666 Ö-B). Opportunities with no call are not checked. The
+ * origin (from a call or by hand) does not matter.
  */
 export async function reactivateOpportunity(input: ReactivationInput): Promise<ReactivationResult> {
-  const { opportunityId, allowLiveDuplicate = false, ...scope } = input;
+  const { opportunityId, allowLiveDuplicate: requestedOverride = false, ...scope } = input;
+  const allowLiveDuplicate = requestedOverride && can(asRole(scope.role), 'view_proposal');
   if (!isPresentId(opportunityId)) return { refused: 'NOT_FOUND' };
   const parsed = WithdrawalInputSchema.safeParse({ reason: input.reason });
   if (!parsed.success) return { refused: 'REASON_REQUIRED' };

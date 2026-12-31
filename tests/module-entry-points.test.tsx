@@ -252,6 +252,7 @@ function detail(active: ModuleId[], locale: 'tr' | 'en' = 'tr') {
       templateTitles={{ t6: [], t5: [], t4: [] }}
       decisions={[]}
       canArchive={false}
+      canForceLive={false}
       backHref={`/${locale}/main/pipeline`}
       locale={locale}
       workspace="main"

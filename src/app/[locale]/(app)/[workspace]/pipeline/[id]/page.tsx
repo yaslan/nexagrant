@@ -8,6 +8,7 @@ import { computeG0ForOpportunity } from '@/lib/scoring/g0-compute';
 import type { G0Computation } from '@/lib/scoring/g0-compute';
 import { DEFAULT_GATE_RULES } from '@/lib/scoring/defaults';
 import { canArchiveOpportunity } from '@/lib/pipeline/archive';
+import { asRole, can } from '@/lib/rbac';
 import type { SavedG0Decision } from '@/lib/gates/latest-g0-decision';
 import { listDecisions } from '@/lib/k5-pipeline/withdrawal';
 import { TEMPLATE_TITLES } from './template-titles';
@@ -175,6 +176,8 @@ export default async function OpportunityDetailPage({
   // Whether the archive control is offered at all. The server action re-checks it — hiding a
   // button is not authorisation — but showing a control that always refuses is its own defect.
   const canArchive = canArchiveOpportunity(role, loaded.opp.ownerId, userId);
+  // NG-674: the "reactivate anyway" override is offered only where the server honours it (view_proposal).
+  const canForceLive = can(asRole(role), 'view_proposal');
 
   // The decision log (NG-15 / NG-38): written by the withdrawal layer, read back here. Null means
   // the opportunity is not this tenant's, which the `notFound()` above has already caught.
@@ -201,6 +204,7 @@ export default async function OpportunityDetailPage({
       templateTitles={templateTitles}
       decisions={decisions}
       canArchive={canArchive}
+      canForceLive={canForceLive}
       backHref={`/${locale}/${workspace}/pipeline`}
       locale={locale}
       workspace={workspace}

@@ -393,7 +393,8 @@
           "CALL_ALREADY_HAS_LIVE": "This call already has a live opportunity. If you reactivate anyway, the call will have a second live opportunity."
         },
         "openExisting": "Open the existing opportunity",
-        "forceAnyway": "Reactivate anyway"
+        "forceAnyway": "Reactivate anyway",
+        "liveAskAdmin": "This call already has a live opportunity. Ask an admin who can view it to reactivate this one."
       },
       "modules": {
         "label": "Modules",
