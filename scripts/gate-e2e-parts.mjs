@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // NG-688: yerel e2e'yi CI'deki gibi yalıtılmış parçalarda aynı anda koşar (docs/GATE.md, "Yerel parçalı e2e").
 //
-//   node scripts/gate-e2e-parts.mjs                 # tam suite; E2E_PARTS (varsayılan 4) shard + ağır spec
+//   node scripts/gate-e2e-parts.mjs                 # tam suite; E2E_PARTS (istenen, varsayılan 4; sınırla en çok 3) shard + ağır spec
 //   node scripts/gate-e2e-parts.mjs tests/e2e/a.spec.ts   # yalnız verilen spec'ler (doğrulama için)
 //
 // Her parça kendi Postgres, mailpit ve MinIO konteynerini, kendi `next dev` sunucusunu (E2E_PORT), kendi

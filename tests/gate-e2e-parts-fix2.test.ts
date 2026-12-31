@@ -168,7 +168,7 @@ describe('Ö-2: süreç grubu kimliği yalnız üyesi yaşayan grupta kalır', (
 describe('Ö-3: eşzamanlı sunucu sayısı açık bir üst sınırla sınırlı; ağır spec dahil', () => {
   const big = { memAvailMiB: 51181, cpus: 24, load1: 2, dockerOk: true, requested: 4, extra: 1 };
 
-  it('sabit üst sınır 4 (ölçülmüş tavan: 3 parça + ağır spec)', () => {
+  it('sabit üst sınır 4 (koşulmuş en yüksek düzen: 3 parça + ağır spec)', () => {
     expect(MAX_CONCURRENT_SERVERS).toBe(4);
     expect(CORES_PER_SERVER).toBe(4);
   });
