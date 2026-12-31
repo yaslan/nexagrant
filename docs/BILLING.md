@@ -374,6 +374,25 @@ Stripe sırasız teslim eder ve kiracının birden çok aboneliği olabilir. Kur
 - **Stripe okunamazsa** (8 sn sınır, SDK içi deneme yok) hiçbir şey yazılmaz, webhook 500 döner,
   Stripe olayı yeniden teslim eder.
 
+#### 4.1.3 Ödeme hangi kiracıya ve hangi plana yazılır (NG-696)
+
+Checkout ile webhook arasındaki sözleşme tek dosyadadır: `src/lib/billing/stripe-metadata.ts`.
+
+- Checkout, kiracıyı ve planı **aboneliğe** yazar (`subscription_data.metadata.tenantId`, `planId`).
+  Stripe, Session `metadata`'sını aboneliğe kopyalamaz. Tek seferlik lisansta bu alan gönderilmez.
+- Webhook kiracıyı yalnız aboneliğin `metadata.tenantId` alanından okur; `description` okunmaz.
+- `checkout.session.completed`: Session'daki `metadata.tenantId` ve `client_reference_id`, aboneliktekiyle
+  aynı olmalıdır. Farklıysa ya da abonelikte yoksa hiçbir şey yazılmaz, webhook 500 döner ve
+  `SystemAlert` (`TENANT_MISMATCH`, yalnız Stripe abonelik kimliği) açılır. Kurtarma: aboneliğin
+  metadata'sı Stripe'ta düzeltilir; Stripe olayı yeniden teslim edince ödeme işlenir.
+- Satırı devralan abonelik (§4.1.2) Stripe'taki güncel halinde de aynı kiracıyı taşımalıdır.
+- **Plan:** kalemin fiyatı bir `Plan.stripePrice*` ile eşleşiyorsa o plan (Stripe'ta sonradan plan
+  değiştirilmiştir), değilse checkout'un yazdığı `planId`, o da yoksa `free`. Checkout `price_data`
+  kullandığı için her satışın fiyat kimliği yenidir ve hiçbir satırla eşleşmez.
+- Bir ödemede plan tek başına satılır; yanında ikinci bir plan ya da lisans varsa checkout 400 döner.
+- Faturanın aboneliği `parent.subscription_details.subscription` alanındadır; eski API sürümündeki
+  `subscription` de okunur. Kiracısı bulunamayan fatura 500 döner, sessizce atlanmaz.
+
 ### 4.2 iyzico (faz 2, TL) — fiyatları bayat
 
 Aynı `Subscription.provider='iyzico'`; TL liste `src/lib/iyzico.ts`

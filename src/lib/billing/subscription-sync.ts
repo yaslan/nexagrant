@@ -22,6 +22,12 @@ import {
   takesOver,
   type OwnedRow,
 } from '@/lib/billing/stripe-current-subscription';
+import {
+  assertSubscriptionTenant,
+  checkoutPlanId,
+  invoiceSubscriptionId,
+  subscriptionTenantId,
+} from '@/lib/billing/stripe-metadata';
 import { recordAlert } from '@/lib/observability/system-alert';
 import { invoiceLinePeriodFallback } from '@/lib/efatura';
 
@@ -79,6 +85,7 @@ function subscriptionPriceIds(subscription: Stripe.Subscription): string[] {
  * Extracts plan ID from Stripe subscription by matching any item's price id to a
  * Plan record. The plan is recognised by its price, not by its position: the plan
  * item is not assumed to be first (TASK-NG-623, item-order independence).
+ * A sale made by our checkout is recognised by the plan written on it (NG-696).
  */
 export async function extractPlanIdFromSubscription(
   subscription: Stripe.Subscription
@@ -97,7 +104,9 @@ export async function extractPlanIdFromSubscription(
     },
   });
 
-  return plan?.id || 'free';
+  // A checkout sale has a price of its own, so no row matches it; checkout noted the plan. A price
+  // that does match is newer than that note: the plan was changed in Stripe.
+  return plan?.id ?? checkoutPlanId(subscription) ?? 'free';
 }
 
 /**
@@ -205,8 +214,7 @@ function priceLockUpdate(
   if (defect) {
     // `tenantId` is passed in rather than read off the Stripe metadata again.
     // It used to be `(subscription.metadata?.tenantId as string) ?? ''`, which
-    // logged an empty string for a subscription that carries its tenant in
-    // `description` instead — a warning naming a tenant that can never be
+    // could log an empty string — a warning naming a tenant that can never be
     // looked up, which is exactly what `assertTenantScope` rejects
     // (`pnpm rls:bypass-check` B2, TASK-MTVSBEO7VX6Y4). The caller has already
     // resolved and validated it; there is one resolution, not two.
@@ -497,14 +505,7 @@ async function syncOnce(
   // `AuditEvent` lookup. The key now lives in a tenant-scoped table, so the
   // guard needs a tenant to read in — and resolving it first costs nothing:
   // this is pure string handling on the Stripe object, no query (ADR-0003).
-  const tenantId =
-    subscription.metadata?.tenantId || subscription.description || '';
-
-  if (!tenantId) {
-    throw new Error(
-      `Unable to determine tenantId from subscription ${subscription.id}`
-    );
-  }
+  const tenantId = subscriptionTenantId(subscription);
 
   // Fast path for a redelivery. Not the authority — `claimStripeEvent` in the
   // write transaction below is — just a way to skip the platform reads.
@@ -579,6 +580,7 @@ async function syncOnce(
       return ignoredResult('not_current', context, existingSubscription.planId);
     }
     // Synced as it is now: its earlier events were ignored, so this one may be an old picture.
+    await assertSubscriptionTenant(incoming, tenantId);
     subscription = incoming;
   }
 
@@ -948,14 +950,7 @@ async function cancelOnce(
   eventId: string,
   eventCreatedAt?: Date
 ): Promise<SubscriptionSyncResult> {
-  const tenantId =
-    subscription.metadata?.tenantId || subscription.description || '';
-
-  if (!tenantId) {
-    throw new Error(
-      `Unable to determine tenantId from subscription ${subscription.id}`
-    );
-  }
+  const tenantId = subscriptionTenantId(subscription);
 
   // Check idempotency — fast path only; the claim inside the transaction below
   // is the authority (ADR-0003).
@@ -1126,23 +1121,14 @@ export async function logInvoicePayment(
   invoice: Stripe.Invoice,
   eventId: string
 ): Promise<void> {
-  const stripeInvoice = invoice as { subscription?: string } & Stripe.Invoice;
-  const subscriptionId = stripeInvoice.subscription;
+  const subscriptionId = invoiceSubscriptionId(invoice);
   if (!subscriptionId) {
     return;
   }
 
   const subscription = await stripe.subscriptions.retrieve(subscriptionId);
 
-  const tenantId =
-    subscription.metadata?.tenantId || subscription.description || '';
-
-  if (!tenantId) {
-    console.warn(
-      `Unable to determine tenantId for invoice ${invoice.id}; skipping log`
-    );
-    return;
-  }
+  const tenantId = subscriptionTenantId(subscription);
 
   // Check idempotency — fast path; the claim inside the transaction is the
   // authority (ADR-0003).
