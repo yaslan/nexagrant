@@ -15,6 +15,7 @@ import {
 import type { StorefrontPlanCards } from '@/lib/billing/storefront';
 import { formatMoney } from '@/lib/money';
 import { planCardCopy } from '@/lib/billing/plan-copy';
+import { hasCampaign } from '@/lib/billing/campaign';
 import type { LifetimeScarcity } from '@/lib/billing/lifetime-licence';
 import type { InvoiceBuyerIdentity, InvoiceListRow } from '@/lib/billing/invoice-list';
 
@@ -418,11 +419,14 @@ export function BillingClient({
           <div>
             <h2 className="text-xl font-bold font-heading text-ink">{t('plansTitle')}</h2>
             <p className="text-xs text-muted">{t('plansBody')}</p>
-            <p className="text-[11px] text-muted font-mono mt-1">
-              {priceLocked
-                ? t('lockedTierNote', { code: activeTier.code, percent: activeTier.percentOff })
-                : t('activeTierNote', { code: activeTier.code, percent: activeTier.percentOff })}
-            </p>
+            {/* NG-662: no campaign, no locked/active campaign note. */}
+            {hasCampaign(activeTier) && (
+              <p className="text-[11px] text-muted font-mono mt-1">
+                {priceLocked
+                  ? t('lockedTierNote', { code: activeTier.code, percent: activeTier.percentOff })
+                  : t('activeTierNote', { code: activeTier.code, percent: activeTier.percentOff })}
+              </p>
+            )}
           </div>
 
           {/* Monthly / Yearly Toggle */}
@@ -511,12 +515,17 @@ export function BillingClient({
                       >
                         {money(charged.monthlyEquivalentMinor, charged.currency)}
                       </span>
-                      <span className="text-sm text-muted line-through font-medium">
-                        {money(list.monthlyEquivalentMinor, list.currency)}
-                      </span>
-                      <span className="text-xs bg-accent/15 text-accent font-extrabold px-1.5 py-0.5 rounded font-mono">
-                        -{charged.percentOff}%
-                      </span>
+                      {/* NG-662: no campaign, no struck-through list price and no "-0%" badge (list price is the charge). */}
+                      {hasCampaign({ code: charged.campaignCode, percentOff: charged.percentOff }) && (
+                        <>
+                          <span className="text-sm text-muted line-through font-medium">
+                            {money(list.monthlyEquivalentMinor, list.currency)}
+                          </span>
+                          <span className="text-xs bg-accent/15 text-accent font-extrabold px-1.5 py-0.5 rounded font-mono">
+                            -{charged.percentOff}%
+                          </span>
+                        </>
+                      )}
                       <span className="text-xs text-muted">{t('perMonth')}</span>
                     </div>
                     <div className="text-[10px] font-mono text-muted mt-1">

@@ -38,6 +38,8 @@ const RENEWS_ZONE = 'Europe/Istanbul';
 
 interface ListResponse {
   asOf: string;
+  /** Open calls in the tenant, before the profile filter. 0 means there is no open call at all. */
+  openCalls: number;
   recommendedCount: number;
   page: number;
   totalPages: number;
@@ -78,6 +80,7 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
   const [total, setTotal] = useState(0);
   const [allowance, setAllowance] = useState<CallFitAllowance | null>(null);
   const [recommendedCount, setRecommendedCount] = useState(0);
+  const [openCalls, setOpenCalls] = useState(0);
   const [listFailure, setListFailure] = useState<CallFitFailure | null>(null);
   const [ready, setReady] = useState(false);
   const [loadingFirst, setLoadingFirst] = useState(true);
@@ -95,6 +98,8 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
   const [lastOpenedId, setLastOpenedId] = useState<string | null>(null);
   // Set after an opening so the opened row takes the keyboard focus (its button is gone) (NG-630 A-3).
   const [focusId, setFocusId] = useState<string | null>(null);
+  // NG-661: a 403 "allowance used up" shows no red alert in the row. Its sentence goes once to the live region.
+  const [exhaustedAnnounce, setExhaustedAnnounce] = useState<string | null>(null);
   // Synchronous guards: a double click, or a render between two clicks, must not send a second POST.
   const openingRef = useRef<string | null>(null);
   const pagingRef = useRef(false);
@@ -114,6 +119,7 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
     setTotal(data.total);
     setAllowance(data.allowance);
     setRecommendedCount(data.recommendedCount);
+    setOpenCalls(data.openCalls);
     setListFailure(null);
     setMoreFailure(null);
     setRowFailures({});
@@ -248,6 +254,7 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
     openingRef.current = identifier;
     setOpeningId(identifier);
     setNotice(null);
+    setExhaustedAnnounce(null);
     try {
       const res = await fetch('/api/m0/open-calls/check', {
         method: 'POST',
@@ -261,6 +268,13 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
         if (failure.allowance) {
           allowanceEpochRef.current += 1;
           setAllowance(failure.allowance);
+        }
+        if (failure.key === 'planLimit' && failure.allowance) {
+          // NG-661: the row keeps only its "allowance used up" line. The sentence is announced once in the live region,
+          // and focus moves to the row heading, because the open button is replaced by that line.
+          setExhaustedAnnounce(t('exhausted', { date: renewsOf(failure.allowance.renewsAt) }));
+          setFocusId(identifier);
+          return;
         }
         setRowFailures((prev) => ({ ...prev, [identifier]: failure }));
         return;
@@ -340,6 +354,7 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
             {noticeText}
           </p>
         )}
+        {exhaustedAnnounce && <p className="sr-only">{exhaustedAnnounce}</p>}
       </div>
 
       {loadingFirst && (
@@ -354,7 +369,7 @@ export function CallFitScreen({ locale, workspace }: { locale: string; workspace
 
       {!loadingFirst && !listFailure && ready && rows.length === 0 && (
         <p data-testid="call-fit-empty" className="mt-6 text-sm text-ink-2">
-          {t('noCalls')}
+          {openCalls === 0 ? t('noOpenCalls') : t('noCalls')}
         </p>
       )}
 
@@ -466,7 +481,6 @@ function CallFitRowView({
           {deadline}
         </p>
         {missing}
-        <p className="mt-3 text-sm text-ink-2">{t('lockedBody')}</p>
         <div className="mt-3 flex flex-col items-start gap-2">
           {exhaustedText ? (
             <p data-testid="call-fit-exhausted" className="text-sm font-semibold text-ink-2">
@@ -474,6 +488,7 @@ function CallFitRowView({
             </p>
           ) : (
             <>
+              <p className="text-sm text-ink-2">{t('lockedBody')}</p>
               <button
                 type="button"
                 onClick={onOpen}

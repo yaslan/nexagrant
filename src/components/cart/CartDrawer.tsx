@@ -8,6 +8,7 @@ import { useCart } from './CartContext';
 import { formatMoney } from '@/lib/money';
 import { getPublicRoute } from '@/lib/routes';
 import { errorMessage as toErrorMessage } from '@/lib/errors';
+import { hasCampaign } from '@/lib/billing/campaign';
 
 interface CartDrawerProps {
   locale?: string;
@@ -178,19 +179,21 @@ export function CartDrawer({ locale = 'tr', workspace = 'default' }: CartDrawerP
 
               {/* Items List Scroll Area */}
               <div className="flex-1 overflow-y-auto p-5 space-y-4">
-                {/* Active campaign — shown, never chosen here. */}
-                <div className="bg-ground border border-accent/30 rounded-xl p-3.5 text-xs font-mono space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted flex items-center gap-1">
-                      <Layers className="w-3.5 h-3.5 text-accent" />
-                      {t('activeTier')}
-                    </span>
-                    <span className="bg-amber-500/20 border border-amber-500/40 text-amber-500 dark:text-amber-300 px-2 py-0.5 rounded font-extrabold">
-                      {activeTier.code} (-{activeTier.percentOff}%)
-                    </span>
+                {/* Active campaign — shown, never chosen here. Hidden when none runs (NG-662). */}
+                {hasCampaign(activeTier) && (
+                  <div className="bg-ground border border-accent/30 rounded-xl p-3.5 text-xs font-mono space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-muted flex items-center gap-1">
+                        <Layers className="w-3.5 h-3.5 text-accent" />
+                        {t('activeTier')}
+                      </span>
+                      <span className="bg-amber-500/20 border border-amber-500/40 text-amber-500 dark:text-amber-300 px-2 py-0.5 rounded font-extrabold">
+                        {activeTier.code} (-{activeTier.percentOff}%)
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-muted leading-snug">{t('tierIsServerSide')}</p>
                   </div>
-                  <p className="text-[10px] text-muted leading-snug">{t('tierIsServerSide')}</p>
-                </div>
+                )}
 
                 {lines.length === 0 ? (
                   <div className="text-center py-16 text-muted space-y-3">
@@ -226,15 +229,20 @@ export function CartDrawer({ locale = 'tr', workspace = 'default' }: CartDrawerP
                               <span className="text-base font-extrabold text-accent">
                                 {money(line.priced.totalMinor, line.priced.currency)}
                               </span>
-                              <span className="text-xs text-muted line-through">
-                                {money(
-                                  line.priced.listAmountMinor * line.priced.quantity,
-                                  line.priced.currency
-                                )}
-                              </span>
-                              <span className="text-[10px] text-amber-500 dark:text-amber-400 font-bold">
-                                -{line.priced.percentOff}%
-                              </span>
+                              {/* NG-662: no campaign, no struck-through list price and no "-0%" on the line (the line is at list price). */}
+                              {hasCampaign({ code: line.priced.campaignCode, percentOff: line.priced.percentOff }) && (
+                                <>
+                                  <span className="text-xs text-muted line-through">
+                                    {money(
+                                      line.priced.listAmountMinor * line.priced.quantity,
+                                      line.priced.currency
+                                    )}
+                                  </span>
+                                  <span className="text-[10px] text-amber-500 dark:text-amber-400 font-bold">
+                                    -{line.priced.percentOff}%
+                                  </span>
+                                </>
+                              )}
                             </div>
                           ) : (
                             <div className="pt-1 font-mono text-xs text-muted">{t('pricePending')}</div>
@@ -289,10 +297,13 @@ export function CartDrawer({ locale = 'tr', workspace = 'default' }: CartDrawerP
                       <span>{measured ? money(subtotalMinor) : '—'}</span>
                     </div>
 
-                    <div className="flex justify-between text-amber-500 dark:text-amber-400 font-bold">
-                      <span>{t('tierDiscount', { code: activeTier.code })}</span>
-                      <span>{measured ? `-${money(discountMinor)}` : '—'}</span>
-                    </div>
+                    {/* NG-662: no campaign, no discount row (the raw code "NONE" and a "-0" amount never reach the visitor). */}
+                    {hasCampaign(activeTier) && (
+                      <div className="flex justify-between text-amber-500 dark:text-amber-400 font-bold">
+                        <span>{t('tierDiscount', { code: activeTier.code })}</span>
+                        <span>{measured ? `-${money(discountMinor)}` : '—'}</span>
+                      </div>
+                    )}
 
                     <div className="flex justify-between items-center text-sm font-bold text-ink pt-2.5 border-t border-line font-mono">
                       <span>{t('totalDue')}</span>
@@ -371,7 +382,8 @@ export function CartDrawer({ locale = 'tr', workspace = 'default' }: CartDrawerP
                 <span>{t('serverTotal')}</span>
                 <span data-testid="checkout-total">{money(quote.totalMinor, quote.currency)}</span>
               </div>
-              {quote.activeTier && (
+              {/* NG-662: no campaign, no "priced under" line (the raw code "NONE" never reaches the visitor). */}
+              {hasCampaign(quote.activeTier) && (
                 <div className="text-[10px] text-muted">
                   {t('pricedUnder', {
                     code: quote.activeTier.code,

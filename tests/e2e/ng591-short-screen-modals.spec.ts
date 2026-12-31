@@ -40,12 +40,14 @@ const REFUSED_FILE = 'ng591-not-evidence.txt';
 const CASCADE_TENANT = { id: 'ng651-cascade-tenant', name: 'NG-651 cascade', slug: 'ng651-cascade' } as const;
 const CASCADE_TARGET = 'M1';
 const CASCADE_LIST = ['M4', 'M7', 'M8', 'M9', 'M10', 'M11', 'M14'] as const;
-// Demo checkout: the cart keeps one line per sku and the catalogue has four skus (src/lib/billing/catalog.ts).
+// Demo checkout (NG-651, NG-662): a plan and a lifetime licence replace each other in the cart (CartContext.tsx:168),
+// so the four lines below are a deliberately built upper bound, not a cart a visitor can reach by adding items.
+// Catalogue: src/lib/billing/catalog.ts.
 const DEMO_CART = [
   { sku: 'plan-basic', type: 'plan', name: 'Basic', billingCycle: 'monthly', quantity: 1 },
   { sku: 'plan-pro', type: 'plan', name: 'Pro', billingCycle: 'monthly', quantity: 1 },
   { sku: 'plan-ultra', type: 'plan', name: 'Ultra', billingCycle: 'monthly', quantity: 1 },
-  { sku: 'lifetime-ultra', type: 'lifetime', name: 'Lifetime Ultra', billingCycle: 'one-time', quantity: 1 },
+  { sku: 'lifetime-ultra', type: 'lifetime', name: 'Ultra Lifetime', billingCycle: 'one-time', quantity: 1 },
 ] as const;
 
 const F = {

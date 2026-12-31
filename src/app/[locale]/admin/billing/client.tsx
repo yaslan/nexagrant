@@ -16,6 +16,7 @@ import {
 import type { StorefrontPlanCards } from '@/lib/billing/storefront';
 import { formatMoney } from '@/lib/money';
 import { planCardCopy } from '@/lib/billing/plan-copy';
+import { hasCampaign } from '@/lib/billing/campaign';
 
 const ADMIN_BULLETS = ['f1', 'f2', 'f3', 'f4'] as const;
 
@@ -131,9 +132,12 @@ export function BillingClient({
           <div>
             <h3 className="font-bold text-sm text-ink">{t('secureTitle')}</h3>
             <p className="text-muted text-xs mt-0.5">{t('secureBody')}</p>
-            <p className="text-muted text-[11px] mt-1 font-mono">
-              {t('activeTierNote', { code: activeTier.code, percent: activeTier.percentOff })}
-            </p>
+            {/* NG-662: no campaign, no campaign note (the raw "NONE" code and "-0%" never reach the visitor). */}
+            {hasCampaign(activeTier) && (
+              <p className="text-muted text-[11px] mt-1 font-mono">
+                {t('activeTierNote', { code: activeTier.code, percent: activeTier.percentOff })}
+              </p>
+            )}
           </div>
 
           <div className="bg-ground p-1 rounded-xl border border-line flex items-center shrink-0">
@@ -204,12 +208,17 @@ export function BillingClient({
                     >
                       {money(charged.monthlyEquivalentMinor, charged.currency)}
                     </span>
-                    <span className="text-sm text-muted line-through font-mono">
-                      {money(list.monthlyEquivalentMinor, list.currency)}
-                    </span>
-                    <span className="text-[11px] bg-accent/15 text-accent font-extrabold px-1.5 py-0.5 rounded font-mono">
-                      -{charged.percentOff}%
-                    </span>
+                    {/* NG-662: no campaign, no struck-through list price and no "-0%" badge (list price is the charge). */}
+                    {hasCampaign({ code: charged.campaignCode, percentOff: charged.percentOff }) && (
+                      <>
+                        <span className="text-sm text-muted line-through font-mono">
+                          {money(list.monthlyEquivalentMinor, list.currency)}
+                        </span>
+                        <span className="text-[11px] bg-accent/15 text-accent font-extrabold px-1.5 py-0.5 rounded font-mono">
+                          -{charged.percentOff}%
+                        </span>
+                      </>
+                    )}
                     <span className="text-xs text-muted font-semibold">{t('perMonth')}</span>
                   </div>
                   <p className="text-[10px] font-mono text-muted">

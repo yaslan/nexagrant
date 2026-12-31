@@ -8,6 +8,7 @@ import {
   UnsupportedCycleError,
   type PricedLine,
 } from '@/lib/billing/catalog';
+import { hasCampaign } from '@/lib/billing/campaign';
 import { PlanNotAvailableError, priceLineForTenant } from '@/lib/billing/storefront';
 import { tierForTenant } from '@/lib/billing/tenant-tier';
 import { taxLineForTenant } from '@/lib/billing/checkout-tax';
@@ -323,7 +324,11 @@ export async function POST(req: Request) {
         currency: line.currency.toLowerCase(),
         product_data: {
           name: line.name,
-          description: `${line.kind.toUpperCase()} · ${line.campaignCode} (-${line.percentOff}%)`,
+          // NG-662: the customer sees this on Stripe's page. Without a running campaign the
+          // line is the list price, so no code and no percentage are written.
+          ...(hasCampaign({ code: line.campaignCode, percentOff: line.percentOff })
+            ? { description: `${line.kind.toUpperCase()} · ${line.campaignCode} (-${line.percentOff}%)` }
+            : {}),
         },
         unit_amount: line.amountMinor,
         ...(line.recurringInterval ? { recurring: { interval: line.recurringInterval } } : {}),
