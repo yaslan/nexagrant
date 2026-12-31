@@ -1770,7 +1770,7 @@ export default function KanbanBoard({
                   <div
                     role="alert"
                     data-testid="pipeline-create-error"
-                    className="rounded-xl border border-bad/30 bg-bad/15 px-4 py-3 text-xs font-semibold text-bad break-words"
+                    className="rounded-xl border border-bad/30 bg-bad/15 px-4 py-3 text-xs font-semibold text-bad-ink break-words"
                   >
                     {createError}
                   </div>
