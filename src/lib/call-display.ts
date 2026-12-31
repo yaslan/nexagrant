@@ -25,6 +25,27 @@ export function effectiveTopicStatus(
 }
 
 /**
+ * Status badge colours (NG-683): one table, two tones. The list uses `list` (translucent tint with
+ * the bright text); the call detail page uses `detail`, whose text steps reach 4.5:1 on their own
+ * tint (NG-13, tests/theme-token-contrast.test.ts). Both tones map the same status to the same hue:
+ * green for OPEN, blue for FORTHCOMING, grey for CLOSED.
+ */
+export const CALL_STATUS_BADGE_CLASS: Record<TopicStatusCode, { list: string; detail: string }> = {
+  OPEN: {
+    list: 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20',
+    detail: 'bg-ok/15 text-ok-ink border-ok/20',
+  },
+  FORTHCOMING: {
+    list: 'bg-blue-500/10 text-blue-600 border-blue-500/20',
+    detail: 'bg-accent/15 text-accent-ink border-accent/20',
+  },
+  CLOSED: {
+    list: 'bg-gray-500/10 text-gray-500 border-gray-500/20',
+    detail: 'bg-muted/15 text-ink-2 border-muted/20',
+  },
+};
+
+/**
  * Prisma `where` fragment that keeps only topics whose deadline has not passed.
  * Topics without any deadline stay in (they cannot be proven closed). Same
  * boundary as `effectiveTopicStatus`: a deadline equal to `now` is still open.
