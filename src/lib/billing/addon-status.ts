@@ -1,5 +1,5 @@
 import type { TenantTx } from '@/lib/db';
-import { isAddonLive, subscriptionKeepsAddons } from '@/lib/billing/addon-live';
+import { isAddonLive, subscriptionKeepsAddons, subscriptionSuspendsAddons } from '@/lib/billing/addon-live';
 import { getManifest } from '@/lib/modules/registry';
 import type { ModuleId } from '@/lib/modules/types';
 
@@ -14,9 +14,13 @@ import type { ModuleId } from '@/lib/modules/types';
  *  - a Stripe item leaving the subscription and the end of the subscription both write
  *    `endedAt = now` when they are processed (subscription-sync.ts);
  *  - a scheduled cancellation of the subscription writes `cancelAt` and leaves the row live
- *    (NG-681): the status is then `ending`, access is still open.
+ *    (NG-681): the status is then `ending`, access is still open;
+ *  - a paused or unpaid (PAST_DUE) subscription leaves the row open but grants nothing (NG-697):
+ *    the status is `suspended`, shown as suspended by the subscription and never as purchasable.
+ *    A CANCELED subscription is not a suspension: its open row falls through, so the sale switch
+ *    decides and a new purchase is not blocked.
  */
-export type AddonStatus = 'notForSale' | 'purchasable' | 'active' | 'ending' | 'cancelled';
+export type AddonStatus = 'notForSale' | 'purchasable' | 'active' | 'ending' | 'suspended' | 'cancelled';
 
 export interface AddonStatusView {
   status: AddonStatus;
@@ -51,7 +55,7 @@ export function addonStatusOf(input: {
   now: Date;
 }): AddonStatusView {
   // NG-697: a row whose subscription is not live (CANCELED, PAUSED, PAST_DUE) grants nothing,
-  // so it is not shown as active either; it falls through to the past or sale-switch branch.
+  // so it is not shown as active either.
   const live = input.rows.filter(
     (row) => isAddonLive(row, input.now) && subscriptionKeepsAddons(row.subscriptionStatus)
   );
@@ -61,6 +65,12 @@ export function addonStatusOf(input: {
       ? { status: 'ending', endsAt: latestOf(scheduled) }
       : { status: 'active', endsAt: null };
   }
+  // NG-697 (B-1/B-2): an open row on a paused or unpaid subscription is suspended, not for sale.
+  // It wins over the sale switch, so an open catalogue never offers a second copy.
+  const suspended = input.rows.some(
+    (row) => isAddonLive(row, input.now) && subscriptionSuspendsAddons(row.subscriptionStatus)
+  );
+  if (suspended) return { status: 'suspended', endsAt: null };
   // No live row, so every `endedAt` is set and past.
   const ended = input.rows
     .map((row) => row.endedAt)

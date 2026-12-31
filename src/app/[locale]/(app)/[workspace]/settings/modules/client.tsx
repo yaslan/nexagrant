@@ -66,6 +66,7 @@ const ADDON_STYLES: Record<AddonStatus, string> = {
   active: 'bg-ok/15 text-ok-ink border-ok/30',
   // Text colour is the -ink step: plain --amber is 3.19:1 on white, under the 4.5:1 text floor (NG-2).
   ending: 'bg-amber/15 text-amber-ink border-amber/30',
+  suspended: 'bg-amber/15 text-amber-ink border-amber/30',
   cancelled: 'bg-bad/10 text-bad border-bad/30',
 };
 

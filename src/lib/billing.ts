@@ -1,6 +1,6 @@
 import type { TenantTx } from './db';
 import { logger } from './logger';
-import { isAddonLive } from './billing/addon-live';
+import { isAddonLive, subscriptionKeepsAddons } from './billing/addon-live';
 import {
   CATALOG_CURRENCY,
   FALLBACK_PLAN_ID,
@@ -130,7 +130,8 @@ export async function getEntitlements(tenantId: string, client: TenantTx): Promi
 
   let planId: string = FALLBACK_PLAN_ID;
   let live = false;
-  if (tenant.subscription && ['TRIALING', 'ACTIVE'].includes(tenant.subscription.status)) {
+  // One live rule for the plan and the add-ons (NG-697): addon-live.ts, not a second copy here.
+  if (tenant.subscription && subscriptionKeepsAddons(tenant.subscription.status)) {
     planId = resolvePlanId(tenant.subscription.planId);
     live = true;
   }

@@ -1512,6 +1512,7 @@
         "active": "Active",
         "ending": "Active · ending",
         "endingPast": "Active · end date passed",
+        "suspended": "Suspended · the subscription is paused or a payment is overdue; the add-on is not active",
         "cancelled": "Cancelled"
       },
       "addonEndsAt": "Ended on {date} (Brussels time)",
