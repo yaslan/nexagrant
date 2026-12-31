@@ -210,15 +210,15 @@ describe('Tabs', () => {
 
   // NG-405 option A. jsdom has no layout, so this pins the classes; the widths are measured in
   // tests/e2e/ng13-call-detail.spec.ts at 360 px.
-  it('fit: equal columns in a container, two-line labels, a 2x2 grid below 300 px, 44 px targets', () => {
+  it('fit: equal columns in a container, two-line labels, a 2x2 grid below 277 px, 44 px targets', () => {
     const { container } = render(<Tabs label="Sections" items={items} fit />);
     expect((container.firstElementChild as HTMLElement).className).toBe('@container');
     const list = screen.getByRole('tablist').className.split(' ');
-    expect(list).toEqual(expect.arrayContaining(['grid', 'grid-cols-4', '@max-[299px]:grid-cols-2', '@min-[40rem]:flex']));
+    expect(list).toEqual(expect.arrayContaining(['grid', 'grid-cols-4', '@max-[277px]:grid-cols-2', '@min-[40rem]:flex']));
     expect(list).not.toContain('gap-2');
     for (const tab of screen.getAllByRole('tab')) {
       const cls = tab.className.split(' ');
-      expect(cls).toEqual(expect.arrayContaining(['min-h-14', 'text-[13px]/[1.25]', 'text-balance', '@max-[299px]:min-h-12']));
+      expect(cls).toEqual(expect.arrayContaining(['min-h-14', 'text-[13px]/[1.25]', 'text-balance', '@max-[277px]:min-h-12']));
       expect(cls).not.toContain('min-h-11');
       expect(cls).not.toContain('px-4');
     }

@@ -292,7 +292,7 @@ test.describe('NG-13 call detail tabs', () => {
     await expect(page.getByRole('tab', { name: 'Özet' })).toHaveAttribute('aria-selected', 'true');
     await page.screenshot({ path: `${SHOTS}/04-call-detail-tabs-tr-360.png`, fullPage: true });
 
-    // 320 px: the strip is narrower than 300 px, so it turns into a 2x2 grid instead of squeezing.
+    // 320 px: the strip is narrower than 277 px, so it turns into a 2x2 grid instead of squeezing.
     await page.setViewportSize({ width: 320, height: 800 });
     const narrow = [];
     for (const name of names) {
