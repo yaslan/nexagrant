@@ -76,7 +76,11 @@ test.describe('price lock — a deeper campaign reaches an already-locked tenant
     await consent(page);
     await page.goto('/tr/pricing');
 
-    const runningTier = (await page.getByTestId('active-tier-code').innerText()).trim();
+    // NG-662: with no campaign the page renders no active-code box at all, so its absence means "no
+    // campaign". The plan price comes in the same server render; once it is there, the box is too.
+    await expect(page.getByTestId('plan-price-pro')).toBeVisible();
+    const tierCode = page.getByTestId('active-tier-code');
+    const runningTier = (await tierCode.count()) > 0 ? (await tierCode.innerText()).trim() : 'no campaign';
     test.skip(
       runningTier !== 'ILK5',
       `needs a server running BILLING_ACTIVE_TIER=ILK5; this one is running ${runningTier}`,
