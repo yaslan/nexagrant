@@ -124,7 +124,10 @@ function order(tenantId: string, items: Item[]): Promise<Response> {
   );
 }
 
-/** Goes through the real checkout and returns what Stripe then holds. */
+/**
+ * Goes through the real checkout and returns what Stripe then holds. Two subscriptions at once need
+ * both payment pages opened before the first payment is known here: checkout refuses after that.
+ */
 async function buy(tenantId: string, item: Item = { sku: 'plan-pro', billingCycle: 'monthly' }, createdS = NOW_S): Promise<CompletedCheckout> {
   const response = await order(tenantId, [item]);
   expect(response.status).toBe(200);
@@ -246,8 +249,8 @@ describe.skipIf(!reachable)('Stripe billing over the life of a subscription (liv
 
     it('nor on a subscription that was active here without a grant of its own', async () => {
       const first = await buy(BUYER, { sku: 'plan-basic' });
-      await completed(first.session);
       const second = await buy(BUYER, { sku: 'plan-pro' }, NOW_S + 5);
+      await completed(first.session);
       await completed(second.session, 5); // takes over an active row: no second grant
       await updated({ ...second.subscription, status: 'past_due' }, 10);
       await updated(second.subscription, 20);
@@ -295,6 +298,58 @@ describe.skipIf(!reachable)('Stripe billing over the life of a subscription (liv
     });
   });
 
+  describe('a second plan is not sold while a subscription has not ended (review B-1)', () => {
+    const ultra: Item[] = [{ sku: 'plan-ultra' }];
+
+    async function refused() {
+      const before = state.sent.length;
+      const response = await order(BUYER, ultra);
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ code: 'SUBSCRIPTION_RUNNING' });
+      expect(state.sent).toHaveLength(before);
+    }
+
+    it('active, late, paused and set to end: refused; ended: sold', async () => {
+      const { session, subscription } = await buy(BUYER);
+      await completed(session);
+      await refused();
+      for (const [at, change, status] of [
+        [10, { status: 'past_due' }, 'PAST_DUE'],
+        [20, { status: 'paused' }, 'PAUSED'],
+        [30, { status: 'trialing' }, 'TRIALING'],
+        [40, { cancel_at_period_end: true }, 'ACTIVE'],
+      ] as const) {
+        expect(await updated({ ...subscription, ...change }, at)).toBe(200);
+        expect((await row()).status).toBe(status);
+        await refused();
+      }
+      await deleted(subscription, 50);
+      expect((await order(BUYER, ultra)).status).toBe(200);
+    });
+
+    it('another tenant is not affected', async () => {
+      await completed((await buy(BUYER)).session);
+      expect((await order(OTHER, ultra)).status).toBe(200);
+    });
+
+    it('a first payment that was never made closes nothing once it has expired', async () => {
+      const { subscription } = await buy(BUYER);
+      await updated({ ...subscription, status: 'incomplete' }, 0);
+      await updated({ ...subscription, status: 'incomplete_expired' }, 10);
+      expect((await row()).status).toBe('CANCELED');
+      expect((await order(BUYER, ultra)).status).toBe(200);
+    });
+
+    it('two payment pages opened before the first payment: both are paid, and a person is told', async () => {
+      const first = await buy(BUYER, { sku: 'plan-basic' });
+      const second = await buy(BUYER, { sku: 'plan-ultra' }, NOW_S + 5);
+      await completed(first.session);
+      await refused(); // a third page is not opened any more
+      expect(await completed(second.session, 5)).toBe(200);
+      expect(await alertCodes()).toEqual(['TWO_SUBSCRIPTIONS']);
+    });
+  });
+
   describe('3, 4, 12: the plan item is found by what was sold, not by its place', () => {
     it.each([
       ['monthly', 'month', 30],
@@ -315,8 +370,8 @@ describe.skipIf(!reachable)('Stripe billing over the life of a subscription (liv
 
     it('a change of the billing interval is written on the existing row', async () => {
       const first = await buy(BUYER, { sku: 'plan-pro', billingCycle: 'yearly' });
-      await completed(first.session);
       const second = await buy(BUYER, { sku: 'plan-pro', billingCycle: 'monthly' }, NOW_S + 5);
+      await completed(first.session);
       await completed(second.session, 5);
       expect((await row()).billingInterval).toBe('month');
     });
@@ -444,8 +499,8 @@ describe.skipIf(!reachable)('Stripe billing over the life of a subscription (liv
   describe('7: time spent waiting for Stripe', () => {
     it('is limited for one delivery, however often the row moves', async () => {
       const first = await buy(BUYER, { sku: 'plan-basic' });
-      await completed(first.session);
       const second = await buy(BUYER, { sku: 'plan-ultra' }, NOW_S + 50);
+      await completed(first.session);
 
       const realNow = Date.now.bind(Date);
       let waited = 0;

@@ -71,6 +71,7 @@ function mapStripeStatus(stripeStatus: string): SubStatus {
     case 'past_due':
       return 'PAST_DUE';
     case 'canceled':
+    case 'incomplete_expired': // never paid and over for good; any other status would close checkout
       return 'CANCELED';
     case 'paused':
       return 'PAUSED';

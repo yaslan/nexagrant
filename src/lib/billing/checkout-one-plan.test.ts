@@ -4,6 +4,8 @@ import { describe, test, expect, vi, beforeEach } from 'vitest';
  * NG-696, NG-699 — a plan is bought on its own and once. One subscription gives one plan, so a
  * second line or a second unit would be charged and never delivered. Refused before Stripe is
  * called. Same set-up as `checkout-sellable.test.ts`; no database.
+ *
+ * NG-699 (review B-1) — nor is a plan sold next to a subscription that has not ended.
  */
 
 const m = vi.hoisted(() => {
@@ -16,6 +18,7 @@ const m = vi.hoisted(() => {
     withTenant: vi.fn(),
     listPublicPlans: vi.fn(),
     plansVisibleToTenant: vi.fn(),
+    subscription: null as Record<string, unknown> | null,
   };
 });
 
@@ -80,9 +83,10 @@ beforeEach(() => {
     workspaceIds: [],
     isPlatformAdmin: false,
   });
-  // No Stripe subscription on the tenant: checkout is open.
+  // No subscription on the tenant: checkout is open.
+  m.subscription = null;
   m.withTenant.mockImplementation(async (_t: string, fn: (tx: unknown) => unknown) =>
-    fn({ subscription: { findUnique: async () => null } })
+    fn({ subscription: { findUnique: async () => m.subscription } })
   );
   m.tierForTenant.mockResolvedValue({
     shopfront: { code: 'NONE', percentOff: 0 },
@@ -115,5 +119,59 @@ describe('POST /api/billing/checkout sells one plan at a time', () => {
     const res = await checkout.POST(request([{ sku: 'plan-pro', quantity: 1 }]));
     expect(res.status).toBe(200);
     expect(m.checkoutCreate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('POST /api/billing/checkout and the subscription the tenant already has', () => {
+  const sub = (provider: string, status: string, providerSubId: string | null = 'sub_1') => ({
+    provider,
+    status,
+    providerSubId,
+    trialEndsAt: null,
+  });
+  const LIFETIME: Item = { sku: 'lifetime-ultra', billingCycle: 'one-time' };
+
+  test.each(
+    ['stripe', 'iyzico'].flatMap((provider) =>
+      ['ACTIVE', 'TRIALING', 'PAST_DUE', 'PAUSED'].map((status) => [provider, status] as const)
+    )
+  )('%s %s: 403 SUBSCRIPTION_RUNNING, no Stripe session', async (provider, status) => {
+    m.subscription = sub(provider, status);
+    const res = await checkout.POST(request([{ sku: 'plan-pro' }]));
+    expect(res.status).toBe(403);
+    await expect(res.json()).resolves.toMatchObject({ code: 'SUBSCRIPTION_RUNNING' });
+    expect(m.checkoutCreate).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['an ended Stripe subscription', sub('stripe', 'CANCELED')],
+    ['an ended iyzico subscription', sub('iyzico', 'CANCELED')],
+    ['the free plan', sub('stripe', 'ACTIVE', null)],
+    ['a trial with no subscription behind it', sub('stripe', 'TRIALING', null)],
+  ])('%s: the plan is sold', async (_name, row) => {
+    m.subscription = row;
+    const res = await checkout.POST(request([{ sku: 'plan-pro' }]));
+    expect(res.status).toBe(200);
+    expect(m.checkoutCreate).toHaveBeenCalledTimes(1);
+  });
+
+  test('the one-time licence is sold next to a running subscription, as before', async () => {
+    m.subscription = sub('stripe', 'ACTIVE');
+    const res = await checkout.POST(request([LIFETIME]));
+    expect(res.status).toBe(200);
+    expect(m.checkoutCreate).toHaveBeenCalledWith(expect.objectContaining({ mode: 'payment' }));
+  });
+
+  test.each([
+    ['pilot', { ...sub('pilot', 'TRIALING', null), trialEndsAt: new Date('2099-01-01') }, 'PILOT_CHECKOUT_CLOSED'],
+    ['internal plan', sub('internal', 'ACTIVE', null), 'INTERNAL_PLAN_CHECKOUT_CLOSED'],
+  ])('%s: its own refusal stays, for the licence too', async (_name, row, code) => {
+    m.subscription = row;
+    for (const item of [{ sku: 'plan-pro' }, LIFETIME]) {
+      const res = await checkout.POST(request([item]));
+      expect(res.status).toBe(403);
+      await expect(res.json()).resolves.toMatchObject({ code });
+    }
+    expect(m.checkoutCreate).not.toHaveBeenCalled();
   });
 });

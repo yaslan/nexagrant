@@ -332,10 +332,11 @@ describe.skipIf(!reachable)('checkout to webhook (live, NG-696)', () => {
     });
 
     it('a second subscription whose tenant was changed in Stripe does not take the row over', async () => {
+      // Both payment pages were opened before the first was paid (NG-699: checkout refuses later).
       const first = await buy(BUYER);
+      const second = await buy(BUYER, { sku: 'plan-ultra' }, NOW_S + 50);
       await completed(first.session);
       const before = await written(BUYER);
-      const second = await buy(BUYER, { sku: 'plan-ultra' }, NOW_S + 50);
       const atEvent = structuredClone(second.subscription);
       second.subscription.metadata.tenantId = OTHER;
 

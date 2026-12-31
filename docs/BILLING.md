@@ -374,6 +374,14 @@ Stripe sırasız teslim eder ve kiracının birden çok aboneliği olabilir. Kur
 - **Silme olayı:** satır başka ve süren bir aboneliğinse yok sayılır. Satırın aboneliği bitti ama
   kiracının bilinen başka bir aboneliği sürüyorsa (`active`, `trialing`, `past_due`; denetim kaydındaki
   en yeni 10 abonelik okunur) kiracı ücretsiz plana düşmez, hemen o aboneliğe geçer; kredi verilmez (NG-699).
+- **Süren abonelik varken plan satılmaz (NG-699):** her satış yeni bir abonelik açar, eskisini bitiren bir
+  çağrı yoktur. Satırda sağlayıcı kimliği olan bir Stripe ya da iyzico aboneliği varsa ve `CANCELED` değilse
+  (`TRIALING`, `PAST_DUE`, `PAUSED` ve dönem sonunda bitecek olan dahil) checkout, Stripe'a gitmeden 403
+  `SUBSCRIPTION_RUNNING` döner (`subscription-owner.ts` `planSaleBlocker`). Ücretsiz plan, biten abonelik ve
+  arkasında abonelik olmayan deneme satın alabilir; tek seferlik lisans satışı etkilenmez. Plan değişikliği
+  uygulamada yoktur (NG-711). `incomplete_expired` bu yüzden `CANCELED` yazılır: hiç ödenmemiş ve kalıcı bitmiştir.
+- **Kalan sınır (NG-699):** ret, satırı okur; satır ancak ilk ödemenin webhook'uyla yazılır. İki ödeme sayfası
+  ilk ödeme işlenmeden açılırsa ikisi de ödenebilir. O zaman aşağıdaki uyarı çıkar, ikinci aboneliğe ilk kredi verilmez.
 - **İki süren abonelik (NG-699):** ikisi de tahsil edilir. `SystemAlert` (`TWO_SUBSCRIPTIONS`, yalnız iki
   Stripe kimliği) açılır; hangisinin iptal ve iade edileceği kişinin kararıdır.
 - **İlk kredi (NG-699):** bir aboneliğe yalnız ilk kez `active` olduğunda verilir. `past_due` → `active`

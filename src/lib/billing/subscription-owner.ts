@@ -19,6 +19,9 @@
  * contract is not listed: assigning one is refused while a live Stripe
  * subscription exists, so Stripe never names a contract tenant.
  *
+ * A plan sale also asks {@link planSaleBlocker}: every checkout opens a new
+ * subscription, so a tenant whose current one has not ended would pay for two.
+ *
  * The admin writers ask here too (TASK-MVIB6KITO9U5I): `grantPilot` asks
  * {@link pilotGrantBlocker} and `assignInternalPlan` asks
  * {@link internalPlanBlocker}, so neither replaces a row another source owns
@@ -26,6 +29,7 @@
  *
  * Pure — no Prisma — so the precedence is unit-tested on its own.
  */
+import { SUBSCRIPTION_RUNNING_CODE } from '@/lib/billing/checkout-codes';
 import { isPilotSubscription, type PilotSubscriptionRow } from '@/lib/billing/pilot';
 
 /** `Subscription.provider` of a plan a platform admin assigned for internal use. Not a payment provider. */
@@ -79,6 +83,30 @@ const CHECKOUT_BLOCK: Record<StripeSyncBlock, CheckoutBlock> = {
 export function checkoutBlocker(sub: PilotSubscriptionRow | null | undefined): CheckoutBlock | null {
   const block = stripeSyncBlocker(sub);
   return block ? CHECKOUT_BLOCK[block] : null;
+}
+
+/** The providers that charge a tenant again without anybody asking them to. */
+const CHARGING_PROVIDERS: readonly string[] = [STRIPE_PROVIDER, 'iyzico'];
+
+/**
+ * `null` when the tenant may buy a plan; otherwise why not (NG-699).
+ *
+ * Checkout only ever opens a new subscription and nothing ends the old one, so
+ * a second sale is charged next to the first. Every status but CANCELED counts:
+ * a trial turns into a charge, a late payment is tried again, a paused
+ * subscription can be resumed, and one set to end with its period is still the
+ * tenant's until Stripe says it ended. A row with no provider id was never sold
+ * (the free plan, a beta trial), so there is nothing to pay twice for.
+ *
+ * It is not part of {@link checkoutBlocker}: the one-time licence is no
+ * subscription and is sold as before.
+ */
+export function planSaleBlocker(
+  sub: { status: string; provider: string; providerSubId: string | null } | null | undefined
+): typeof SUBSCRIPTION_RUNNING_CODE | null {
+  const running =
+    sub && CHARGING_PROVIDERS.includes(sub.provider) && Boolean(sub.providerSubId) && sub.status !== 'CANCELED';
+  return running ? SUBSCRIPTION_RUNNING_CODE : null;
 }
 
 /** Why an admin grant may not replace a row, as `SubscriptionOwnedError.code` carries. */

@@ -17,7 +17,7 @@ import { requireTenantApi } from '@/lib/tenant';
 import { asRole, can } from '@/lib/rbac';
 import { FORBIDDEN_ROLE_DIGEST } from '@/lib/forbidden-role';
 import { withTenant } from '@/lib/db';
-import { checkoutBlocker, type CheckoutBlock } from '@/lib/billing/subscription-owner';
+import { checkoutBlocker, planSaleBlocker, type CheckoutBlock } from '@/lib/billing/subscription-owner';
 import { appUrl as resolveAppUrl } from '@/lib/app-url';
 
 import { refuseForeignOrigin } from '@/lib/request-origin';
@@ -137,7 +137,7 @@ export async function POST(req: Request) {
     const owned = await withTenant(tenantId, (tx) =>
       tx.subscription.findUnique({
         where: { tenantId },
-        select: { status: true, provider: true, trialEndsAt: true },
+        select: { status: true, provider: true, providerSubId: true, trialEndsAt: true },
       })
     );
     const closed = checkoutBlocker(owned);
@@ -250,6 +250,20 @@ export async function POST(req: Request) {
         );
       }
       throw error;
+    }
+
+    // Every plan sale opens a new subscription and nothing here ends the old one, so a tenant with
+    // one that has not ended would pay for both (NG-699). The one-time licence is not affected.
+    const running = priced.some((line) => line.kind === 'plan') ? planSaleBlocker(owned) : null;
+    if (running) {
+      return NextResponse.json(
+        {
+          error: 'The workspace already has a running subscription',
+          message: 'Çalışma alanınızın süren bir aboneliği var; plan değişikliği için bizimle iletişime geçin.',
+          code: running,
+        },
+        { status: 403 }
+      );
     }
 
     // One subscription gives one plan, and the webhook records no licence for a session that has a
