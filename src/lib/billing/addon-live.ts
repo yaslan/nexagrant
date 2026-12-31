@@ -8,3 +8,14 @@
 export function isAddonLive(row: { endedAt: Date | null }, now: Date): boolean {
   return row.endedAt === null || row.endedAt.getTime() > now.getTime();
 }
+
+/**
+ * NG-697: the subscription states in which an add-on row grants anything. CANCELED, PAUSED
+ * and PAST_DUE keep the row open (`endedAt` null) and must not open access, so both
+ * `getEntitlements` and `addonStatusOf` require this as well as `isAddonLive`.
+ */
+const SUBSCRIPTION_STATES_KEEPING_ADDONS: ReadonlySet<string> = new Set(['TRIALING', 'ACTIVE']);
+
+export function subscriptionKeepsAddons(status: string | null | undefined): boolean {
+  return status !== null && status !== undefined && SUBSCRIPTION_STATES_KEEPING_ADDONS.has(status);
+}

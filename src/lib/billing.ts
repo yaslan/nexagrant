@@ -173,7 +173,10 @@ export async function getEntitlements(tenantId: string, client: TenantTx): Promi
   let workspaces = plan.workspaces + (tenant.subscription?.workspacesExtra || 0);
   let aiCreditsMonthly = plan.aiCreditsMonthly;
 
-  if (tenant.subscription && tenant.subscription.addOns) {
+  // NG-697: an add-on row grants only while the subscription is live. A CANCELED,
+  // PAUSED or PAST_DUE subscription keeps its add-on rows open (endedAt null), so
+  // `live` gates the block as well as the row's own end date.
+  if (live && tenant.subscription && tenant.subscription.addOns) {
     const now = new Date();
     const activeAddOns: AddOnRow[] = tenant.subscription.addOns.filter((a: AddOnRow) =>
       isAddonLive(a, now)

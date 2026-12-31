@@ -1,5 +1,5 @@
 import type { TenantTx } from '@/lib/db';
-import { isAddonLive } from '@/lib/billing/addon-live';
+import { isAddonLive, subscriptionKeepsAddons } from '@/lib/billing/addon-live';
 import { getManifest } from '@/lib/modules/registry';
 import type { ModuleId } from '@/lib/modules/types';
 
@@ -30,6 +30,8 @@ export interface AddonStatusView {
 export interface AddonRowFacts {
   endedAt: Date | null;
   cancelAt: Date | null;
+  /** The subscription's status (`SubStatus`), or null when there is no subscription. NG-697. */
+  subscriptionStatus: string | null;
 }
 
 /** The latest of `dates`, which must not be empty. */
@@ -48,7 +50,11 @@ export function addonStatusOf(input: {
   rows: readonly AddonRowFacts[];
   now: Date;
 }): AddonStatusView {
-  const live = input.rows.filter((row) => isAddonLive(row, input.now));
+  // NG-697: a row whose subscription is not live (CANCELED, PAUSED, PAST_DUE) grants nothing,
+  // so it is not shown as active either; it falls through to the past or sale-switch branch.
+  const live = input.rows.filter(
+    (row) => isAddonLive(row, input.now) && subscriptionKeepsAddons(row.subscriptionStatus)
+  );
   if (live.length > 0) {
     const scheduled = live.map((row) => row.cancelAt).filter((date): date is Date => date !== null);
     return scheduled.length === live.length
@@ -100,10 +106,15 @@ export async function readAddonStatus(
   });
   const catalogOpen = Boolean(catalog?.stripePriceId);
 
-  const rows = await tx.addOn.findMany({
+  const found = await tx.addOn.findMany({
     where: { tenantId, sku },
-    select: { endedAt: true, cancelAt: true },
+    select: { endedAt: true, cancelAt: true, subscription: { select: { status: true } } },
   });
+  const rows: AddonRowFacts[] = found.map((row) => ({
+    endedAt: row.endedAt,
+    cancelAt: row.cancelAt,
+    subscriptionStatus: row.subscription?.status ?? null,
+  }));
 
   return addonStatusOf({ purchasable: manifestOpen && catalogOpen, rows, now });
 }

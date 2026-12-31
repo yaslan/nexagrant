@@ -11,9 +11,24 @@ describe('addonStatusOf', () => {
   const soon = new Date('2027-01-10T10:00:00Z');
   const afterSoon = new Date('2027-02-10T10:00:00Z');
 
-  const row = (endedAt: Date | null, cancelAt: Date | null = null) => ({ endedAt, cancelAt });
+  const row = (endedAt: Date | null, cancelAt: Date | null = null, subscriptionStatus: string | null = 'ACTIVE') => ({
+    endedAt,
+    cancelAt,
+    subscriptionStatus,
+  });
   const statusOf = (rows: ReturnType<typeof row>[], purchasable = false) =>
     addonStatusOf({ purchasable, rows, now });
+
+  // NG-697: an open row on a subscription that does not keep add-ons shows no access.
+  it.each(['CANCELED', 'PAUSED', 'PAST_DUE'])('%s: an open row is not active (no access, not shown as on)', (s) => {
+    expect(statusOf([row(null, null, s)])).toEqual({ status: 'notForSale', endsAt: null });
+    expect(statusOf([row(null, null, s)], true)).toEqual({ status: 'purchasable', endsAt: null });
+    expect(statusOf([row(null, soon, s)]).status).not.toBe('ending');
+  });
+
+  it.each(['TRIALING', 'ACTIVE'])('%s: an open row is active', (s) => {
+    expect(statusOf([row(null, null, s)])).toEqual({ status: 'active', endsAt: null });
+  });
 
   it('notForSale: no rows and the sale switch closed', () => {
     expect(statusOf([])).toEqual({ status: 'notForSale', endsAt: null });
@@ -76,7 +91,7 @@ describe('readAddonStatus', () => {
 
     expect(findMany).toHaveBeenCalledWith({
       where: { tenantId: 'tenant-a', sku: 'addon_m18' },
-      select: { endedAt: true, cancelAt: true },
+      select: { endedAt: true, cancelAt: true, subscription: { select: { status: true } } },
     });
     expect(result).toEqual({ status: 'notForSale', endsAt: null });
   });

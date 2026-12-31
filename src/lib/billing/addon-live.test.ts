@@ -33,7 +33,7 @@ describe('one rule for a live add-on (NG-681)', () => {
     const expected = before(row.endedAt);
     expect(isAddonLive(row, NOW)).toBe(expected);
     expect((await getEntitlements('t', tx)).allowedModules.includes('M18')).toBe(expected);
-    const { status } = addonStatusOf({ purchasable: false, rows: [row], now: NOW });
+    const { status } = addonStatusOf({ purchasable: false, rows: [{ ...row, subscriptionStatus: 'ACTIVE' }], now: NOW });
     expect(['active', 'ending'].includes(status)).toBe(expected);
   });
 });
