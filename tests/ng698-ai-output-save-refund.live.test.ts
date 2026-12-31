@@ -698,6 +698,24 @@ describe('an AI answer that is not kept costs no credit (NG-698)', () => {
     expect(row.content).toBe('### generated text');
   });
 
+  test('M9 template brief: every write ran but the COMMIT was refused: BRIEF_NOT_PERSISTED, no row', async () => {
+    state.answer = '';
+    state.commitRefused = 'meetingBrief.create';
+    const result = await generateMeetingBrief({ interactionId: 'ng698-tpl-refused', partnerName: 'Partner', callTopic: 'topic' });
+    expect(result).toMatchObject({ success: false, error: 'BRIEF_NOT_PERSISTED' });
+    expect(await admin!.meetingBrief.count({ where: { tenantId: state.tenantId } })).toBe(0);
+  });
+
+  test('M9 template brief over an existing brief: every write ran but the COMMIT was refused: BRIEF_NOT_PERSISTED and the old row stays', async () => {
+    expect(await generateMeetingBrief({ interactionId: 'ng698-tpl-refused-upd', partnerName: 'Partner', callTopic: 'topic' })).toMatchObject({ success: true });
+    state.answer = '';
+    state.commitRefused = 'meetingBrief.update';
+    const result = await generateMeetingBrief({ interactionId: 'ng698-tpl-refused-upd', partnerName: 'Partner 2', callTopic: 'topic' });
+    const row = await admin!.meetingBrief.findFirstOrThrow({ where: { tenantId: state.tenantId }, select: { partnerName: true, content: true } });
+    expect(result).toMatchObject({ success: false, error: 'BRIEF_NOT_PERSISTED' });
+    expect(row).toEqual({ partnerName: 'Partner', content: '### generated text' });
+  });
+
   test('M9 template brief: COMMIT acknowledgement lost and the saved brief cannot be read back: unconfirmed, one brief', async () => {
     state.answer = '';
     state.ackLost = 'meetingBrief.create';
