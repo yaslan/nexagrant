@@ -393,7 +393,8 @@
           "CALL_ALREADY_HAS_LIVE": "Bu çağrı için etkin bir fırsat var. Yine de etkinleştirirseniz aynı çağrıda ikinci bir etkin fırsat olur."
         },
         "openExisting": "Mevcut fırsatı aç",
-        "forceAnyway": "Yine de etkinleştir"
+        "forceAnyway": "Yine de etkinleştir",
+        "liveAskAdmin": "Bu çağrı için etkin bir fırsat var. Bu fırsatı görebilen bir yöneticiye başvurun."
       },
       "modules": {
         "label": "Modüller",

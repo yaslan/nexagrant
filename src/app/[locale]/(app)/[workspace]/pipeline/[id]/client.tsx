@@ -87,6 +87,7 @@ export function OpportunityDetailClient({
   templateTitles,
   decisions,
   canArchive,
+  canForceLive,
   backHref,
   locale,
   workspace,
@@ -108,6 +109,8 @@ export function OpportunityDetailClient({
   decisions: DecisionEntry[];
   /** Whether this session may archive. The server action re-checks; this only hides the control. */
   canArchive: boolean;
+  /** NG-674: may open a second live card for the call ("Reactivate anyway"); needs `view_proposal`. */
+  canForceLive: boolean;
   backHref: string;
   locale: string;
   workspace: string;
@@ -265,6 +268,11 @@ export function OpportunityDetailClient({
           allowLiveDuplicate,
         });
         if (!res.success) {
+          if (res.error === 'CALL_ALREADY_HAS_LIVE' && !canForceLive) {
+            // NG-674: no override for this role and no id; point to someone who can see the live card.
+            setReactivateError(t('detail.reactivate.liveAskAdmin'));
+            return;
+          }
           if (res.error === 'CALL_ALREADY_HAS_LIVE') setReactivateLive({ id: res.existingOpportunityId ?? null });
           setReactivateError(t(`detail.reactivate.error.${res.error}`));
           return;
@@ -760,14 +768,16 @@ export function OpportunityDetailClient({
                         {t('detail.reactivate.openExisting')}
                       </Link>
                     )}
-                    <button
-                      onClick={() => handleReactivate(true)}
-                      disabled={isReactivating || !reactivateReason.trim()}
-                      data-testid="pipeline-reactivate-force"
-                      className="border border-rose-300 text-rose-800 hover:bg-rose-50 font-semibold py-1.5 px-3 rounded-lg transition cursor-pointer disabled:opacity-50"
-                    >
-                      {t('detail.reactivate.forceAnyway')}
-                    </button>
+                    {canForceLive && (
+                      <button
+                        onClick={() => handleReactivate(true)}
+                        disabled={isReactivating || !reactivateReason.trim()}
+                        data-testid="pipeline-reactivate-force"
+                        className="border border-rose-300 text-rose-800 hover:bg-rose-50 font-semibold py-1.5 px-3 rounded-lg transition cursor-pointer disabled:opacity-50"
+                      >
+                        {t('detail.reactivate.forceAnyway')}
+                      </button>
+                    )}
                   </div>
                 )}
 
