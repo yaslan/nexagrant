@@ -22,7 +22,8 @@ describe('parseGateSteps', () => {
     const steps = parseGateSteps(pkg.scripts['gate:steps']);
     expect(steps[0]).toBe('pnpm db:generate');
     expect(steps.at(-1)).toBe('pnpm alerts:check');
-    expect(steps).toContain('pnpm test:e2e');
+    // NG-688: e2e adımı parçalı koşucudur; sıralı koşu onun içinde tek `playwright test`tir.
+    expect(steps).toContain('pnpm test:e2e:parts');
     expect(steps).toHaveLength(11);
     expect(pkg.scripts['gate:core']).toBe('node scripts/gate-timed.mjs');
   });

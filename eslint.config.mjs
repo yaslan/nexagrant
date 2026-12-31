@@ -115,6 +115,8 @@ const eslintConfig = defineConfig([
     ".claude-fo49/**",
     "docs/agent-results/**",
     "_workspace/**",
+    // Output of parallel e2e parts (gitignored): each part's `next dev` distDir with bundled JS.
+    ".e2e-parts/**",
     // Output of `pnpm test:e2e` (gitignored): bundled trace viewer JS and
     // screenshots. Lint must not read it; a local run with CI=true writes it.
     "playwright-report/**",
