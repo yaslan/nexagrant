@@ -263,7 +263,8 @@ export function priceStorefront(
 /** One cell of the tier-schedule table: a plan's monthly price under one tier. */
 export interface TierScheduleCell {
   planId: string;
-  amountMinor: number;
+  /** Null when the monthly cycle has no list price: the page draws "—", never $0 (NG-690). */
+  amountMinor: number | null;
   currency: string;
 }
 
@@ -287,6 +288,11 @@ export function priceTierSchedule(
   return tiers.map((tier) => ({
     tierCode: tier.code,
     cells: plans.map((plan) => {
+      // The same cycle rule the cards and the cart use: an unpriced monthly
+      // cycle carries no figure at all, so no $0 can reach the table (NG-690).
+      if (!cycleSellable(plan, 'monthly')) {
+        return { planId: plan.planId, amountMinor: null, currency: plan.currency };
+      }
       const line = priceEntry(pricable(plan), { billingCycle: 'monthly' }, tier);
       return { planId: plan.planId, amountMinor: line.amountMinor, currency: line.currency };
     }),

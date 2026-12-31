@@ -24,7 +24,8 @@ vi.mock('@/lib/logger', () => ({
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
 }));
 
-const { storefrontPlans, priceLineForTenant, priceStorefront, PlanNotAvailableError } = await import('./storefront');
+const { storefrontPlans, priceLineForTenant, priceStorefront, priceTierSchedule, PlanNotAvailableError } =
+  await import('./storefront');
 
 function row(planId: string, monthly: number, yearly: number, visibility = 'public') {
   return {
@@ -136,5 +137,25 @@ describe('what stays legal (NG-690 must not change these)', () => {
     listPublicPlans.mockResolvedValue([row('free', 8_700, 74_700), row('pro', 8_700, 74_700)]);
     const plans = await storefrontPlans(null);
     expect(plans.map((plan) => plan.planId)).toEqual(['pro']);
+  });
+});
+
+describe('the tier schedule shows no $0 for a cycle with no price (NG-690)', () => {
+  it('a yearly-only plan has no monthly figure in any tier row: the cell carries no amount', async () => {
+    listPublicPlans.mockResolvedValue([row('yearly-only', 0, 74_700), row('pro', 8_700, 74_700)]);
+    const plans = await storefrontPlans(null);
+    const schedule = priceTierSchedule(plans, [NO_DISCOUNT_TIER, FULL_CAMPAIGN]);
+    expect(schedule).toHaveLength(2);
+    for (const tierRow of schedule) {
+      const yearlyOnly = tierRow.cells.find((cell) => cell.planId === 'yearly-only');
+      expect(yearlyOnly?.amountMinor).toBeNull();
+    }
+  });
+
+  it('a priced monthly figure is still drawn for the plan that has one', async () => {
+    listPublicPlans.mockResolvedValue([row('yearly-only', 0, 74_700), row('pro', 8_700, 74_700)]);
+    const plans = await storefrontPlans(null);
+    const [noCampaign] = priceTierSchedule(plans, [NO_DISCOUNT_TIER]);
+    expect(noCampaign?.cells.find((cell) => cell.planId === 'pro')?.amountMinor).toBe(8_700);
   });
 });

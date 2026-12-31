@@ -108,8 +108,10 @@ export default function PricingClient({
   // against, and the whole banner is withheld rather than compared to a price
   // that is not on offer.
   const ultraCard = plans.find((card) => card.plan.planId === 'ultra') ?? null;
-  const ultraYearly = ultraCard?.yearly.charged ?? null;
-  const ultraYearlyList = ultraCard?.yearly.list ?? null;
+  // A yearly cycle with no list price is not a comparison figure: it is withheld
+  // (NG-690), so the box is not drawn against a $0,00 Ultra year.
+  const ultraYearly = ultraCard?.yearly.sellable ? ultraCard.yearly.charged : null;
+  const ultraYearlyList = ultraCard?.yearly.sellable ? ultraCard.yearly.list : null;
   const ultraThreeYearMinor =
     ultraYearly && ultraYearlyList ? ultraYearly.amountMinor + ultraYearlyList.amountMinor * 2 : 0;
   const lifetimeSavingMinor = lifetime ? ultraThreeYearMinor - lifetime.amountMinor : 0;
@@ -613,7 +615,7 @@ export default function PricingClient({
                           key={cell.planId}
                           className={`p-3 ${cell.planId === 'pro' ? 'font-bold text-white' : ''}`}
                         >
-                          {money(cell.amountMinor, cell.currency)}
+                          {cell.amountMinor === null ? '—' : money(cell.amountMinor, cell.currency)}
                         </td>
                       ))}
                       <td className="p-3 text-right">

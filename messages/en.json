@@ -3081,7 +3081,8 @@
       "completeDemo": "Complete the test purchase (demo)",
       "pricePending": "Waiting for the server price…",
       "totalUnavailable": "The cart total cannot be obtained from the server right now. Rather than show a figure that may be wrong, it is left blank.",
-      "unavailableLines": "These items are not on offer to your organisation and were left out of the total: {skus}"
+      "unavailableLines": "These items are not on offer to your organisation and were left out of the total: {skus}",
+      "unavailableCycleLines": "These items have no price for the selected billing cycle and were left out of the total: {skus}"
     },
     "pricing": {
       "policyBadge": "Tiered early-bird discount policy",
@@ -3228,7 +3229,8 @@
           "f4": "Official e-invoice and enterprise SLA"
         }
       },
-      "plansUnavailable": "The plan list cannot be read right now. Rather than show a price that may be wrong we are showing none."
+      "plansUnavailable": "The plan list cannot be read right now. Rather than show a price that may be wrong we are showing none.",
+      "cycleNotOffered": "Not offered in this billing cycle"
     },
     "settings": {
       "breadcrumbDashboard": "Dashboard",
