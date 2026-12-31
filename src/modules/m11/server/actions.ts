@@ -171,68 +171,102 @@ async function requireSectionEditor() {
   return { tenantId: scope.tenantId, userId: scope.userId, authorName: scope.displayName };
 }
 
-export async function acquireSectionLock(partId: string, sectionKey: string, authorOrg: string) {
+/** Why a section write was refused. The editor shows a translated text for each reason (NG-694). */
+export type SectionWriteFailure = {
+  success: false;
+  reason: 'not_found' | 'locked' | 'db_error';
+  /** With `reason: 'locked'`: the display name of the editor holding the lock (may be null). */
+  lockedBy?: string | null;
+};
+
+const notFound: SectionWriteFailure = { success: false, reason: 'not_found' };
+const dbError: SectionWriteFailure = { success: false, reason: 'db_error' };
+
+/** A section lock is honoured for 60 s after it was taken. */
+const SECTION_LOCK_TTL_MS = 60_000;
+
+/**
+ * The other editor holding a section lock right now, or null. This is the one rule for lock
+ * acquisition and saving (NG-694): a lock held by someone else for less than 60 s refuses the
+ * write. An own, empty or expired lock does not.
+ */
+/** The sections a write works on. An empty stored list means defaults, as the read path does. */
+function sectionsOf(content: PartContent): PartBSectionItem[] {
+  return content.sections?.length ? content.sections : [...DEFAULT_PART_B_SECTIONS];
+}
+
+function lockHeldByOther(sec: PartBSectionItem, userId: string, nowMs: number): { name: string | null } | null {
+  if (!sec.lockedBy || sec.lockedBy === userId || !sec.lockedAt) return null;
+  const age = nowMs - new Date(sec.lockedAt).getTime();
+  if (!(age < SECTION_LOCK_TTL_MS)) return null;
+  return { name: sec.lockedByName ?? null };
+}
+
+export async function acquireSectionLock(
+  partId: string,
+  sectionKey: string,
+  authorOrg: string
+): Promise<{ success: true; lockedAt: string } | SectionWriteFailure> {
   const { tenantId, userId, authorName } = await requireSectionEditor();
-  if (!isPresentId(partId)) return { success: false };
+  if (!isPresentId(partId)) return notFound;
   const now = new Date().toISOString();
 
   try {
     const part = await loadPart(tenantId, partId);
-    if (part) {
-      const content = readPartContent(part.content);
-      const sections: PartBSectionItem[] = content.sections || [...DEFAULT_PART_B_SECTIONS];
+    if (!part) return notFound;
+    const content = readPartContent(part.content);
+    const sections = sectionsOf(content);
 
-      const targetSec = sections.find((s) => s.key === sectionKey);
-      if (targetSec) {
-        // If locked by someone else within last 60 seconds, check lock
-        if (targetSec.lockedBy && targetSec.lockedBy !== userId && targetSec.lockedAt) {
-          const lockAge = (Date.now() - new Date(targetSec.lockedAt).getTime()) / 1000;
-          if (lockAge < 60) {
-            return {
-              success: false,
-              message: `Bölüm şu anda ${targetSec.lockedByName || 'başka bir yazar'} tarafından kilitli.`,
-              lockedBy: targetSec.lockedByName,
-            };
-          }
-        }
+    const targetSec = sections.find((s) => s.key === sectionKey);
+    if (!targetSec) return notFound;
 
-        targetSec.lockedBy = userId;
-        targetSec.lockedByName = authorName;
-        targetSec.lockedByOrg = authorOrg;
-        targetSec.lockedAt = now;
-      }
+    const holder = lockHeldByOther(targetSec, userId, Date.now());
+    if (holder) return { success: false, reason: 'locked', lockedBy: holder.name };
 
-      content.sections = sections;
-      await savePartContent(tenantId, partId, content);
-    }
+    targetSec.lockedBy = userId;
+    targetSec.lockedByName = authorName;
+    targetSec.lockedByOrg = authorOrg;
+    targetSec.lockedAt = now;
+
+    content.sections = sections;
+    if (!(await savePartContent(tenantId, partId, content))) return notFound;
   } catch (e) {
     console.warn(`[m11 acquireSectionLock] DB bypass: ${errorMessage(e)}`);
+    return dbError;
   }
 
   return { success: true, lockedAt: now };
 }
 
-export async function releaseSectionLock(partId: string, sectionKey: string) {
+export async function releaseSectionLock(
+  partId: string,
+  sectionKey: string
+): Promise<{ success: true } | SectionWriteFailure> {
   const { tenantId, userId } = await requireSectionEditor();
-  if (!isPresentId(partId)) return { success: false };
+  if (!isPresentId(partId)) return notFound;
 
   try {
     const part = await loadPart(tenantId, partId);
-    if (part) {
-      const content = readPartContent(part.content);
-      const sections: PartBSectionItem[] = content.sections || [];
-      const targetSec = sections.find((s) => s.key === sectionKey);
-      if (targetSec && (targetSec.lockedBy === userId || !targetSec.lockedBy)) {
-        targetSec.lockedBy = null;
-        targetSec.lockedByName = null;
-        targetSec.lockedByOrg = null;
-        targetSec.lockedAt = null;
-      }
-      content.sections = sections;
-      await savePartContent(tenantId, partId, content);
+    if (!part) return notFound;
+    const content = readPartContent(part.content);
+    const sections = sectionsOf(content);
+    const targetSec = sections.find((s) => s.key === sectionKey);
+    if (!targetSec) return notFound;
+
+    // Only the holder (or nobody) can release. Another editor's lock is refused, not cleared.
+    if (targetSec.lockedBy && targetSec.lockedBy !== userId) {
+      return { success: false, reason: 'locked', lockedBy: targetSec.lockedByName ?? null };
     }
+    targetSec.lockedBy = null;
+    targetSec.lockedByName = null;
+    targetSec.lockedByOrg = null;
+    targetSec.lockedAt = null;
+
+    content.sections = sections;
+    if (!(await savePartContent(tenantId, partId, content))) return notFound;
   } catch (e) {
     console.warn(`[m11 releaseSectionLock] DB bypass: ${errorMessage(e)}`);
+    return dbError;
   }
 
   return { success: true };
@@ -244,62 +278,72 @@ export async function updateSectionContent(
   newContent: string,
   authorOrg: string,
   changeSummary?: string
-) {
+): Promise<{ success: true; timestamp: string; wordCount: number } | SectionWriteFailure> {
   const { tenantId, userId, authorName } = await requireSectionEditor();
-  if (!isPresentId(partId)) return { success: false };
+  if (!isPresentId(partId)) return notFound;
   const now = new Date().toISOString();
   const wordCount = newContent.trim().split(/\s+/).filter(Boolean).length;
 
   try {
     const part = await loadPart(tenantId, partId);
-    if (part) {
-      const content = readPartContent(part.content);
-      const sections: PartBSectionItem[] = content.sections || [...DEFAULT_PART_B_SECTIONS];
-      const revisions: SectionRevisionItem[] = content.revisions || [];
+    if (!part) return notFound;
+    const content = readPartContent(part.content);
+    const sections = sectionsOf(content);
+    const revisions: SectionRevisionItem[] = content.revisions || [];
 
-      const targetSec = sections.find((s) => s.key === sectionKey);
-      if (targetSec) {
-        targetSec.content = newContent;
-        targetSec.lastModifiedBy = authorName;
-        targetSec.lastModifiedAt = now;
-        targetSec.lockedBy = userId;
-        targetSec.lockedByName = authorName;
-        targetSec.lockedByOrg = authorOrg;
-        targetSec.lockedAt = now;
-      }
+    const targetSec = sections.find((s) => s.key === sectionKey);
+    if (!targetSec) return notFound;
 
-      // Add revision record
-      const revisionItem: SectionRevisionItem = {
-        id: `rev-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-        sectionKey,
-        authorName,
-        authorOrg,
-        timestamp: now,
-        wordCount,
-        summary: changeSummary || `${authorName} tarafından güncellendi (${wordCount} kelime)`,
-        content: newContent,
-      };
+    // A fresh lock held by someone else refuses the save: nothing is written, the lock stays put.
+    const holder = lockHeldByOther(targetSec, userId, Date.now());
+    if (holder) return { success: false, reason: 'locked', lockedBy: holder.name };
 
-      // Keep last 30 revisions
-      content.sections = sections;
-      content.revisions = [revisionItem, ...revisions].slice(0, 30);
+    targetSec.content = newContent;
+    targetSec.lastModifiedBy = authorName;
+    targetSec.lastModifiedAt = now;
+    targetSec.lockedBy = userId;
+    targetSec.lockedByName = authorName;
+    targetSec.lockedByOrg = authorOrg;
+    targetSec.lockedAt = now;
 
-      await savePartContent(tenantId, partId, content);
-    }
+    // Add revision record
+    const revisionItem: SectionRevisionItem = {
+      id: `rev-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      sectionKey,
+      authorName,
+      authorOrg,
+      timestamp: now,
+      wordCount,
+      summary: changeSummary || `${authorName} tarafından güncellendi (${wordCount} kelime)`,
+      content: newContent,
+    };
+
+    // Keep last 30 revisions
+    content.sections = sections;
+    content.revisions = [revisionItem, ...revisions].slice(0, 30);
+
+    if (!(await savePartContent(tenantId, partId, content))) return notFound;
   } catch (e) {
     console.warn(`[m11 updateSectionContent] DB bypass: ${errorMessage(e)}`);
+    return dbError;
   }
 
   return { success: true, timestamp: now, wordCount };
 }
 
+/**
+ * The comment's author is the session user (NG-694, B2): the browser can no longer name someone
+ * else as the author.
+ */
 export async function addSectionComment(
   partId: string,
   sectionKey: string,
-  authorName: string,
   authorOrg: string,
   text: string
-) {
+): Promise<{ success: true; comment: SectionCommentItem } | SectionWriteFailure> {
+  const { tenantId, authorName } = await requireSectionEditor();
+  if (!isPresentId(partId)) return notFound;
+
   const newComment: SectionCommentItem = {
     id: `cmt-${Date.now()}`,
     sectionKey,
@@ -310,81 +354,82 @@ export async function addSectionComment(
     resolved: false,
   };
 
-  const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
-  await assertModuleWrite('M11');
-
   try {
     const part = await loadPart(tenantId, partId);
-    if (part) {
-      const content = readPartContent(part.content);
-      const comments: SectionCommentItem[] = content.comments || [];
-      content.comments = [newComment, ...comments];
+    if (!part) return notFound;
+    const content = readPartContent(part.content);
+    const comments: SectionCommentItem[] = content.comments || [];
+    content.comments = [newComment, ...comments];
 
-      await savePartContent(tenantId, partId, content);
-    }
+    if (!(await savePartContent(tenantId, partId, content))) return notFound;
   } catch (e) {
     console.warn(`[m11 addSectionComment] DB bypass: ${errorMessage(e)}`);
+    return dbError;
   }
 
-  return newComment;
+  return { success: true, comment: newComment };
 }
 
-export async function resolveSectionComment(partId: string, sectionKey: string, commentId: string) {
+export async function resolveSectionComment(
+  partId: string,
+  sectionKey: string,
+  commentId: string
+): Promise<{ success: true } | SectionWriteFailure> {
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
   await assertModuleWrite('M11');
-  if (!isPresentId(partId)) return { success: false };
+  if (!isPresentId(partId)) return notFound;
 
   try {
     const part = await loadPart(tenantId, partId);
-    if (part) {
-      const content = readPartContent(part.content);
-      const comments: SectionCommentItem[] = content.comments || [];
-      const target = comments.find((c) => c.id === commentId);
-      if (target) {
-        target.resolved = !target.resolved;
-      }
-      content.comments = comments;
+    if (!part) return notFound;
+    const content = readPartContent(part.content);
+    const comments: SectionCommentItem[] = content.comments || [];
+    const target = comments.find((c) => c.id === commentId);
+    if (!target) return notFound;
+    target.resolved = !target.resolved;
+    content.comments = comments;
 
-      await savePartContent(tenantId, partId, content);
-    }
+    if (!(await savePartContent(tenantId, partId, content))) return notFound;
   } catch (e) {
     console.warn(`[m11 resolveSectionComment] DB bypass: ${errorMessage(e)}`);
+    return dbError;
   }
 
   return { success: true };
 }
 
-export async function restoreSectionRevision(partId: string, sectionKey: string, revisionId: string) {
+export async function restoreSectionRevision(
+  partId: string,
+  sectionKey: string,
+  revisionId: string
+): Promise<{ success: true; content: string } | SectionWriteFailure> {
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
   await assertModuleWrite('M11');
-  if (!isPresentId(partId)) return { success: false };
+  if (!isPresentId(partId)) return notFound;
 
   try {
     const part = await loadPart(tenantId, partId);
-    if (part) {
-      const content = readPartContent(part.content);
-      const sections: PartBSectionItem[] = content.sections || [];
-      const revisions: SectionRevisionItem[] = content.revisions || [];
+    if (!part) return notFound;
+    const content = readPartContent(part.content);
+    const sections = sectionsOf(content);
+    const revisions: SectionRevisionItem[] = content.revisions || [];
 
-      const targetRev = revisions.find((r) => r.id === revisionId && r.sectionKey === sectionKey);
-      const targetSec = sections.find((s) => s.key === sectionKey);
+    const targetRev = revisions.find((r) => r.id === revisionId && r.sectionKey === sectionKey);
+    const targetSec = sections.find((s) => s.key === sectionKey);
+    if (!targetRev || !targetSec) return notFound;
 
-      if (targetRev && targetSec) {
-        targetSec.content = targetRev.content;
-        targetSec.lastModifiedBy = `Geri Yüklendi (${targetRev.authorName})`;
-        targetSec.lastModifiedAt = new Date().toISOString();
+    targetSec.content = targetRev.content;
+    targetSec.lastModifiedBy = `Geri Yüklendi (${targetRev.authorName})`;
+    targetSec.lastModifiedAt = new Date().toISOString();
 
-        content.sections = sections;
-        await savePartContent(tenantId, partId, content);
+    content.sections = sections;
+    if (!(await savePartContent(tenantId, partId, content))) return notFound;
 
-        return { success: true, content: targetRev.content };
-      }
-    }
+    return { success: true, content: targetRev.content };
   } catch (e) {
     console.warn(`[m11 restoreSectionRevision] DB bypass: ${errorMessage(e)}`);
+    return dbError;
   }
-
-  return { success: false };
 }
 
 export async function updatePresenceHeartbeat(partId: string, authorOrg: string, activeSection: string) {

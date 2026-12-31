@@ -280,7 +280,7 @@ const CASES: Case[] = [
   ['m11 resolveSectionComment', (id) => m11.resolveSectionComment(id, 'excellence', 'c'), refused],
   ['m11 restoreSectionRevision', (id) => m11.restoreSectionRevision(id, 'excellence', 'r'), refused],
   // These answer with a default rather than a refusal; the snapshot is what counts.
-  ['m11 addSectionComment', (id) => m11.addSectionComment(id, 'excellence', 'n', 'o', 'hi'), () => true],
+  ['m11 addSectionComment', (id) => m11.addSectionComment(id, 'excellence', 'o', 'hi'), () => true],
   ['m11 updatePresenceHeartbeat', (id) => m11.updatePresenceHeartbeat(id, 'o', 'excellence'), () => true],
   ['m11 addBudgetLine', (id) => m11.addBudgetLine(id, 'P', 1), refused],
   ['m11 addWorkPackage', (id) => m11.addWorkPackage(id, { code: 'WP9', title: 't', leadPartner: 'p', startMonth: 1, endMonth: 2 }), refused],

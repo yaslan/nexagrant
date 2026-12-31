@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useState, useEffect } from 'react';
+import React, { useCallback, useRef, useState, useEffect } from 'react';
 import {
   FileText,
   Users,
@@ -37,6 +37,7 @@ import {
   restoreSectionRevision,
   updatePresenceHeartbeat,
   generateSectionDraftAi,
+  type SectionWriteFailure,
 } from '../server/actions';
 import { errorMessage } from '@/lib/errors';
 import { isPilotExpired } from '@/lib/pilot-expired';
@@ -179,6 +180,9 @@ export function PartBCollaborativeEditor({
   // stay in the console, as before (TASK-MUMT3HQI1ILAR, İNCELEME-24 B-1). Without it an
   // expired pilot's save, lock and comment calls were rejected with nothing on screen.
   const [actionError, setActionError] = useState<string | null>(null);
+  // The text the server last refused in an autosave. Autosave does not retry that same text
+  // (every 2.5 s it would be refused again); a manual save still tries it, and any edit lifts it.
+  const refusedAutosaveText = useRef<string | null>(null);
   const errorText = useActionErrorText();
 
   /**
@@ -271,13 +275,25 @@ export function PartBCollaborativeEditor({
     setIsSaving(true);
     setActionError(null);
     try {
-      await updateSectionContent(
+      const res = await updateSectionContent(
         partId,
         activeSectionKey,
         editorText,
         currentUserOrg,
         isManual ? tEditor('summaryManual') : tEditor('summaryAutoBackground')
       );
+      // Refused (e.g. another editor holds a fresh lock): the text stays in the editor, nothing is
+      // shown as saved, and autosave does not retry this same text (see the autosave effect).
+      if (!res.success) {
+        refusedAutosaveText.current = editorText;
+        setActionError(
+          res.reason === 'locked'
+            ? tEditor('writeRefusedLocked', { name: res.lockedBy ?? tEditor('lockHolderUnknown') })
+            : tEditor(res.reason === 'not_found' ? 'writeNotFound' : 'writeDbError')
+        );
+        return;
+      }
+      refusedAutosaveText.current = null;
 
       setSections((prev) =>
         prev.map((s) =>
@@ -315,6 +331,7 @@ export function PartBCollaborativeEditor({
   // in its body — it just arms the 2.5s timer and disarms it on the next keystroke.
   useEffect(() => {
     if (editorText === (activeSection.content || '')) return;
+    if (editorText === refusedAutosaveText.current) return;
 
     const timer = setTimeout(() => {
       void handleSaveContent(false);
@@ -346,6 +363,12 @@ export function PartBCollaborativeEditor({
       (now - new Date(activeSection.lockedAt).getTime()) / 1000 < LOCK_TTL_SECONDS
   );
 
+  // The text for a refused write (NG-694). Refusals are shown in the editor, never as an alert.
+  const writeFailureText = (res: SectionWriteFailure) =>
+    res.reason === 'locked'
+      ? tEditor('writeRefusedLocked', { name: res.lockedBy ?? tEditor('lockHolderUnknown') })
+      : tEditor(res.reason === 'not_found' ? 'writeNotFound' : 'writeDbError');
+
   const handleAcquireLock = async () => {
     // NG-675: a lock taken before the session loads was stored under an empty id. Refuse here as
     // well as disabling the button, so no request without an identity is ever sent.
@@ -359,32 +382,38 @@ export function PartBCollaborativeEditor({
       setActionError(errorText(err, null));
       return;
     }
-    if (res.success) {
-      setSections((prev) =>
-        prev.map((s) =>
-          s.key === activeSectionKey
-            ? {
-                ...s,
-                lockedBy: currentUserId,
-                lockedByName: currentUserName,
-                lockedByOrg: currentUserOrg,
-                lockedAt: new Date().toISOString(),
-              }
-            : s
-        )
-      );
-    } else {
-      alert(res.message || tEditor('lockTaken'));
+    // The local lock is shown only once the server has actually taken it.
+    if (!res.success) {
+      setActionError(writeFailureText(res));
+      return;
     }
+    setSections((prev) =>
+      prev.map((s) =>
+        s.key === activeSectionKey
+          ? {
+              ...s,
+              lockedBy: currentUserId,
+              lockedByName: currentUserName,
+              lockedByOrg: currentUserOrg,
+              lockedAt: new Date().toISOString(),
+            }
+          : s
+      )
+    );
   };
 
   const handleReleaseLock = async () => {
     setActionError(null);
+    let res: Awaited<ReturnType<typeof releaseSectionLock>>;
     try {
-      await releaseSectionLock(partId, activeSectionKey);
+      res = await releaseSectionLock(partId, activeSectionKey);
     } catch (err) {
       console.error('Error releasing section lock:', err);
       setActionError(errorText(err, null));
+      return;
+    }
+    if (!res.success) {
+      setActionError(writeFailureText(res));
       return;
     }
     setSections((prev) =>
@@ -401,32 +430,37 @@ export function PartBCollaborativeEditor({
     if (!newCommentText.trim()) return;
 
     setActionError(null);
-    let cmt: Awaited<ReturnType<typeof addSectionComment>>;
+    let res: Awaited<ReturnType<typeof addSectionComment>>;
     try {
-      cmt = await addSectionComment(
-        partId,
-        activeSectionKey,
-        currentUserName,
-        currentUserOrg,
-        newCommentText.trim()
-      );
+      // The author is the session user on the server; only the organisation label comes from here.
+      res = await addSectionComment(partId, activeSectionKey, currentUserOrg, newCommentText.trim());
     } catch (err) {
       console.error('Error adding comment:', err);
       setActionError(errorText(err, null));
       return;
     }
+    // A refused comment keeps its text in the box, so nothing typed is lost.
+    if (!res.success) {
+      setActionError(writeFailureText(res));
+      return;
+    }
 
-    setComments((prev) => [cmt, ...prev]);
+    setComments((prev) => [res.comment, ...prev]);
     setNewCommentText('');
   };
 
   const handleToggleResolveComment = async (commentId: string) => {
     setActionError(null);
+    let res: Awaited<ReturnType<typeof resolveSectionComment>>;
     try {
-      await resolveSectionComment(partId, activeSectionKey, commentId);
+      res = await resolveSectionComment(partId, activeSectionKey, commentId);
     } catch (err) {
       console.error('Error resolving comment:', err);
       setActionError(errorText(err, null));
+      return;
+    }
+    if (!res.success) {
+      setActionError(writeFailureText(res));
       return;
     }
     setComments((prev) =>
@@ -444,9 +478,13 @@ export function PartBCollaborativeEditor({
       )
     ) {
       setActionError(null);
-      setEditorText(rev.content);
       try {
-        await restoreSectionRevision(partId, activeSectionKey, rev.id);
+        const res = await restoreSectionRevision(partId, activeSectionKey, rev.id);
+        if (res.success) {
+          setEditorText(rev.content);
+        } else {
+          setActionError(writeFailureText(res));
+        }
       } catch (err) {
         console.error('Error restoring revision:', err);
         setActionError(errorText(err, null));

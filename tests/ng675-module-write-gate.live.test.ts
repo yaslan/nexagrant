@@ -182,7 +182,7 @@ const WRITES: [string, (f: Fixture) => Promise<unknown>][] = [
   ['M11 acquireSectionLock', (f) => m11.acquireSectionLock(f.partId, 'sec1', 'Org')],
   ['M11 releaseSectionLock', (f) => m11.releaseSectionLock(f.partId, 'sec1')],
   ['M11 updateSectionContent', (f) => m11.updateSectionContent(f.partId, 'sec1', 'text', 'Org')],
-  ['M11 addSectionComment', (f) => m11.addSectionComment(f.partId, 'sec1', 'Yazar', 'Org', 'not')],
+  ['M11 addSectionComment', (f) => m11.addSectionComment(f.partId, 'sec1', 'Org', 'not')],
   ['M11 resolveSectionComment', (f) => m11.resolveSectionComment(f.partId, 'sec1', 'c1')],
   ['M11 restoreSectionRevision', (f) => m11.restoreSectionRevision(f.partId, 'sec1', 'r1')],
   ['M11 updatePresenceHeartbeat', (f) => m11.updatePresenceHeartbeat(f.partId, 'Org', 'sec1')],

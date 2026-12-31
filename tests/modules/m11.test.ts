@@ -237,18 +237,22 @@ describe('M11 Application Production & Collaborative Editing Module', () => {
       'Fabrika Ar-Ge'
     );
     expect(updateRes.success).toBe(true);
+    if (!updateRes.success) return;
     expect(updateRes.wordCount).toBeGreaterThan(5);
     expect(storedRevisions().length).toBeGreaterThan(0);
   });
 
   test('addSectionComment and resolveSectionComment manage review threads', async () => {
-    const comment = await addSectionComment(
+    // The author is the session user (NG-694); the browser sends only the organisation label.
+    const commentRes = await addSectionComment(
       'part-111',
       '1.1_objectives',
-      'Prof. Klaus Müller',
       'Fraunhofer Institute',
       'Lütfen SO3 demo sahalarını netleştirin.'
     );
+    expect(commentRes.success).toBe(true);
+    if (!commentRes.success) return;
+    const comment = commentRes.comment;
     expect(comment.id).toBeDefined();
     expect(comment.resolved).toBe(false);
 

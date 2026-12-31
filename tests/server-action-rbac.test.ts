@@ -183,7 +183,7 @@ const ACTIONS: [string, Action, () => Promise<unknown>][] = [
   ['m11.acquireSectionLock', 'edit_proposal', () => m11.acquireSectionLock('part-1', 's', 'o')],
   ['m11.releaseSectionLock', 'edit_proposal', () => m11.releaseSectionLock('part-1', 's')],
   ['m11.updateSectionContent', 'edit_proposal', () => m11.updateSectionContent('part-1', 's', 'text', 'o')],
-  ['m11.addSectionComment', 'edit_proposal', () => m11.addSectionComment('part-1', 's', 'a', 'o', 'text')],
+  ['m11.addSectionComment', 'edit_proposal', () => m11.addSectionComment('part-1', 's', 'o', 'text')],
   ['m11.resolveSectionComment', 'edit_proposal', () => m11.resolveSectionComment('part-1', 's', 'c-1')],
   ['m11.restoreSectionRevision', 'edit_proposal', () => m11.restoreSectionRevision('part-1', 's', 'r-1')],
   ['m11.updatePresenceHeartbeat', 'edit_proposal', () => m11.updatePresenceHeartbeat('part-1', 'o', 's')],
