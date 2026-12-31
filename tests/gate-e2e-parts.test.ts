@@ -20,14 +20,15 @@ const roomy = { memAvailMiB: 62_000, cpus: 24, load1: 3, dockerOk: true };
 
 describe('capShards: yük sınırı ve sıralı koşuya düşme', () => {
   it('boş bellek yeterliyse istenen shard sayısı, ağır spec payı düşülerek', () => {
-    const r = capShards({ ...roomy, requested: 4, extra: 1 });
-    expect(r).toEqual({ shards: 4, reason: '4 shard', sequential: false });
+    // Sabit sınır 4 sunucu: 3 shard + ağır spec tam sığar.
+    const r = capShards({ ...roomy, requested: 3, extra: 1 });
+    expect(r).toEqual({ shards: 3, reason: '3 shard', sequential: false });
   });
 
   it('bellek sınırı shard sayısını düşürür (ağır spec payı dahil)', () => {
-    // 40 GiB boş: (40960-6144)/7000 = 4 eşzamanlı sunucu; ağır spec 1'ini alır → 3 shard.
-    const r = capShards({ ...roomy, memAvailMiB: 40_960, requested: 4, extra: 1 });
-    expect(r.shards).toBe(3);
+    // 30 GiB boş: (30720-6144)/7000 = 3 eşzamanlı sunucu (sabit sınır 4'ün altında); ağır spec 1'ini alır → 2 shard.
+    const r = capShards({ ...roomy, memAvailMiB: 30_720, requested: 4, extra: 1 });
+    expect(r.shards).toBe(2);
     expect(r.sequential).toBe(false);
     expect(r.reason).toContain('bellek sınırı');
   });
