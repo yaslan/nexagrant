@@ -397,6 +397,7 @@ export default async function CallDetailsPage({
               buttonLabel={t('addButton')}
               addingLabel={t('addingButton')}
               errorLabel={t('addError')}
+              closedLabel={t('addClosedError')}
             />
           )}
         </div>

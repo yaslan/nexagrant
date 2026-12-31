@@ -125,11 +125,15 @@ describe('the call detail page checks its [workspace] segment (Y-1)', () => {
     expect(button).toMatch(/if \(!res\.success\) \{[\s\S]*?return;\s*\}\s*router\.push/);
   });
 
-  it('the pipeline board tells the user when a create was refused', () => {
+  it('the pipeline board shows a refused create inside the open form, one sentence per cause', () => {
     const board = fs.readFileSync(
       path.resolve(__dirname, '..', 'src/app/[locale]/(app)/[workspace]/pipeline/board.tsx'),
       'utf8'
     );
-    expect(board).toMatch(/\} else if \(!res\.success\) \{[\s\S]*?showToast\(t\('createRefused'\), 'error'\)/);
+    // NG-700: a toast sits behind the <dialog> backdrop, so refusals go to the form's own alert.
+    expect(board).toMatch(/res\.error === 'CALL_CLOSED'\) \{[\s\S]*?setCreateError\(t\('createClosedCall'\)\)/);
+    expect(board).toMatch(/res\.error === 'DATABASE_UNAVAILABLE'\) \{[\s\S]*?setCreateError\(t\('createDatabaseUnavailable'\)\)/);
+    expect(board).toMatch(/\} else if \(!res\.success\) \{[\s\S]*?setCreateError\(t\('createRefused'\)\)/);
+    expect(board).toMatch(/data-testid="pipeline-create-error"[\s\S]*?role="alert"|role="alert"[\s\S]*?data-testid="pipeline-create-error"/);
   });
 });

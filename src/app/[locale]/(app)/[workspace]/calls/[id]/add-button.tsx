@@ -14,6 +14,7 @@ export default function AddToPipelineButton({
   buttonLabel,
   addingLabel,
   errorLabel,
+  closedLabel,
 }: {
   workspace: string;
   locale: string;
@@ -22,6 +23,8 @@ export default function AddToPipelineButton({
   buttonLabel: string;
   addingLabel: string;
   errorLabel: string;
+  /** NG-700: shown when the server refuses because the call is closed in the database. */
+  closedLabel: string;
 }) {
   const router = useRouter();
   const [isPending, setIsPending] = React.useState(false);
@@ -37,6 +40,12 @@ export default function AddToPipelineButton({
       // was written; re-render the page, which now links to that opportunity instead of this button.
       if (!res.success && 'error' in res && res.error === 'OPPORTUNITY_EXISTS') {
         router.refresh();
+        setIsPending(false);
+        return;
+      }
+      // NG-700: the call closed after the page was drawn; the server refused, nothing was written.
+      if (!res.success && 'error' in res && res.error === 'CALL_CLOSED') {
+        setAddError(closedLabel);
         setIsPending(false);
         return;
       }

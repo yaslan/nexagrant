@@ -236,6 +236,8 @@ export default function KanbanBoard({
   // Modal State. Opened on arrival when the page came from a call (NG-454).
   const [isModalOpen, setIsModalOpen] = useState(prefill !== null);
   const [callPrefill, setCallPrefill] = useState<OpportunityPrefill | null>(prefill);
+  // A refused create is shown inside the open form: the toast sits behind the dialog's backdrop.
+  const [createError, setCreateError] = useState<string | null>(null);
 
   // The `?fromCall=` query only seeds the form once: dropped from the address after a save or a
   // cancel, so a reload does not open the form again. `history` rather than the router: a router
@@ -253,6 +255,7 @@ export default function KanbanBoard({
   };
   const closeCreateModal = () => {
     setIsModalOpen(false);
+    setCreateError(null);
     dismissCallPrefill();
   };
 
@@ -536,6 +539,7 @@ export default function KanbanBoard({
     if (!formData.title.trim()) return;
 
     const member = members.find((m) => m.id === selectedOwnerId);
+    setCreateError(null);
 
     startTransition(async () => {
       try {
@@ -561,12 +565,18 @@ export default function KanbanBoard({
             notes: '',
           });
           showToast(t('board.createdToast', { title: res.opportunity.title, owner: member?.name || '' }), 'success');
+        } else if (!res.success && 'error' in res && res.error === 'CALL_CLOSED') {
+          // NG-700: a closed call takes no new opportunity; the form stays open, nothing was written.
+          setCreateError(t('createClosedCall'));
+        } else if (!res.success && 'error' in res && res.error === 'DATABASE_UNAVAILABLE') {
+          // Nothing was saved and the database is down; the call may still be closed, so no "refused" wording.
+          setCreateError(t('createDatabaseUnavailable'));
         } else if (!res.success) {
           // e.g. WORKSPACE_NOT_FOUND (TASK-MUO12A7NHANOT): a refusal is a value, not a throw.
-          showToast(t('createRefused'), 'error');
+          setCreateError(t('createRefused'));
         }
       } catch (err) {
-        showToast(errorText(err, () => errorMessage(err, t('board.createFailed'))), 'error');
+        setCreateError(errorText(err, () => errorMessage(err, t('board.createFailed'))));
       }
     });
   };
@@ -1755,7 +1765,17 @@ export default function KanbanBoard({
 
               {/* Modal Footer Actions */}
               {/* Sticky inside the scrolling form: the submit button stays on screen (NG-582). */}
-              <div className="sticky bottom-0 bg-surface flex items-center justify-end gap-3 pt-4 pb-1 border-t border-border">
+              <div className="sticky bottom-0 bg-surface pt-4 pb-1 border-t border-border space-y-3">
+                {createError && (
+                  <div
+                    role="alert"
+                    data-testid="pipeline-create-error"
+                    className="rounded-xl border border-bad/30 bg-bad/15 px-4 py-3 text-xs font-semibold text-bad-ink break-words"
+                  >
+                    {createError}
+                  </div>
+                )}
+                <div className="flex items-center justify-end gap-3">
                 <button
                   type="button"
                   onClick={closeCreateModal}
@@ -1777,6 +1797,7 @@ export default function KanbanBoard({
                     <span>{t('board.create')}</span>
                   )}
                 </button>
+                </div>
               </div>
             </form>
           </div>

@@ -1118,15 +1118,18 @@ export default function CallsPage({
             <div className="flex justify-between items-center pt-4 border-t border-border">
               {/* NG-454: opens the new-opportunity form filled from this topic (was the call detail
                   page, which answered 404 for a topic not stored yet). Only the code travels in the
-                  URL; the pipeline page reads title, deadline and budget from the topic record. */}
-              <Link
-                href={`${getWorkspaceRoute('pipeline', locale, workspace)}?fromCall=${encodeURIComponent(selectedTopic.identifier)}`}
-                prefetch={false}
-                data-testid="call-convert-to-opportunity"
-                className="px-4 py-2 bg-accent text-white font-semibold text-xs rounded-lg hover:bg-accent/90 transition"
-              >
-                {t('convertToOpportunity')}
-              </Link>
+                  URL; the pipeline page reads title, deadline and budget from the topic record.
+                  NG-700: a closed call gets no link (the server refuses it too). */}
+              {statusOf(selectedTopic) !== 'CLOSED' && (
+                <Link
+                  href={`${getWorkspaceRoute('pipeline', locale, workspace)}?fromCall=${encodeURIComponent(selectedTopic.identifier)}`}
+                  prefetch={false}
+                  data-testid="call-convert-to-opportunity"
+                  className="px-4 py-2 bg-accent text-white font-semibold text-xs rounded-lg hover:bg-accent/90 transition"
+                >
+                  {t('convertToOpportunity')}
+                </Link>
+              )}
 
               {selectedTopic.sourceUrl && (
                 <a
