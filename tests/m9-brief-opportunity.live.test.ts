@@ -31,7 +31,7 @@ vi.mock('@/lib/tenant', () => ({
   requireTenantAction: async () => ({ tenantId: h.tenantId, userId: 'user-be-fb' }),
 }));
 vi.mock('@/lib/modules/access', () => ({ assertModuleAccess: async () => undefined }));
-vi.mock('@/lib/llm', () => ({ generateText: h.generateText }));
+vi.mock('@/lib/llm', () => ({ generateCompletion: async () => ({ text: await h.generateText() }) }));
 vi.mock('@/lib/calendar/sync', () => ({ syncMeetingBriefToCalendar: async () => undefined }));
 vi.mock('next/cache', () => ({ revalidatePath: () => undefined }));
 

@@ -219,7 +219,7 @@ Bkz. `docs/agent-results/ADR-0002-geli-tirici-2.md` §6.
 | M18 | Kurum zenginleştirme — model çağrısı (ücretsiz; kredi yukarıdaki rezervasyonla düşer, AiUsageLog satırı 0 kredi gösterir) | 0 | Bekliyor |
 | M18 | Uygunluk ön raporu (kurum × çağrı; iç ön değerlendirme, resmî puan değildir; kredi model çağrısından ÖNCE rezerve edilir: `usage:M18` −2; yanıt boşsa, çağrı başarısızsa ya da TASLAK kaydedilemezse `refund:M18` +2) | 2 | Yayımlandı (patron onayı: 15.11.2026) |
 | M18 | Uygunluk ön raporu — model çağrısı (ücretsiz; kredi yukarıdaki rezervasyonla düşer, AiUsageLog satırı 0 kredi gösterir) | 0 | Bekliyor |
-| M9 | Brifing | 1 | Yayımlandı |
+| M9 | Brifing (kredi model çağrısından ÖNCE rezerve edilir: `usage:M9` −1; `settle:M9` özet kaydıyla aynı işlemde yazılır; özet kaydedilemezse aynı refId ile `refund:M9` +1; AiUsageLog satırı gerçek kullanımı göstermeye devam eder; NG-692) | 1 | Yayımlandı |
 | M10 | Belge | 1 | Yayımlandı |
 | M11 | Bölüm | 2 | Yayımlandı |
 

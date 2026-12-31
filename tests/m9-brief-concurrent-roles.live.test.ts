@@ -58,7 +58,7 @@ vi.mock('@/lib/calendar/sync', () => ({ syncMeetingBriefToCalendar: async () => 
 vi.mock('next/cache', () => ({ revalidatePath: () => undefined }));
 vi.mock('@/lib/llm', async (orig) => {
   const actual = await orig<typeof import('@/lib/llm')>();
-  return { ...actual, generateText: h.generateText };
+  return { ...actual, generateCompletion: async (opts: { tenantId: string }) => ({ text: await h.generateText(opts) }) };
 });
 
 const { generateMeetingBrief } = await import('@/modules/m9/server/actions');
