@@ -16,6 +16,7 @@ vi.mock('@/lib/tenant', () => ({
 }));
 vi.mock('@/lib/modules/access', () => ({
   assertModuleAccess: async () => undefined,
+  assertModuleWrite: async () => undefined,
   ModuleAccessError: class extends Error {},
 }));
 vi.mock('next/cache', () => ({ revalidatePath: () => undefined }));

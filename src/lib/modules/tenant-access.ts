@@ -1,6 +1,7 @@
 import { getEntitlements } from '@/lib/billing';
-import { planNamesGrantingModule, type ModuleLimits } from '@/lib/billing/catalog';
+import { planNamesGrantingModule, planNamesGrantingModuleInFull, type ModuleLimits } from '@/lib/billing/catalog';
 import { withTenant } from '@/lib/db';
+import { ModuleAccessError } from './access-error';
 import {
   canAccessStatus,
   isComingSoon,
@@ -87,6 +88,25 @@ export async function checkModuleAccessForTenant(
     viewer,
     entitlements.moduleLimits?.[moduleId],
   );
+}
+
+/**
+ * NG-675 — the write gate for a call that has a tenant id but no session (a partner's magic-token
+ * link). Same rule as `assertModuleWrite` in ./access.ts: the two facts, then `readOnly` refuses.
+ * Throws `ModuleAccessError`, so the caller can tell a gate refusal from a crash.
+ */
+export async function assertModuleWriteForTenant(
+  tenantId: string,
+  moduleId: ModuleId,
+  viewer: ModuleViewer,
+): Promise<void> {
+  const access = await checkModuleAccessForTenant(tenantId, moduleId, viewer);
+  if (!access.allowed) {
+    throw new ModuleAccessError(moduleId, access.status, access.reason ?? 'MODULE_OFF', access.requiredPlans ?? []);
+  }
+  if (access.limits?.readOnly) {
+    throw new ModuleAccessError(moduleId, access.status, 'READ_ONLY_PLAN', planNamesGrantingModuleInFull(moduleId));
+  }
 }
 
 /**

@@ -107,6 +107,9 @@ describe.skipIf(!HAS_DB)('bearer tokens are stored as SHA-256 only (live DB)', (
     const part = await prisma.applicationPart.create({
       data: { tenantId, opportunityId: opp.id, part: 'PART_A', content: {} },
     });
+    // Issuing and writing through a partner link need M11 on (NG-675 gate).
+    await prisma.subscription.create({ data: { tenantId, planId: 'ultra', status: 'ACTIVE' } });
+    await prisma.moduleState.create({ data: { tenantId, moduleId: 'M11', status: 'ON' } });
     const budget = async () =>
       ((await prisma.applicationPart.findUniqueOrThrow({ where: { id: part.id } })).content as { budget?: unknown[] })
         .budget ?? [];

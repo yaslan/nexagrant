@@ -5,7 +5,7 @@ import { requireTenantAction } from '@/lib/tenant';
 import { generateText } from '@/lib/llm';
 import { separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
-import { assertModuleAccess } from '@/lib/modules/access';
+import { assertModuleWrite } from '@/lib/modules/access';
 import {
   submitForDualApproval,
   approveByDepartment,
@@ -48,9 +48,12 @@ export async function generateStandardDoc(
   opportunityId: string,
   requestedKind: FollowupDocKind
 ) {
+  // Role first (NG-675 review 4, bulgu 3), then the module gate, then the kind check.
+  // NG-675: the document is written as a FollowupDoc row, so a read-only plan is refused too.
+  const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
   // Module gate: refuse before any side effect — an LLM call writes AiUsageLog
   // and debits CreditLedger, so a closed module checked later still costs credits.
-  await assertModuleAccess('M10');
+  await assertModuleWrite('M10');
   // The kind is client-supplied and `FollowupDoc.kind` is free text: `"NDA "`
   // or `"nda"` was stored verbatim and then signed without the dual approval
   // flow (İNCELEME-65 B-1). Only the closed list is written, and an unknown
@@ -60,7 +63,6 @@ export async function generateStandardDoc(
     throw new Error('Unknown document kind. No document was created and no credit was charged.');
   }
   const kind = parsedKind.data;
-  const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
 
   const opp = await withTenant<{ title: string } | null>(tenantId, (tx) =>
     tx.opportunity.findFirst({
@@ -182,6 +184,7 @@ export type SignDocumentResult =
  */
 export async function signDocument(docId: string): Promise<SignDocumentResult> {
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+  await assertModuleWrite('M10');
   // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18).
   if (!isPresentId(docId)) return { success: false, signedAt: null, refusal: 'DOC_NOT_FOUND' };
 
@@ -222,6 +225,7 @@ export async function signDocument(docId: string): Promise<SignDocumentResult> {
 
 export async function createNewVersion(docId: string) {
   const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+  await assertModuleWrite('M10');
   // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18).
   if (!isPresentId(docId)) return { success: false, updatedDoc: null };
 
@@ -362,6 +366,7 @@ function uniqueViolationRefusal(e: unknown): DualApprovalRefusal | null {
  */
 export async function submitDualApprovalAction(docId: string): Promise<DualApprovalActionResult> {
   const { tenantId } = await requireTenantAction({ can: 'request_dual_approval' });
+  await assertModuleWrite('M10');
   // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18).
   if (!isPresentId(docId)) return { success: false, refusal: 'DOC_NOT_FOUND', approvalState: null };
   const actor = await requireApprovalActor();
@@ -418,6 +423,7 @@ export async function departmentApproveAction(
   note?: string
 ): Promise<DualApprovalActionResult> {
   const { tenantId } = await requireTenantAction({ can: 'approve_dual_approval' });
+  await assertModuleWrite('M10');
   // Client-supplied: Prisma drops an `undefined` key from `where` (TASK-MUN2KUHP1BP18).
   if (!isPresentId(docId)) return { success: false, refusal: 'DOC_NOT_FOUND', approvalState: null };
   const actor = await requireApprovalActor();

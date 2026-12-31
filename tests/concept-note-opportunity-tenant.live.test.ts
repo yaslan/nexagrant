@@ -40,6 +40,7 @@ vi.mock('@/lib/tenant', () => ({
 
 vi.mock('@/lib/modules/access', () => ({
   assertModuleAccess: async () => undefined,
+  assertModuleWrite: async () => undefined,
 }));
 
 vi.mock('@/lib/llm', () => ({

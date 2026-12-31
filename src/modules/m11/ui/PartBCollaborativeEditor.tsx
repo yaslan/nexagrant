@@ -41,6 +41,7 @@ import {
 import { errorMessage } from '@/lib/errors';
 import { isPilotExpired } from '@/lib/pilot-expired';
 import { isForbiddenRole } from '@/lib/forbidden-role';
+import { isModuleUnavailable } from '@/lib/module-unavailable';
 import { useNow } from '@/lib/hooks/use-now';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { useOptionalSession } from '@/lib/hooks/use-optional-session';
@@ -201,6 +202,8 @@ export function PartBCollaborativeEditor({
   // Rossi" as live co-authors of every part, in every tenant. `updatePresenceHeartbeat`
   // already returns the real, de-staled presence rows — the heartbeat below now keeps them.
   const [presenceList, setPresenceList] = useState<CollaboratorPresence[]>([]);
+  // NG-675 (review 4, bulgu 2): the refusal that stopped the heartbeat, shown as a notice.
+  const [heartbeatRefusal, setHeartbeatRefusal] = useState<unknown>(null);
 
   const [isAiGenerating, setIsAiGenerating] = useState(false);
   const [aiPromptNotes, setAiPromptNotes] = useState('');
@@ -209,7 +212,18 @@ export function PartBCollaborativeEditor({
     // Nothing is announced until the session says who is here: a heartbeat under an empty id
     // would put an anonymous row in every part's presence list.
     if (!currentUserId) return;
+    const HEARTBEAT_MS = 20_000;
+    // NG-675 (review 5, bulgu B-2): with the module closed, the 20 s beat stops and one poll
+    // goes out every 60 s instead. The first successful beat clears the notice and returns to 20 s.
+    const HEARTBEAT_CLOSED_MS = 60_000;
     let cancelled = false;
+    // One pending timer at a time: every schedule replaces the previous one, and cleanup clears it.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = (ms: number) => {
+      if (cancelled) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => void beat(), ms);
+    };
     const beat = async () => {
       try {
         const live = await updatePresenceHeartbeat(
@@ -219,19 +233,31 @@ export function PartBCollaborativeEditor({
           currentUserOrg,
           activeSectionKey
         );
-        if (!cancelled && Array.isArray(live)) setPresenceList(live);
+        if (cancelled) return;
+        if (Array.isArray(live)) setPresenceList(live);
+        // A successful beat means the module answers again: the notice goes away.
+        setHeartbeatRefusal(null);
+        schedule(HEARTBEAT_MS);
       } catch (e) {
+        if (cancelled) return;
         // An expired pilot, or a role without `edit_proposal`, refuses every
         // beat; asking again every 20 s only fills the server log
-        // (TASK-MUN4H2RL79D8B, TASK-MUN80UOUPB2A4). Other failures retry.
-        if (isPilotExpired(e) || isForbiddenRole(e)) clearInterval(interval);
+        // (TASK-MUN4H2RL79D8B, TASK-MUN80UOUPB2A4). Stop; other failures retry.
+        if (isPilotExpired(e) || isForbiddenRole(e)) return;
+        // NG-675 (review 4, bulgu 2; review 5, B-2): a closed module refuses every beat the
+        // same way. Show the notice, keep the typed text, and poll once a minute.
+        if (isModuleUnavailable(e)) {
+          setHeartbeatRefusal(e);
+          schedule(HEARTBEAT_CLOSED_MS);
+          return;
+        }
+        schedule(HEARTBEAT_MS);
       }
     };
-    const interval = setInterval(() => void beat(), 20000);
     void beat();
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      clearTimeout(timer);
     };
   }, [partId, activeSectionKey, currentUserId, currentUserName, currentUserOrg]);
 
@@ -307,7 +333,9 @@ export function PartBCollaborativeEditor({
   const totalEstimatedPages = parseFloat((totalWords / 450).toFixed(1));
   const MAX_PAGE_LIMIT = 45;
 
-  const isLockedByMe = activeSection.lockedBy === currentUserId;
+  // NG-675: until the session says who is here, `currentUserId` is '' — an empty lock owner must
+  // never count as "me", so the identity-less state is not shown as holding the lock.
+  const isLockedByMe = Boolean(currentUserId) && activeSection.lockedBy === currentUserId;
 
   // A lock goes stale 60s after it was taken. Reading `Date.now()` during render made that an
   // impure render that also never re-ran, so an expired lock kept the section greyed out until
@@ -322,6 +350,9 @@ export function PartBCollaborativeEditor({
   );
 
   const handleAcquireLock = async () => {
+    // NG-675: a lock taken before the session loads was stored under an empty id. Refuse here as
+    // well as disabling the button, so no request without an identity is ever sent.
+    if (!currentUserId) return;
     setActionError(null);
     let res: Awaited<ReturnType<typeof acquireSectionLock>>;
     try {
@@ -777,6 +808,11 @@ export function PartBCollaborativeEditor({
               {actionError}
             </p>
           )}
+          {heartbeatRefusal !== null && errorText(heartbeatRefusal, null) && (
+            <p role="status" className="bg-warn/10 border border-warn/30 rounded-xl p-4 text-sm font-semibold text-warn">
+              {errorText(heartbeatRefusal, null)}
+            </p>
+          )}
           <div className="bg-surface border border-border rounded-2xl p-5 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-3">
               <div>
@@ -835,7 +871,8 @@ export function PartBCollaborativeEditor({
                 ) : (
                   <button
                     onClick={handleAcquireLock}
-                    className="bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition"
+                    disabled={!currentUserId}
+                    className="bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Lock className="w-3.5 h-3.5" />
                     <span>{tEditor('acquireLock')}</span>
