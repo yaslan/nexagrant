@@ -15,7 +15,8 @@ import en from '../../messages/en.json';
  *  - the call list shows no "convert to opportunity" link for a closed call (the open one keeps it);
  *  - a call that closes while its detail page is still open: the button is still there, the click is
  *    refused by the server, the window says the call is closed, and no row is written;
- *  - the manual form with a closed call's code: refused with the closed-call toast, no row written;
+ *  - the manual form with a closed call's code: refused, the message sits inside the open form and is
+ *    on top of the backdrop (hit-tested), no row written;
  *  - the "?fromCall=" address of a closed call: the form opens filled, and saving is refused the same way.
  *
  * Screenshots go to the folder named by E2E_SHOTS_ROOT (the NG-700 run sets it to docs/artifacts).
@@ -45,6 +46,24 @@ const F = {
 const CODES = [F.closedCode, F.liveCode, F.racedCode] as const;
 
 const SIZES = [{ name: '1440', width: 1440, height: 900 }] as const;
+const MOBILE = { name: '390', width: 390, height: 844 } as const;
+
+/**
+ * The refusal must be READABLE: an alert inside the open create form whose centre point is that
+ * alert (or one of its own nodes) when hit-tested. A toast on the board sits behind the <dialog>'s
+ * backdrop, so the text is in the DOM but another element is on top of it at that point.
+ */
+async function expectReadableInForm(page: Page, text: string) {
+  const alert = page.getByTestId('pipeline-create-form').getByRole('alert').filter({ hasText: text });
+  await expect(alert).toBeVisible({ timeout: 30_000 });
+  const onTop = await alert.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return hit !== null && (hit === el || el.contains(hit));
+  });
+  expect(onTop, `the refusal "${text}" is covered by another element`).toBe(true);
+  expect(await page.getByTestId('pipeline-toast').count()).toBe(0);
+}
 
 const LOCALES = [
   { locale: 'tr', messages: tr },
@@ -224,24 +243,25 @@ for (const { locale, messages } of LOCALES) {
     });
 
     test('manual form: a closed call code is refused with the closed-call message, nothing is written', async ({ page }) => {
-      await signIn(page);
-      await page.setViewportSize({ width: SIZES[0].width, height: SIZES[0].height });
-      await page.goto(pipelinePath);
+      for (const size of [SIZES[0], MOBILE]) {
+        await signIn(page);
+        await page.setViewportSize({ width: size.width, height: size.height });
+        await page.goto(pipelinePath);
 
-      const add = page.getByTestId('pipeline-add-G0');
-      await expect(add).toBeVisible({ timeout: 30_000 });
-      await expectHydrated(add);
-      await add.click();
+        const add = page.getByTestId('pipeline-add-G0');
+        await expect(add).toBeVisible({ timeout: 30_000 });
+        await expectHydrated(add);
+        await add.click();
 
-      await page.getByTestId('pipeline-create-title').fill(`${F.closedTitle} (manual)`);
-      await page.getByTestId('pipeline-create-topic').fill(F.closedCode);
-      const form = page.getByTestId('pipeline-create-form');
-      await form.getByRole('button', { name: messages.pipeline.board.create }).click();
+        await page.getByTestId('pipeline-create-title').fill(`${F.closedTitle} (manual)`);
+        await page.getByTestId('pipeline-create-topic').fill(F.closedCode);
+        const form = page.getByTestId('pipeline-create-form');
+        await form.getByRole('button', { name: messages.pipeline.board.create }).click();
 
-      // The toast carries its icon before the text, so match the text, not the whole node.
-      await expect(page.getByTestId('pipeline-toast')).toContainText(messages.pipeline.createClosedCall, { timeout: 30_000 });
-      await page.screenshot({ path: `${SHOTS}/${locale}-1440-manual-refused.png`, fullPage: true });
-      expect(await countOpportunities(F.closedCode)).toBe(0);
+        await expectReadableInForm(page, messages.pipeline.createClosedCall);
+        await page.screenshot({ path: `${SHOTS}/${locale}-${size.name}-manual-refused.png`, fullPage: true });
+        expect(await countOpportunities(F.closedCode)).toBe(0);
+      }
     });
 
     test('?fromCall of a closed call: the form opens filled, saving is refused the same way', async ({ page }) => {
@@ -254,7 +274,7 @@ for (const { locale, messages } of LOCALES) {
       await expect(page.getByTestId('pipeline-create-topic')).toHaveValue(F.closedCode);
       await form.getByRole('button', { name: messages.pipeline.board.create }).click();
 
-      await expect(page.getByTestId('pipeline-toast')).toContainText(messages.pipeline.createClosedCall, { timeout: 30_000 });
+      await expectReadableInForm(page, messages.pipeline.createClosedCall);
       expect(await countOpportunities(F.closedCode)).toBe(0);
     });
   });

@@ -422,6 +422,7 @@
     "emptyLater": "Önceki aşamadan buraya sürükleyin; kapı koşulları denetlenir.",
     "createRefused": "Fırsat oluşturulamadı: bu çalışma alanına yazma yetkiniz yok ya da alan artık yok.",
     "createClosedCall": "Bu çağrı kapandı.",
+    "createDatabaseUnavailable": "Fırsat kaydedilmedi: veritabanına şu an ulaşılamıyor. Birazdan yeniden deneyin.",
     "moved": "Fırsat {stage} aşamasına taşındı.",
     "moveRefused": "“{title}” {stage} aşamasına taşınamadı; yerinde kaldı.",
     "moveRefusedDismiss": "Kapat",
