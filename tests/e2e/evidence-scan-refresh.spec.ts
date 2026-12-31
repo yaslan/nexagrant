@@ -83,19 +83,28 @@ const downloadLinkOf = (page: Page, id: string) => page.locator(`a[href*="/api/e
 
 /**
  * The id Next gives the evidence refresh action (getEvidenceScanStatusAction), read from
- * the server-action manifest of the running dev or start build. Other server
- * actions (the notification bell polls listNotifications) are not counted.
+ * the server-action manifest of the dev or start build that serves this run. A parallel
+ * part sets E2E_DIST_DIR (scripts/gate-e2e-parts.mjs) and its server writes there, so that
+ * directory is the only one read then: a stale `.next` from an earlier run holds another id
+ * and must not be used. Other server actions (the notification bell polls listNotifications)
+ * are not counted.
  */
 function evidenceListActionId(): string {
-  for (const rel of ['.next/dev/server/server-reference-manifest.json', '.next/server/server-reference-manifest.json']) {
-    const file = path.resolve(rel);
-    if (!fs.existsSync(file)) continue;
-    const manifest = JSON.parse(fs.readFileSync(file, 'utf8')) as { node?: Record<string, { exportedName?: string; filename?: string }> };
-    for (const [id, entry] of Object.entries(manifest.node ?? {})) {
-      if (entry.exportedName === 'getEvidenceScanStatusAction' && String(entry.filename).endsWith('evidence/actions.ts')) return id;
+  const distDir = process.env.E2E_DIST_DIR;
+  const roots = distDir ? [distDir] : ['.next'];
+  const tried: string[] = [];
+  for (const root of roots) {
+    for (const sub of ['dev', '']) {
+      const file = path.resolve(root, sub, 'server/server-reference-manifest.json');
+      tried.push(file);
+      if (!fs.existsSync(file)) continue;
+      const manifest = JSON.parse(fs.readFileSync(file, 'utf8')) as { node?: Record<string, { exportedName?: string; filename?: string }> };
+      for (const [id, entry] of Object.entries(manifest.node ?? {})) {
+        if (entry.exportedName === 'getEvidenceScanStatusAction' && String(entry.filename).endsWith('evidence/actions.ts')) return id;
+      }
     }
   }
-  throw new Error('getEvidenceScanStatusAction is not in the server-action manifest');
+  throw new Error(`getEvidenceScanStatusAction is not in the server-action manifest (tried: ${tried.join(', ')})`);
 }
 
 /** POSTs of the evidence list action. */

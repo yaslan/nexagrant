@@ -79,6 +79,9 @@ const nextConfig: NextConfig = {
   experimental: {
     authInterrupts: true,
   },
+  // NG-688: each parallel e2e part runs its own `next dev` in this checkout; a shared .next would be
+  // written by all of them. Set only by scripts/gate-e2e-parts.mjs.
+  ...(process.env.E2E_DIST_DIR ? { distDir: process.env.E2E_DIST_DIR } : {}),
   serverExternalPackages: ['pg', 'pdf-parse', 'graphile-worker'],
   /**
    * Hosts `next/image` is allowed to optimise from.
