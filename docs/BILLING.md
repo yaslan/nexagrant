@@ -362,34 +362,52 @@ Kiracının tek `Subscription` satırı vardır; sahibi `providerSubId`'deki abo
 Stripe sırasız teslim eder ve kiracının birden çok aboneliği olabilir. Kurallar
 (`subscription-sync.ts`, `stripe-current-subscription.ts`):
 
-- **Satırın kendi aboneliği:** Stripe okunmaz. Satır `CANCELED` ise güncelleme yok sayılır
+- **Satırın kendi aboneliği:** aynı saniyenin olayı dışında Stripe okunmaz. Satır `CANCELED` ise güncelleme yok sayılır
   (Stripe biten aboneliği aynı kimlikle açmaz). Daha yeni bir olay işlendiyse
   (`StripeEventLog.eventCreatedAt`) geç gelen güncelleme plan, eklenti, modül ve `cancelAt`'i değiştirmez.
+- **Aynı saniyenin iki olayı (NG-699):** hangisinin yeni olduğu damgadan anlaşılmaz. İkincisi gelince
+  abonelik Stripe'tan okunur ve güncel hali yazılır.
 - **Başka bir abonelik:** ikisi de Stripe'tan okunur. Satırın aboneliği bittiyse, ilk ödemesi hiç
   alınmadıysa ya da Stripe'ta yoksa, bitmemiş olan satırı devralır. Satırın aboneliği sürüyorsa yalnız
   daha sonra açılmış ve `active`/`trialing` olan devralır. Devralmada olayın içeriği değil Stripe'taki
   güncel hali yazılır.
-- **Silme olayı:** satır başka ve süren bir aboneliğinse yok sayılır.
+- **Silme olayı:** satır başka ve süren bir aboneliğinse yok sayılır. Satırın aboneliği bitti ama
+  kiracının bilinen başka bir aboneliği sürüyorsa (`active`, `trialing`, `past_due`; denetim kaydındaki
+  en yeni 10 abonelik okunur) kiracı ücretsiz plana düşmez, hemen o aboneliğe geçer; kredi verilmez (NG-699).
+- **İki süren abonelik (NG-699):** ikisi de tahsil edilir. `SystemAlert` (`TWO_SUBSCRIPTIONS`, yalnız iki
+  Stripe kimliği) açılır; hangisinin iptal ve iade edileceği kişinin kararıdır.
+- **İlk kredi (NG-699):** bir aboneliğe yalnız ilk kez `active` olduğunda verilir. `past_due` → `active`
+  dönüşü kredi vermez; sonraki ayları `credits-monthly-grant` işi verir.
 - Yok sayılan olay 200 alır, `Stripe subscription event ignored` uyarısı yazılır, `StripeEventLog`'a girmez.
-- **Stripe okunamazsa** (8 sn sınır, SDK içi deneme yok) hiçbir şey yazılmaz, webhook 500 döner,
-  Stripe olayı yeniden teslim eder.
+- **Stripe okunamazsa** (okuma başına 8 sn, bir teslimdeki bütün okumalar için 10 sn; SDK içi deneme
+  yok) hiçbir şey yazılmaz, webhook 500 döner, Stripe olayı yeniden teslim eder.
 
 #### 4.1.3 Ödeme hangi kiracıya ve hangi plana yazılır (NG-696)
 
 Checkout ile webhook arasındaki sözleşme tek dosyadadır: `src/lib/billing/stripe-metadata.ts`.
 
-- Checkout, kiracıyı ve planı **aboneliğe** yazar (`subscription_data.metadata.tenantId`, `planId`).
+- Checkout, kiracıyı, planı ve planın birim fiyatını **aboneliğe** yazar
+  (`subscription_data.metadata.tenantId`, `planId`, `planAmountMinor`, `planCurrency`).
   Stripe, Session `metadata`'sını aboneliğe kopyalamaz. Tek seferlik lisansta bu alan gönderilmez.
 - Webhook kiracıyı yalnız aboneliğin `metadata.tenantId` alanından okur; `description` okunmaz.
 - `checkout.session.completed`: Session'daki `metadata.tenantId` ve `client_reference_id`, aboneliktekiyle
-  aynı olmalıdır. Farklıysa ya da abonelikte yoksa hiçbir şey yazılmaz, webhook 500 döner ve
+  aynı olmalıdır. Farklıysa hiçbir şey yazılmaz, webhook 500 döner ve
   `SystemAlert` (`TENANT_MISMATCH`, yalnız Stripe abonelik kimliği) açılır. Kurtarma: aboneliğin
   metadata'sı Stripe'ta düzeltilir; Stripe olayı yeniden teslim edince ödeme işlenir.
+- Abonelik kiracı taşımıyorsa ya da kiracı bizde yoksa her abonelik ve fatura olayı 500 döner ve
+  abonelik başına tek `SystemAlert` (`TENANT_MISSING`) açılır (NG-699). Kurtarma aynıdır.
 - Satırı devralan abonelik (§4.1.2) Stripe'taki güncel halinde de aynı kiracıyı taşımalıdır.
 - **Plan:** kalemin fiyatı bir `Plan.stripePrice*` ile eşleşiyorsa o plan (Stripe'ta sonradan plan
   değiştirilmiştir), değilse checkout'un yazdığı `planId`, o da yoksa `free`. Checkout `price_data`
   kullandığı için her satışın fiyat kimliği yenidir ve hiçbir satırla eşleşmez.
-- Bir ödemede plan tek başına satılır; yanında ikinci bir plan ya da lisans varsa checkout 400 döner.
+- **Plan kalemi (`planItem`, NG-699):** KDV ayrı kalemdir ve Stripe sıra garantisi vermez. Sırayla: katalog
+  fiyatlı kalem, checkout'un yazdığı tutardaki kalem, en pahalı kalem. `currentPeriodEnd`,
+  `billingInterval` ve kilitlenen fiyat bu kalemden okunur; faturanın açıklaması en yüksek tutarlı satırdan.
+- **Bilinmeyen fiyat (NG-699):** Stripe'ta fiyat, katalogda olmayan ve satılandan farklı bir tutara
+  çevrilirse plan değişmez, `SystemAlert` (`PLAN_PRICE_UNKNOWN`) açılır. NG-699'dan önceki satışta
+  tutar notu yoktur; orada bu uyarı üretilemez.
+- Bir ödemede plan tek başına ve bir adet satılır; ikinci bir plan, lisans ya da adet varsa checkout 400
+  döner. Adedin Stripe panelinden artırılması denetlenmez.
 - Faturanın aboneliği `parent.subscription_details.subscription` alanındadır; eski API sürümündeki
   `subscription` de okunur. Kiracısı bulunamayan fatura 500 döner, sessizce atlanmaz.
 

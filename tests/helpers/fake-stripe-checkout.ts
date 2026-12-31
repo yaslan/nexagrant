@@ -84,6 +84,13 @@ export function paidInvoice(subscription: Stripe.Subscription): Stripe.Invoice {
       quote_details: null,
       subscription_details: { subscription: subscription.id, metadata: { ...subscription.metadata } },
     },
-    lines: { object: 'list', data: [{ description: '1 × Pro' }] },
+    // Checkout sends the plan first and the VAT after it.
+    lines: {
+      object: 'list',
+      data: items.map((item, index) => ({
+        description: index === 0 ? '1 × Pro' : '1 × KDV / VAT',
+        amount: (item.price.unit_amount ?? 0) * (item.quantity ?? 1),
+      })),
+    },
   } as unknown as Stripe.Invoice;
 }

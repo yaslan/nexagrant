@@ -349,7 +349,15 @@ describe.skipIf(!reachable)('checkout to webhook (live, NG-696)', () => {
     it('names the tenant and the plan on the subscription, not only on the session', async () => {
       await buy(BUYER, { sku: 'plan-ultra', billingCycle: 'yearly' });
       const params = state.sent[0] as CheckoutParams;
-      expect(params.subscription_data).toEqual({ metadata: { tenantId: BUYER, planId: 'ultra' } });
+      const { unit_amount, currency } = params.line_items![0]!.price_data!;
+      expect(params.subscription_data).toEqual({
+        metadata: {
+          tenantId: BUYER,
+          planId: 'ultra',
+          planAmountMinor: String(unit_amount),
+          planCurrency: currency.toUpperCase(),
+        },
+      });
       expect(params.metadata).toMatchObject({ tenantId: BUYER });
       expect(params.client_reference_id).toBe(BUYER);
     });

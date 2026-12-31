@@ -16,16 +16,24 @@ import { lockPilotRow } from '@/lib/billing/pilot';
 import { withOwnRouteCloseOnM18Exit } from '@/lib/leads/province-route';
 import { stripeSyncBlocker, type StripeSyncBlock } from '@/lib/billing/subscription-owner';
 import {
+  hasEnded,
   isRunning,
   readFromStripe,
   rowMoved,
+  runningSuccessor,
+  stripeReader,
   takesOver,
   type OwnedRow,
+  type ReadSubscription,
 } from '@/lib/billing/stripe-current-subscription';
 import {
+  alertOnMissingTenant,
   assertSubscriptionTenant,
   checkoutPlanId,
   invoiceSubscriptionId,
+  planItem,
+  soldPriceIsGone,
+  StripeTenantMissing,
   subscriptionTenantId,
 } from '@/lib/billing/stripe-metadata';
 import { recordAlert } from '@/lib/observability/system-alert';
@@ -90,12 +98,17 @@ function subscriptionPriceIds(subscription: Stripe.Subscription): string[] {
 export async function extractPlanIdFromSubscription(
   subscription: Stripe.Subscription
 ): Promise<string> {
+  return (await resolvePlan(subscription)).planId;
+}
+
+/** The plan, and the row whose catalogue price said so (`null`: the note of checkout, or nothing). */
+async function resolvePlan(subscription: Stripe.Subscription) {
   const priceIds = subscriptionPriceIds(subscription);
   if (priceIds.length === 0) {
-    return 'free'; // Fallback for subscriptions without any priced item
+    return { planId: 'free', catalogued: null }; // Fallback for subscriptions without any priced item
   }
 
-  const plan = await prisma.plan.findFirst({
+  const catalogued = await prisma.plan.findFirst({
     where: {
       OR: [
         { stripePriceMonthly: { in: priceIds } },
@@ -106,7 +119,7 @@ export async function extractPlanIdFromSubscription(
 
   // A checkout sale has a price of its own, so no row matches it; checkout noted the plan. A price
   // that does match is newer than that note: the plan was changed in Stripe.
-  return plan?.id ?? checkoutPlanId(subscription) ?? 'free';
+  return { planId: catalogued?.id ?? checkoutPlanId(subscription) ?? 'free', catalogued };
 }
 
 /**
@@ -157,18 +170,17 @@ export async function extractAddOnsFromSubscription(
 /**
  * What one period of this subscription actually costs, for the price lock.
  *
- * Read off the Stripe subscription item first: that is the amount Stripe will
+ * Read off the plan's own Stripe item (`planItem`) first: that is the amount Stripe will
  * charge on every renewal, so it is the truth about what the customer joined at
  * rather than a second guess at it. Only when Stripe carries no unit amount
  * (a mocked object in a test, a legacy item) does it fall back to pricing the
  * plan through the catalogue at the campaign that is running.
  */
 function chargedAmountForLock(
-  subscription: Stripe.Subscription,
+  item: Stripe.SubscriptionItem | undefined,
   planId: string,
   billingInterval: string
 ): { amountMinor: number; currency: string } {
-  const item = subscription.items?.data?.[0];
   const price = typeof item?.price === 'string' ? null : item?.price;
   if (price && typeof price.unit_amount === 'number' && price.unit_amount >= 0) {
     return {
@@ -205,7 +217,7 @@ function chargedAmountForLock(
  */
 function priceLockUpdate(
   tenantId: string,
-  subscription: Stripe.Subscription,
+  item: Stripe.SubscriptionItem | undefined,
   existing: ({ status?: string | null } & Partial<PriceLockColumns>) | null,
   planId: string,
   billingInterval: string
@@ -227,7 +239,7 @@ function priceLockUpdate(
   const decision = priceLockOnActivation({
     existing,
     activeTier: getActiveTier(),
-    charged: chargedAmountForLock(subscription, planId, billingInterval),
+    charged: chargedAmountForLock(item, planId, billingInterval),
     now: new Date(),
   });
   return decision.action === 'write' ? decision.columns : null;
@@ -315,6 +327,7 @@ async function claimStripeEvent(
   tenantId: string,
   eventId: string,
   handler: WebhookHandler,
+  stripeSubscriptionId: string,
   eventCreatedAt?: Date
 ): Promise<boolean> {
   try {
@@ -324,6 +337,10 @@ async function claimStripeEvent(
     return true;
   } catch (error) {
     if (isUniqueViolation(error)) return false;
+    // The claim is the first row written for the tenant, so this is where a deleted one shows.
+    if ((error as { code?: unknown } | null)?.code === 'P2003') {
+      throw new StripeTenantMissing(`Tenant not found: ${tenantId}`, stripeSubscriptionId);
+    }
     throw error;
   }
 }
@@ -334,7 +351,7 @@ async function claimStripeEvent(
  * Stripe does not deliver in order, and an event carries the subscription as it was when the
  * event was created. Call it after `lockPilotRow`, which makes the tenant's handlers take turns:
  * under READ COMMITTED the event that held the lock before us is then visible here.
- * Same second is not "newer" (Stripe's clock has no finer step), so delivery order decides.
+ * Same second is not "newer" (Stripe's clock has no finer step); see `eventsOfSameSecond`.
  */
 async function newerEventProcessed(
   tx: TenantTx,
@@ -351,6 +368,34 @@ async function newerEventProcessed(
     select: { id: true },
   });
   return newer !== null;
+}
+
+/**
+ * How many other subscription events of the same second are processed (NG-699)? With one, nothing
+ * says which picture is the later, so the sync asks Stripe for the current one.
+ */
+async function eventsOfSameSecond(
+  tx: TenantTx,
+  tenantId: string,
+  eventCreatedAt: Date | undefined
+): Promise<number> {
+  if (!eventCreatedAt) return 0;
+  const others = await tx.stripeEventLog.count({
+    where: {
+      tenantId,
+      handler: { in: ['subscription.sync', 'subscription.cancel'] satisfies WebhookHandler[] },
+      eventCreatedAt,
+    },
+  });
+  return others - 1; // our own claim is one of them
+}
+
+/** Thrown inside a sync's transaction to roll it back and read the subscription from Stripe. */
+class SameSecondEvents extends Error {
+  constructor(readonly seen: number) {
+    super('Another Stripe event of the same second is already processed');
+    this.name = 'SameSecondEvents';
+  }
 }
 
 /** Thrown inside a sync's transaction to roll it back, claim included, over an event that is late. */
@@ -409,6 +454,72 @@ async function onSettledRow<T>(run: () => Promise<T>): Promise<T> {
 
 /** The columns `rowMoved` and `stripeSyncBlocker` compare, read under the lock. */
 const ROW_SELECT = { planId: true, status: true, provider: true, providerSubId: true, trialEndsAt: true } as const;
+
+/**
+ * Tells an operator that a tenant pays for two subscriptions (NG-699). Which one should end is a
+ * person's decision. One open alert per pair, with the Stripe ids only.
+ */
+async function reportTwoSubscriptions(a: Stripe.Subscription, b: Stripe.Subscription): Promise<void> {
+  const ids = [a.id, b.id].sort();
+  await recordAlert({
+    level: 'error',
+    source: 'stripe-webhook',
+    message: 'A tenant has two running Stripe subscriptions and is charged for both',
+    meta: { code: 'TWO_SUBSCRIPTIONS', stripeSubscriptionIds: ids },
+    dedupeKey: `stripe-two-subscriptions:${ids.join(':')}`,
+  });
+}
+
+const OVERLAP_EVENT = 'subscription.overlap';
+
+/**
+ * Remembers a running subscription that is not the tenant's current one. Its events change
+ * nothing, so without this line nobody could find it when the current one ends.
+ */
+async function rememberOverlap(tenantId: string, stripeSubscriptionId: string): Promise<void> {
+  await withTenant(tenantId, async (tx) => {
+    const line = { tenantId, type: OVERLAP_EVENT, target: stripeSubscriptionId };
+    if (await tx.auditEvent.findFirst({ where: line, select: { id: true } })) return;
+    await tx.auditEvent.create({ data: line });
+  });
+}
+
+/** The tenant's other Stripe subscriptions we have heard of, latest first. */
+async function otherSubscriptionIds(tenantId: string, endedId: string): Promise<string[]> {
+  const lines = await withTenant(tenantId, (tx) =>
+    tx.auditEvent.groupBy({
+      by: ['target'],
+      where: { tenantId, type: { in: ['subscription.updated', OVERLAP_EVENT] }, target: { not: endedId } },
+      _max: { createdAt: true },
+      orderBy: { _max: { createdAt: 'desc' } },
+      take: 10, // each one is a read from Stripe
+    })
+  );
+  return lines.flatMap((line) => line.target ?? []);
+}
+
+/**
+ * Was this subscription active here before? Then its first credits are given: a payment that
+ * recovers is not a new purchase, and `credits-monthly-grant` gives the months after (NG-699).
+ * The audit line covers a subscription that took over an active row and so has no grant.
+ */
+async function wasActiveBefore(tx: TenantTx, tenantId: string, stripeSubscriptionId: string): Promise<boolean> {
+  const granted = await tx.creditLedger.findFirst({
+    where: { tenantId, reason: 'monthly_grant', refId: stripeSubscriptionId },
+    select: { id: true },
+  });
+  if (granted) return true;
+  const active = await tx.auditEvent.findFirst({
+    where: {
+      tenantId,
+      type: 'subscription.updated',
+      target: stripeSubscriptionId,
+      data: { path: ['status'], equals: 'ACTIVE' },
+    },
+    select: { id: true },
+  });
+  return active !== null;
+}
 
 /** Prisma's unique-constraint violation. */
 function isUniqueViolation(error: unknown): boolean {
@@ -488,15 +599,25 @@ class StripeEventAlreadyClaimed extends Error {
 export async function syncStripeSubscription(
   subscription: Stripe.Subscription,
   eventId: string,
-  eventCreatedAt?: Date
+  eventCreatedAt?: Date,
+  read: ReadSubscription = stripeReader(stripe)
 ): Promise<SubscriptionSyncResult> {
-  return onSettledRow(() => syncOnce(subscription, eventId, eventCreatedAt));
+  return alertOnMissingTenant(() => onSettledRow(() => syncOnce(subscription, eventId, eventCreatedAt, { read })));
+}
+
+interface SyncRun {
+  read: ReadSubscription;
+  /** The subscription was read from Stripe after this many other events of the same second. */
+  sameSecondSeen?: number;
+  /** The current subscription ended and this one carries on. `row` is what that was decided on. */
+  successorOf?: { endedId: string; row: OwnedRow };
 }
 
 async function syncOnce(
   eventSubscription: Stripe.Subscription,
   eventId: string,
-  eventCreatedAt?: Date
+  eventCreatedAt: Date | undefined,
+  { read, sameSecondSeen = 0, successorOf }: SyncRun
 ): Promise<SubscriptionSyncResult> {
   let subscription = eventSubscription;
   // The tenant is resolved before the idempotency check, not after it.
@@ -527,7 +648,7 @@ async function syncOnce(
   });
 
   if (!tenant) {
-    throw new Error(`Tenant not found: ${tenantId}`);
+    throw new StripeTenantMissing(`Tenant not found: ${tenantId}`, subscription.id);
   }
 
   // Fetch existing subscription to detect changes.
@@ -574,9 +695,14 @@ async function syncOnce(
   if (existingSubscription && ownsRow && existingSubscription.status === 'CANCELED') {
     return ignoredResult('ended', context, existingSubscription.planId);
   }
-  if (existingSubscription && !ownsRow) {
-    const { incoming, owner } = await readFromStripe(stripe, subscription.id, existingSubscription);
+  if (successorOf) {
+    if (rowMoved(successorOf.row, existingSubscription)) throw new SubscriptionRowMoved();
+  } else if (existingSubscription && !ownsRow) {
+    const { incoming, owner } = await readFromStripe(read, subscription.id, existingSubscription);
+    const overlaps = isRunning(incoming) && isRunning(owner) && incoming.metadata?.tenantId === tenantId;
+    if (overlaps) await reportTwoSubscriptions(incoming, owner);
     if (!takesOver(incoming, owner)) {
+      if (overlaps) await rememberOverlap(tenantId, incoming.id);
       return ignoredResult('not_current', context, existingSubscription.planId);
     }
     // Synced as it is now: its earlier events were ignored, so this one may be an old picture.
@@ -585,7 +711,7 @@ async function syncOnce(
   }
 
   // Extract plan from subscription
-  const planId = await extractPlanIdFromSubscription(subscription);
+  const { planId, catalogued } = await resolvePlan(subscription);
 
   // Verify plan exists
   const plan = await prisma.plan.findUnique({
@@ -599,26 +725,28 @@ async function syncOnce(
   // Extract add-ons from subscription
   const incomingAddOns = await extractAddOnsFromSubscription(subscription);
 
-  // Upsert subscription
-  const stripeSubscription = subscription as {
-    current_period_end?: number;
-  } & Stripe.Subscription;
-  const currentPeriodEnd =
-    stripeSubscription.current_period_end &&
-    typeof stripeSubscription.current_period_end === 'number'
-      ? new Date(stripeSubscription.current_period_end * 1000)
-      : null;
+  // The plan's own item says how long the paid period is and what it costs. In the API version this
+  // SDK is built for the period is on the item; an endpoint pinned to an older one has it on the
+  // subscription.
+  const item = planItem(
+    subscription,
+    [catalogued?.stripePriceMonthly, catalogued?.stripePriceYearly],
+    incomingAddOns.map((addOn) => addOn.itemId)
+  );
+  const periodEnd =
+    item?.current_period_end ?? (subscription as { current_period_end?: number }).current_period_end;
+  const currentPeriodEnd = typeof periodEnd === 'number' && periodEnd > 0 ? new Date(periodEnd * 1000) : null;
 
   const cancelAt = scheduledCancelAt(subscription);
 
-  const billingInterval = subscription.billing_cycle_anchor ? 'year' : 'month';
+  const billingInterval = item?.price?.recurring?.interval === 'year' ? 'year' : 'month';
 
   // The price the tenant joined at, kept — see src/lib/billing/price-lock.ts.
   // `null` means "leave whatever is there alone", which is what a duplicate
   // event, a renewal and a plan change all get.
   const lockColumns = priceLockUpdate(
     tenantId,
-    subscription,
+    item,
     existingSubscription,
     planId,
     billingInterval
@@ -685,7 +813,7 @@ async function syncOnce(
   // the key missing, and Stripe's redelivery then granted the monthly allowance
   // again. There is no longer an order of events that produces that state.
   const outcome = await withTenant(tenantId, async (tx) => {
-    if (!(await claimStripeEvent(tx, tenantId, eventId, 'subscription.sync', eventCreatedAt))) {
+    if (!(await claimStripeEvent(tx, tenantId, eventId, 'subscription.sync', subscription.id, eventCreatedAt))) {
       // A concurrent delivery of the same event committed the claim while this
       // one was in flight. Roll back rather than write over its work.
       throw new StripeEventAlreadyClaimed();
@@ -703,8 +831,10 @@ async function syncOnce(
 
     // A subscription that just took the row over was read from Stripe a moment ago, so it is newer
     // than anything processed, whatever its event says.
-    if (ownsRow && (await newerEventProcessed(tx, tenantId, eventCreatedAt))) {
-      throw new StripeEventIgnored('stale');
+    if (ownsRow) {
+      if (await newerEventProcessed(tx, tenantId, eventCreatedAt)) throw new StripeEventIgnored('stale');
+      const sameSecond = await eventsOfSameSecond(tx, tenantId, eventCreatedAt);
+      if (sameSecond > sameSecondSeen) throw new SameSecondEvents(sameSecond);
     }
 
     await tx.subscription.upsert({
@@ -724,6 +854,7 @@ async function syncOnce(
       update: {
         planId,
         status: mapStripeStatus(subscription.status),
+        billingInterval,
         provider: 'stripe',
         providerCustomerId: subscription.customer as string,
         providerSubId: subscription.id,
@@ -800,29 +931,16 @@ async function syncOnce(
       data: { cancelAt },
     });
 
-    // Grant credits on successful subscription (only on initial setup or re-activation)
+    // The first credits: on a first purchase, and on buying again after the last one ended. The
+    // months after are given by `credits-monthly-grant`, so a subscription gets this once.
     let granted = 0;
-
-    if (!existingSubscription && subscription.status === 'active') {
-      // New subscription — grant initial monthly allowance
-      granted = plan.aiCreditsMonthly;
-
-      await tx.creditLedger.create({
-        data: {
-          tenantId,
-          delta: granted,
-          reason: 'monthly_grant',
-          refId: subscription.id,
-        },
-      });
-    } else if (
-      existingSubscription &&
-      existingSubscription.status !== 'ACTIVE' &&
-      subscription.status === 'active'
+    if (
+      subscription.status === 'active' &&
+      !successorOf &&
+      existingSubscription?.status !== 'ACTIVE' &&
+      !(existingSubscription && (await wasActiveBefore(tx, tenantId, subscription.id)))
     ) {
-      // Re-activation after cancellation — grant fresh monthly allowance
       granted = plan.aiCreditsMonthly;
-
       await tx.creditLedger.create({
         data: {
           tenantId,
@@ -863,6 +981,7 @@ async function syncOnce(
           creditsGranted: granted,
           cancelAt: cancelAt?.toISOString() ?? null,
           planChanged: existingSubscription?.planId !== planId,
+          ...(successorOf ? { successorOf: successorOf.endedId } : {}),
           // The lock is a column, not a table, so this is where its history lives:
           // "what rate did we lock, and when" stays answerable after an upgrade or
           // a cancellation has overwritten the column.
@@ -882,12 +1001,21 @@ async function syncOnce(
     return { addedAddOns: added, removedAddOns: removed, creditsGranted: granted };
   }).catch((error: unknown) => {
     if (error instanceof StripeEventAlreadyClaimed) return null;
+    if (error instanceof SameSecondEvents) return error;
     if (error instanceof StripeEventIgnored) {
       return ignoredResult(error.reason, context, existingSubscription!.planId);
     }
     if (error instanceof SubscriptionProtected) return { block: error.block, planId: error.planId };
     throw error;
   });
+
+  if (outcome instanceof SameSecondEvents) {
+    const now = await read(subscription.id);
+    await assertSubscriptionTenant(now, tenantId);
+    // Its deletion event is on the way, and that one closes the row.
+    if (hasEnded(now)) return ignoredResult('ended', context, existingSubscription!.planId);
+    return syncOnce(now, eventId, eventCreatedAt, { read, sameSecondSeen: outcome.seen });
+  }
 
   if (outcome !== null && typeof outcome === 'object' && 'block' in outcome) {
     await reportProtected(outcome.block, {
@@ -921,6 +1049,16 @@ async function syncOnce(
     };
   }
 
+  if (!catalogued && soldPriceIsGone(subscription)) {
+    await recordAlert({
+      level: 'error',
+      source: 'stripe-webhook',
+      message: 'A Stripe subscription has a price that is not in the plan catalogue; the plan sold at checkout is kept',
+      meta: { code: 'PLAN_PRICE_UNKNOWN', stripeSubscriptionId: subscription.id },
+      dedupeKey: `stripe-plan-price-unknown:${subscription.id}`,
+    });
+  }
+
   return {
     tenantId,
     planId,
@@ -935,20 +1073,23 @@ async function syncOnce(
  * Handles subscription deletion by downgrading to free plan.
  *
  * The end of a subscription is final, so it is not checked for being late. It counts only when the
- * tenant has no other running subscription on its row (NG-691).
+ * tenant has no other running subscription on its row (NG-691). When an older one is still paid,
+ * the tenant moves to that one instead of the free plan (NG-699).
  */
 export async function handleSubscriptionCancellation(
   subscription: Stripe.Subscription,
   eventId: string,
   eventCreatedAt?: Date
 ): Promise<SubscriptionSyncResult> {
-  return onSettledRow(() => cancelOnce(subscription, eventId, eventCreatedAt));
+  const read = stripeReader(stripe);
+  return alertOnMissingTenant(() => onSettledRow(() => cancelOnce(subscription, eventId, eventCreatedAt, read)));
 }
 
 async function cancelOnce(
   subscription: Stripe.Subscription,
   eventId: string,
-  eventCreatedAt?: Date
+  eventCreatedAt: Date | undefined,
+  read: ReadSubscription
 ): Promise<SubscriptionSyncResult> {
   const tenantId = subscriptionTenantId(subscription);
 
@@ -968,12 +1109,22 @@ async function cancelOnce(
   const existing = await withTenant(tenantId, (tx) =>
     tx.subscription.findUnique({ where: { tenantId }, select: ROW_SELECT })
   );
-  if (existing && !stripeSyncBlocker(existing) && (await runsOnAnother(subscription.id, existing))) {
-    return ignoredResult(
-      'not_current',
-      { tenantId, eventId, stripeSubscriptionId: subscription.id },
-      existing.planId
-    );
+  if (existing && !stripeSyncBlocker(existing)) {
+    if (await runsOnAnother(read, subscription.id, existing)) {
+      return ignoredResult(
+        'not_current',
+        { tenantId, eventId, stripeSubscriptionId: subscription.id },
+        existing.planId
+      );
+    }
+    const candidates = await otherSubscriptionIds(tenantId, subscription.id);
+    const successor = await runningSuccessor(read, tenantId, candidates);
+    if (successor) {
+      return syncOnce(successor, eventId, eventCreatedAt, {
+        read,
+        successorOf: { endedId: subscription.id, row: existing },
+      });
+    }
   }
 
   // The free plan and the module catalogue are platform tables — no tenant
@@ -1004,7 +1155,7 @@ async function cancelOnce(
   // the audit row are inside it now, so a cancellation that lands leaves its
   // key behind and a cancellation that fails leaves nothing at all.
   const claimed = await withTenant(tenantId, async (tx) => {
-    if (!(await claimStripeEvent(tx, tenantId, eventId, 'subscription.cancel', eventCreatedAt))) {
+    if (!(await claimStripeEvent(tx, tenantId, eventId, 'subscription.cancel', subscription.id, eventCreatedAt))) {
       throw new StripeEventAlreadyClaimed();
     }
 
@@ -1108,10 +1259,10 @@ async function cancelOnce(
  * Is the tenant's live row held by a subscription other than the one that ended? A row without a
  * provider id says nothing, so the deletion applies to it, as it always did.
  */
-async function runsOnAnother(endedId: string, row: OwnedRow): Promise<boolean> {
+async function runsOnAnother(read: ReadSubscription, endedId: string, row: OwnedRow): Promise<boolean> {
   if (!row.providerSubId || row.providerSubId === endedId || row.status === 'CANCELED') return false;
   if (row.provider !== 'stripe') return true; // sold by iyzico: no Stripe event ends it
-  return isRunning((await readFromStripe(stripe, endedId, row)).owner);
+  return isRunning((await readFromStripe(read, endedId, row)).owner);
 }
 
 /**
@@ -1126,8 +1277,15 @@ export async function logInvoicePayment(
     return;
   }
 
-  const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+  const subscription = await stripeReader(stripe)(subscriptionId);
+  await alertOnMissingTenant(() => recordInvoicePayment(invoice, eventId, subscription));
+}
 
+async function recordInvoicePayment(
+  invoice: Stripe.Invoice,
+  eventId: string,
+  subscription: Stripe.Subscription
+): Promise<void> {
   const tenantId = subscriptionTenantId(subscription);
 
   // Check idempotency — fast path; the claim inside the transaction is the
@@ -1145,7 +1303,7 @@ export async function logInvoicePayment(
   // connection while this one is held (it fetches a TCMB rate over the network
   // and writes SystemAlert rows through the bare singleton).
   const claimed = await withTenant(tenantId, async (tx) => {
-    if (!(await claimStripeEvent(tx, tenantId, eventId, 'invoice.payment'))) {
+    if (!(await claimStripeEvent(tx, tenantId, eventId, 'invoice.payment', subscription.id))) {
       throw new StripeEventAlreadyClaimed();
     }
 
@@ -1240,8 +1398,9 @@ export async function logInvoicePayment(
 /**
  * What the invoice line should say this payment bought.
  *
- * Taken from the description Stripe already carries on the line item, because
- * that is the wording the customer saw at checkout. When Stripe sends no
+ * Taken from the description Stripe already carries on the dearest line, because
+ * that is the wording the customer saw at checkout. The dearest, not the first: the
+ * VAT is a line of its own and Stripe promises no order (NG-699). When Stripe sends no
  * description the line falls back to naming the period rather than inventing a
  * plan name — the invoice may be vague about the product, never wrong about it.
  *
@@ -1255,6 +1414,7 @@ export async function logInvoicePayment(
  * sale. Only the sentence we author is ours to translate.
  */
 function invoiceLineDescription(invoice: Stripe.Invoice, locale: string | null): string {
-  const first = invoice.lines?.data?.[0]?.description?.trim();
-  return first && first.length > 0 ? first : invoiceLinePeriodFallback(locale);
+  const lines = invoice.lines?.data ?? [];
+  const dearest = lines.reduce((best, line) => ((line.amount ?? 0) > (best?.amount ?? 0) ? line : best), lines[0]);
+  return dearest?.description?.trim() || invoiceLinePeriodFallback(locale);
 }

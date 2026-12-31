@@ -259,6 +259,10 @@ export async function POST(req: Request) {
     if (planLine && priced.length > 1) {
       return NextResponse.json({ error: 'A plan is bought on its own' }, { status: 400 });
     }
+    // The same holds for a second unit of one plan (NG-699).
+    if (planLine && planLine.quantity > 1) {
+      return NextResponse.json({ error: 'A plan is bought once' }, { status: 400 });
+    }
 
     const below = priced.find((line) => line.amountMinor < STRIPE_MINIMUM_MINOR);
     if (below) {
@@ -372,7 +376,7 @@ export async function POST(req: Request) {
       client_reference_id: tenantId,
       // The Session's own metadata does not reach the subscription.
       ...(planLine
-        ? { subscription_data: checkoutSubscriptionData(tenantId, planLine.sku.replace(/^plan-/, '')) }
+        ? { subscription_data: checkoutSubscriptionData(tenantId, planLine.sku.replace(/^plan-/, ''), planLine) }
         : {}),
       metadata: {
         tenantId,

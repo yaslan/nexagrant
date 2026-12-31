@@ -286,8 +286,9 @@ describe.skipIf(!reachable)('Stripe events out of order (live)', () => {
       await updated(subscription(NEW, { addon: false }), NOW_S + 200);
       expect(await snapshot()).toMatchObject({ subscription: row(NEW), addOns: ['ended'], M7: 'ON' });
 
+      // The older one still runs, so the tenant goes back to it and not to the free plan (NG-699).
       await deleted(subscription(NEW), NOW_S + 400);
-      expect(await snapshot()).toMatchObject({ subscription: row(NEW, 'CANCELED'), M7: 'OFF' });
+      expect(await snapshot()).toMatchObject({ subscription: row(OLD, 'ACTIVE', SMALL.plan), M7: 'OFF' });
     });
 
     it('a new subscription that is not paid yet does not take the tenant from the running one', async () => {
@@ -430,7 +431,7 @@ describe.skipIf(!reachable)('Stripe events out of order (live)', () => {
       await updated(subscription(OLD, { status: 'past_due' }), NOW_S + 10);
       expect((await snapshot()).subscription).toEqual(row(OLD, 'PAST_DUE'));
       await updated(subscription(OLD), NOW_S + 20);
-      expect(await snapshot()).toMatchObject({ subscription: row(OLD), grants: [CREDITS, CREDITS] });
+      expect(await snapshot()).toMatchObject({ subscription: row(OLD), grants: [CREDITS] });
     });
 
     it('a purchase after an internal plan was taken back belongs to Stripe, so its cancellation works', async () => {
