@@ -3,7 +3,8 @@ import { join, relative, resolve, sep } from 'node:path';
 import { describe, test, expect } from 'vitest';
 
 /**
- * TASK-MUNU027UKJ2AD — on a phone the page content sits 2px from the screen edge, everywhere.
+ * TASK-MUNU027UKJ2AD — on a phone the page content sat 2px from the screen edge, everywhere.
+ * NG-661 raised the gutter to 16px below sm (owner's decision, 31.12.2026).
  *
  * The gap used to stack: the app `<main>` added 16px, the page root under it another 16–32px
  * (`max-w-6xl mx-auto p-6`), so a card on a 472px screen started 40px in. The gutter now has
@@ -89,9 +90,9 @@ describe('mobile edge gutter (TASK-MUNU027UKJ2AD)', () => {
     expect(all.filter((h) => !h.shelled).length).toBeGreaterThan(10);
   });
 
-  test('the gutter token is defined once, as 2px', () => {
+  test('the gutter token is defined once, as 16px', () => {
     const css = readFileSync(join(ROOT, 'src/app/globals.css'), 'utf8');
-    expect(css.match(/--spacing-edge:\s*([^;]+);/g)).toEqual(['--spacing-edge: 2px;']);
+    expect(css.match(/--spacing-edge:\s*([^;]+);/g)).toEqual(['--spacing-edge: 16px;']);
   });
 
   test.each(SHELL_LAYOUTS)('%s: <main> owns the gutter (px-edge below sm)', (layout) => {

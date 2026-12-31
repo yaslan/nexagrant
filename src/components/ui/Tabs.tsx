@@ -11,13 +11,14 @@ interface TabItem {
 
 /**
  * `fit` (NG-405, option A): on a narrow container every tab gets an equal column and a long label
- * wraps to two lines, so all of them stay visible without scrolling; below 300 px the strip turns
- * into a 2x2 grid. From a 40rem container up it looks like the default strip.
+ * wraps to two lines, so all of them stay visible without scrolling; below 277 px (a 360 px phone
+ * leaves a 278 px strip after the 16 px gutter and the card padding) the strip turns into a 2x2
+ * grid. From a 40rem container up it looks like the default strip.
  */
 const fitListClass =
-  'grid grid-cols-4 border-b border-border @max-[299px]:grid-cols-2 @min-[40rem]:flex @min-[40rem]:flex-wrap @min-[40rem]:gap-2';
+  'grid grid-cols-4 border-b border-border @max-[277px]:grid-cols-2 @min-[40rem]:flex @min-[40rem]:flex-wrap @min-[40rem]:gap-2';
 const fitTabClass =
-  'min-h-14 px-0.5 py-1.5 text-center text-[13px]/[1.25] text-balance @max-[299px]:min-h-12 @min-[40rem]:min-h-11 @min-[40rem]:px-4 @min-[40rem]:py-0 @min-[40rem]:text-sm';
+  'min-h-14 px-0 py-1.5 text-center text-[13px]/[1.25] text-balance @max-[277px]:min-h-12 @min-[40rem]:min-h-11 @min-[40rem]:px-4 @min-[40rem]:py-0 @min-[40rem]:text-sm';
 const fitSelectedClass = 'bg-accent-light @min-[40rem]:bg-transparent';
 const fitIdleClass = 'hover:bg-surface-hover @min-[40rem]:hover:bg-transparent';
 
