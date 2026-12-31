@@ -168,16 +168,16 @@ describe('Ö-2: süreç grubu kimliği yalnız üyesi yaşayan grupta kalır', (
 describe('Ö-3: eşzamanlı sunucu sayısı açık bir üst sınırla sınırlı; ağır spec dahil', () => {
   const big = { memAvailMiB: 51181, cpus: 24, load1: 2, dockerOk: true, requested: 4, extra: 1 };
 
-  it('sabit üst sınır 5 (4 parça + ağır spec)', () => {
-    expect(MAX_CONCURRENT_SERVERS).toBe(5);
+  it('sabit üst sınır 4 (ölçülmüş tavan: 3 parça + ağır spec)', () => {
+    expect(MAX_CONCURRENT_SERVERS).toBe(4);
     expect(CORES_PER_SERVER).toBe(4);
   });
 
-  it('büyük makinede: 4 parça + ağır spec = 5 eşzamanlı sunucu, sabit sınırla', () => {
+  it('büyük makinede: 4 istenen, sabit 4 sınırlı → 3 parça + ağır spec = 4 eşzamanlı sunucu', () => {
     const cap = capShards(big);
     expect(cap.sequential).toBe(false);
-    expect(cap.shards).toBe(4);
-    expect(cap.reason).toBe('4 shard');
+    expect(cap.shards).toBe(3);
+    expect(cap.reason).toMatch(/4 yerine 3 shard/);
   });
 
   it('çekirdek sınırı en küçükse (8 çekirdek → 2 sunucu) ağır spec ile 1 parça: sıralı', () => {
@@ -186,11 +186,11 @@ describe('Ö-3: eşzamanlı sunucu sayısı açık bir üst sınırla sınırlı
     expect(cap.reason).toMatch(/çekirdek/);
   });
 
-  it('çekirdek sınırı 16 çekirdekte (4 sunucu) 3 parça + ağır spec; sınır metinde', () => {
+  it('16 çekirdekte (4 sunucu) sabit sınır da 4: eşitlikte sabit sınır metinde; 3 parça + ağır spec', () => {
     const cap = capShards({ ...big, cpus: 16 });
     expect(cap.sequential).toBe(false);
     expect(cap.shards).toBe(3);
-    expect(cap.reason).toMatch(/çekirdek/);
+    expect(cap.reason).toMatch(/eşzamanlı sunucu sınırı/);
   });
 
   it('bellek sınırı en küçükse sıralı (20 GB boş: 1 sunucu)', () => {

@@ -44,10 +44,11 @@ export const MIN_PARALLEL_PARTS = 2;
 
 /**
  * Aynı anda açık en çok `next dev` sunucusu (ağır spec dahil). Üç sınırın en küçüğü geçerlidir: bu sabit, bellek
- * (PER_PART_MIB) ve çekirdek (CORES_PER_SERVER). 4 parça + ağır spec = 5: kartın istediği düzen. Değer geçici;
- * son değeri FAZ 2 ölçümü belirler (docs/GATE.md).
+ * (PER_PART_MIB) ve çekirdek (CORES_PER_SERVER). 4 = ölçülmüş tavan: 3 parça + ağır spec (NG-688 FAZ 2 koşu 2:
+ * tepe bellek 28,2 GiB, en az boş 34,6 GiB, tepe yük 17,8 / 24 çekirdek). 5 ve üstü hiç ölçülmedi; ölçülmeden
+ * artırılmaz. Ayrıntı docs/GATE.md.
  */
-export const MAX_CONCURRENT_SERVERS = 5;
+export const MAX_CONCURRENT_SERVERS = 4;
 
 /** Bir eşzamanlı sunucu için en az bu kadar çekirdek. 24 çekirdekte çekirdek sınırı 6. */
 export const CORES_PER_SERVER = 4;
