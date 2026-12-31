@@ -62,6 +62,8 @@ export interface CartTotals {
   measured: boolean;
   /** Skus the server refused to price for this viewer, dropped from `lines`. */
   unavailable: string[];
+  /** The same skus with the server's reason, e.g. `cycle-unpriced` (NG-690, N-1). */
+  unavailableReasons: { sku: string; reason: string }[];
 }
 
 interface CartContextType {
@@ -236,6 +238,7 @@ export function CartProvider({
         const data = (await response.json()) as {
           lines?: PricedLine[];
           unavailable?: string[];
+          unavailableReasons?: { sku: string; reason: string }[];
           subtotalMinor?: number;
           discountMinor?: number;
           totalMinor?: number;
@@ -268,6 +271,7 @@ export function CartProvider({
             lines,
             measured: true,
             unavailable: data.unavailable ?? [],
+            unavailableReasons: data.unavailableReasons ?? [],
           },
         });
       } catch (error) {
@@ -297,6 +301,7 @@ export function CartProvider({
         lines: [],
         measured: true,
         unavailable: [],
+        unavailableReasons: [],
       };
     }
     // A quote for a different cart is no quote at all.
@@ -311,6 +316,7 @@ export function CartProvider({
       lines: cartItems.map((item) => ({ ...item, priced: null })),
       measured: false,
       unavailable: [],
+      unavailableReasons: [],
     };
   }, [quote, cartItems, signature]);
 

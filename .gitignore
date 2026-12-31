@@ -129,3 +129,6 @@ venv/
 
 # NG-316: st6 seed CORDIS backup (~1,1 M rows, rawJson included). Never commit it.
 scripts/.st6-cordis-backup.json
+
+# NG-688: yerel e2e parçaları (log, rapor, parça başına next distDir)
+/.e2e-parts/

@@ -48,8 +48,14 @@ export function CartDrawer({ locale = 'tr', workspace = 'default' }: CartDrawerP
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [quote, setQuote] = useState<CheckoutQuote | null>(null);
 
-  const { subtotalMinor, discountMinor, totalMinor, currency, lines, measured, unavailable } =
+  const { subtotalMinor, discountMinor, totalMinor, currency, lines, measured, unavailable, unavailableReasons } =
     getCartTotal();
+  // NG-690 (N-1): a line sold in another cycle is named as a cycle problem; the
+  // rest keep the organisation sentence. Skus with no reason stay in the latter.
+  const cycleUnavailable = unavailableReasons
+    .filter((entry) => entry.reason === 'cycle-unpriced')
+    .map((entry) => entry.sku);
+  const otherUnavailable = unavailable.filter((sku) => !cycleUnavailable.includes(sku));
   const itemCount = lines.reduce((sum, line) => sum + line.quantity, 0);
   const money = (amountMinor: number, amountCurrency = currency) =>
     formatMoney(amountMinor, amountCurrency, locale);
@@ -268,7 +274,12 @@ export function CartDrawer({ locale = 'tr', workspace = 'default' }: CartDrawerP
                     data-testid="cart-unavailable"
                     className="p-3 bg-amber-500/10 border border-amber-500/40 text-amber-600 dark:text-amber-300 text-xs rounded-xl"
                   >
-                    {t('unavailableLines', { skus: unavailable.join(', ') })}
+                    {otherUnavailable.length > 0 && (
+                      <p>{t('unavailableLines', { skus: otherUnavailable.join(', ') })}</p>
+                    )}
+                    {cycleUnavailable.length > 0 && (
+                      <p>{t('unavailableCycleLines', { skus: cycleUnavailable.join(', ') })}</p>
+                    )}
                   </div>
                 )}
 
