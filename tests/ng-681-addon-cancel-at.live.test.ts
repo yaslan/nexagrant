@@ -224,8 +224,7 @@ describe.skipIf(!reachable)('scheduled cancellation on the add-on (live)', () =>
     await handleSubscriptionCancellation(subscription(A, { status: 'canceled' }), eventId(), at(NOW_S + 20));
     const [ended] = await rows(A);
 
-    // Without the add-on item, so the sync has no row to open; see the report for the case with it.
-    await syncStripeSubscription(subscription(A, {}, false), eventId(), at(NOW_S + 10));
+    await syncStripeSubscription(subscription(A), eventId(), at(NOW_S + 10));
 
     expect(await rows(A)).toEqual([ended]);
   });
@@ -319,13 +318,12 @@ describe.skipIf(!reachable)('scheduled cancellation on the add-on (live)', () =>
     expect(await rows(A)).toMatchObject([{ cancelAt: at(custom), endedAt: null }]);
   });
 
-  it('a cancellation event counts as newer: a late "scheduled" does not write its date on the new row', async () => {
+  it('a late "scheduled" after the end opens no new row and writes no date (NG-691)', async () => {
     await syncStripeSubscription(subscription(A), eventId(), at(NOW_S));
     await handleSubscriptionCancellation(subscription(A, { status: 'canceled' }), eventId(), at(NOW_S + 20));
     await syncStripeSubscription(subscription(A, SCHEDULED), eventId(), at(NOW_S + 10)); // late
 
-    const live = (await rows(A)).filter((row) => row.endedAt === null);
-    expect(live).toMatchObject([{ cancelAt: null }]);
+    expect(await rows(A)).toMatchObject([{ cancelAt: null, endedAt: expect.any(Date) }]);
   });
 
   it('a call without an event time still writes its date', async () => {

@@ -119,8 +119,7 @@ M18 (müşteri satış hattı) ayrı ücretli eklenti olacak; bu, K-581676 = A'd
   iptal geri alınınca boşalır. `cancelAt` yalnız bilgidir: erişim, Stripe aboneliği bitirip
   `endedAt` yazılana kadar sürer. İki alan da Stripe'ta **aboneliktedir**; dönem sonu
   (`current_period_end`) ise kurulu API sürümünde (`2026-08-26.dahlia`) **kalemdedir**
-  (`scheduledCancelAt`, `subscription-sync.ts`). Stripe sırasız teslim edebilir: daha yeni bir
-  abonelik olayı işlendiyse geç gelen olay `cancelAt`'e dokunmaz (`StripeEventLog.eventCreatedAt`).
+  (`scheduledCancelAt`, `subscription-sync.ts`). Geç gelen olay hiçbir şeyi değiştirmez (§4.1.2).
 - Yalnız eklentiyi dönem sonunda iptal etmek kapsam dışıdır: Stripe'ta tek kalem için böyle bir
   alan yoktur. Satın alma/iptal uçlarıyla birlikte ele alınır.
 
@@ -356,6 +355,24 @@ kampanya bitse de korur (`src/lib/billing/price-lock.ts`). Kilit
   kilitli/güncel oranıyla fiyat tablosunu gösterir ama "bir sonraki
   yenilemede *şu tarihte şu kadar* ödeyeceksin" biçiminde tek bir cümle
   yoktur. Yeni bir ekran açılmadı; bu satır bulguyu kayda geçirir.
+
+#### 4.1.2 Hangi Stripe olayı sayılır (NG-691)
+
+Kiracının tek `Subscription` satırı vardır; sahibi `providerSubId`'deki aboneliktir.
+Stripe sırasız teslim eder ve kiracının birden çok aboneliği olabilir. Kurallar
+(`subscription-sync.ts`, `stripe-current-subscription.ts`):
+
+- **Satırın kendi aboneliği:** Stripe okunmaz. Satır `CANCELED` ise güncelleme yok sayılır
+  (Stripe biten aboneliği aynı kimlikle açmaz). Daha yeni bir olay işlendiyse
+  (`StripeEventLog.eventCreatedAt`) geç gelen güncelleme plan, eklenti, modül ve `cancelAt`'i değiştirmez.
+- **Başka bir abonelik:** ikisi de Stripe'tan okunur. Satırın aboneliği bittiyse, ilk ödemesi hiç
+  alınmadıysa ya da Stripe'ta yoksa, bitmemiş olan satırı devralır. Satırın aboneliği sürüyorsa yalnız
+  daha sonra açılmış ve `active`/`trialing` olan devralır. Devralmada olayın içeriği değil Stripe'taki
+  güncel hali yazılır.
+- **Silme olayı:** satır başka ve süren bir aboneliğinse yok sayılır.
+- Yok sayılan olay 200 alır, `Stripe subscription event ignored` uyarısı yazılır, `StripeEventLog`'a girmez.
+- **Stripe okunamazsa** (8 sn sınır, SDK içi deneme yok) hiçbir şey yazılmaz, webhook 500 döner,
+  Stripe olayı yeniden teslim eder.
 
 ### 4.2 iyzico (faz 2, TL) — fiyatları bayat
 
