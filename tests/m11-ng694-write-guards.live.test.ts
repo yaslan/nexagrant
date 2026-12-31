@@ -241,6 +241,65 @@ describe('B1: a save respects a fresh lock held by someone else (NG-694)', () =>
   });
 });
 
+describe('B1 (restore): restoring an old revision respects a fresh lock (NG-694, review 3)', () => {
+  const REV = 'rev-ng694-old';
+
+  async function seedWithRevision(lockedBy: string | null, lockedByName: string | null) {
+    await admin!.applicationPart.update({
+      where: { id: partId },
+      data: {
+        content: {
+          sections: [
+            {
+              key: SEC,
+              ...SEED_SECTION,
+              content: 'B metni',
+              lockedBy,
+              lockedByName,
+              lockedAt: lockedBy ? new Date().toISOString() : null,
+            },
+          ],
+          revisions: [
+            {
+              id: REV,
+              sectionKey: SEC,
+              authorName: 'Ayla Test',
+              authorOrg: 'Org',
+              timestamp: new Date(Date.now() - 3_600_000).toISOString(),
+              wordCount: 2,
+              summary: 'ng694 restore',
+              content: 'eski metin',
+            },
+          ],
+          comments: [],
+          presence: [],
+        } as never,
+      },
+    });
+  }
+
+  test('B holds a fresh lock: A cannot restore an old revision over B text', async () => {
+    await seedWithRevision(bId, 'Bora Test');
+    const before = await row('B kilitli, A eski sürümü geri yüklemeye çalıştı (öncesi)');
+
+    signIn(aId, 'Ayla Test');
+    const res = await m11.restoreSectionRevision(partId, SEC, REV);
+    expect(res).toMatchObject({ success: false, reason: 'locked', lockedBy: 'Bora Test' });
+    const after = await row('A geri yükleme reddedildi (sonrası)');
+    expect(after).toEqual(before);
+    expect(after.content).toBe('B metni');
+    expect(after.lockedBy).toBe(bId);
+  });
+
+  test('an unlocked section restores the revision as before', async () => {
+    await seedWithRevision(null, null);
+    signIn(aId, 'Ayla Test');
+    const res = await m11.restoreSectionRevision(partId, SEC, REV);
+    expect(res).toEqual({ success: true, content: 'eski metin' });
+    expect((await row('kilitsiz geri yükleme')).content).toBe('eski metin');
+  });
+});
+
 describe('B2: the comment author is the session user (NG-694)', () => {
   test('addSectionComment records the session name; the browser cannot pick it', async () => {
     signIn(aId, 'Ayla Test');

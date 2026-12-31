@@ -185,16 +185,16 @@ const dbError: SectionWriteFailure = { success: false, reason: 'db_error' };
 /** A section lock is honoured for 60 s after it was taken. */
 const SECTION_LOCK_TTL_MS = 60_000;
 
-/**
- * The other editor holding a section lock right now, or null. This is the one rule for lock
- * acquisition and saving (NG-694): a lock held by someone else for less than 60 s refuses the
- * write. An own, empty or expired lock does not.
- */
 /** The sections a write works on. An empty stored list means defaults, as the read path does. */
 function sectionsOf(content: PartContent): PartBSectionItem[] {
   return content.sections?.length ? content.sections : [...DEFAULT_PART_B_SECTIONS];
 }
 
+/**
+ * The other editor holding a section lock right now, or null. This is the one rule for lock
+ * acquisition and for every write of section text (NG-694): a lock held by someone else for less
+ * than 60 s refuses the write. An own, empty or expired lock does not.
+ */
 function lockHeldByOther(sec: PartBSectionItem, userId: string, nowMs: number): { name: string | null } | null {
   if (!sec.lockedBy || sec.lockedBy === userId || !sec.lockedAt) return null;
   const age = nowMs - new Date(sec.lockedAt).getTime();
@@ -403,7 +403,7 @@ export async function restoreSectionRevision(
   sectionKey: string,
   revisionId: string
 ): Promise<{ success: true; content: string } | SectionWriteFailure> {
-  const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+  const { tenantId, userId } = await requireTenantAction({ can: 'edit_proposal' });
   await assertModuleWrite('M11');
   if (!isPresentId(partId)) return notFound;
 
@@ -417,6 +417,10 @@ export async function restoreSectionRevision(
     const targetRev = revisions.find((r) => r.id === revisionId && r.sectionKey === sectionKey);
     const targetSec = sections.find((s) => s.key === sectionKey);
     if (!targetRev || !targetSec) return notFound;
+
+    // A restore replaces the section text, so it obeys the same lock rule as a save (NG-694).
+    const holder = lockHeldByOther(targetSec, userId, Date.now());
+    if (holder) return { success: false, reason: 'locked', lockedBy: holder.name };
 
     targetSec.content = targetRev.content;
     targetSec.lastModifiedBy = `Geri Yüklendi (${targetRev.authorName})`;
