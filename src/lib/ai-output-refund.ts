@@ -7,8 +7,12 @@ import {
 
 type RefundableCall = Parameters<typeof refundUndeliveredCallOutcome>[0];
 
-/** `already-saved`: the save committed, so the credit stands and the record exists (NG-698 review B-1). */
-export type NotKeptOutcome = AiCreditOutcome | 'already-saved';
+/**
+ * `already-saved`: the save committed, so the credit stands and the record exists (NG-698 review B-1).
+ * `unconfirmed`: every write of the save ran, but the refund could not be checked, so the save may
+ * have committed (NG-698 2nd review). The record is not known to be there or not; the sentence says so.
+ */
+export type NotKeptOutcome = AiCreditOutcome | 'already-saved' | 'unconfirmed';
 
 /**
  * NG-698: refund the open reservation of an AI answer that is not kept, and say what happened to
@@ -18,22 +22,29 @@ export type NotKeptOutcome = AiCreditOutcome | 'already-saved';
  * `already-saved` is answered when the reservation was already settled: the save transaction
  * committed, so the answer is NOT lost and must not be reported as "not saved". The caller answers
  * with the saved record (see the callers in M10, M6, M2 and M9).
+ *
+ * `writesCompleted` is true only when the save's transaction ran its last write (the settle) before it
+ * failed. A failed save with unfinished writes did not commit, so an unverifiable refund stays
+ * `refund-pending`. With every write done, an unverifiable refund may hide a commit whose
+ * acknowledgement was lost, so the answer is `unconfirmed` and never "not saved".
  */
 export async function refundNotKeptAnswer(
   call: RefundableCall,
   openReservation: string | undefined,
+  writesCompleted = false,
 ): Promise<NotKeptOutcome> {
   if (!openReservation) return 'not-charged';
   const outcome = await refundUndeliveredCallOutcome(call, openReservation);
   if (outcome === 'already-settled') return 'already-saved';
-  return outcome === 'refunded' ? 'refunded' : 'refund-pending';
+  if (outcome === 'refunded') return 'refunded';
+  return writesCompleted ? 'unconfirmed' : 'refund-pending';
 }
 
 /**
- * The refusal for an answer that was not kept. An `already-saved` outcome reaching here means the
- * caller could not read its saved record back, so the refusal is the unconfirmed one, never "not saved".
+ * The refusal for an answer that was not kept. `already-saved` and `unconfirmed` both mean the save
+ * may have committed, so the refusal is the unconfirmed one, never "not saved".
  */
 export function notKeptRefusal(outcome: NotKeptOutcome, detail: string): Error {
-  if (outcome === 'already-saved') return new AiOutputSaveUnconfirmedError(detail);
+  if (outcome === 'already-saved' || outcome === 'unconfirmed') return new AiOutputSaveUnconfirmedError(detail);
   return new AiOutputNotSavedError(outcome, detail);
 }

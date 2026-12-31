@@ -154,7 +154,9 @@ export async function generateStandardDoc(
 
   // NG-698 review B-1: the id of the row this transaction created. Set inside the transaction, so it
   // is known even when the COMMIT acknowledgement is lost afterwards (then the settle row exists too).
-  const saved: { id?: string } = {};
+  // `writesDone`: set by the transaction's last statement, so a failed refund check after it means
+  // the commit may have been lost (NG-698 2nd review).
+  const saved: { id?: string; writesDone?: boolean } = {};
   const readSavedDocument = async (): Promise<FollowupDocRow | null> => {
     const id = saved.id;
     if (!id) return null;
@@ -185,10 +187,11 @@ export async function generateStandardDoc(
         await lockTenantCredits(tx, tenantId);
         await settleAiReservation(tx, { tenantId, module: call.module, refId: openReservation });
       }
+      saved.writesDone = true;
       return created;
     });
   } catch (e) {
-    const outcome = await refundNotKeptAnswer(call, openReservation);
+    const outcome = await refundNotKeptAnswer(call, openReservation, saved.writesDone === true);
     if (outcome === 'already-saved') {
       // The document is committed; only the acknowledgement was lost. Answer with the saved row.
       const row = await readSavedDocument();

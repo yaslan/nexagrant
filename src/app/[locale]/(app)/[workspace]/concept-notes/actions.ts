@@ -209,7 +209,9 @@ export async function generateSectionDraft(
   // version stay as they were, and the credit goes back.
   if (result.text.trim() === '') return refuse(new Error('M2 section draft came back empty'));
 
-  // Auto-save the generated draft into the note, settled in the same transaction
+  // Auto-save the generated draft into the note, settled in the same transaction.
+  // `writesDone` is set by the transaction's last statement (NG-698 2nd review).
+  const writes = { done: false };
   try {
     await withTenant(tenantId, async (tx) => {
       const note = await tx.conceptNote.findFirst({
@@ -227,10 +229,11 @@ export async function generateSectionDraft(
         await lockTenantCredits(tx, tenantId);
         await settleAiReservation(tx, { tenantId, module: call.module, refId: openReservation });
       }
+      writes.done = true;
     });
   } catch (e) {
     const error = e instanceof Error ? e : new Error(String(e));
-    const outcome = await refundNotKeptAnswer(call, openReservation);
+    const outcome = await refundNotKeptAnswer(call, openReservation, writes.done);
     if (outcome === 'already-saved') {
       // The save committed; only its acknowledgement was lost. The note is the record: it must hold
       // this text in this section, or the save cannot be confirmed.

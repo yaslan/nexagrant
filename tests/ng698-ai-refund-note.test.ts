@@ -52,6 +52,17 @@ describe('browser sentences for an AI text that was not kept', () => {
     expect(tr.aiOutputNotSavedRefundPending).not.toMatch(/iade edildi/);
   });
 
+  test('the unconfirmed sentence fits both states (the save committed, or its refund could not be verified): no "not saved", no "credit stands"', () => {
+    const en = messagesFor('en').Common.aiOutputSaveUnconfirmed;
+    const tr = messagesFor('tr').Common.aiOutputSaveUnconfirmed;
+    expect(en).toMatch(/may have been saved/);
+    expect(en).toMatch(/whether the credit was refunded/);
+    expect(en).not.toMatch(/not saved|credit stands/i);
+    expect(tr).toMatch(/kaydedilmiş olabilir/);
+    expect(tr).toMatch(/iadesini doğrulayamadık/);
+    expect(tr).not.toMatch(/kaydedilmedi|kredi düşülmüş durumda/);
+  });
+
   test('the concept-note editor has the NOTE_NOT_FOUND sentence in both locales', () => {
     expect(messagesFor('en').ConceptNote.editor.draftErrors.NOTE_NOT_FOUND).toBeTruthy();
     expect(messagesFor('tr').ConceptNote.editor.draftErrors.NOTE_NOT_FOUND).toBeTruthy();

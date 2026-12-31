@@ -172,7 +172,8 @@ export async function generateMeetingBrief({
 
     // NG-698 review B-1: the id of the brief this transaction wrote, known even if its COMMIT
     // acknowledgement is lost afterwards (the settle row then exists too).
-    const committed: { id?: string } = {};
+    // `written`: set by `settle`, the last statement of the transaction (NG-698 2nd review).
+    const committed: { id?: string; written?: boolean } = {};
     try {
       // NG-678: the column is globally unique, so the stored value carries the
       // tenant (see interaction-key.ts). Rows written before that are matched on
@@ -196,6 +197,7 @@ export async function generateMeetingBrief({
             await lockTenantCredits(tx, tenantId);
             await settleAiReservation(tx, { tenantId, module: call.module, refId: openReservation });
           }
+          committed.written = true;
           return row;
         };
 
@@ -256,6 +258,11 @@ export async function generateMeetingBrief({
         if (!row) throw new AiOutputSaveUnconfirmedError('brief committed but could not be read back');
         const savedBrief = { ...row, interactionId: displayInteractionKey(row.interactionId, tenantId) };
         return { success: true as const, brief: savedBrief, aiGenerated };
+      }
+      if (refund === 'failed' && committed.written) {
+        // NG-698 2nd review: the brief was written and its refund could not be verified, so the commit
+        // may have been lost. Unconfirmed, never "not persisted" (that reads as nothing was saved).
+        throw new AiOutputSaveUnconfirmedError('brief written but its refund could not be verified');
       }
       const creditReturned = refund === 'refunded';
       return { success: false as const, brief: null, error: 'BRIEF_NOT_PERSISTED' as const, creditReturned };

@@ -50,7 +50,7 @@ export class AiOutputSaveUnconfirmedError extends Error {
   readonly digest: string = AI_OUTPUT_SAVE_UNCONFIRMED_DIGEST;
 
   constructor(detail: string) {
-    super(`AI output save could not be confirmed (${detail}); the credit stands.`);
+    super(`AI output save could not be confirmed (${detail}); the credit may still be charged.`);
     this.name = 'AiOutputSaveUnconfirmedError';
   }
 }

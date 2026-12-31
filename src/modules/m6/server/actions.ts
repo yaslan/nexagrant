@@ -141,7 +141,8 @@ export async function generateAiEvaluation(opportunityId: string): Promise<AiEva
 
   // NG-698 review B-1: the id of the row this transaction created, known even if the COMMIT
   // acknowledgement is lost afterwards (the settle row then exists too).
-  const saved: { id?: string } = {};
+  // `writesDone`: set by the transaction's last statement (NG-698 2nd review; see M10).
+  const saved: { id?: string; writesDone?: boolean } = {};
   try {
     await withTenant(tenantId, async (tx) => {
       const created = await tx.evaluation.create({
@@ -169,10 +170,11 @@ export async function generateAiEvaluation(opportunityId: string): Promise<AiEva
         await lockTenantCredits(tx, tenantId);
         await settleAiReservation(tx, { tenantId, module: call.module, refId: openReservation });
       }
+      saved.writesDone = true;
     });
   } catch (e) {
     const error = e instanceof Error ? e : new Error(String(e));
-    const outcome = await refundNotKeptAnswer(call, openReservation);
+    const outcome = await refundNotKeptAnswer(call, openReservation, saved.writesDone === true);
     if (outcome === 'already-saved') {
       // The evaluation is committed; only the acknowledgement was lost. Answer with the saved result.
       const id = saved.id;

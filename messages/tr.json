@@ -59,7 +59,7 @@
     "aiOutputNotSavedRefunded": "Yapay zekâ metni kaydedilmedi, bu yüzden hiçbir şey eklenmedi. Harcanan yapay zekâ kredisi iade edildi.",
     "aiOutputNotSavedNotCharged": "Yapay zekâ metni kaydedilmedi, bu yüzden hiçbir şey eklenmedi. Yapay zekâ kredisi düşülmedi.",
     "aiOutputNotSavedRefundPending": "Yapay zekâ metni kaydedilmedi, bu yüzden hiçbir şey eklenmedi. Kredi otomatik iade edilemedi; uzlaştırmaya bırakıldı. Geri dönmezse yöneticinize bildirin.",
-    "aiOutputSaveUnconfirmed": "Yapay zekâ metni kaydedilmiş olabilir; kaydı doğrulayamadık ve kredi düşülmüş durumda. Sayfayı yenileyip kontrol edin; aynı işlemi yeniden başlatmayın.",
+    "aiOutputSaveUnconfirmed": "Yapay zekâ metni kaydedilmiş olabilir. Kaydı ve kredi iadesini doğrulayamadık; kredi düşülmüş kalmış olabilir. Sayfayı yenileyip kontrol edin; aynı işlemi yeniden başlatmayın.",
     "logoAlt": "{brand} logosu",
     "copyright": "© {year} {brand} ({brand} SaaS). Tüm hakları saklıdır."
   },

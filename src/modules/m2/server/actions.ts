@@ -331,7 +331,8 @@ async function draftConceptNote(
   let note: { id: string };
   // NG-698 review B-1: the id of the note this transaction created, known even if its COMMIT
   // acknowledgement is lost afterwards (the settle rows then exist too).
-  const savedNote: { id?: string } = {};
+  // `written`: set by the transaction's last statement (NG-698 2nd review; see the catch below).
+  const savedNote: { id?: string; written?: boolean } = {};
   try {
     note = await withTenant(tenantId, async (tx) => {
       const created = await tx.conceptNote.create({
@@ -352,6 +353,7 @@ async function draftConceptNote(
           await settleAiReservation(tx, { tenantId, module: draftCall.module, refId });
         }
       }
+      savedNote.written = true;
       return created;
     });
   } catch (e) {
@@ -359,10 +361,20 @@ async function draftConceptNote(
     // acknowledgement was lost. The note exists: answer with it, never with a failure that invites a
     // second draft (a second note and a second charge).
     let committed = false;
+    let refundFailed = false;
     for (const refId of openReservations) {
-      if ((await refundUndeliveredCallOutcome(draftCall, refId)) === 'already-settled') committed = true;
+      const refund = await refundUndeliveredCallOutcome(draftCall, refId);
+      if (refund === 'already-settled') committed = true;
+      if (refund === 'failed') refundFailed = true;
     }
-    if (!committed) throw e;
+    if (!committed) {
+      // NG-698 2nd review: every write ran and the refund could not be checked, so the commit may have
+      // been lost after the note was saved. Unconfirmed, not a plain failure that invites a second note.
+      if (savedNote.written && refundFailed) {
+        throw new AiOutputSaveUnconfirmedError('concept note written but its refund could not be verified');
+      }
+      throw e;
+    }
     const id = savedNote.id;
     const readBack = id
       ? await withTenant(tenantId, (tx) => tx.conceptNote.findFirst({ where: { id, tenantId }, select: { id: true } })).catch(() => null)

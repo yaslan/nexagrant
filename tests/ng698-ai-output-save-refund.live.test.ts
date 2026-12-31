@@ -37,6 +37,12 @@ const state = vi.hoisted(() => ({
   ackLost: '' as string,
   /** The figure scan of a concept-note section throws after the model answered. */
   figureThrow: false,
+  /** Armed when the COMMIT acknowledgement is lost: the fault to apply to the next read (the save cannot be read back). */
+  faultAfterAckLost: '' as string,
+  /** Armed when the COMMIT acknowledgement is lost: from then on the refund check (credit-ledger read) is refused. */
+  refundCheckAfterAckLost: false,
+  /** Active while the refund check must fail; set by the acknowledgement loss above. */
+  refundCheckFault: false,
 }));
 
 vi.mock('@/lib/env', async (importOriginal) => {
@@ -72,6 +78,9 @@ vi.mock('@/lib/db', async (importOriginal) => {
               if (key === 'creditLedger.create' && state.refundFault && String(data?.reason).startsWith('refund:')) {
                 throw new Error('test: database refused the refund write');
               }
+              if (key === 'creditLedger.findFirst' && state.refundCheckFault) {
+                throw new Error('test: database refused the refund check');
+              }
               return (target as (...a: unknown[]) => unknown).apply(model, args);
             };
           },
@@ -85,6 +94,8 @@ vi.mock('@/lib/db', async (importOriginal) => {
       const result = await actual.withTenantOn(state.rls!, tenantId, (tx) => cb(faulty(tx, touched)));
       if (state.ackLost && touched.has(state.ackLost)) {
         state.ackLost = '';
+        if (state.faultAfterAckLost) state.fault = state.faultAfterAckLost;
+        if (state.refundCheckAfterAckLost) state.refundCheckFault = true;
         throw new Error('test: COMMIT acknowledgement lost after the transaction committed');
       }
       return result;
@@ -225,6 +236,9 @@ describe('an AI answer that is not kept costs no credit (NG-698)', () => {
     state.refundFault = false;
     state.ackLost = '';
     state.figureThrow = false;
+    state.faultAfterAckLost = '';
+    state.refundCheckAfterAckLost = false;
+    state.refundCheckFault = false;
     const key = `${RUN}-${tenants.length}`;
     const tenant = await admin!.tenant.create({
       data: { name: key, slug: key, country: 'TR', kind: 'ORGANIZATION' },
@@ -522,6 +536,95 @@ describe('an AI answer that is not kept costs no credit (NG-698)', () => {
     state.refundFault = true;
     expect(await digestOf(() => generateStandardDoc(oppId, 'NDA'))).toBe('AI_OUTPUT_NOT_SAVED_REFUND_PENDING');
     expect((await ledger('M10 refund refused')).balance).toBe(GRANT - 1);
+  });
+
+  // ── NG-698 2nd review: the save may have committed and the refund cannot be verified. One record,
+  // and the sentence never says "not saved" (the digest is the unconfirmed one, not a NOT_SAVED one).
+
+  test('M10: COMMIT acknowledgement lost and the refund cannot be verified: one document, unconfirmed (not "not saved")', async () => {
+    const oppId = await opportunity();
+    state.ackLost = 'followupDoc.create';
+    state.refundCheckAfterAckLost = true;
+    expect(await digestOf(() => generateStandardDoc(oppId, 'NDA'))).toBe('AI_OUTPUT_SAVE_UNCONFIRMED');
+    const docs = await admin!.followupDoc.count({ where: { tenantId: state.tenantId, opportunityId: oppId } });
+    expect(docs).toBe(1);
+    expect((await ledger('M10 ack lost, refund unverifiable')).balance).toBe(GRANT - 1);
+  });
+
+  test('M6: COMMIT acknowledgement lost and the refund cannot be verified: one evaluation, unconfirmed (not "not saved")', async () => {
+    const oppId = await opportunity();
+    await withProposal(oppId);
+    state.answer = EVALUATION_JSON;
+    state.ackLost = 'evaluation.create';
+    state.refundCheckAfterAckLost = true;
+    expect(await digestOf(() => generateAiEvaluation(oppId))).toBe('AI_OUTPUT_SAVE_UNCONFIRMED');
+    const rows = await admin!.evaluation.count({ where: { tenantId: state.tenantId, opportunityId: oppId } });
+    expect(rows).toBe(1);
+    expect((await ledger('M6 ack lost, refund unverifiable')).balance).toBe(GRANT - 3);
+  });
+
+  test('M2 section draft: COMMIT acknowledgement lost and the refund cannot be verified: one text, unconfirmed (not "not saved")', async () => {
+    const oppId = await opportunity();
+    const noteId = await conceptNote(oppId);
+    state.ackLost = 'conceptNote.update';
+    state.refundCheckAfterAckLost = true;
+    expect(await digestOf(() => generateSectionDraft(noteId, 'summary', 'Summary', 100, 'Opp'))).toBe('AI_OUTPUT_SAVE_UNCONFIRMED');
+    const note = await admin!.conceptNote.findUniqueOrThrow({ where: { id: noteId }, select: { content: true } });
+    expect((note.content as Record<string, string>).summary).toBe('### generated text');
+    expect((await ledger('M2 section ack lost, refund unverifiable')).balance).toBe(GRANT - 1);
+  });
+
+  test('M2 concept note: COMMIT acknowledgement lost and the refund cannot be verified: one note, the unconfirmed digest on the failure', async () => {
+    const oppId = await opportunity();
+    const templateId = await twoSectionTemplate();
+    state.ackLost = 'conceptNote.create';
+    state.refundCheckAfterAckLost = true;
+    const result = await generateConceptNoteDraft(oppId, templateId, {});
+    const notes = await admin!.conceptNote.count({ where: { tenantId: state.tenantId, opportunityId: oppId } });
+    expect(result).toMatchObject({ ok: false, code: 'UNKNOWN', digest: 'AI_OUTPUT_SAVE_UNCONFIRMED' });
+    expect(notes).toBe(1);
+    expect((await ledger('M2 concept note ack lost, refund unverifiable')).balance).toBe(GRANT - 2);
+  });
+
+  test('M9: COMMIT acknowledgement lost and the refund cannot be verified: one brief, unconfirmed (not "not persisted")', async () => {
+    state.ackLost = 'meetingBrief.create';
+    state.refundCheckAfterAckLost = true;
+    expect(await digestOf(() => generateMeetingBrief({ interactionId: 'ng698-ack-refund', partnerName: 'Partner', callTopic: 'topic' }))).toBe('AI_OUTPUT_SAVE_UNCONFIRMED');
+    const briefs = await admin!.meetingBrief.count({ where: { tenantId: state.tenantId } });
+    expect(briefs).toBe(1);
+    expect((await ledger('M9 ack lost, refund unverifiable')).balance).toBe(GRANT - 1);
+  });
+
+  // ── NG-698 2nd review: the save committed, its record cannot be read back (M2 and M9; M10 is above).
+
+  test('M2 section draft: COMMIT acknowledgement lost and the saved text cannot be read back: unconfirmed; one credit', async () => {
+    const oppId = await opportunity();
+    const noteId = await conceptNote(oppId);
+    state.ackLost = 'conceptNote.update';
+    state.faultAfterAckLost = 'conceptNote.findFirst';
+    expect(await digestOf(() => generateSectionDraft(noteId, 'summary', 'Summary', 100, 'Opp'))).toBe('AI_OUTPUT_SAVE_UNCONFIRMED');
+    expect((await ledger('M2 section ack lost, unreadable')).balance).toBe(GRANT - 1);
+  });
+
+  test('M2 concept note: COMMIT acknowledgement lost and the saved note cannot be read back: unconfirmed; one note', async () => {
+    const oppId = await opportunity();
+    const templateId = await twoSectionTemplate();
+    state.ackLost = 'conceptNote.create';
+    state.faultAfterAckLost = 'conceptNote.findFirst';
+    const result = await generateConceptNoteDraft(oppId, templateId, {});
+    const notes = await admin!.conceptNote.count({ where: { tenantId: state.tenantId, opportunityId: oppId } });
+    expect(result).toMatchObject({ ok: false, digest: 'AI_OUTPUT_SAVE_UNCONFIRMED' });
+    expect(notes).toBe(1);
+    expect((await ledger('M2 concept note ack lost, unreadable')).balance).toBe(GRANT - 2);
+  });
+
+  test('M9: COMMIT acknowledgement lost and the saved brief cannot be read back: unconfirmed; one brief, one credit', async () => {
+    state.ackLost = 'meetingBrief.create';
+    state.faultAfterAckLost = 'meetingBrief.findFirst';
+    expect(await digestOf(() => generateMeetingBrief({ interactionId: 'ng698-ack-unread', partnerName: 'Partner', callTopic: 'topic' }))).toBe('AI_OUTPUT_SAVE_UNCONFIRMED');
+    const briefs = await admin!.meetingBrief.count({ where: { tenantId: state.tenantId } });
+    expect(briefs).toBe(1);
+    expect((await ledger('M9 ack lost, unreadable')).balance).toBe(GRANT - 1);
   });
 
   // ── NG-698 review B-3: a throw after the model answered, inside the M2 section guard.
