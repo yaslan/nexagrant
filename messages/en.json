@@ -1503,9 +1503,13 @@
         "notForSale": "Not for sale",
         "purchasable": "Sales being prepared · no actions on this screen",
         "active": "Active",
+        "ending": "Active · ending",
+        "endingPast": "Active · end date passed",
         "cancelled": "Cancelled"
       },
       "addonEndsAt": "Ended on {date} (Brussels time)",
+      "addonEndsOn": "Ends on {date} (Brussels time)",
+      "addonEndsPast": "End date {date} (Brussels time)",
       "addonStatusUnread": "The add-on status could not be read.",
       "soonLink": "What will it do? →",
       "enable": "Switch on",

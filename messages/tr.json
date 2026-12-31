@@ -1503,9 +1503,13 @@
         "notForSale": "Satışta değil",
         "purchasable": "Satış hazırlanıyor · bu ekranda işlem yok",
         "active": "Aktif",
+        "ending": "Aktif · sona erecek",
+        "endingPast": "Aktif · bitiş tarihi geçti",
         "cancelled": "İptal edildi"
       },
       "addonEndsAt": "{date} tarihinde kapandı (Brüksel saati)",
+      "addonEndsOn": "{date} tarihinde sona erecek (Brüksel saati)",
+      "addonEndsPast": "Bitiş tarihi {date} (Brüksel saati)",
       "addonStatusUnread": "Eklenti durumu okunamadı.",
       "soonLink": "Ne getirecek? →",
       "enable": "Aç",

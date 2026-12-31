@@ -71,4 +71,36 @@ describe('stripe webhook failure bodies', () => {
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: 'internal_error' });
   });
+
+  test('the subscription handlers get the event time (NG-681)', async () => {
+    const object = { id: 'sub_x' };
+    const event = (id: string, created: number, type: string) => ({ id, created, type, data: { object } });
+    // `post` resets the module registry, so the mocks are read from it after each call.
+    const handlers = () => import('@/lib/billing/subscription-sync');
+
+    m.constructEvent.mockReturnValue(event('evt_2', 1_800_000_000, 'customer.subscription.deleted'));
+    await post('whsec_test');
+    expect((await handlers()).handleSubscriptionCancellation).toHaveBeenLastCalledWith(object, 'evt_2', new Date(1_800_000_000_000));
+
+    m.constructEvent.mockReturnValue(event('evt_3', 1_800_000_001, 'customer.subscription.updated'));
+    await post('whsec_test');
+    expect((await handlers()).syncStripeSubscription).toHaveBeenLastCalledWith(object, 'evt_3', new Date(1_800_000_001_000));
+  });
+
+  test('checkout.session.completed hands the sync the event time too (NG-681)', async () => {
+    const subscription = { id: 'sub_c' };
+    const handlers = () => import('@/lib/billing/subscription-sync');
+    m.retrieve.mockResolvedValue(subscription);
+
+    m.constructEvent.mockReturnValue({
+      id: 'evt_c',
+      created: 1_800_000_002,
+      type: 'checkout.session.completed',
+      data: { object: { subscription: 'sub_c' } },
+    });
+    await post('whsec_test');
+
+    expect(m.retrieve).toHaveBeenCalledWith('sub_c');
+    expect((await handlers()).syncStripeSubscription).toHaveBeenLastCalledWith(subscription, 'evt_c', new Date(1_800_000_002_000));
+  });
 });

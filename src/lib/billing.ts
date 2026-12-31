@@ -1,5 +1,6 @@
 import type { TenantTx } from './db';
 import { logger } from './logger';
+import { isAddonLive } from './billing/addon-live';
 import {
   CATALOG_CURRENCY,
   FALLBACK_PLAN_ID,
@@ -173,8 +174,9 @@ export async function getEntitlements(tenantId: string, client: TenantTx): Promi
   let aiCreditsMonthly = plan.aiCreditsMonthly;
 
   if (tenant.subscription && tenant.subscription.addOns) {
-    const activeAddOns: AddOnRow[] = tenant.subscription.addOns.filter(
-      (a: AddOnRow) => !a.endedAt || a.endedAt > new Date()
+    const now = new Date();
+    const activeAddOns: AddOnRow[] = tenant.subscription.addOns.filter((a: AddOnRow) =>
+      isAddonLive(a, now)
     );
     
     if (activeAddOns.length > 0) {

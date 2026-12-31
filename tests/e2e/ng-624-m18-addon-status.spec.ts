@@ -28,11 +28,23 @@ const SKU = 'addon_m18';
 /** Fixed end instant: 10:00 UTC is 11:00 in Brussels, still 15 December. */
 const CANCELLED_AT = new Date('2026-12-15T10:00:00Z');
 const SHOTS = shotsDir('NG-624');
+/** NG-681: a live row with a scheduled end 40 days away, and one whose end date is 2 days gone. */
+const ENDING_AT = new Date(Date.now() + 40 * 24 * 60 * 60 * 1000);
+const ENDING_PAST_AT = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
 
 const fmt = (tpl: string, vars: Record<string, string>) =>
   Object.entries(vars).reduce((out, [k, v]) => out.replace(`{${k}}`, v), tpl);
 
-type State = 'notForSale' | 'active' | 'cancelled';
+/** The same date text the card shows: Brussels time, day, long month, year (addonEndsLabel). */
+const brusselsDate = (date: Date, locale: 'tr' | 'en') =>
+  new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'tr-TR', {
+    timeZone: 'Europe/Brussels',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(date);
+
+type State = 'notForSale' | 'active' | 'cancelled' | 'ending' | 'endingPast';
 
 async function seedTenant(id: string, name: string) {
   await prisma.tenant.upsert({
@@ -56,6 +68,17 @@ async function setAddonState(state: State) {
   if (state === 'cancelled') {
     await prisma.addOn.create({
       data: { tenantId: TENANT, sku: SKU, startedAt: new Date('2026-11-01T10:00:00Z'), endedAt: CANCELLED_AT },
+    });
+  }
+  if (state === 'ending' || state === 'endingPast') {
+    // Live (endedAt null) with a scheduled end: the stripe sync wrote cancelAt, access stays open.
+    await prisma.addOn.create({
+      data: {
+        tenantId: TENANT,
+        sku: SKU,
+        startedAt: new Date('2026-11-01T10:00:00Z'),
+        cancelAt: state === 'ending' ? ENDING_AT : ENDING_PAST_AT,
+      },
     });
   }
 }
@@ -111,6 +134,13 @@ test.describe('NG-624 — M18 satış eklentisi kartı (salt okuma)', () => {
 
   test.beforeEach(async ({ page }) => {
     await signInAs(page, { id: USER_ID, email: EMAIL, tenantId: TENANT, role: 'TENANT_OWNER' });
+    // NG-681: the cookie band is closed, so the frames show the card and nothing over it.
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'fabrika_cookie_consent',
+        JSON.stringify({ necessary: true, analytics: true, marketing: true, time: new Date(Date.now() - 60_000).toISOString(), version: 'draft-2026-11-18' }),
+      );
+    });
   });
 
   for (const locale of ['tr', 'en'] as const) {
@@ -144,7 +174,63 @@ test.describe('NG-624 — M18 satış eklentisi kartı (salt okuma)', () => {
       await expect(card.getByTestId('addon-ends-at')).toHaveText(fmt(t.addonEndsAt, { date: dateLabel }));
       await expectNoSalesControls(card);
     });
+
+    test(`${locale}: sona erecek — aktif, bitiş tarihi gösterilir, satış kontrolü yok`, async ({ page }) => {
+      await setAddonState('ending');
+      const { card, t } = await openM18Card(page, locale);
+      const status = card.getByTestId('addon-status');
+      await expect(status).toHaveAttribute('data-addon-status', 'ending');
+      await expect(status).toHaveText(t.addonStatus.ending);
+      await expect(card.getByTestId('addon-ends-at')).toHaveText(
+        fmt(t.addonEndsOn, { date: brusselsDate(ENDING_AT, locale) }),
+      );
+      await expectNoSalesControls(card);
+    });
+
+    test(`${locale}: bitiş tarihi geçmiş, erişim hâlâ açık — gelecek zaman ya da "kapandı" yazmaz`, async ({ page }) => {
+      await setAddonState('endingPast');
+      const { card, t } = await openM18Card(page, locale);
+      const status = card.getByTestId('addon-status');
+      await expect(status).toHaveAttribute('data-addon-status', 'ending');
+      await expect(status).toHaveText(t.addonStatus.endingPast);
+      await expect(card.getByTestId('addon-ends-at')).toHaveText(
+        fmt(t.addonEndsPast, { date: brusselsDate(ENDING_PAST_AT, locale) }),
+      );
+      const shown = await card.innerText();
+      expect(shown).not.toMatch(/sona erecek|kapandı|will end|ended on|ends on/i);
+      await expectNoSalesControls(card);
+    });
+
+    test(`${locale}: iptal geri alınınca tarih silinir, durum yeniden aktif`, async ({ page }) => {
+      await setAddonState('ending');
+      const before = await openM18Card(page, locale);
+      await expect(before.card.getByTestId('addon-status')).toHaveAttribute('data-addon-status', 'ending');
+      await prisma.addOn.updateMany({ where: { tenantId: TENANT, sku: SKU }, data: { cancelAt: null } });
+      const { card, t } = await openM18Card(page, locale);
+      const status = card.getByTestId('addon-status');
+      await expect(status).toHaveAttribute('data-addon-status', 'active');
+      await expect(status).toHaveText(t.addonStatus.active);
+      await expect(card.getByTestId('addon-ends-at')).toHaveCount(0);
+    });
   }
+
+  test('ekran görüntüleri NG-681: sona erecek, tr ve en, 390 / 768 / 1440', async ({ page }) => {
+    await setAddonState('ending');
+    const shots = shotsDir('NG-681');
+    for (const locale of ['tr', 'en'] as const) {
+      for (const [width, label] of [
+        [390, 'mobile-390'],
+        [768, 'tablet-768'],
+        [1440, 'desktop-1440'],
+      ] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        const { card } = await openM18Card(page, locale);
+        await expect(card.getByTestId('addon-status')).toBeVisible();
+        await card.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `${shots}/${locale}-${label}.png`, caret: 'initial' });
+      }
+    }
+  });
 
   test('ekran görüntüleri: 390 / 768 / 1440 (tr, iptal edilmiş)', async ({ page }) => {
     await setAddonState('cancelled');

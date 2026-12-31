@@ -558,7 +558,8 @@ model AddOn {
   quantity       Int      @default(1)
   providerItemId String?
   startedAt      DateTime @default(now())
-  endedAt        DateTime?
+  endedAt        DateTime?    // closes access: live while NULL or in the future (billing/addon-live.ts)
+  cancelAt       DateTime?    // NG-681: scheduled end of the subscription. Information only, never closes access
   subscription   Subscription @relation(fields: [tenantId], references: [tenantId], onDelete: Cascade)
   @@index([tenantId, sku])
 }
@@ -2277,6 +2278,7 @@ model StripeEventLog {
   tenantId      String
   stripeEventId String   @unique
   handler       String   // subscription.sync | subscription.cancel | invoice.payment
+  eventCreatedAt DateTime? // NG-681: Stripe's event.created; orders late deliveries. NULL on older rows
   processedAt   DateTime @default(now())
   tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   @@index([tenantId, processedAt])

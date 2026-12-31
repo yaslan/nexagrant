@@ -114,6 +114,15 @@ M18 (müşteri satış hattı) ayrı ücretli eklenti olacak; bu, K-581676 = A'd
   abonelik kalemi; B: tek seferlik ödeme) kurulur.
 - Abonelik senkronu kalem sırasına bağlı değildir (`extractPlanIdFromSubscription`
   ve `extractAddOnsFromSubscription`, `slice(1)` yok).
+- **Planlı iptal (NG-681).** Abonelik iptal için işaretlenince (`cancel_at` ya da
+  `cancel_at_period_end`) tarih kiracının canlı `AddOn` satırlarına `cancelAt` olarak yazılır;
+  iptal geri alınınca boşalır. `cancelAt` yalnız bilgidir: erişim, Stripe aboneliği bitirip
+  `endedAt` yazılana kadar sürer. İki alan da Stripe'ta **aboneliktedir**; dönem sonu
+  (`current_period_end`) ise kurulu API sürümünde (`2026-08-26.dahlia`) **kalemdedir**
+  (`scheduledCancelAt`, `subscription-sync.ts`). Stripe sırasız teslim edebilir: daha yeni bir
+  abonelik olayı işlendiyse geç gelen olay `cancelAt`'e dokunmaz (`StripeEventLog.eventCreatedAt`).
+- Yalnız eklentiyi dönem sonunda iptal etmek kapsam dışıdır: Stripe'ta tek kalem için böyle bir
+  alan yoktur. Satın alma/iptal uçlarıyla birlikte ele alınır.
 
 ### 1.2 KDV — alıcının ülkesine göre (patron kararı, 2026-09-08)
 

@@ -153,6 +153,7 @@ yüzden bir tasarım ortağının hattında ya da KPI panosunda **görünmez**. 
 
 - `ModuleCatalog` manifestlerden seed; `ModuleState(tenant, module) ∈ {OFF, DEV, PILOT, ON}`.
 - `Plan` → varsayılan `modules[]`, koltuk, çalışma alanı, kredi; `AddOn(sku)` → `AddOnCatalog.grantsModule|grantsSeats|grantsCredits|grantsWorkspaces`.
+- `AddOn.endedAt` erişimi kapatır: boşsa ya da gelecekteyse satır canlıdır. Kural tek yerdedir (`isAddonLive`, `src/lib/billing/addon-live.ts`); hem `getEntitlements` hem ekrandaki durum (`addonStatusOf`) onu kullanır. `AddOn.cancelAt DateTime?` (NG-681, `prisma/migrations/add-addon-cancel-at.sql`) **yalnız bilgidir**: aboneliğin planlanmış iptal tarihi; NULL = planlı iptal yok. Erişimi hiçbir zaman kapatmaz ve gelecekteki bir iptal `endedAt`'e yazılmaz. Biten satırda son bilinen değer kalır. RLS değişmedi (`tenant_isolation`).
 - `Plan` **elle yazılmaz**: `src/lib/billing/catalog.ts`'in izdüşümüdür (`free`, `basic`, `pro`, `ultra`; USD liste fiyatı) ve `prisma/seed.ts` §2 tarafından yazılır. EUR merdiveni (`starter/team/business/enterprise`) `prisma/migrations/retire-eur-plan-ladder.sql` ile emekliye ayrıldı — eşleme tablosu ve gerekçesi `docs/BILLING.md` §9. `Subscription.planId`'de yabancı anahtar **yoktur**; emekli bir id ile karşılaşan kod `resolvePlanId()` ile karşılığına çevirir.
 - Etkin kapsam (`entitlements(tenant)`) = plan + aktif eklentiler + `ModuleState.grandfathered` satırları; `canEnable` bunu ve bağımlılıkları kontrol eder.
 - `ModuleState.grandfathered Boolean @default(false)` — FO-41 (TASK-MVC4JRKUKYPLU). `true` olan satırın modülü, plan ne derse desin kiracıya **tam** açık kalır (`getEntitlements` `allowedModules`'e ekler, `moduleLimits`'ten siler). Neden: F3 paketlemesinde M3 Discover'dan Basic'e taşındı; Discover'da M3'ü açık kiracılar ORPHANED'a düşmesin. Yalnız migration yazar (`prisma/migrations/module-state-grandfathered.sql`, tek seferlik backfill: `moduleId='M3' AND status<>'OFF'` ve `free` dışı canlı aboneliği olmayan kiracı); `BEFORE INSERT/UPDATE` trigger'ı tablo sahibi olmayan rolün (fabrika_app) `true` yazmasını reddeder, `true → false` serbesttir. RLS: tablonun mevcut `tenant_isolation` + `system_scope` politikaları. Geri alma: `.down.sql` (bayrak listesi kaybolur, önce `SELECT` ile saklayın).
@@ -904,6 +905,7 @@ ifadesinde satırı ekler.
 | `tenantId` | `String` (NOT NULL) | `tenant_isolation` politikasını almasının sebebi bu |
 | `stripeEventId` | `String @unique` | Kilidi veritabanına devreden kısıt |
 | `handler` | `String` | `subscription.sync` \| `subscription.cancel` \| `invoice.payment` |
+| `eventCreatedAt` | `DateTime?` | NG-681: Stripe'ın `event.created` değeri (saniye). Geç gelen abonelik olayını ayırır; yalnız `AddOn.cancelAt` yazımını korur. Eski satırlarda ve `invoice.payment`'ta NULL |
 | `processedAt` | `DateTime @default(now())` | Dolumda kaynak `AuditEvent.createdAt` |
 
 **Neden `AuditEvent` yetmedi.** Anahtar önceden bir `AuditEvent` satırıydı ve

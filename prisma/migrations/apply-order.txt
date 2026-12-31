@@ -136,3 +136,4 @@ drop-evidence-category-default.sql
 add-regional-programs.sql
 add-call-fit-check.sql
 add-ng-call-api-feature.sql
+add-addon-cancel-at.sql

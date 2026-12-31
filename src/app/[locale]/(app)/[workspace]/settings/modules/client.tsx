@@ -29,7 +29,7 @@ interface ModulesClientProps {
    * M18 add-on status for the M18 card (NG-624, read only). `null` = could not be read.
    * No price and no purchase or cancel control exists here: sale is closed.
    */
-  m18Addon?: { status: AddonStatus; endsAtLabel: string | null } | null;
+  m18Addon?: { status: AddonStatus; endsAtLabel: string | null; endsInPast: boolean } | null;
   /** Module id → English name, shown under the Turkish name on a Turkish page. */
   englishNames?: Partial<Record<ModuleId, string>>;
   tenantName?: string;
@@ -64,8 +64,23 @@ const ADDON_STYLES: Record<AddonStatus, string> = {
   notForSale: 'bg-ground text-muted border-border',
   purchasable: 'bg-accent/15 text-accent-ink border-accent/30',
   active: 'bg-ok/15 text-ok-ink border-ok/30',
+  // Text colour is the -ink step: plain --amber is 3.19:1 on white, under the 4.5:1 text floor (NG-2).
+  ending: 'bg-amber/15 text-amber-ink border-amber/30',
   cancelled: 'bg-bad/10 text-bad border-bad/30',
 };
+
+/** NG-681: badge key. `ending` past its end date gets its own wording, never "will end". */
+function addonBadgeKey(card: { status: AddonStatus; endsInPast: boolean }): string {
+  return card.status === 'ending' && card.endsInPast ? 'endingPast' : card.status;
+}
+
+/** NG-681: the date sentence for the card; `null` = no date line. */
+function addonDateKey(card: { status: AddonStatus; endsAtLabel: string | null; endsInPast: boolean }) {
+  if (!card.endsAtLabel) return null;
+  if (card.status === 'cancelled') return 'addonEndsAt' as const;
+  if (card.status === 'ending') return card.endsInPast ? ('addonEndsPast' as const) : ('addonEndsOn' as const);
+  return null;
+}
 
 const MODULE_BADGE_STYLES: Record<string, string> = {
   ga: 'bg-ok/10 text-ok-ink border-ok/20',
@@ -602,11 +617,11 @@ export function ModulesClient({
                             data-addon-status={m18Addon.status}
                             className={`text-[11px] font-bold px-2 py-0.5 rounded border ${ADDON_STYLES[m18Addon.status]}`}
                           >
-                            {t(`addonStatus.${m18Addon.status}`)}
+                            {t(`addonStatus.${addonBadgeKey(m18Addon)}`)}
                           </span>
-                          {m18Addon.status === 'cancelled' && m18Addon.endsAtLabel && (
+                          {addonDateKey(m18Addon) && m18Addon.endsAtLabel && (
                             <span className="text-ink-2" data-testid="addon-ends-at">
-                              {t('addonEndsAt', { date: m18Addon.endsAtLabel })}
+                              {t(addonDateKey(m18Addon) as 'addonEndsAt', { date: m18Addon.endsAtLabel })}
                             </span>
                           )}
                         </>

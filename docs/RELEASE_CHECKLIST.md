@@ -141,6 +141,8 @@ Kontrol: çıktıda `✓ Superadmin user successfully created …` ya da `✓ Ex
 
 NG-560: başarılı bir ileri koşunun sonunda betik uyguladığı listeyi `public.fabrika_applied_migrations()` (yalnız sahip çağırabilir; PUBLIC, `anon`, `authenticated` EXECUTE almaz) olarak yazar; `--down` bu kaydı siler. Uygulama bunu okumaz; gate ön koşul kontrolü (`scripts/gate-preflight.mjs`) izole DB'nin `apply-order.txt`'in gerisinde kalıp kalmadığını buradan anlar. Kayıt yazılamazsa betik yalnız not düşer, çıkış kodu değişmez. Canlıda hangi listenin uygulandığını görmek için: `SELECT public.fabrika_applied_migrations();`. Geri alma: `DROP FUNCTION IF EXISTS public.fabrika_applied_migrations();`.
 
+NG-681 (faturalama): önce şema, sonra kod; geri dönüşte önce kod. Yeni kod eski şemada kırılır (`AddOn.cancelAt`, `StripeEventLog.eventCreatedAt` yok); eski kod yeni şemada çalışır.
+
 **Dosya sayısı sabit değildir (NG-563):** her yeni migration `apply-order.txt`'e bir satır ekler. Bu belgede sayı yazılmaz; yayınlanacak commit'te şu komutla alınır ve aşağıda **N** diye geçer:
 
 ```

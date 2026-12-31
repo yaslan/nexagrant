@@ -1,4 +1,5 @@
 import type { TenantTx } from '@/lib/db';
+import { isAddonLive } from '@/lib/billing/addon-live';
 import { getManifest } from '@/lib/modules/registry';
 import type { ModuleId } from '@/lib/modules/types';
 
@@ -8,44 +9,58 @@ import type { ModuleId } from '@/lib/modules/types';
  * Sale is closed (patron decision, NG-623): nothing here starts a purchase or a cancellation,
  * and nothing here carries a price. The statuses describe what is already in the data:
  *
- *  - an `AddOn` row is live while `endedAt` is null (subscription-sync.ts `addOn.findFirst`
- *    with `endedAt: null`);
- *  - both a Stripe item leaving the subscription and a cancellation write `endedAt = now`
- *    when they are processed (subscription-sync.ts, the cancellation path ends every row);
- *  - a period-end cancellation is NOT stored as its own state. Until Stripe removes the item
- *    the row stays live, so "cancelled at period end" looks exactly like "active" here.
- *    The end date shown for a cancelled add-on is the moment the data was ended, not the
- *    paid period's end.
+ *  - a row is live while `endedAt` is null or in the future (`isAddonLive`, the same rule
+ *    `getEntitlements` opens access with);
+ *  - a Stripe item leaving the subscription and the end of the subscription both write
+ *    `endedAt = now` when they are processed (subscription-sync.ts);
+ *  - a scheduled cancellation of the subscription writes `cancelAt` and leaves the row live
+ *    (NG-681): the status is then `ending`, access is still open.
  */
-export type AddonStatus = 'notForSale' | 'purchasable' | 'active' | 'cancelled';
+export type AddonStatus = 'notForSale' | 'purchasable' | 'active' | 'ending' | 'cancelled';
 
 export interface AddonStatusView {
   status: AddonStatus;
-  /** When the add-on ended (cancelled only); `null` otherwise. */
+  /**
+   * `ending`: when the add-on is due to end (`cancelAt`). `cancelled`: when it ended
+   * (`endedAt`). `null` for every other status.
+   */
   endsAt: Date | null;
 }
 
 export interface AddonRowFacts {
   endedAt: Date | null;
+  cancelAt: Date | null;
+}
+
+/** The latest of `dates`, which must not be empty. */
+function latestOf(dates: readonly Date[]): Date {
+  return dates.reduce((a, b) => (b.getTime() > a.getTime() ? b : a));
 }
 
 /**
- * Pure decision over the tenant's rows for one SKU and the sale switch.
+ * Pure decision over the tenant's rows for one SKU and the sale switch, at `now`.
  * Precedence: a live row wins; then a past row (the tenant once had it); then the sale switch.
+ * Several live rows: `ending` only when every one of them has a `cancelAt`, with the latest date,
+ * because the add-on stays open as long as one of them does.
  */
 export function addonStatusOf(input: {
   purchasable: boolean;
   rows: readonly AddonRowFacts[];
+  now: Date;
 }): AddonStatusView {
-  if (input.rows.some((row) => row.endedAt === null)) {
-    return { status: 'active', endsAt: null };
+  const live = input.rows.filter((row) => isAddonLive(row, input.now));
+  if (live.length > 0) {
+    const scheduled = live.map((row) => row.cancelAt).filter((date): date is Date => date !== null);
+    return scheduled.length === live.length
+      ? { status: 'ending', endsAt: latestOf(scheduled) }
+      : { status: 'active', endsAt: null };
   }
+  // No live row, so every `endedAt` is set and past.
   const ended = input.rows
     .map((row) => row.endedAt)
     .filter((date): date is Date => date !== null);
   if (ended.length > 0) {
-    const latest = ended.reduce((a, b) => (b.getTime() > a.getTime() ? b : a));
-    return { status: 'cancelled', endsAt: latest };
+    return { status: 'cancelled', endsAt: latestOf(ended) };
   }
   return { status: input.purchasable ? 'purchasable' : 'notForSale', endsAt: null };
 }
@@ -72,7 +87,8 @@ export function addonEndsLabel(endsAt: Date, locale: string): string {
 export async function readAddonStatus(
   tx: TenantTx,
   tenantId: string,
-  moduleId: ModuleId
+  moduleId: ModuleId,
+  now: Date = new Date()
 ): Promise<AddonStatusView> {
   const sku = getManifest(moduleId)?.addOnSku ?? null;
   if (!sku) return { status: 'notForSale', endsAt: null };
@@ -86,8 +102,8 @@ export async function readAddonStatus(
 
   const rows = await tx.addOn.findMany({
     where: { tenantId, sku },
-    select: { endedAt: true },
+    select: { endedAt: true, cancelAt: true },
   });
 
-  return addonStatusOf({ purchasable: manifestOpen && catalogOpen, rows });
+  return addonStatusOf({ purchasable: manifestOpen && catalogOpen, rows, now });
 }
