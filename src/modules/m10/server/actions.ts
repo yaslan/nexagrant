@@ -2,11 +2,11 @@
 
 import { withTenant } from '@/lib/db';
 import { requireTenantAction } from '@/lib/tenant';
-import { refundedNote } from '@/lib/ai-refund-note';
+import { AiOutputNotSavedError } from '@/lib/ai-refund-note';
+import { refundNotKeptAnswer } from '@/lib/ai-output-refund';
 import {
   generateCompletion,
   lockTenantCredits,
-  refundUndeliveredCall,
   settleAiReservation,
 } from '@/lib/llm';
 import { separatedPrompt } from '@/lib/ai/prompts';
@@ -146,10 +146,8 @@ export async function generateStandardDoc(
       // identifies the occurrence.
       dedupeKey: `m10-doc-generation-empty:${kind}`,
     });
-    const refunded = openReservation ? await refundUndeliveredCall(call, openReservation) : false;
-    throw new Error(
-      `Document generation returned no content for ${kind}. No document was created; ${refundedNote(refunded)}`,
-    );
+    const outcome = await refundNotKeptAnswer(call, openReservation);
+    throw new AiOutputNotSavedError(outcome, `document generation returned no content for ${kind}`);
   }
 
   const mockUrl = `https://storage.fabrika.app/docs/${tenantId}/${opportunityId}/${kind.toLowerCase()}_v1.pdf`;
@@ -174,9 +172,9 @@ export async function generateStandardDoc(
       return created;
     });
   } catch (e) {
-    const refunded = openReservation ? await refundUndeliveredCall(call, openReservation) : false;
-    console.error(`[m10 generateStandardDoc] document not saved for ${kind}: ${errorMessage(e)}`);
-    throw new Error(`Document could not be saved for ${kind}. No document was created; ${refundedNote(refunded)}`);
+    const outcome = await refundNotKeptAnswer(call, openReservation);
+    console.error(`[m10 generateStandardDoc] document not saved for ${kind} (credit ${outcome}): ${errorMessage(e)}`);
+    throw new AiOutputNotSavedError(outcome, `document could not be saved for ${kind}`);
   }
 
   revalidateDocuments();

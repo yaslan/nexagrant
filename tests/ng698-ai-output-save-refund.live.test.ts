@@ -315,6 +315,56 @@ describe('an AI answer that is not kept costs no credit (NG-698)', () => {
     expect(after.balance).toBe(GRANT - 1);
   });
 
+  /** The thrown error's digest: what the browser gets in production, where the message is withheld. */
+  async function digestOf(run: () => Promise<unknown>): Promise<string | undefined> {
+    const error = await run().then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    return (error as { digest?: string } | undefined)?.digest;
+  }
+
+  test('M2 section draft, blank answer: refused before the note is touched; text, version and credit unchanged', async () => {
+    const oppId = await opportunity();
+    const noteId = await conceptNote(oppId);
+    const before = await admin!.conceptNote.findUniqueOrThrow({ where: { id: noteId }, select: { content: true, version: true } });
+    state.answer = '   ';
+    expect(await digestOf(() => generateSectionDraft(noteId, 'summary', 'Summary', 100, 'Opp'))).toBe(
+      'AI_OUTPUT_NOT_SAVED_REFUNDED',
+    );
+    const after = await admin!.conceptNote.findUniqueOrThrow({ where: { id: noteId }, select: { content: true, version: true } });
+    expect(after).toEqual(before);
+    expect((await ledger('M2 section blank')).balance).toBe(GRANT);
+  });
+
+  test('M2 section draft, unknown note: ConceptNoteNotFoundError before the model; nothing charged', async () => {
+    await opportunity();
+    expect(await digestOf(() => generateSectionDraft('no-such-note', 'summary', 'Summary', 100, 'Opp'))).toBe(
+      'CONCEPT_NOTE_NOT_FOUND',
+    );
+    expect(state.requests).toBe(0);
+    expect((await ledger('M2 section unknown note')).balance).toBe(GRANT);
+  });
+
+  test('M10 save fails: the refusal names the refunded credit (digest)', async () => {
+    const oppId = await opportunity();
+    state.fault = 'followupDoc.create';
+    expect(await digestOf(() => generateStandardDoc(oppId, 'NDA'))).toBe('AI_OUTPUT_NOT_SAVED_REFUNDED');
+  });
+
+  test('M10 empty answer: the refusal names the refunded credit (digest)', async () => {
+    const oppId = await opportunity();
+    state.answer = '   ';
+    expect(await digestOf(() => generateStandardDoc(oppId, 'NDA'))).toBe('AI_OUTPUT_NOT_SAVED_REFUNDED');
+  });
+
+  test('M6 answer is not valid JSON: the refusal names the refunded credit (digest)', async () => {
+    const oppId = await opportunity();
+    await withProposal(oppId);
+    state.answer = 'not json at all';
+    expect(await digestOf(() => generateAiEvaluation(oppId))).toBe('AI_OUTPUT_NOT_SAVED_REFUNDED');
+  });
+
   test('M2 concept note: every section blank: nothing is saved and every credit goes back', async () => {
     const oppId = await opportunity();
     const templateId = await twoSectionTemplate();

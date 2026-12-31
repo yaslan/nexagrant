@@ -3,8 +3,9 @@
 import { withTenant } from '@/lib/db';
 import { requireTenantAction } from '@/lib/tenant';
 import { isPresentId } from '@/lib/required-id';
-import { generateCompletion, lockTenantCredits, refundUndeliveredCall, settleAiReservation } from '@/lib/llm';
-import { refundedNote } from '@/lib/ai-refund-note';
+import { generateCompletion, lockTenantCredits, settleAiReservation } from '@/lib/llm';
+import { AiOutputNotSavedError } from '@/lib/ai-refund-note';
+import { refundNotKeptAnswer } from '@/lib/ai-output-refund';
 import { assertModuleWrite } from '@/lib/modules/access';
 import { buildRagContext } from '@/lib/rag';
 import { isInstructionCount, separatedPrompt } from '@/lib/ai/prompts';
@@ -171,10 +172,16 @@ export async function generateSectionDraft(
   });
   const openReservation = result.openReservation;
   const refuse = async (error: Error): Promise<never> => {
-    const refunded = openReservation ? await refundUndeliveredCall(call, openReservation) : false;
-    console.error(`[M2 generateSectionDraft] draft not saved: ${error.message}; ${refundedNote(refunded)}`);
-    throw error;
+    const outcome = await refundNotKeptAnswer(call, openReservation);
+    console.error(`[M2 generateSectionDraft] draft not saved (credit ${outcome}): ${error.message}`);
+    // The note-not-found refusal keeps its own digest: the editor names it (concept-note-not-found.ts).
+    if (error instanceof ConceptNoteNotFoundError) throw error;
+    throw new AiOutputNotSavedError(outcome, error.message);
   };
+
+  // NG-698: a blank answer is not a draft. Refused before the note is touched, so its text and
+  // version stay as they were, and the credit goes back.
+  if (result.text.trim() === '') return refuse(new Error('M2 section draft came back empty'));
 
   // Auto-save the generated draft into the note, settled in the same transaction
   try {

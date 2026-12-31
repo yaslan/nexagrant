@@ -7,8 +7,9 @@ import { requireTenantAction } from '@/lib/tenant';
 import { asRole, can } from '@/lib/rbac';
 import { assertModuleAccess } from '@/lib/modules/access';
 import { passesExpertOpportunityGate } from '@/lib/expert-assignment/server/access';
-import { generateCompletion, lockTenantCredits, refundUndeliveredCall, settleAiReservation } from '@/lib/llm';
-import { refundedNote } from '@/lib/ai-refund-note';
+import { generateCompletion, lockTenantCredits, settleAiReservation } from '@/lib/llm';
+import { AiOutputNotSavedError } from '@/lib/ai-refund-note';
+import { refundNotKeptAnswer } from '@/lib/ai-output-refund';
 import { separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
 
@@ -119,9 +120,9 @@ export async function generateAiEvaluation(opportunityId: string): Promise<AiEva
   });
   const openReservation = completion.openReservation;
   const refuse = async (error: Error): Promise<never> => {
-    const refunded = openReservation ? await refundUndeliveredCall(call, openReservation) : false;
-    console.warn(`[M6 generateAiEvaluation] no evaluation recorded: ${error.message}; ${refundedNote(refunded)}`);
-    throw error;
+    const outcome = await refundNotKeptAnswer(call, openReservation);
+    console.warn(`[M6 generateAiEvaluation] no evaluation recorded: ${error.message}; credit ${outcome}`);
+    throw new AiOutputNotSavedError(outcome, error.message);
   };
 
   let raw: unknown;
