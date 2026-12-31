@@ -59,6 +59,7 @@
     "aiOutputNotSavedRefunded": "The AI text was not saved, so nothing was added. The AI credit was refunded.",
     "aiOutputNotSavedNotCharged": "The AI text was not saved, so nothing was added. No AI credit was charged.",
     "aiOutputNotSavedRefundPending": "The AI text was not saved, so nothing was added. The AI credit could not be refunded automatically; it is left for reconciliation. Tell your administrator if it does not come back.",
+    "aiOutputSaveUnconfirmed": "The AI text may have been saved, but we could not confirm the record, and the credit stands. Reload the page to check; do not start the same action again.",
     "logoAlt": "{brand} logo",
     "copyright": "© {year} {brand} ({brand} SaaS). All rights reserved."
   },

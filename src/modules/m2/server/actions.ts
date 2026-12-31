@@ -8,8 +8,11 @@ import {
   generateCompletion,
   lockTenantCredits,
   refundUndeliveredCall,
+  refundUndeliveredCallOutcome,
   settleAiReservation,
 } from '@/lib/llm';
+import { AiOutputSaveUnconfirmedError } from '@/lib/ai-refund-note';
+import { errorMessage } from '@/lib/errors';
 import { separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
 import { assertModuleWrite } from '@/lib/modules/access';
@@ -194,6 +197,8 @@ async function draftConceptNote(
   // section cannot cancel the others in `mapWithConcurrency`.
   const draftOneSection = async (section: (typeof schema)[number]): Promise<SectionOutcome> => {
     stageBySection.set(section.key, 'retrieval');
+    // The section's open reservation, from the moment the model answered (NG-698 review B-3).
+    let openSectionReservation: string | undefined;
     try {
       let contextStr = '';
       if (useRetrieval) {
@@ -234,6 +239,7 @@ async function draftConceptNote(
         settleByCaller: true,
         ...request
       });
+      openSectionReservation = completion.openReservation;
       const generatedText = completion.text;
       // A blank section is not delivered: its credit goes back now.
       if (generatedText.trim() === '' && completion.openReservation) {
@@ -247,6 +253,11 @@ async function draftConceptNote(
       const needsReview = needsFigureReview(generatedText, sectionGrounded);
       return { ok: true, key: section.key, text: generatedText, grounded: sectionGrounded, needsReview, reservation: completion.openReservation };
     } catch (error) {
+      // NG-698 review B-3: a throw after the model answered (the figure scan) would leave this section's
+      // reservation open, and nothing settles it: its credit is refunded here, as for a blank section.
+      if (openSectionReservation) {
+        await refundUndeliveredCall({ tenantId, module: 'M2', purpose: section.key }, openSectionReservation);
+      }
       // The raw reason stays in the server log; the answer carries the code only.
       const sectionStage = stageBySection.get(section.key) ?? 'retrieval';
       console.error(`[M2] concept note section ${section.key} failed at ${sectionStage}`, error);
@@ -318,6 +329,9 @@ async function draftConceptNote(
   // NG-698: the kept sections' credits are settled in the transaction that saves the note; when the
   // save fails they are refunded and the error goes on to the caller as before.
   let note: { id: string };
+  // NG-698 review B-1: the id of the note this transaction created, known even if its COMMIT
+  // acknowledgement is lost afterwards (the settle rows then exist too).
+  const savedNote: { id?: string } = {};
   try {
     note = await withTenant(tenantId, async (tx) => {
       const created = await tx.conceptNote.create({
@@ -331,6 +345,7 @@ async function draftConceptNote(
           createdBy: userId,
         }
       });
+      savedNote.id = created.id;
       if (openReservations.length > 0) {
         await lockTenantCredits(tx, tenantId);
         for (const refId of openReservations) {
@@ -340,8 +355,21 @@ async function draftConceptNote(
       return created;
     });
   } catch (e) {
-    for (const refId of openReservations) await refundUndeliveredCall(draftCall, refId);
-    throw e;
+    // NG-698 review B-1: a reservation already settled means the note COMMITTED and only the
+    // acknowledgement was lost. The note exists: answer with it, never with a failure that invites a
+    // second draft (a second note and a second charge).
+    let committed = false;
+    for (const refId of openReservations) {
+      if ((await refundUndeliveredCallOutcome(draftCall, refId)) === 'already-settled') committed = true;
+    }
+    if (!committed) throw e;
+    const id = savedNote.id;
+    const readBack = id
+      ? await withTenant(tenantId, (tx) => tx.conceptNote.findFirst({ where: { id, tenantId }, select: { id: true } })).catch(() => null)
+      : null;
+    if (!readBack) throw new AiOutputSaveUnconfirmedError('concept note committed but could not be read back');
+    console.warn(`[M2] concept note commit acknowledgement lost; the saved note is returned: ${errorMessage(e)}`);
+    note = readBack;
   }
 
   // `grounded: false` means no section had background documents: its numbers and

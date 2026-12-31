@@ -26,8 +26,17 @@ const state = vi.hoisted(() => ({
   requests: 0,
   /** The provider's answer text; '' means an empty answer. */
   answer: '### generated text' as string,
-  /** A write that the "database" refuses inside the next transaction. */
-  fault: '' as '' | 'aiUsageLog.create' | 'followupDoc.create' | 'evaluation.create' | 'conceptNote.create' | 'conceptNote.update',
+  /** A write (or read, for the saved-record check) that the "database" refuses inside the next transaction. */
+  fault: '' as string,
+  /** Every write that refunds a reservation is refused: the refund cannot be verified. */
+  refundFault: false,
+  /**
+   * COMMIT acknowledgement lost: the first transaction that touches this `model.method` commits,
+   * and the caller gets an error anyway (the connection dropped before the answer came back).
+   */
+  ackLost: '' as string,
+  /** The figure scan of a concept-note section throws after the model answered. */
+  figureThrow: false,
 }));
 
 vi.mock('@/lib/env', async (importOriginal) => {
@@ -45,8 +54,8 @@ vi.mock('@/lib/db', async (importOriginal) => {
   type Callback = Parameters<typeof actual.withTenant>[1];
   type Tx = Parameters<Callback>[0];
   // Only the models a case faults are wrapped; Prisma's own delegate internals stay untouched.
-  const FAULTABLE = new Set(['aiUsageLog', 'followupDoc', 'evaluation', 'conceptNote']);
-  const faulty = (tx: Tx): Tx =>
+  const FAULTABLE = new Set(['aiUsageLog', 'followupDoc', 'evaluation', 'conceptNote', 'meetingBrief', 'creditLedger']);
+  const faulty = (tx: Tx, touched: Set<string>): Tx =>
     new Proxy(tx, {
       get(target, prop) {
         const value = Reflect.get(target, prop);
@@ -57,7 +66,12 @@ vi.mock('@/lib/db', async (importOriginal) => {
             if (typeof target !== 'function' || typeof method !== 'string') return target;
             const key = `${prop}.${method}`;
             return (...args: unknown[]) => {
+              touched.add(key);
               if (state.fault === key) throw new Error(`test: database refused ${key}`);
+              const data = (args[0] as { data?: { reason?: unknown } } | undefined)?.data;
+              if (key === 'creditLedger.create' && state.refundFault && String(data?.reason).startsWith('refund:')) {
+                throw new Error('test: database refused the refund write');
+              }
               return (target as (...a: unknown[]) => unknown).apply(model, args);
             };
           },
@@ -66,8 +80,26 @@ vi.mock('@/lib/db', async (importOriginal) => {
     });
   return {
     ...actual,
-    withTenant: (tenantId: string, cb: Callback) =>
-      actual.withTenantOn(state.rls!, tenantId, (tx) => cb(faulty(tx))),
+    withTenant: async (tenantId: string, cb: Callback) => {
+      const touched = new Set<string>();
+      const result = await actual.withTenantOn(state.rls!, tenantId, (tx) => cb(faulty(tx, touched)));
+      if (state.ackLost && touched.has(state.ackLost)) {
+        state.ackLost = '';
+        throw new Error('test: COMMIT acknowledgement lost after the transaction committed');
+      }
+      return result;
+    },
+  };
+});
+
+vi.mock('@/modules/m2/server/ungrounded-figures', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/modules/m2/server/ungrounded-figures')>();
+  return {
+    ...actual,
+    needsFigureReview: (...args: Parameters<typeof actual.needsFigureReview>) => {
+      if (state.figureThrow) throw new Error('test: figure scan failed');
+      return actual.needsFigureReview(...args);
+    },
   };
 });
 
@@ -190,6 +222,9 @@ describe('an AI answer that is not kept costs no credit (NG-698)', () => {
     state.requests = 0;
     state.answer = '### generated text';
     state.fault = '';
+    state.refundFault = false;
+    state.ackLost = '';
+    state.figureThrow = false;
     const key = `${RUN}-${tenants.length}`;
     const tenant = await admin!.tenant.create({
       data: { name: key, slug: key, country: 'TR', kind: 'ORGANIZATION' },
@@ -410,5 +445,95 @@ describe('an AI answer that is not kept costs no credit (NG-698)', () => {
     const after = await ledger('M9 empty answer');
     expect(after.balance).toBe(GRANT);
     expect(result).toMatchObject({ aiGenerated: false });
+  });
+
+  // ── NG-698 review B-1: the save committed, the caller's COMMIT acknowledgement was lost. The record
+  // exists, so the caller must answer with it (success), never "not saved", and never a second record.
+
+  test('M10 commit acknowledgement lost after the document was saved: the saved document is returned; one document, one credit', async () => {
+    const oppId = await opportunity();
+    state.ackLost = 'followupDoc.create';
+    const doc = await generateStandardDoc(oppId, 'NDA');
+    const docs = await admin!.followupDoc.count({ where: { tenantId: state.tenantId, opportunityId: oppId } });
+    const after = await ledger('M10 commit ack lost');
+    expect(doc).toMatchObject({ kind: 'NDA', contentText: '### generated text' });
+    expect(docs).toBe(1);
+    expect(after.balance).toBe(GRANT - 1);
+  });
+
+  test('M10 commit acknowledgement lost and the saved record cannot be read: the refusal says the save is unconfirmed, not "not saved"; one document, one credit', async () => {
+    const oppId = await opportunity();
+    state.ackLost = 'followupDoc.create';
+    state.fault = 'followupDoc.findFirst';
+    expect(await digestOf(() => generateStandardDoc(oppId, 'NDA'))).toBe('AI_OUTPUT_SAVE_UNCONFIRMED');
+    const docs = await admin!.followupDoc.count({ where: { tenantId: state.tenantId, opportunityId: oppId } });
+    expect(docs).toBe(1);
+    expect((await ledger('M10 ack lost, unreadable')).balance).toBe(GRANT - 1);
+  });
+
+  test('M6 commit acknowledgement lost after the evaluation was saved: the evaluation is returned; one row, 3 credits', async () => {
+    const oppId = await opportunity();
+    await withProposal(oppId);
+    state.answer = EVALUATION_JSON;
+    state.ackLost = 'evaluation.create';
+    const result = await generateAiEvaluation(oppId);
+    const rows = await admin!.evaluation.count({ where: { tenantId: state.tenantId, opportunityId: oppId } });
+    const after = await ledger('M6 commit ack lost');
+    expect(result).toMatchObject({ excellence: 4 });
+    expect(rows).toBe(1);
+    expect(after.balance).toBe(GRANT - 3);
+  });
+
+  test('M2 section draft: commit acknowledgement lost after the text was saved: the text is returned; one credit', async () => {
+    const oppId = await opportunity();
+    const noteId = await conceptNote(oppId);
+    state.ackLost = 'conceptNote.update';
+    const result = await generateSectionDraft(noteId, 'summary', 'Summary', 100, 'Opp');
+    const note = await admin!.conceptNote.findUniqueOrThrow({ where: { id: noteId }, select: { content: true } });
+    const after = await ledger('M2 section ack lost');
+    expect(result).toMatchObject({ text: '### generated text' });
+    expect((note.content as Record<string, string>).summary).toBe('### generated text');
+    expect(after.balance).toBe(GRANT - 1);
+  });
+
+  test('M2 concept note: commit acknowledgement lost after the note was saved: the note is returned; one note, one credit per section', async () => {
+    const oppId = await opportunity();
+    const templateId = await twoSectionTemplate();
+    state.ackLost = 'conceptNote.create';
+    const result = await generateConceptNoteDraft(oppId, templateId, {});
+    const notes = await admin!.conceptNote.count({ where: { tenantId: state.tenantId, opportunityId: oppId } });
+    const after = await ledger('M2 concept note ack lost');
+    expect(result).toMatchObject({ ok: true, noteId: expect.any(String) });
+    expect(notes).toBe(1);
+    expect(after.balance).toBe(GRANT - 2);
+  });
+
+  test('M9 commit acknowledgement lost after the brief was saved: the saved brief is returned; one credit', async () => {
+    state.ackLost = 'meetingBrief.create';
+    const result = await generateMeetingBrief({ interactionId: 'ng698-ack', partnerName: 'Partner', callTopic: 'topic' });
+    const after = await ledger('M9 commit ack lost');
+    expect(result).toMatchObject({ success: true, aiGenerated: true });
+    expect(after.balance).toBe(GRANT - 1);
+  });
+
+  test('a save that failed and whose refund cannot be written says refund-pending, never refunded (the outcomes stay apart)', async () => {
+    const oppId = await opportunity();
+    state.fault = 'followupDoc.create';
+    state.refundFault = true;
+    expect(await digestOf(() => generateStandardDoc(oppId, 'NDA'))).toBe('AI_OUTPUT_NOT_SAVED_REFUND_PENDING');
+    expect((await ledger('M10 refund refused')).balance).toBe(GRANT - 1);
+  });
+
+  // ── NG-698 review B-3: a throw after the model answered, inside the M2 section guard.
+
+  test('M2 concept note: the figure scan throws after each answer: every section credit goes back', async () => {
+    const oppId = await opportunity();
+    const templateId = await twoSectionTemplate();
+    state.figureThrow = true;
+    const result = await generateConceptNoteDraft(oppId, templateId, {});
+    const after = await ledger('M2 concept note figure scan throws');
+    expect(result).toMatchObject({ ok: false });
+    expect(state.requests).toBe(2);
+    expect(after.balance).toBe(GRANT);
   });
 });

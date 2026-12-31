@@ -2,8 +2,8 @@
 
 import { withTenant } from '@/lib/db';
 import { requireTenantAction } from '@/lib/tenant';
-import { AiOutputNotSavedError } from '@/lib/ai-refund-note';
-import { refundNotKeptAnswer } from '@/lib/ai-output-refund';
+import { AiOutputSaveUnconfirmedError } from '@/lib/ai-refund-note';
+import { notKeptRefusal, refundNotKeptAnswer } from '@/lib/ai-output-refund';
 import {
   generateCompletion,
   lockTenantCredits,
@@ -147,10 +147,25 @@ export async function generateStandardDoc(
       dedupeKey: `m10-doc-generation-empty:${kind}`,
     });
     const outcome = await refundNotKeptAnswer(call, openReservation);
-    throw new AiOutputNotSavedError(outcome, `document generation returned no content for ${kind}`);
+    throw notKeptRefusal(outcome, `document generation returned no content for ${kind}`);
   }
 
   const mockUrl = `https://storage.fabrika.app/docs/${tenantId}/${opportunityId}/${kind.toLowerCase()}_v1.pdf`;
+
+  // NG-698 review B-1: the id of the row this transaction created. Set inside the transaction, so it
+  // is known even when the COMMIT acknowledgement is lost afterwards (then the settle row exists too).
+  const saved: { id?: string } = {};
+  const readSavedDocument = async (): Promise<FollowupDocRow | null> => {
+    const id = saved.id;
+    if (!id) return null;
+    try {
+      return await withTenant<FollowupDocRow | null>(tenantId, (tx) =>
+        tx.followupDoc.findFirst({ where: { id, tenantId } })
+      );
+    } catch {
+      return null;
+    }
+  };
 
   let doc: FollowupDocRow;
   try {
@@ -164,6 +179,7 @@ export async function generateStandardDoc(
           contentUrl: mockUrl
         }
       });
+      saved.id = created.id;
       // Settled in the same transaction as the document: the charge stands only if the document does.
       if (openReservation) {
         await lockTenantCredits(tx, tenantId);
@@ -173,8 +189,18 @@ export async function generateStandardDoc(
     });
   } catch (e) {
     const outcome = await refundNotKeptAnswer(call, openReservation);
+    if (outcome === 'already-saved') {
+      // The document is committed; only the acknowledgement was lost. Answer with the saved row.
+      const row = await readSavedDocument();
+      if (!row) {
+        throw new AiOutputSaveUnconfirmedError(`document for ${kind} committed but could not be read back`);
+      }
+      console.warn(`[m10 generateStandardDoc] commit acknowledgement lost for ${kind}; the saved document is returned: ${errorMessage(e)}`);
+      revalidateDocuments();
+      return { ...row, contentText };
+    }
     console.error(`[m10 generateStandardDoc] document not saved for ${kind} (credit ${outcome}): ${errorMessage(e)}`);
-    throw new AiOutputNotSavedError(outcome, `document could not be saved for ${kind}`);
+    throw notKeptRefusal(outcome, `document could not be saved for ${kind}`);
   }
 
   revalidateDocuments();

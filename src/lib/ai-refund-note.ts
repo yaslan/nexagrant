@@ -37,3 +37,26 @@ export function aiOutputNotSavedOutcome(error: unknown): AiCreditOutcome | null 
   const entry = (Object.keys(DIGESTS) as AiCreditOutcome[]).find((outcome) => DIGESTS[outcome] === digest);
   return entry ?? null;
 }
+
+/** Digest of {@link AiOutputSaveUnconfirmedError}; the browser maps it to `Common.aiOutputSaveUnconfirmed`. */
+export const AI_OUTPUT_SAVE_UNCONFIRMED_DIGEST = 'AI_OUTPUT_SAVE_UNCONFIRMED';
+
+/**
+ * NG-698 review B-1: the save COMMITTED (its settle row exists), but the record could not be read back
+ * to answer with. The text may therefore be saved; the sentence must not say it was not saved, and it
+ * makes no refund claim, because the credit stands. The caller is told not to start the action again.
+ */
+export class AiOutputSaveUnconfirmedError extends Error {
+  readonly digest: string = AI_OUTPUT_SAVE_UNCONFIRMED_DIGEST;
+
+  constructor(detail: string) {
+    super(`AI output save could not be confirmed (${detail}); the credit stands.`);
+    this.name = 'AiOutputSaveUnconfirmedError';
+  }
+}
+
+/** True for the save-unconfirmed refusal (by digest, since the browser never sees the class). */
+export function isAiOutputSaveUnconfirmed(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  return (error as { digest?: unknown }).digest === AI_OUTPUT_SAVE_UNCONFIRMED_DIGEST;
+}

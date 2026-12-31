@@ -8,8 +8,8 @@ import { asRole, can } from '@/lib/rbac';
 import { assertModuleAccess } from '@/lib/modules/access';
 import { passesExpertOpportunityGate } from '@/lib/expert-assignment/server/access';
 import { generateCompletion, lockTenantCredits, settleAiReservation } from '@/lib/llm';
-import { AiOutputNotSavedError } from '@/lib/ai-refund-note';
-import { refundNotKeptAnswer } from '@/lib/ai-output-refund';
+import { AiOutputSaveUnconfirmedError } from '@/lib/ai-refund-note';
+import { notKeptRefusal, refundNotKeptAnswer } from '@/lib/ai-output-refund';
 import { separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
 
@@ -122,7 +122,7 @@ export async function generateAiEvaluation(opportunityId: string): Promise<AiEva
   const refuse = async (error: Error): Promise<never> => {
     const outcome = await refundNotKeptAnswer(call, openReservation);
     console.warn(`[M6 generateAiEvaluation] no evaluation recorded: ${error.message}; credit ${outcome}`);
-    throw new AiOutputNotSavedError(outcome, error.message);
+    throw notKeptRefusal(outcome, error.message);
   };
 
   let raw: unknown;
@@ -139,9 +139,12 @@ export async function generateAiEvaluation(opportunityId: string): Promise<AiEva
     return refuse(e instanceof Error ? e : new Error(String(e)));
   }
 
+  // NG-698 review B-1: the id of the row this transaction created, known even if the COMMIT
+  // acknowledgement is lost afterwards (the settle row then exists too).
+  const saved: { id?: string } = {};
   try {
     await withTenant(tenantId, async (tx) => {
-      await tx.evaluation.create({
+      const created = await tx.evaluation.create({
         data: {
           tenantId,
           opportunityId: oppId,
@@ -161,13 +164,28 @@ export async function generateAiEvaluation(opportunityId: string): Promise<AiEva
           },
         },
       });
+      saved.id = created.id;
       if (openReservation) {
         await lockTenantCredits(tx, tenantId);
         await settleAiReservation(tx, { tenantId, module: call.module, refId: openReservation });
       }
     });
   } catch (e) {
-    return refuse(e instanceof Error ? e : new Error(String(e)));
+    const error = e instanceof Error ? e : new Error(String(e));
+    const outcome = await refundNotKeptAnswer(call, openReservation);
+    if (outcome === 'already-saved') {
+      // The evaluation is committed; only the acknowledgement was lost. Answer with the saved result.
+      const id = saved.id;
+      const row = id
+        ? await withTenant(tenantId, (tx) => tx.evaluation.findFirst({ where: { id, tenantId }, select: { id: true } })).catch(() => null)
+        : null;
+      if (!row) throw new AiOutputSaveUnconfirmedError('evaluation committed but could not be read back');
+      console.warn(`[M6 generateAiEvaluation] commit acknowledgement lost; the saved evaluation is returned: ${error.message}`);
+      revalidateQuietly(EVALUATION_PATH);
+      return parsed;
+    }
+    console.warn(`[M6 generateAiEvaluation] no evaluation recorded: ${error.message}; credit ${outcome}`);
+    throw notKeptRefusal(outcome, error.message);
   }
 
   revalidateQuietly(EVALUATION_PATH);

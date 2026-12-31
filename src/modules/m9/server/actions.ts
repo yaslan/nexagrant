@@ -3,7 +3,14 @@
 import { withTenant } from '@/lib/db';
 import { requireTenantAction } from '@/lib/tenant';
 import { assertModuleAccess } from '@/lib/modules/access';
-import { generateCompletion, lockTenantCredits, refundUndeliveredCall, settleAiReservation } from '@/lib/llm';
+import {
+  generateCompletion,
+  lockTenantCredits,
+  refundUndeliveredCall,
+  refundUndeliveredCallOutcome,
+  settleAiReservation,
+} from '@/lib/llm';
+import { AiOutputSaveUnconfirmedError } from '@/lib/ai-refund-note';
 import { separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
 import { revalidatePath } from 'next/cache';
@@ -163,6 +170,9 @@ export async function generateMeetingBrief({
       briefContent = templateBrief({ partnerName, callTopic });
     }
 
+    // NG-698 review B-1: the id of the brief this transaction wrote, known even if its COMMIT
+    // acknowledgement is lost afterwards (the settle row then exists too).
+    const committed: { id?: string } = {};
     try {
       // NG-678: the column is globally unique, so the stored value carries the
       // tenant (see interaction-key.ts). Rows written before that are matched on
@@ -181,6 +191,7 @@ export async function generateMeetingBrief({
 
         // Runs after the brief's own write, so the credit lock is held only until commit.
         const settle = async (row: MeetingBriefRow) => {
+          committed.id = row.id;
           if (openReservation) {
             await lockTenantCredits(tx, tenantId);
             await settleAiReservation(tx, { tenantId, module: call.module, refId: openReservation });
@@ -234,7 +245,19 @@ export async function generateMeetingBrief({
       console.warn('[M9 generateMeetingBrief] DB write failed:', errorMessage(e));
       // Awaited inside the shared run: a request that joined it gets the same answer, and the credit
       // is back before the user can try again.
-      const creditReturned = openReservation ? await refundUndeliveredCall(call, openReservation) : false;
+      const refund = openReservation ? await refundUndeliveredCallOutcome(call, openReservation) : 'none';
+      if (refund === 'already-settled') {
+        // NG-698 review B-1: the brief COMMITTED and only the acknowledgement was lost. Answering "not
+        // persisted" would invite a second brief and a second charge; answer with the saved brief.
+        const id = committed.id;
+        const row = id
+          ? await withTenant<MeetingBriefRow | null>(tenantId, (tx) => tx.meetingBrief.findFirst({ where: { id, tenantId } })).catch(() => null)
+          : null;
+        if (!row) throw new AiOutputSaveUnconfirmedError('brief committed but could not be read back');
+        const savedBrief = { ...row, interactionId: displayInteractionKey(row.interactionId, tenantId) };
+        return { success: true as const, brief: savedBrief, aiGenerated };
+      }
+      const creditReturned = refund === 'refunded';
       return { success: false as const, brief: null, error: 'BRIEF_NOT_PERSISTED' as const, creditReturned };
     }
   })();
