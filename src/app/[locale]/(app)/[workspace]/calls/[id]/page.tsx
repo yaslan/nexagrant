@@ -6,7 +6,6 @@ import { prisma, withTenant } from '@/lib/db';
 import type { SediaTopic } from '@/lib/adapters/sedia';
 import { resolveTopicByCode } from '@/lib/calls/resolve-topic';
 import { CALL_STATUS_BADGE_CLASS, effectiveTopicStatus, type TopicStatusCode } from '@/lib/call-display';
-import { pickNextDeadline } from '@/lib/call-deadline-stages';
 import { formatMinorWhole } from '@/lib/money';
 import { requireTenantPage } from '@/lib/tenant';
 import { checkModuleAccess } from '@/lib/modules/access';
@@ -162,9 +161,8 @@ export default async function CallDetailsPage({
       const matched = liveTopic;
 
       if (matched) {
-        // A live record has no stored next deadline: the same rule as the stored row (NG-641), with
-        // every round counted as possibly open (`multipleCutOff` true), so only a fully passed call reads CLOSED.
-        const liveNextDeadlineAt = pickNextDeadline(matched.deadlines ?? [], true, now);
+        // The adapter already picked the next deadline with the call's own multiple cut-off flag
+        // (NG-641, `pickNextDeadline` in the SEDIA normaliser): use it as-is, never recompute it here.
         call = {
           id: matched.identifier,
           title: matched.title,
@@ -172,7 +170,7 @@ export default async function CallDetailsPage({
           status: effectiveTopicStatus(
             {
               status: matched.status,
-              nextDeadlineAt: liveNextDeadlineAt ? new Date(liveNextDeadlineAt) : null,
+              nextDeadlineAt: matched.nextDeadlineAt ? new Date(matched.nextDeadlineAt) : null,
             },
             now,
           ),

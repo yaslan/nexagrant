@@ -25,9 +25,10 @@ export function effectiveTopicStatus(
 }
 
 /**
- * Status badge colours of the in-app call list and the call detail page (NG-683): one rule, green
- * for OPEN, blue for FORTHCOMING, grey for CLOSED. The detail chip takes the theme's text steps,
- * which reach 4.5:1 on their own tint (NG-13, tests/theme-token-contrast.test.ts).
+ * Status badge colours (NG-683): one table, two tones. The list uses `list` (translucent tint with
+ * the bright text); the call detail page uses `detail`, whose text steps reach 4.5:1 on their own
+ * tint (NG-13, tests/theme-token-contrast.test.ts). Both tones map the same status to the same hue:
+ * green for OPEN, blue for FORTHCOMING, grey for CLOSED.
  */
 export const CALL_STATUS_BADGE_CLASS: Record<TopicStatusCode, { list: string; detail: string }> = {
   OPEN: {

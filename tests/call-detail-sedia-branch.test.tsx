@@ -74,8 +74,10 @@ vi.mock('@/lib/modules/access', () => ({
   checkModuleAccess: vi.fn(async () => ({ allowed: true, status: 'ON', reason: 'OK' })),
   assertModuleAccess: vi.fn(async () => undefined),
 }));
+// The owner may view proposals and manage modules, so the button area (the add button or the closed
+// note) is rendered and the new cases can see it.
 vi.mock('@/lib/tenant', () => ({
-  requireTenantPage: async () => ({}),
+  requireTenantPage: async () => ({ role: 'TENANT_OWNER', tenantId: 'tenant-1' }),
 }));
 
 vi.mock('@/lib/workspaces', () => ({
@@ -89,7 +91,7 @@ vi.mock('@/lib/routes', () => ({
 }));
 
 vi.mock('@/app/[locale]/(app)/[workspace]/calls/[id]/add-button', () => ({
-  default: () => null,
+  default: () => React.createElement('button', { type: 'button', 'data-testid': 'add-to-pipeline' }, 'add'),
 }));
 
 vi.mock('@/app/[locale]/(app)/[workspace]/relationships/actions', () => ({
@@ -177,5 +179,52 @@ describe('call detail page, SEDIA branch with missing fields', () => {
     expect(screen.getByText('Research and Innovation Action')).toBeTruthy();
     expect(screen.getByText('Horizon Europe')).toBeTruthy();
     expect(screen.queryByText('Bilinmiyor')).toBeNull();
+  });
+});
+
+// NG-683 B-1: the live branch takes the next deadline from the adapter (`nextDeadlineAt`, computed
+// with the call's own multiple cut-off flag), never by recomputing it with a constant. The values
+// below are what `normalizeResult` writes: a single-stage pick is the first date (even when it has
+// passed), a multiple cut-off pick is the earliest round still ahead.
+const PAST_STAGE = { stage: 1, at: '2020-03-01T17:00:00.000Z', tz: 'Europe/Brussels' };
+const FUTURE_STAGE = { stage: 2, at: '2099-09-01T17:00:00.000Z', tz: 'Europe/Brussels' };
+
+describe('call detail page, SEDIA branch: next deadline from the adapter (NG-683 B-1)', () => {
+  test('a two-stage call whose first stage has passed reads CLOSED, with the closed note and no add button', async () => {
+    state.topic = sediaTopic({
+      status: 'OPEN',
+      deadlines: [PAST_STAGE, FUTURE_STAGE],
+      nextDeadlineAt: PAST_STAGE.at,
+    });
+
+    await renderDetail('tr');
+
+    expect(screen.getByTestId('call-status-badge').textContent).toBe('KAPANDI');
+    expect(screen.getByTestId('call-closed-note')).toBeTruthy();
+    expect(screen.queryByTestId('add-to-pipeline')).toBeNull();
+  });
+
+  test('a multiple cut-off call whose first round has passed stays OPEN while a later round is ahead', async () => {
+    state.topic = sediaTopic({
+      status: 'OPEN',
+      deadlines: [PAST_STAGE, FUTURE_STAGE],
+      nextDeadlineAt: FUTURE_STAGE.at,
+    });
+
+    await renderDetail('tr');
+
+    expect(screen.getByTestId('call-status-badge').textContent).toBe('AÇIK');
+    expect(screen.queryByTestId('call-closed-note')).toBeNull();
+    expect(screen.getByTestId('add-to-pipeline')).toBeTruthy();
+  });
+
+  test('an OPEN call without any deadline stays OPEN and offers the add button', async () => {
+    state.topic = sediaTopic({ status: 'OPEN', deadlines: [], nextDeadlineAt: null });
+
+    await renderDetail('tr');
+
+    expect(screen.getByTestId('call-status-badge').textContent).toBe('AÇIK');
+    expect(screen.queryByTestId('call-closed-note')).toBeNull();
+    expect(screen.getByTestId('add-to-pipeline')).toBeTruthy();
   });
 });
