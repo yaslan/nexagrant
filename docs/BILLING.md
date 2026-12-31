@@ -416,6 +416,17 @@ Checkout ile webhook arasındaki sözleşme tek dosyadadır: `src/lib/billing/st
 Aynı `Subscription.provider='iyzico'`; TL liste `src/lib/iyzico.ts`
 `TRY_PLAN_PRICES` içinde, kuruş cinsinden.
 
+**Bildirim satıra ne zaman yazılır (NG-699).** Satış bugün kapalıdır (`createIyzicoCheckout`'un
+çağıranı yok); kurallar açılmadan önce hazırdır:
+
+- Süren bir Stripe aboneliğinin, ücretsiz pilotun ve iç planın satırı ezilmez. Hiçbir şey yazılmaz;
+  `SystemAlert` (`STRIPE_PROTECTED`, `PILOT_PROTECTED`, `INTERNAL_PLAN_PROTECTED`) açılır, çünkü para alınmıştır.
+- Bir ödeme bir kez işlenir (`paymentId`); aynı ödeme başka referans koduyla gelirse sonuç `duplicate`.
+- Daha yeni `iyziEventTime`'lı bir bildirim işlendiyse eskisi plan ve kredi değiştirmez (`late`); ödeme
+  denetim kaydı ve fatura yine yazılır. `iyziEventTime` iyzico imzasının kapsamında değildir ve
+  gelmeyebilir; gelmezse sıra denetlenemez.
+- Açık kalan: satış açılmadan önce `iyziEventTime`'ın biçimi iyzico test ortamında doğrulanmalıdır.
+
 > ### ⚠️ Açık karar — `TRY-FX-1`: TL fiyatlarının kuru yok
 >
 > TL tutarlar, emekliye ayrılan EUR merdiveninden **elle yazılmış, tarihsiz,

@@ -7,6 +7,8 @@ import { resolvePlanId } from './billing/catalog';
 import { IYZICO_SOLD_TIER, priceLockOnActivation } from './billing/price-lock';
 import { publishedVersionIdFor } from './billing/plan-repository';
 import { createInvoiceForPayment } from './billing/invoice-writer';
+import { lockPilotRow } from './billing/pilot';
+import { stripeSyncBlocker, type StripeSyncBlock } from './billing/subscription-owner';
 import { recordAlert } from './observability/system-alert';
 
 /**
@@ -453,6 +455,10 @@ export function verifyIyzicoSignature(
 export type IyzicoWebhookOutcome =
   | 'synced'
   | 'duplicate'
+  /** A newer payment is already processed: recorded, but plan and credits stay (NG-699). */
+  | 'late'
+  /** Stripe, a pilot or an internal plan holds the row: nothing written, an operator is told. */
+  | 'row_protected'
   | 'payment_not_successful'
   | 'not_attributable'
   | 'unknown_tenant'
@@ -530,6 +536,25 @@ async function alertTenantUnresolved(
     // dedup for what is usually the same misconfiguration repeating.
     dedupeKey: `${reason}:${tenantId ?? 'none'}`,
   });
+}
+
+type RowBlock = StripeSyncBlock | 'STRIPE_PROTECTED';
+
+/** Why iyzico may not write the row, or `null`. A cancelled Stripe subscription is no obstacle. */
+function iyzicoRowBlocker(
+  row: { status: string; provider: string; providerSubId: string | null; trialEndsAt: Date | null } | null
+): RowBlock | null {
+  if (row?.provider === 'stripe' && row.providerSubId && row.status !== 'CANCELED') return 'STRIPE_PROTECTED';
+  return stripeSyncBlocker(row);
+}
+
+/**
+ * iyzico's event time in milliseconds, or `null`. It orders notifications and proves nothing: the
+ * signature does not cover it (`signNotification`).
+ */
+function notificationTime(notification: IyzicoNotification): number | null {
+  const time = Number(notification.iyziEventTime ?? NaN);
+  return Number.isFinite(time) && time > 0 ? time : null;
 }
 
 /**
@@ -646,7 +671,8 @@ export async function handleIyzicoWebhook(
   // (TASK-MTVU5DI4C96DB). Locally the app connects as `fabrika`
   // (SUPERUSER, BYPASSRLS), which is why this never failed in dev. `withTenant`
   // is the same fix TASK-MTVSBEO7VX6Y4 applied to the Stripe path.
-  return withTenant(tenantId, async (tx) => {
+  const eventTime = notificationTime(notification);
+  const result = await withTenant(tenantId, async (tx) => {
     // Serialise duplicate deliveries of the same event before reading. Unlike
     // the Stripe path before ADR-0003, this lock already closes the
     // concurrent-delivery race on its own: `pg_advisory_xact_lock` blocks a
@@ -660,10 +686,20 @@ export async function handleIyzicoWebhook(
     // fix, a guard that already holds.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(${advisoryLockKey(eventId)})`;
 
+    // The tenant's billing writers take turns (NG-699): a pilot grant, a Stripe event and another
+    // iyzico payment cannot land between the reads below and the writes that rest on them.
+    await lockPilotRow(tx, tenantId);
+
+    // One payment is processed once, whichever reference code iyzico reports it under. The payment
+    // line is written by a late notification too, so it is the one to look for.
     const alreadyProcessed = await tx.auditEvent.findFirst({
       where: {
-        type: 'subscription.updated',
-        data: { path: ['iyzicoEventId'], equals: eventId },
+        tenantId,
+        type: 'invoice.payment_succeeded',
+        OR: [
+          { data: { path: ['iyzicoEventId'], equals: eventId } },
+          { target: paymentId, data: { path: ['provider'], equals: 'iyzico' } },
+        ],
       },
     });
 
@@ -678,6 +714,77 @@ export async function handleIyzicoWebhook(
     }
 
     const existing = await tx.subscription.findUnique({ where: { tenantId } });
+    const block = iyzicoRowBlocker(existing);
+    if (block) return { block };
+
+    const recordPayment = async () => {
+      // The audit trail of the payment. It is not the invoice — it never was,
+      // despite what the comment here used to claim ("There is no Invoice table").
+      // `Invoice` has existed since TASK-MTRD9QBJ2G32E; this path simply never
+      // wrote to it, so every iyzico customer had an audit row and no document.
+      await tx.auditEvent.create({
+        data: {
+          tenantId,
+          type: 'invoice.payment_succeeded',
+          target: paymentId,
+          data: {
+            iyzicoEventId: eventId,
+            provider: 'iyzico',
+            amountMinor,
+            currency,
+            planId,
+            interval,
+          },
+        },
+      });
+
+      // The document itself. Shared with the Stripe path so the two providers
+      // cannot issue different invoices for the same kind of sale, and never
+      // allowed to fail the payment: a sale that went through stays recorded even
+      // when the buyer's fiscal identity is missing and no invoice can be issued.
+      // Runs on `tx`, so the invoice and the subscription commit together.
+      return createInvoiceForPayment(
+        tx,
+        {
+          tenantId,
+          paymentRef: paymentId,
+          amountMinor,
+          currency,
+          description: `${plan.name} (${interval === 'year' ? '1 yıl' : '1 ay'})`,
+          paidAt: new Date(),
+          provider: 'iyzico',
+        }
+        // No third argument: the VAT rate is no longer a server setting. It comes
+        // from the buyer's country inside the writer (boss decision 2026-09-08).
+      );
+    };
+
+    // A notification older than one already processed is about an earlier sale: the money is put on
+    // record, the plan and the credits stay as the newer one left them.
+    const newer =
+      eventTime !== null &&
+      (await tx.auditEvent.findFirst({
+        where: {
+          tenantId,
+          type: 'subscription.updated',
+          data: { path: ['iyziEventTime'], gt: eventTime },
+        },
+        select: { id: true },
+      }));
+    if (newer) {
+      const invoice = await recordPayment();
+      return {
+        success: true,
+        outcome: 'late' as const,
+        invoiceNumber: invoice.status === 'skipped' ? null : invoice.number,
+        tenantId,
+        planId,
+        amountMinor,
+        currency,
+        creditsGranted: 0,
+        message: `Event ${eventId} is older than one already processed; payment recorded, plan unchanged`,
+      };
+    }
 
     const currentPeriodEnd = new Date(
       Date.now() + SUBSCRIPTION_PERIOD_DAYS[interval] * 24 * 60 * 60 * 1000
@@ -711,12 +818,6 @@ export async function handleIyzicoWebhook(
     const versionId = planChanged ? await publishedVersionIdFor(planId) : null;
     const versionColumn = versionId ? { planVersionId: versionId } : {};
 
-    // TODO(TASK-MUMABL78X5JLX, review Ö-3): no free-pilot guard here yet. The
-    // Stripe path refuses to overwrite a `provider: 'pilot'` row
-    // (subscription-sync.ts: `lockPilotRow` + `isPilotSubscription` inside the
-    // write transaction). Unreachable today — `createIyzicoCheckout` has no
-    // caller and is the only source of a conversationId — but the day iyzico
-    // checkout opens, add the same guard before this upsert.
     await tx.subscription.upsert({
       where: { tenantId },
       create: {
@@ -786,6 +887,7 @@ export async function handleIyzicoWebhook(
         target: paymentId,
         data: {
           iyzicoEventId: eventId,
+          iyziEventTime: eventTime,
           provider: 'iyzico',
           planId,
           interval,
@@ -797,45 +899,7 @@ export async function handleIyzicoWebhook(
       },
     });
 
-    // The audit trail of the payment. It is not the invoice — it never was,
-    // despite what the comment here used to claim ("There is no Invoice table").
-    // `Invoice` has existed since TASK-MTRD9QBJ2G32E; this path simply never
-    // wrote to it, so every iyzico customer had an audit row and no document.
-    await tx.auditEvent.create({
-      data: {
-        tenantId,
-        type: 'invoice.payment_succeeded',
-        target: paymentId,
-        data: {
-          iyzicoEventId: eventId,
-          provider: 'iyzico',
-          amountMinor,
-          currency,
-          planId,
-          interval,
-        },
-      },
-    });
-
-    // The document itself. Shared with the Stripe path so the two providers
-    // cannot issue different invoices for the same kind of sale, and never
-    // allowed to fail the payment: a sale that went through stays recorded even
-    // when the buyer's fiscal identity is missing and no invoice can be issued.
-    // Runs on `tx`, so the invoice and the subscription commit together.
-    const invoice = await createInvoiceForPayment(
-      tx,
-      {
-        tenantId,
-        paymentRef: paymentId,
-        amountMinor,
-        currency,
-        description: `${plan.name} (${interval === 'year' ? '1 yıl' : '1 ay'})`,
-        paidAt: new Date(),
-        provider: 'iyzico',
-      }
-      // No third argument: the VAT rate is no longer a server setting. It comes
-      // from the buyer's country inside the writer (boss decision 2026-09-08).
-    );
+    const invoice = await recordPayment();
 
     return {
       success: true,
@@ -851,4 +915,23 @@ export async function handleIyzicoWebhook(
       message: `iyzico subscription ACTIVE for tenant ${tenantId} on plan ${planId}`,
     };
   });
+
+  if (!('block' in result)) return result;
+
+  // The customer paid and got nothing, so a person has to see it. After the transaction: the alert
+  // is written on its own connection.
+  await recordAlert({
+    level: 'error',
+    source: 'iyzico_webhook',
+    message: 'An iyzico payment arrived for a tenant whose plan iyzico does not own; not synced',
+    meta: { code: result.block, eventId, tenantId },
+    dedupeKey: `iyzico-row-protected:${paymentId}`,
+  });
+  return {
+    success: false,
+    outcome: 'row_protected',
+    tenantId,
+    planId,
+    message: `Subscription row is not iyzico's to write (${result.block})`,
+  };
 }
