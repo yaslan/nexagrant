@@ -236,6 +236,27 @@ describe('TASK-MTQURC2H4E0WF — brief generation never fails in silence', () =>
     consoleError.mockRestore();
   });
 
+  it.each([
+    [true, m9.generate.notSavedRefunded],
+    [false, m9.generate.notSaved],
+  ])('says the credit came back only when the server confirmed it (creditReturned: %s)', async (creditReturned, text) => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    generateMeetingBrief.mockResolvedValue({
+      success: false,
+      brief: null,
+      error: 'BRIEF_NOT_PERSISTED',
+      creditReturned,
+    });
+
+    renderClient();
+    fillName();
+    fireEvent.click(submit());
+
+    const band = await screen.findByTestId('m9-generate-error');
+    expect(band.textContent).toContain(text);
+    consoleError.mockRestore();
+  });
+
   it('keeps what the user typed and lets them retry from the band', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     generateMeetingBrief.mockRejectedValueOnce(new Error('network down'));

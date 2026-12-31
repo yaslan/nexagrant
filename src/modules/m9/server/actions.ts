@@ -3,7 +3,7 @@
 import { withTenant } from '@/lib/db';
 import { requireTenantAction } from '@/lib/tenant';
 import { assertModuleAccess } from '@/lib/modules/access';
-import { generateText } from '@/lib/llm';
+import { generateCompletion, lockTenantCredits, refundUndeliveredCall, settleAiReservation } from '@/lib/llm';
 import { separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
 import { revalidatePath } from 'next/cache';
@@ -30,7 +30,14 @@ type GenerateBriefResult =
   | {
       success: false;
       brief: null;
-      error: 'INVALID_INTERACTION_ID' | 'BRIEF_NOT_PERSISTED' | 'REQUEST_IN_PROGRESS';
+      error: 'INVALID_INTERACTION_ID' | 'REQUEST_IN_PROGRESS';
+    }
+  | {
+      success: false;
+      brief: null;
+      error: 'BRIEF_NOT_PERSISTED';
+      /** NG-692: true only when this attempt's credit was taken and is confirmed back. */
+      creditReturned: boolean;
     };
 
 /**
@@ -136,14 +143,14 @@ export async function generateMeetingBrief({
     // wrote must not be charged for or presented as one.
     let aiGenerated = true;
     let briefContent = '';
+    // NG-692: the credit is reserved before the model call and becomes a charge only in the
+    // transaction that saves the brief (settle); when the save fails it is refunded below.
+    const call = { tenantId, module: 'M9', purpose: 'meeting_brief' };
+    let openReservation: string | undefined;
     try {
-      briefContent = await generateText({
-        tenantId,
-        userId,
-        module: 'M9',
-        purpose: 'meeting_brief',
-        ...request,
-      });
+      const completion = await generateCompletion({ ...call, userId, settleByCaller: true, ...request });
+      briefContent = completion.text;
+      openReservation = completion.openReservation;
     } catch (e) {
       console.warn('[M9 generateMeetingBrief] LLM call fallback:', errorMessage(e));
       aiGenerated = false;
@@ -166,8 +173,17 @@ export async function generateMeetingBrief({
             select: { id: true },
           }));
 
+        // Runs after the brief's own write, so the credit lock is held only until commit.
+        const settle = async (row: MeetingBriefRow) => {
+          if (openReservation) {
+            await lockTenantCredits(tx, tenantId);
+            await settleAiReservation(tx, { tenantId, module: call.module, refId: openReservation });
+          }
+          return row;
+        };
+
         if (existing) {
-          return tx.meetingBrief.update({
+          return settle(await tx.meetingBrief.update({
             where: { id: existing.id },
             data: {
               content: briefContent,
@@ -176,10 +192,10 @@ export async function generateMeetingBrief({
               meetingScheduledTz,
               ...(opportunityId !== undefined ? { opportunityId } : {}),
             },
-          });
+          }));
         }
 
-        return tx.meetingBrief.create({
+        return settle(await tx.meetingBrief.create({
           data: {
             tenantId,
             interactionId: storedKey,
@@ -189,7 +205,7 @@ export async function generateMeetingBrief({
             meetingScheduledTz,
             opportunityId: opportunityId ?? null,
           },
-        });
+        }));
       });
 
       try {
@@ -210,7 +226,10 @@ export async function generateMeetingBrief({
       return { success: true as const, brief, aiGenerated };
     } catch (e) {
       console.warn('[M9 generateMeetingBrief] DB write failed:', errorMessage(e));
-      return { success: false as const, brief: null, error: 'BRIEF_NOT_PERSISTED' as const };
+      // Awaited inside the shared run: a request that joined it gets the same answer, and the credit
+      // is back before the user can try again.
+      const creditReturned = openReservation ? await refundUndeliveredCall(call, openReservation) : false;
+      return { success: false as const, brief: null, error: 'BRIEF_NOT_PERSISTED' as const, creditReturned };
     }
   })();
   briefsInFlight.set(flightKey, { fingerprint, run });

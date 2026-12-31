@@ -256,7 +256,9 @@ export function MeetingBriefsClient({
         // brief was written but the DB row was not persisted. Reporting it as a
         // failure is the honest reading — there is no brief on the screen.
         console.error('[M9] generateMeetingBrief returned no brief:', res);
-        setGenerateError(t('generate.notSaved'));
+        // NG-692: the credit is mentioned only when the server confirmed its refund.
+        const refunded = !res.success && res.error === 'BRIEF_NOT_PERSISTED' && res.creditReturned;
+        setGenerateError(t(refunded ? 'generate.notSavedRefunded' : 'generate.notSaved'));
         return;
       }
 

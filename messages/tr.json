@@ -2455,6 +2455,7 @@
       "partnerRequired": "Brief oluşturmak için önce görüşülecek ortak ya da kurum adını yazın.",
       "failed": "Brief oluşturulamadı. Girdikleriniz formda duruyor — bağlantınızı kontrol edip yeniden deneyin. Sorun sürerse yöneticinize bildirin.",
       "notSaved": "Brief hazırlandı ama kaydedilemedi, bu yüzden listeye eklenmedi. Girdikleriniz formda duruyor — yeniden deneyin.",
+      "notSavedRefunded": "Brief hazırlandı ama kaydedilemedi, bu yüzden listeye eklenmedi. Harcanan kredi iade edildi. Girdikleriniz formda duruyor — yeniden deneyin.",
       "inProgress": "Bu toplantı için brief zaten hazırlanıyor. Bitmesini bekleyip yeniden deneyin.",
       "retry": "Yeniden dene",
       "generating": "AI Brief Hazırlanıyor...",

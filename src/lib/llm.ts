@@ -117,6 +117,11 @@ export interface LlmCompletion {
    * for a whole one. `null` when the provider sent none.
    */
   stopReason: string | null;
+  /**
+   * NG-692: refId of the reservation left open for a `settleByCaller` caller. The caller closes it:
+   * {@link settleAiReservation} with its own save, or {@link refundUndeliveredCall} when the save fails.
+   */
+  openReservation?: string;
 }
 
 /** What a generation amounted to, read from the provider's stop reason. */
@@ -224,6 +229,13 @@ export type LlmGenerateOptions = {
    * marker the ai-reservation-orphans job reads. A call that reserves itself marks its own refId.
    */
   reservationRefId?: string;
+  /**
+   * NG-692: the answer is delivered only once the caller has saved it. The price is reserved and the
+   * usage row is written as usual, but the reservation is not settled here; its refId comes back as
+   * `openReservation` and the caller MUST settle or refund it. One that is never closed (the process
+   * died) is an open reservation the reconciler (ai-reservation-reconcile.ts) can refund.
+   */
+  settleByCaller?: boolean;
 } & (
   | { prompt: string; system?: string; messages?: never }
   | { messages: LlmMessage[]; prompt?: never; system?: never }
@@ -645,6 +657,23 @@ export async function creditBalanceIn(tx: Prisma.TransactionClient, tenantId: st
 }
 
 /**
+ * NG-692: credits the tenant's AI actions used since `since`: the debits minus the refunds. A refunded
+ * action delivered nothing, so a screen that counts the debits alone shows it as spent. Never negative:
+ * a refund can fall in a later window than its debit.
+ */
+export async function creditsUsedSince(tx: Prisma.TransactionClient, tenantId: string, since: Date): Promise<number> {
+  const result = await tx.creditLedger.aggregate({
+    where: {
+      tenantId,
+      createdAt: { gte: since },
+      OR: [{ reason: { startsWith: 'usage' } }, { reason: { startsWith: 'refund:' } }],
+    },
+    _sum: { delta: true },
+  });
+  return Math.max(0, -(result._sum.delta || 0));
+}
+
+/**
  * Reserves one AI action's price before its model calls (FO-274): one `CreditLedger` debit,
  * the same reason (`usage:<module>`) and price a delivered call is deducted at. Returns `false`, writing nothing, when the
  * balance does not cover it. Call with the tenant lock held ({@link lockTenantCredits}).
@@ -869,8 +898,11 @@ async function alertCutCall(
   }
 }
 
+/** The part of a call its refund needs. */
+type RefundableCall = Pick<LlmGenerateOptions, 'tenantId' | 'module' | 'purpose'>;
+
 /** Gives back a reservation whose call delivered nothing (FO-288). Idempotent, see {@link releaseAiReservation}. */
-async function releaseCallCredits(options: LlmGenerateOptions, refId: string): Promise<void> {
+async function releaseCallCredits(options: RefundableCall, refId: string): Promise<void> {
   await withTenant(options.tenantId, async (tx) => {
     await lockTenantCredits(tx, options.tenantId);
     await releaseAiReservation(tx, { tenantId: options.tenantId, module: options.module, refId });
@@ -887,13 +919,17 @@ const REFUND_RETRY_BASE_MS = 200;
  * bookkeeping fault. A refund that still fails leaves the debit standing; that is logged and
  * recorded as an `error` SystemAlert (`llm-refund`, deduplicated per reservation) so an
  * operator can reconcile it. The alert carries no tenant id: SystemAlert is outside RLS.
+ * Returns what `release` returned, or `false` when every attempt failed.
  */
-async function refundOrAlert(options: LlmGenerateOptions, refId: string): Promise<void> {
+async function refundOrAlert(
+  options: RefundableCall,
+  refId: string,
+  release: () => Promise<boolean> = () => releaseCallCredits(options, refId).then(() => true),
+): Promise<boolean> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= REFUND_ATTEMPTS; attempt++) {
     try {
-      await releaseCallCredits(options, refId);
-      return;
+      return await release();
     } catch (e) {
       lastError = e;
       if (attempt < REFUND_ATTEMPTS) {
@@ -919,6 +955,31 @@ async function refundOrAlert(options: LlmGenerateOptions, refId: string): Promis
   } catch {
     // Best-effort: an alert that cannot be written must not replace the caller's outcome.
   }
+  return false;
+}
+
+/**
+ * NG-692: refunds a `settleByCaller` call whose result the caller could not save. Returns whether the
+ * credit is back. Never throws; a refund that keeps failing is alerted like any other
+ * ({@link refundOrAlert}) and leaves the reservation open for the reconciler.
+ *
+ * A settled reservation is not refunded: the save transaction can report an error although it was
+ * committed (connection lost at COMMIT), and then the result exists and the charge stands. The check
+ * and the refund share the tenant lock, so a repeated or concurrent call cannot refund twice.
+ */
+export async function refundUndeliveredCall(call: RefundableCall, refId: string): Promise<boolean> {
+  return refundOrAlert(call, refId, () =>
+    withTenant(call.tenantId, async (tx) => {
+      await lockTenantCredits(tx, call.tenantId);
+      const settled = await tx.creditLedger.findFirst({
+        where: { tenantId: call.tenantId, refId, reason: `settle:${call.module}` },
+        select: { id: true },
+      });
+      if (settled) return false;
+      await releaseAiReservation(tx, { tenantId: call.tenantId, module: call.module, refId });
+      return true;
+    })
+  );
 }
 
 /**
@@ -1043,7 +1104,8 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
       // its usage row. Without the `settle:<module>` marker the reconciler (ai-reservation-reconcile.ts)
       // reads a delivered call as a crashed one and refunds it. The tenant lock is taken first, as
       // settleAiReservation requires, so a concurrent reconcile refund cannot interleave.
-      if (reservation && credits > 0) {
+      // NG-692: a `settleByCaller` call is settled by the caller instead, together with its saved result.
+      if (reservation && credits > 0 && !options.settleByCaller) {
         await lockTenantCredits(tx, options.tenantId);
         await settleAiReservation(tx, { tenantId: options.tenantId, module: options.module, refId: reservation });
       }
@@ -1117,7 +1179,11 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
     throw outcome === 'truncated' ? new LlmTruncatedError(detail) : new LlmRefusalError(detail, refusalCategory ?? null);
   }
 
-  return { ...result, credits };
+  return {
+    ...result,
+    credits,
+    ...(options.settleByCaller && reservation && credits > 0 ? { openReservation: reservation } : {}),
+  };
 }
 
 /**

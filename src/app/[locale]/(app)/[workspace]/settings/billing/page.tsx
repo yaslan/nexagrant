@@ -1,5 +1,6 @@
 import React from 'react';
 import { withTenant } from '@/lib/db';
+import { creditsUsedSince } from '@/lib/llm';
 import { requireTenantPageRole } from '@/lib/page-role';
 import { getEntitlements } from '@/lib/billing';
 import { seatMembershipWhere } from '@/lib/billing/seat-limit';
@@ -157,23 +158,16 @@ export default async function BillingSettingsPage({
       const now = new Date();
       const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
 
-      const [memberCount, workspaceCount, creditUsage] = await Promise.all([
+      const [memberCount, workspaceCount, creditsUsedThisMonth] = await Promise.all([
         tx.membership.count({ where: seatMembershipWhere(tenantId) }),
         tx.workspace.count({ where: { tenantId } }),
-        tx.creditLedger.aggregate({
-          where: {
-            tenantId,
-            createdAt: { gte: monthStart },
-            reason: { startsWith: 'usage' },
-          },
-          _sum: { delta: true },
-        }),
+        creditsUsedSince(tx, tenantId, monthStart),
       ]);
 
       return {
         memberCount,
         workspaceCount,
-        creditsUsedThisMonth: Math.abs(creditUsage._sum.delta || 0),
+        creditsUsedThisMonth,
       };
     });
 

@@ -95,10 +95,10 @@ vi.mock('../../src/lib/db', () => ({
 }));
 
 vi.mock('../../src/lib/llm', () => ({
-  generateText: vi.fn().mockResolvedValue(`### 1. Partner Background & EU Track Record
+  generateCompletion: vi.fn().mockResolvedValue({ text: `### 1. Partner Background & EU Track Record
 - Mock partner background output.
 ### 4. 3 Strategic Questions to Ask in Meeting
-1. Strategic Question 1`),
+1. Strategic Question 1` }),
 }));
 
 describe('M9 Meeting Briefs Module', () => {
@@ -200,7 +200,7 @@ describe('M9 Meeting Briefs Module', () => {
 
   /**
    * The gate that TASK-MTQW8188AWOAT added. A closed module has to refuse *before*
-   * `generateText`, which writes AiUsageLog and debits CreditLedger the moment it is
+   * `generateCompletion`, which writes AiUsageLog and debits CreditLedger the moment it is
    * reached — and this action debits a credit even when the LLM call fails, so a late
    * check would have charged the tenant for a module it cannot use.
    */
