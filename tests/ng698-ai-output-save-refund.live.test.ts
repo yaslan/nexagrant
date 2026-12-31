@@ -30,6 +30,11 @@ const state = vi.hoisted(() => ({
   fault: '' as string,
   /** Every write that refunds a reservation is refused: the refund cannot be verified. */
   refundFault: false,
+  /** Refund writes are numbered from 0 in a case; from this number on they are refused (-1: none refused). */
+  refundFaultFrom: -1,
+  refundWrites: 0,
+  /** The next transaction that touches this `model.method` runs to its end, then is rolled back (COMMIT refused). */
+  commitRefused: '' as string,
   /**
    * COMMIT acknowledgement lost: the first transaction that touches this `model.method` commits,
    * and the caller gets an error anyway (the connection dropped before the answer came back).
@@ -75,8 +80,12 @@ vi.mock('@/lib/db', async (importOriginal) => {
               touched.add(key);
               if (state.fault === key) throw new Error(`test: database refused ${key}`);
               const data = (args[0] as { data?: { reason?: unknown } } | undefined)?.data;
-              if (key === 'creditLedger.create' && state.refundFault && String(data?.reason).startsWith('refund:')) {
-                throw new Error('test: database refused the refund write');
+              if (key === 'creditLedger.create' && String(data?.reason).startsWith('refund:')) {
+                const index = state.refundWrites;
+                state.refundWrites += 1;
+                if (state.refundFault || (state.refundFaultFrom >= 0 && index >= state.refundFaultFrom)) {
+                  throw new Error('test: database refused the refund write');
+                }
               }
               if (key === 'creditLedger.findFirst' && state.refundCheckFault) {
                 throw new Error('test: database refused the refund check');
@@ -91,7 +100,15 @@ vi.mock('@/lib/db', async (importOriginal) => {
     ...actual,
     withTenant: async (tenantId: string, cb: Callback) => {
       const touched = new Set<string>();
-      const result = await actual.withTenantOn(state.rls!, tenantId, (tx) => cb(faulty(tx, touched)));
+      const result = await actual.withTenantOn(state.rls!, tenantId, async (tx) => {
+        const value = await cb(faulty(tx, touched));
+        if (state.commitRefused && touched.has(state.commitRefused)) {
+          // Thrown inside the transaction: it rolls back, so nothing committed; the caller sees a plain failure.
+          state.commitRefused = '';
+          throw new Error('test: COMMIT refused, the transaction rolled back');
+        }
+        return value;
+      });
       if (state.ackLost && touched.has(state.ackLost)) {
         state.ackLost = '';
         if (state.faultAfterAckLost) state.fault = state.faultAfterAckLost;
@@ -239,6 +256,9 @@ describe('an AI answer that is not kept costs no credit (NG-698)', () => {
     state.faultAfterAckLost = '';
     state.refundCheckAfterAckLost = false;
     state.refundCheckFault = false;
+    state.refundFaultFrom = -1;
+    state.refundWrites = 0;
+    state.commitRefused = '';
     const key = `${RUN}-${tenants.length}`;
     const tenant = await admin!.tenant.create({
       data: { name: key, slug: key, country: 'TR', kind: 'ORGANIZATION' },
@@ -638,5 +658,68 @@ describe('an AI answer that is not kept costs no credit (NG-698)', () => {
     expect(result).toMatchObject({ ok: false });
     expect(state.requests).toBe(2);
     expect(after.balance).toBe(GRANT);
+  });
+
+  // ── NG-698 K-1: a template brief holds no reservation, so its COMMIT acknowledgement loss is answered
+  // from the database: the saved values mean saved; old values or no row mean rolled back.
+
+  test('M9 template brief: COMMIT acknowledgement lost after the new row was saved: the saved brief is returned; no credit moves', async () => {
+    state.answer = '';
+    state.ackLost = 'meetingBrief.create';
+    const result = await generateMeetingBrief({ interactionId: 'ng698-tpl-new', partnerName: 'Partner', callTopic: 'topic' });
+    const after = await ledger('M9 template, ack lost, new row');
+    const rows = await admin!.meetingBrief.count({ where: { tenantId: state.tenantId } });
+    expect(result).toMatchObject({ success: true, aiGenerated: false });
+    expect(rows).toBe(1);
+    expect(after.balance).toBe(GRANT);
+  });
+
+  test('M9 template brief over an existing brief: COMMIT acknowledgement lost after the update: the new values are returned', async () => {
+    expect(await generateMeetingBrief({ interactionId: 'ng698-tpl-upd', partnerName: 'Partner', callTopic: 'topic' })).toMatchObject({ success: true });
+    state.answer = '';
+    state.ackLost = 'meetingBrief.update';
+    const result = await generateMeetingBrief({ interactionId: 'ng698-tpl-upd', partnerName: 'Partner 2', callTopic: 'topic' });
+    const after = await ledger('M9 template update, ack lost');
+    const rows = await admin!.meetingBrief.findMany({ where: { tenantId: state.tenantId }, select: { partnerName: true } });
+    expect(result).toMatchObject({ success: true, aiGenerated: false, brief: { partnerName: 'Partner 2' } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.partnerName).toBe('Partner 2');
+    expect(after.balance).toBe(GRANT - 1);
+  });
+
+  test('M9 template brief over an existing brief: the update is rolled back: BRIEF_NOT_PERSISTED and the old row stays', async () => {
+    expect(await generateMeetingBrief({ interactionId: 'ng698-tpl-back', partnerName: 'Partner', callTopic: 'topic' })).toMatchObject({ success: true });
+    state.answer = '';
+    state.fault = 'meetingBrief.update';
+    const result = await generateMeetingBrief({ interactionId: 'ng698-tpl-back', partnerName: 'Partner 2', callTopic: 'topic' });
+    const row = await admin!.meetingBrief.findFirstOrThrow({ where: { tenantId: state.tenantId }, select: { partnerName: true, content: true } });
+    expect(result).toMatchObject({ success: false, error: 'BRIEF_NOT_PERSISTED' });
+    expect(row.partnerName).toBe('Partner');
+    expect(row.content).toBe('### generated text');
+  });
+
+  test('M9 template brief: COMMIT acknowledgement lost and the saved brief cannot be read back: unconfirmed, one brief', async () => {
+    state.answer = '';
+    state.ackLost = 'meetingBrief.create';
+    state.faultAfterAckLost = 'meetingBrief.findFirst';
+    expect(await digestOf(() => generateMeetingBrief({ interactionId: 'ng698-tpl-unread', partnerName: 'Partner', callTopic: 'topic' }))).toBe('AI_OUTPUT_SAVE_UNCONFIRMED');
+    const briefs = await admin!.meetingBrief.count({ where: { tenantId: state.tenantId } });
+    expect(briefs).toBe(1);
+  });
+
+  // ── NG-698 K-2: a refunded reservation proves the transaction did not commit; the original error stands.
+
+  test('M2 concept note: COMMIT not acknowledged, one refund written and the other refused: not "unconfirmed"', async () => {
+    const oppId = await opportunity();
+    const templateId = await twoSectionTemplate();
+    state.commitRefused = 'conceptNote.create';
+    state.refundFaultFrom = 1;
+    const result = await generateConceptNoteDraft(oppId, templateId, {});
+    const notes = await admin!.conceptNote.count({ where: { tenantId: state.tenantId, opportunityId: oppId } });
+    const after = await ledger('M2 concept note commit refused, refunds split');
+    expect(result).toMatchObject({ ok: false });
+    expect((result as { digest?: string }).digest).not.toBe('AI_OUTPUT_SAVE_UNCONFIRMED');
+    expect(notes).toBe(0);
+    expect(after.balance).toBe(GRANT - 1);
   });
 });

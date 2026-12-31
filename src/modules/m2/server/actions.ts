@@ -362,15 +362,19 @@ async function draftConceptNote(
     // second draft (a second note and a second charge).
     let committed = false;
     let refundFailed = false;
+    let refunded = false;
     for (const refId of openReservations) {
       const refund = await refundUndeliveredCallOutcome(draftCall, refId);
       if (refund === 'already-settled') committed = true;
       if (refund === 'failed') refundFailed = true;
+      if (refund === 'refunded') refunded = true;
     }
     if (!committed) {
       // NG-698 2nd review: every write ran and the refund could not be checked, so the commit may have
       // been lost after the note was saved. Unconfirmed, not a plain failure that invites a second note.
-      if (savedNote.written && refundFailed) {
+      // NG-698 K-2: a reservation refunded here had no settle row, and the transaction settles all of
+      // them together, so it did not commit. Then the original error stands, never "unconfirmed".
+      if (savedNote.written && refundFailed && !refunded) {
         throw new AiOutputSaveUnconfirmedError('concept note written but its refund could not be verified');
       }
       throw e;

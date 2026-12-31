@@ -54,6 +54,22 @@ type GenerateBriefResult =
  */
 const briefsInFlight = new Map<string, { fingerprint: string; run: Promise<GenerateBriefResult> }>();
 
+/**
+ * NG-698 K-1: the brief this call wrote, read back by id (tenant-scoped). Null when there is no id or
+ * no row. A failing read is `AiOutputSaveUnconfirmedError`: the save may have committed and we cannot see it.
+ */
+async function readCommittedBrief(tenantId: string, id: string | undefined): Promise<MeetingBriefRow | null> {
+  if (!id) return null;
+  try {
+    return await withTenant<MeetingBriefRow | null>(tenantId, (tx) =>
+      tx.meetingBrief.findFirst({ where: { id, tenantId } }),
+    );
+  } catch (readErr) {
+    console.warn('[M9 generateMeetingBrief] read-back failed:', errorMessage(readErr));
+    throw new AiOutputSaveUnconfirmedError('brief written but could not be read back');
+  }
+}
+
 export async function generateMeetingBrief({
   interactionId,
   partnerName,
@@ -248,16 +264,33 @@ export async function generateMeetingBrief({
       // Awaited inside the shared run: a request that joined it gets the same answer, and the credit
       // is back before the user can try again.
       const refund = openReservation ? await refundUndeliveredCallOutcome(call, openReservation) : 'none';
+      // The answer for a brief that is in the database (shared by the reserved and the template path).
+      const answerSaved = (row: MeetingBriefRow) => ({
+        success: true as const,
+        brief: { ...row, interactionId: displayInteractionKey(row.interactionId, tenantId) },
+        aiGenerated,
+      });
+      // Update leaves an undefined field as it was, so only the fields this call sets are compared.
+      const holdsWrittenValues = (row: MeetingBriefRow) =>
+        row.content === briefContent &&
+        row.partnerName === partnerName &&
+        row.meetingScheduledTz === meetingScheduledTz &&
+        (meetingScheduledAt === undefined || row.meetingScheduledAt?.getTime() === meetingScheduledAt.getTime()) &&
+        (opportunityId === undefined || row.opportunityId === opportunityId);
       if (refund === 'already-settled') {
         // NG-698 review B-1: the brief COMMITTED and only the acknowledgement was lost. Answering "not
         // persisted" would invite a second brief and a second charge; answer with the saved brief.
-        const id = committed.id;
-        const row = id
-          ? await withTenant<MeetingBriefRow | null>(tenantId, (tx) => tx.meetingBrief.findFirst({ where: { id, tenantId } })).catch(() => null)
-          : null;
+        const row = await readCommittedBrief(tenantId, committed.id);
         if (!row) throw new AiOutputSaveUnconfirmedError('brief committed but could not be read back');
-        const savedBrief = { ...row, interactionId: displayInteractionKey(row.interactionId, tenantId) };
-        return { success: true as const, brief: savedBrief, aiGenerated };
+        return answerSaved(row);
+      }
+      if (refund === 'none' && committed.written) {
+        // NG-698 K-1: a template draft holds no reservation, so the refund check says nothing. The write
+        // ran and its COMMIT acknowledgement may have been lost: read the row back and compare the values
+        // this call wrote. Equal values: the brief is saved, answer with it. Old values or no row: it was
+        // rolled back, so "not persisted" stays true.
+        const row = await readCommittedBrief(tenantId, committed.id);
+        if (row && holdsWrittenValues(row)) return answerSaved(row);
       }
       if (refund === 'failed' && committed.written) {
         // NG-698 2nd review: the brief was written and its refund could not be verified, so the commit
