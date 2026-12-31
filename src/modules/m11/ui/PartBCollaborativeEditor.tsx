@@ -139,7 +139,11 @@ export function PartBCollaborativeEditor({
   const locale = useLocale();
   const tIdentity = useTranslations('UserIdentity');
   const tEditor = useTranslations('PartBEditor');
-  const currentUserId = sessionUser?.id || sessionUser?.email || '';
+  // The owner id the server stores is the session's user id (NG-694). Never fall back to the
+  // e-mail: a value the server does not hold would make this editor show a lock as "mine" or
+  // "someone else's" against a row it cannot match. Empty until the session answers, and the
+  // lock button, heartbeat and locked-state checks all wait on it.
+  const currentUserId = sessionUser?.id ?? '';
   const currentUserName = displayUserName(
     sessionUser?.name,
     sessionUser?.email,
@@ -226,13 +230,8 @@ export function PartBCollaborativeEditor({
     };
     const beat = async () => {
       try {
-        const live = await updatePresenceHeartbeat(
-          partId,
-          currentUserId,
-          currentUserName,
-          currentUserOrg,
-          activeSectionKey
-        );
+        // The server reads the editor's identity from the session; only the org label is sent.
+        const live = await updatePresenceHeartbeat(partId, currentUserOrg, activeSectionKey);
         if (cancelled) return;
         if (Array.isArray(live)) setPresenceList(live);
         // A successful beat means the module answers again: the notice goes away.
@@ -259,7 +258,7 @@ export function PartBCollaborativeEditor({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [partId, activeSectionKey, currentUserId, currentUserName, currentUserOrg]);
+  }, [partId, activeSectionKey, currentUserId, currentUserOrg]);
 
   const calculateWords = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
   const currentSectionWords = calculateWords(editorText);
@@ -276,8 +275,6 @@ export function PartBCollaborativeEditor({
         partId,
         activeSectionKey,
         editorText,
-        currentUserId,
-        currentUserName,
         currentUserOrg,
         isManual ? tEditor('summaryManual') : tEditor('summaryAutoBackground')
       );
@@ -312,7 +309,7 @@ export function PartBCollaborativeEditor({
     } finally {
       setIsSaving(false);
     }
-  }, [partId, activeSectionKey, editorText, currentUserId, currentUserName, currentUserOrg, currentSectionWords, errorText, tEditor]);
+  }, [partId, activeSectionKey, editorText, currentUserName, currentUserOrg, currentSectionWords, errorText, tEditor]);
 
   // Autosave only. The dirty indicator is derived above, so this effect no longer sets state
   // in its body — it just arms the 2.5s timer and disarms it on the next keystroke.
@@ -356,13 +353,7 @@ export function PartBCollaborativeEditor({
     setActionError(null);
     let res: Awaited<ReturnType<typeof acquireSectionLock>>;
     try {
-      res = await acquireSectionLock(
-        partId,
-        activeSectionKey,
-        currentUserId,
-        currentUserName,
-        currentUserOrg
-      );
+      res = await acquireSectionLock(partId, activeSectionKey, currentUserOrg);
     } catch (err) {
       console.error('Error acquiring section lock:', err);
       setActionError(errorText(err, null));
@@ -390,7 +381,7 @@ export function PartBCollaborativeEditor({
   const handleReleaseLock = async () => {
     setActionError(null);
     try {
-      await releaseSectionLock(partId, activeSectionKey, currentUserId);
+      await releaseSectionLock(partId, activeSectionKey);
     } catch (err) {
       console.error('Error releasing section lock:', err);
       setActionError(errorText(err, null));

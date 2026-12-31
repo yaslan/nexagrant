@@ -126,6 +126,7 @@ beforeEach(() => {
 const scope = (tenantId: string, workspaceIds: string[] = []): TenantScope => ({
   tenantId,
   userId: 'u-1',
+  displayName: 'Test Kullanici',
   role: 'TENANT_OWNER',
   workspaceIds,
   isPlatformAdmin: false,

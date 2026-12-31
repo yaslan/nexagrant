@@ -118,7 +118,9 @@ describe('PartBCollaborativeEditor section lock waits for the identity', () => {
     });
 
     expect(acquireSectionLock).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(acquireSectionLock).mock.calls[0]?.[2]).toBe('usr-42');
+    // NG-694: the owner is the server's session user. The browser sends no identity, only the
+    // section and the (empty) org label, so the call cannot name a different owner.
+    expect(vi.mocked(acquireSectionLock).mock.calls[0]).toEqual(['part-1', '1.1_objectives', '']);
     expect(screen.getByRole('button', { name: t.releaseLock })).toBeTruthy();
   });
 });

@@ -19,7 +19,7 @@ import {
   type SectionCommentItem,
   type SectionRevisionItem,
 } from '../../src/modules/m11/types';
-import { resetScope, setScope, FakeTenantScopeError } from '../helpers/tenant-scope-mock';
+import { DEFAULT_SCOPE, resetScope, setScope, FakeTenantScopeError } from '../helpers/tenant-scope-mock';
 
 /**
  * The fake transactional client records the `where` clause of every read and
@@ -213,28 +213,19 @@ describe('M11 Application Production & Collaborative Editing Module', () => {
   });
 
   test('acquireSectionLock acquires exclusive lock for active author', async () => {
-    const lockRes = await acquireSectionLock(
-      'part-111',
-      '1.1_objectives',
-      'usr-me',
-      'Dr. Mehmet Yılmaz',
-      'Fabrika Ar-Ge'
-    );
+    // The author is the session user (DEFAULT_SCOPE); the browser sends no identity (NG-694).
+    const lockRes = await acquireSectionLock('part-111', '1.1_objectives', 'Fabrika Ar-Ge');
     expect(lockRes.success).toBe(true);
 
-    // Another user tries to lock within 60s
-    const secondLock = await acquireSectionLock(
-      'part-111',
-      '1.1_objectives',
-      'usr-klaus',
-      'Prof. Klaus Müller',
-      'Fraunhofer Institute'
-    );
+    // Another session user tries to lock within 60s
+    setScope({ ...DEFAULT_SCOPE, userId: 'usr-klaus', displayName: 'Prof. Klaus Müller' });
+    const secondLock = await acquireSectionLock('part-111', '1.1_objectives', 'Fraunhofer Institute');
+    resetScope();
     expect(secondLock.success).toBe(false);
   });
 
   test('releaseSectionLock frees lock for other co-authors', async () => {
-    const unlockRes = await releaseSectionLock('part-111', '1.1_objectives', 'usr-me');
+    const unlockRes = await releaseSectionLock('part-111', '1.1_objectives');
     expect(unlockRes.success).toBe(true);
   });
 
@@ -243,8 +234,6 @@ describe('M11 Application Production & Collaborative Editing Module', () => {
       'part-111',
       '1.1_objectives',
       'Updated section 1.1 text with new SMART objectives and TRL 7 progression notes.',
-      'usr-me',
-      'Dr. Mehmet Yılmaz',
       'Fabrika Ar-Ge'
     );
     expect(updateRes.success).toBe(true);
@@ -274,8 +263,6 @@ describe('M11 Application Production & Collaborative Editing Module', () => {
       'part-111',
       '1.1_objectives',
       'Original section 1.1 text used as the restore target.',
-      'usr-me',
-      'Dr. Mehmet Yılmaz',
       'Fabrika Ar-Ge'
     );
 
@@ -289,8 +276,6 @@ describe('M11 Application Production & Collaborative Editing Module', () => {
       'part-111',
       '1.1_objectives',
       'Some text.',
-      'usr-me',
-      'Dr. Mehmet Yılmaz',
       'Fabrika Ar-Ge'
     );
 
@@ -302,14 +287,7 @@ describe('M11 Application Production & Collaborative Editing Module', () => {
     storedPart().tenantId = 'tenant-other';
     const before = JSON.stringify(storedPart().content);
 
-    await updateSectionContent(
-      'part-111',
-      '1.1_objectives',
-      'Injected text from a different workspace.',
-      'usr-attacker',
-      'Attacker',
-      'Elsewhere'
-    );
+    await updateSectionContent('part-111', '1.1_objectives', 'Injected text from a different workspace.', 'Elsewhere');
 
     // The action reports its own success flag, but nothing was persisted.
     expect(JSON.stringify(storedPart().content)).toBe(before);
@@ -323,17 +301,14 @@ describe('M11 Application Production & Collaborative Editing Module', () => {
     );
   });
 
-  test('updatePresenceHeartbeat registers active co-author session', async () => {
-    const presence = await updatePresenceHeartbeat(
-      'part-111',
-      'usr-sofia',
-      'Dr. Sofia Rossi',
-      'Politecnico di Milano',
-      '2.1_pathways'
-    );
+  test('updatePresenceHeartbeat registers the session user, not a client-sent id (NG-694)', async () => {
+    setScope({ ...DEFAULT_SCOPE, userId: 'usr-sofia', displayName: 'Dr. Sofia Rossi' });
+    const presence = await updatePresenceHeartbeat('part-111', 'Politecnico di Milano', '2.1_pathways');
+    resetScope();
     expect(presence.length).toBeGreaterThan(0);
     const sofia = presence.find((p) => p.userId === 'usr-sofia');
     expect(sofia).toBeDefined();
+    expect(sofia?.name).toBe('Dr. Sofia Rossi');
     expect(sofia?.activeSection).toBe('2.1_pathways');
   });
 

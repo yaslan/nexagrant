@@ -20,6 +20,7 @@ import { vi } from 'vitest';
 export interface FakeTenantScope {
   tenantId: string;
   userId: string;
+  displayName: string;
   role: string;
   workspaceIds: string[];
   isPlatformAdmin: boolean;
@@ -28,6 +29,7 @@ export interface FakeTenantScope {
 export const DEFAULT_SCOPE: FakeTenantScope = {
   tenantId: 'tenant-1',
   userId: 'user-1',
+  displayName: 'Test Kullanici',
   role: 'TENANT_OWNER',
   workspaceIds: [],
   isPlatformAdmin: false,

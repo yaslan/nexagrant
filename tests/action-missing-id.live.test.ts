@@ -274,14 +274,14 @@ const refused = (a: unknown) =>
     ('threw' in a || (a as { success?: unknown }).success === false || (a as { ok?: unknown }).ok === false));
 
 const CASES: Case[] = [
-  ['m11 acquireSectionLock', (id) => m11.acquireSectionLock(id, 'excellence', 'u', 'n', 'o'), refused],
-  ['m11 releaseSectionLock', (id) => m11.releaseSectionLock(id, 'excellence', 'u'), refused],
-  ['m11 updateSectionContent', (id) => m11.updateSectionContent(id, 'excellence', 'overwritten', 'u', 'n', 'o'), refused],
+  ['m11 acquireSectionLock', (id) => m11.acquireSectionLock(id, 'excellence', 'o'), refused],
+  ['m11 releaseSectionLock', (id) => m11.releaseSectionLock(id, 'excellence'), refused],
+  ['m11 updateSectionContent', (id) => m11.updateSectionContent(id, 'excellence', 'overwritten', 'o'), refused],
   ['m11 resolveSectionComment', (id) => m11.resolveSectionComment(id, 'excellence', 'c'), refused],
   ['m11 restoreSectionRevision', (id) => m11.restoreSectionRevision(id, 'excellence', 'r'), refused],
   // These answer with a default rather than a refusal; the snapshot is what counts.
   ['m11 addSectionComment', (id) => m11.addSectionComment(id, 'excellence', 'n', 'o', 'hi'), () => true],
-  ['m11 updatePresenceHeartbeat', (id) => m11.updatePresenceHeartbeat(id, 'u', 'n', 'o', 'excellence'), () => true],
+  ['m11 updatePresenceHeartbeat', (id) => m11.updatePresenceHeartbeat(id, 'o', 'excellence'), () => true],
   ['m11 addBudgetLine', (id) => m11.addBudgetLine(id, 'P', 1), refused],
   ['m11 addWorkPackage', (id) => m11.addWorkPackage(id, { code: 'WP9', title: 't', leadPartner: 'p', startMonth: 1, endMonth: 2 }), refused],
   ['m11 issuePartnerPortalLink', (id) => issuePartnerPortalLink(id), refused],
@@ -354,7 +354,7 @@ describe('the same paths still write one row when given a real id', () => {
   test('m11, m2, m10, evidence, pipeline, relationships each change exactly the addressed row', async () => {
     const t = requireId(tenantId, 'tenantId');
     const [part1, part2] = ids.part as [string, string];
-    await m11.updateSectionContent(part1, 'excellence', 'written', 'u', 'n', 'o');
+    await m11.updateSectionContent(part1, 'excellence', 'written', 'o');
     const parts = await admin!.applicationPart.findMany({ where: { tenantId: t, part: 'PART_B' }, orderBy: { id: 'asc' } });
     const texts = parts.map((p) => (p.content as { sections: { content: string }[] }).sections[0]!.content);
     expect(texts.filter((x) => x === 'written')).toHaveLength(1);

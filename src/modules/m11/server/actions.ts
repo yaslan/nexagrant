@@ -159,15 +159,20 @@ export async function getPartBData(partId: string) {
   };
 }
 
-export async function acquireSectionLock(
-  partId: string,
-  sectionKey: string,
-  userId: string,
-  authorName: string,
-  authorOrg: string
-) {
-  const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
+/**
+ * Who is editing, as the server knows it. Every lock, save and presence row written by this
+ * module is attributed here, never to a value the browser sent (NG-694, NG-686): a request
+ * from a session without a user id is refused by `requireTenantAction` (`TenantScopeError`).
+ * The display name comes from the same session; the browser's copy is not trusted.
+ */
+async function requireSectionEditor() {
+  const scope = await requireTenantAction({ can: 'edit_proposal' });
   await assertModuleWrite('M11');
+  return { tenantId: scope.tenantId, userId: scope.userId, authorName: scope.displayName };
+}
+
+export async function acquireSectionLock(partId: string, sectionKey: string, authorOrg: string) {
+  const { tenantId, userId, authorName } = await requireSectionEditor();
   if (!isPresentId(partId)) return { success: false };
   const now = new Date().toISOString();
 
@@ -176,7 +181,7 @@ export async function acquireSectionLock(
     if (part) {
       const content = readPartContent(part.content);
       const sections: PartBSectionItem[] = content.sections || [...DEFAULT_PART_B_SECTIONS];
-      
+
       const targetSec = sections.find((s) => s.key === sectionKey);
       if (targetSec) {
         // If locked by someone else within last 60 seconds, check lock
@@ -207,9 +212,8 @@ export async function acquireSectionLock(
   return { success: true, lockedAt: now };
 }
 
-export async function releaseSectionLock(partId: string, sectionKey: string, userId: string) {
-  const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
-  await assertModuleWrite('M11');
+export async function releaseSectionLock(partId: string, sectionKey: string) {
+  const { tenantId, userId } = await requireSectionEditor();
   if (!isPresentId(partId)) return { success: false };
 
   try {
@@ -238,13 +242,10 @@ export async function updateSectionContent(
   partId: string,
   sectionKey: string,
   newContent: string,
-  userId: string,
-  authorName: string,
   authorOrg: string,
   changeSummary?: string
 ) {
-  const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
-  await assertModuleWrite('M11');
+  const { tenantId, userId, authorName } = await requireSectionEditor();
   if (!isPresentId(partId)) return { success: false };
   const now = new Date().toISOString();
   const wordCount = newContent.trim().split(/\s+/).filter(Boolean).length;
@@ -386,13 +387,15 @@ export async function restoreSectionRevision(partId: string, sectionKey: string,
   return { success: false };
 }
 
-export async function updatePresenceHeartbeat(
-  partId: string,
-  userId: string,
-  authorName: string,
-  authorOrg: string,
-  activeSection: string
-) {
+export async function updatePresenceHeartbeat(partId: string, authorOrg: string, activeSection: string) {
+  // Not `readOnly`: the heartbeat writes the part's whole `content` back
+  // (`savePartContent`), so an expired pilot is refused before the read. The
+  // editor stops beating on that refusal (TASK-MUN4H2RL79D8B, N-2). The same
+  // write needs `edit_proposal` (TASK-MUN80UOUPB2A4); a role without it is
+  // refused too, and the editor stops on that as well.
+  const { tenantId, userId, displayName: authorName } = await requireTenantAction({ can: 'edit_proposal' });
+  await assertModuleWrite('M11');
+
   const colors = ['#3B82F6', '#10B981', '#8B5CF6', '#F59E0B', '#EC4899', '#06B6D4'];
   const hash = Math.abs(authorName.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0));
   const userColor = colors[hash % colors.length] || '#3B82F6';
@@ -405,14 +408,6 @@ export async function updatePresenceHeartbeat(
     activeSection,
     lastSeenAt: new Date().toISOString(),
   };
-
-  // Not `readOnly`: the heartbeat writes the part's whole `content` back
-  // (`savePartContent`), so an expired pilot is refused before the read. The
-  // editor stops beating on that refusal (TASK-MUN4H2RL79D8B, N-2). The same
-  // write needs `edit_proposal` (TASK-MUN80UOUPB2A4); a role without it is
-  // refused too, and the editor stops on that as well.
-  const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });
-  await assertModuleWrite('M11');
 
   try {
     const part = await loadPart(tenantId, partId);
