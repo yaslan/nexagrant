@@ -68,7 +68,11 @@ export default function MobileAppHeader({
         </div>
 
         <div className="flex items-center space-x-2">
-          <ThemeToggle variant="button" locale={locale} />
+          {/* Below 400 px the header has no room for the theme switch next to the logo (it touched the logo at 360 px
+              and left 5 px at 390 px). The user menu keeps the same light / dark / system selector, so nothing is lost. */}
+          <div className="hidden min-[400px]:block">
+            <ThemeToggle variant="button" locale={locale} />
+          </div>
           <FeedbackWidget locale={locale} workspace={workspace} />
           <UserMenu
             locale={locale}

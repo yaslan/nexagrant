@@ -3,6 +3,8 @@ import { test, expect, type Page } from '@playwright/test';
 import { shotsDir } from './fixtures/shots';
 import { expectHydrated } from './fixtures/hydration';
 import { seedIdentity, signInAs, cleanupIdentity } from './fixtures/session';
+import { ownerTx } from './helpers/owner-db';
+import { requireId } from '../helpers/teardown-guard';
 
 /**
  * NG-693 — the feedback entry point lives in the top bar, not in a fixed corner.
@@ -50,12 +52,20 @@ const TRIGGER = '[data-testid="feedback-open"]';
 
 test.describe.configure({ mode: 'serial' });
 
+/** The title of the one report this file submits; afterAll removes exactly that row. */
+let submittedTitle: string | null = null;
+
 test.beforeAll(async () => {
   await seedIdentity(OWNER, WS);
   await seedIdentity(ADMIN);
 });
 
 test.afterAll(async () => {
+  // The demo tenant is shared: remove only the report this file submitted, by its exact title.
+  if (submittedTitle !== null) {
+    const title = requireId(submittedTitle, 'feedback title');
+    await ownerTx((tx) => tx.feedback.deleteMany({ where: { tenantId: OWNER.tenantId, title } }));
+  }
   await cleanupIdentity([OWNER.userId, ADMIN.userId]);
 });
 
@@ -146,6 +156,7 @@ test('keyboard: open with Enter, Escape closes, focus returns to the trigger', a
 
 test('submit with a screenshot, then the report is in the admin list', async ({ page, browser }) => {
   const title = `NG-693 e2e ${Date.now()}`;
+  submittedTitle = title;
   await page.setViewportSize({ width: 360, height: 800 });
   await signInAs(page, { id: OWNER.userId, email: OWNER.email, name: OWNER.name, tenantId: OWNER.tenantId, role: OWNER.role });
   await page.goto(LOCALES[0].path(WS.slug));
