@@ -261,6 +261,8 @@ describe('syncStripeSubscription — tenant scope', () => {
       tenantId: TENANT,
       planId: 'plan_old',
       status: 'ACTIVE',
+      provider: 'stripe',
+      providerSubId: 'sub_1',
     });
     prismaDelegates.plan.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
       where.id === 'plan_old'
@@ -302,10 +304,10 @@ describe('handleSubscriptionCancellation — tenant scope', () => {
       'evt_c1'
     );
 
-    // One wrapper, not three: a cancellation that lands half-applied leaves a
+    // One write wrapper: a cancellation that lands half-applied leaves a
     // tenant paying nothing with its add-ons still active.
-    // Two: the tenant-scoped guard read, then the one write wrapper.
-    expect(state.entered).toEqual([TENANT, TENANT]);
+    // Three in all: the guard read, the read of whose row it is (NG-691), the write.
+    expect(state.entered).toEqual([TENANT, TENANT, TENANT]);
     expect(state.wrapperStatements[0]).toBe('stripeEventLog.create');
     expect(tx.subscription.update).toHaveBeenCalledTimes(1);
     expect(tx.addOn.updateMany).toHaveBeenCalledTimes(1);

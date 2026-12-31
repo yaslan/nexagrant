@@ -905,7 +905,7 @@ ifadesinde satırı ekler.
 | `tenantId` | `String` (NOT NULL) | `tenant_isolation` politikasını almasının sebebi bu |
 | `stripeEventId` | `String @unique` | Kilidi veritabanına devreden kısıt |
 | `handler` | `String` | `subscription.sync` \| `subscription.cancel` \| `invoice.payment` |
-| `eventCreatedAt` | `DateTime?` | NG-681: Stripe'ın `event.created` değeri (saniye). Geç gelen abonelik olayını ayırır; yalnız `AddOn.cancelAt` yazımını korur. Eski satırlarda ve `invoice.payment`'ta NULL |
+| `eventCreatedAt` | `DateTime?` | NG-681: Stripe'ın `event.created` değeri (saniye). Geç gelen abonelik olayını ayırır; daha yenisi işlendiyse olay yok sayılır (NG-691, `docs/BILLING.md` §4.1.2). Eski satırlarda ve `invoice.payment`'ta NULL |
 | `processedAt` | `DateTime @default(now())` | Dolumda kaynak `AuditEvent.createdAt` |
 
 **Neden `AuditEvent` yetmedi.** Anahtar önceden bir `AuditEvent` satırıydı ve

@@ -60,7 +60,7 @@ const { rlsUrl: RLS_URL, ownerUrl: OWNER_URL } = await vi.hoisted(async () => {
  */
 vi.mock('stripe', () => {
   class MockStripe {
-    subscriptions = { retrieve: async () => fakeSubscription('active') };
+    subscriptions = { retrieve: async (id: string) => ({ ...fakeSubscription('active'), id }) };
     webhooks = { constructEvent: () => { throw new Error('not used'); } };
   }
   return { default: MockStripe };
