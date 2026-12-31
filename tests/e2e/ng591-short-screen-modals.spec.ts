@@ -369,6 +369,24 @@ for (const vp of VIEWPORTS) {
           JSON.stringify({ necessary: true, analytics: false, marketing: false, time: new Date(Date.now() - 60_000).toISOString(), version: 'draft-2026-11-18' }),
         );
       }, DEMO_CART);
+      // Checkout refuses a plan next to another line (NG-696), so the server prices each line on its own and the
+      // answers are joined here. This test measures the modal; the refusal is covered by the NG-696 live test.
+      await page.route('**/api/billing/checkout', async (route) => {
+        const { items, ...rest } = route.request().postDataJSON() as { items: unknown[] };
+        const answers: { totalMinor: number; lines: unknown[] }[] = [];
+        for (const item of items) {
+          const response = await route.fetch({ postData: { ...rest, items: [item] } });
+          expect(response.status(), await response.text()).toBe(200);
+          answers.push(await response.json());
+        }
+        await route.fulfill({
+          json: {
+            ...answers[0],
+            totalMinor: answers.reduce((sum, answer) => sum + answer.totalMinor, 0),
+            lines: answers.flatMap((answer) => answer.lines),
+          },
+        });
+      });
       await signIn(page);
       await page.goto(`/tr/${F.slug}/settings/billing`);
       const opener = page.getByRole('button', { name: 'Sepeti aç' });
