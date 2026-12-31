@@ -32,8 +32,9 @@ test.describe('E11.2 Feedback & Triage System', () => {
       return;
     }
 
-    // 3. Look for the feedback widget button
-    const feedbackButton = page.locator('[data-testid="feedback-open"]');
+    // 3. Look for the feedback widget button. The header renders one instance for
+    // mobile and one for desktop; only the visible one is the user's control.
+    const feedbackButton = page.locator('[data-testid="feedback-open"]').filter({ visible: true });
 
     // If button is not visible, user is not logged in
     if (!(await feedbackButton.isVisible({ timeout: 5000 }).catch(() => false))) {
@@ -71,6 +72,9 @@ test.describe('E11.2 Feedback & Triage System', () => {
     // 8. Close the dialog
     const closeButton = page.locator('[data-testid="feedback-dialog"]').getByRole('button', { name: /close/i }).first();
     await closeButton.click();
+    await expect(page.locator('[data-testid="feedback-dialog"]')).toHaveCount(0);
+    // Focus returns to the button that opened the dialog.
+    await expect(feedbackButton).toBeFocused();
 
     console.log('✓ Feedback submitted successfully');
   });

@@ -129,6 +129,7 @@ export default async function AppLayout({
       {/* Mobile Top Header */}
       <MobileAppHeader
         locale={locale}
+        workspace={workspace}
         userName={userName}
         userEmail={userEmail}
         userImage={userImage}
@@ -164,6 +165,7 @@ export default async function AppLayout({
           </div>
           <div className="flex items-center space-x-3">
             <ThemeToggle variant="button" locale={locale} />
+            <FeedbackWidget locale={locale} workspace={workspace} />
             <UserMenu
               locale={locale}
               userName={userName}
@@ -186,8 +188,6 @@ export default async function AppLayout({
         </main>
       </div>
 
-      {/* E11.2 — beta feedback entry point, present on every workspace page */}
-      <FeedbackWidget locale={locale} workspace={workspace} />
     </div>
     </ModuleProvider>
   );

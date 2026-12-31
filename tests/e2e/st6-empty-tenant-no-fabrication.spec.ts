@@ -146,8 +146,9 @@ test.describe('point 5 — notifications, page and bell', () => {
     // match is therefore the invisible mobile one, and `.first().click()` sat
     // there until the test timed out. A substring match was wrong in kind as
     // well: `aria-label*="ildirim"` also catches the feedback widget
-    // ("Geri bildirim formunu aç"), so on a viewport without the mobile header
-    // this locator would have opened a feedback form and still gone green.
+    // ("Geri bildirim formunu aç"). Since NG-693 that trigger sits in the top bar of
+    // both headers (one per breakpoint, only one visible), so the same substring
+    // would still reach it; the title selector above is what keeps it out.
     // Take the one bell the viewport actually shows, and say so.
     const bell = page.locator('button[title="Bildirimler"]:visible');
     await expect(bell, 'exactly one notification bell should be on screen').toHaveCount(1);
