@@ -8,6 +8,7 @@ import {
   UnsupportedCycleError,
   type PricedLine,
 } from '@/lib/billing/catalog';
+import { checkoutSubscriptionData } from '@/lib/billing/stripe-metadata';
 import { hasCampaign } from '@/lib/billing/campaign';
 import { PlanNotAvailableError, priceLineForTenant } from '@/lib/billing/storefront';
 import { tierForTenant } from '@/lib/billing/tenant-tier';
@@ -251,6 +252,14 @@ export async function POST(req: Request) {
       throw error;
     }
 
+    // One subscription gives one plan, and the webhook records no licence for a session that has a
+    // subscription: a second line next to a plan would be charged and never delivered (NG-696).
+    // The cart already holds one plan or licence at a time.
+    const planLine = priced.find((line) => line.kind === 'plan');
+    if (planLine && priced.length > 1) {
+      return NextResponse.json({ error: 'A plan is bought on its own' }, { status: 400 });
+    }
+
     const below = priced.find((line) => line.amountMinor < STRIPE_MINIMUM_MINOR);
     if (below) {
       // Refuse rather than clamp: `Math.max(50, …)` is how a wrong amount used
@@ -356,13 +365,15 @@ export async function POST(req: Request) {
       });
     }
 
-    const isSubscriptionMode = priced.some((line) => line.kind === 'plan');
-
     const checkoutSession = await stripe.checkout.sessions.create({
-      mode: isSubscriptionMode ? 'subscription' : 'payment',
+      mode: planLine ? 'subscription' : 'payment',
       payment_method_types: ['card'],
       line_items: lineItems,
       client_reference_id: tenantId,
+      // The Session's own metadata does not reach the subscription.
+      ...(planLine
+        ? { subscription_data: checkoutSubscriptionData(tenantId, planLine.sku.replace(/^plan-/, '')) }
+        : {}),
       metadata: {
         tenantId,
         couponCode: couponCode || 'NONE',

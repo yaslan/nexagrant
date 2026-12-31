@@ -240,10 +240,11 @@ describe('logInvoicePayment', () => {
     });
   });
 
-  it('writes nothing at all when the subscription carries no tenant', async () => {
+  // NG-696: it used to resolve, so Stripe got a 200 and the payment was recorded nowhere.
+  it('writes nothing at all and fails when the subscription carries no tenant', async () => {
     retrieve.mockResolvedValue({ metadata: {} });
 
-    await logInvoicePayment(paidInvoice(), 'evt_5');
+    await expect(logInvoicePayment(paidInvoice(), 'evt_5')).rejects.toThrow('Unable to determine tenantId');
 
     expect(tx.auditEvent.create).not.toHaveBeenCalled();
     expect(tx.stripeEventLog.create).not.toHaveBeenCalled();

@@ -6,6 +6,7 @@ import {
   handleSubscriptionCancellation,
   logInvoicePayment,
 } from '@/lib/billing/subscription-sync';
+import { assertSessionTenant } from '@/lib/billing/stripe-metadata';
 import { recordLifetimeLicence } from '@/lib/billing/lifetime-licence';
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || 'sk_test_mock');
@@ -50,6 +51,7 @@ export async function POST(request: Request) {
           const subscription = await stripe.subscriptions.retrieve(
             subscriptionId
           );
+          await assertSessionTenant(session, subscription);
 
           const result = await syncStripeSubscription(subscription, event.id, eventCreatedAt);
 
