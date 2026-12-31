@@ -3,7 +3,8 @@
 import { withTenant } from '@/lib/db';
 import { requireTenantAction } from '@/lib/tenant';
 import { isPresentId } from '@/lib/required-id';
-import { generateCompletion } from '@/lib/llm';
+import { generateCompletion, lockTenantCredits, refundUndeliveredCall, settleAiReservation } from '@/lib/llm';
+import { refundedNote } from '@/lib/ai-refund-note';
 import { assertModuleWrite } from '@/lib/modules/access';
 import { buildRagContext } from '@/lib/rag';
 import { isInstructionCount, separatedPrompt } from '@/lib/ai/prompts';
@@ -157,30 +158,46 @@ export async function generateSectionDraft(
     locale
   );
 
+  // NG-698: the credit is settled only in the transaction that saves the text into the note; a text
+  // that is not saved is refunded through the same reservation before the error is thrown.
+  const call = { tenantId, module: 'M2', purpose: 'concept_note_draft' };
   const result = await generateCompletion({
-    tenantId,
+    ...call,
     userId,
+    settleByCaller: true,
     ...request,
-    module: 'M2',
-    purpose: 'concept_note_draft',
     proposalId: noteId,
     section: sectionKey,
   });
+  const openReservation = result.openReservation;
+  const refuse = async (error: Error): Promise<never> => {
+    const refunded = openReservation ? await refundUndeliveredCall(call, openReservation) : false;
+    console.error(`[M2 generateSectionDraft] draft not saved: ${error.message}; ${refundedNote(refunded)}`);
+    throw error;
+  };
 
-  // Auto-save the generated draft into the note
-  await withTenant(tenantId, async (tx) => {
-    const note = await tx.conceptNote.findFirst({
-      where: { id: noteId, tenantId },
-    });
-    if (!note) return;
+  // Auto-save the generated draft into the note, settled in the same transaction
+  try {
+    await withTenant(tenantId, async (tx) => {
+      const note = await tx.conceptNote.findFirst({
+        where: { id: noteId, tenantId },
+      });
+      if (!note) throw new ConceptNoteNotFoundError();
 
-    const content = note.content as Record<string, string>;
-    content[sectionKey] = result.text;
-    await tx.conceptNote.update({
-      where: { id: note.id },
-      data: { content, version: note.version + 1 },
+      const content = note.content as Record<string, string>;
+      content[sectionKey] = result.text;
+      await tx.conceptNote.update({
+        where: { id: note.id },
+        data: { content, version: note.version + 1 },
+      });
+      if (openReservation) {
+        await lockTenantCredits(tx, tenantId);
+        await settleAiReservation(tx, { tenantId, module: call.module, refId: openReservation });
+      }
     });
-  });
+  } catch (e) {
+    return refuse(e instanceof Error ? e : new Error(String(e)));
+  }
 
   revalidatePath('/[locale]/(app)/[workspace]/concept-notes', 'page');
 

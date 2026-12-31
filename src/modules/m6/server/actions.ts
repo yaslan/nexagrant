@@ -7,7 +7,8 @@ import { requireTenantAction } from '@/lib/tenant';
 import { asRole, can } from '@/lib/rbac';
 import { assertModuleAccess } from '@/lib/modules/access';
 import { passesExpertOpportunityGate } from '@/lib/expert-assignment/server/access';
-import { generateText } from '@/lib/llm';
+import { generateCompletion, lockTenantCredits, refundUndeliveredCall, settleAiReservation } from '@/lib/llm';
+import { refundedNote } from '@/lib/ai-refund-note';
 import { separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
 
@@ -102,11 +103,13 @@ export async function generateAiEvaluation(opportunityId: string): Promise<AiEva
     throw new ProposalTooLongError(oppId, proposal.text.length);
   }
 
-  const resultStr = await generateText({
-    tenantId,
+  // NG-698: the credit is reserved before the call and settled only with the saved evaluation. An
+  // answer that is not a valid evaluation, or that is not saved, is refunded through the reservation.
+  const call = { tenantId, module: 'M6', purpose: 'evaluation' };
+  const completion = await generateCompletion({
+    ...call,
     userId,
-    module: 'M6',
-    purpose: 'evaluation',
+    settleByCaller: true,
     ...separatedPrompt(
       'm6/evaluation',
       {},
@@ -114,38 +117,57 @@ export async function generateAiEvaluation(opportunityId: string): Promise<AiEva
       locale
     ),
   });
+  const openReservation = completion.openReservation;
+  const refuse = async (error: Error): Promise<never> => {
+    const refunded = openReservation ? await refundUndeliveredCall(call, openReservation) : false;
+    console.warn(`[M6 generateAiEvaluation] no evaluation recorded: ${error.message}; ${refundedNote(refunded)}`);
+    throw error;
+  };
 
   let raw: unknown;
   try {
-    raw = JSON.parse(resultStr.replace(/```json/g, '').replace(/```/g, '').trim());
+    raw = JSON.parse(completion.text.replace(/```json/g, '').replace(/```/g, '').trim());
   } catch {
-    throw new EvaluationInputError('The AI reader did not return valid JSON; no evaluation was recorded.');
+    return refuse(new EvaluationInputError('The AI reader did not return valid JSON; no evaluation was recorded.'));
   }
 
-  const parsed = parseOrThrow(aiEvaluationSchema, raw);
+  let parsed: AiEvaluationResult;
+  try {
+    parsed = parseOrThrow(aiEvaluationSchema, raw);
+  } catch (e) {
+    return refuse(e instanceof Error ? e : new Error(String(e)));
+  }
 
-  await withTenant(tenantId, (tx) =>
-    tx.evaluation.create({
-      data: {
-        tenantId,
-        opportunityId: oppId,
-        userId,
-        readerType: 'AI',
-        status: 'completed',
-        excellence: parsed.excellence,
-        impact: parsed.impact,
-        implementation: parsed.implementation,
-        weaknesses: {
-          strengths: parsed.strengths,
-          weaknesses: parsed.weaknesses,
-          recommendations: parsed.recommendations,
-          // Which text these marks rest on. Rows from before NG-98 have no such key:
-          // that is how a score produced without reading anything is told apart.
-          proposalSource: proposal.source,
+  try {
+    await withTenant(tenantId, async (tx) => {
+      await tx.evaluation.create({
+        data: {
+          tenantId,
+          opportunityId: oppId,
+          userId,
+          readerType: 'AI',
+          status: 'completed',
+          excellence: parsed.excellence,
+          impact: parsed.impact,
+          implementation: parsed.implementation,
+          weaknesses: {
+            strengths: parsed.strengths,
+            weaknesses: parsed.weaknesses,
+            recommendations: parsed.recommendations,
+            // Which text these marks rest on. Rows from before NG-98 have no such key:
+            // that is how a score produced without reading anything is told apart.
+            proposalSource: proposal.source,
+          },
         },
-      },
-    })
-  );
+      });
+      if (openReservation) {
+        await lockTenantCredits(tx, tenantId);
+        await settleAiReservation(tx, { tenantId, module: call.module, refId: openReservation });
+      }
+    });
+  } catch (e) {
+    return refuse(e instanceof Error ? e : new Error(String(e)));
+  }
 
   revalidateQuietly(EVALUATION_PATH);
   return parsed;

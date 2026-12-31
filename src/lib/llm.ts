@@ -1005,6 +1005,8 @@ export async function refundUndeliveredCall(call: RefundableCall, refId: string)
  * back, so its `settle:<module>` row went with it. The debit stands until the reconciler
  * (ai-reservation-reconcile.ts) finds the open reservation and refunds it, after its in-flight age
  * (MIN_IN_FLIGHT_MINUTES). The refund is delayed, not skipped; no duplicate charge arises.
+ * NG-698: for a `settleByCaller` call this path refunds the reservation at once instead, because the
+ * caller receives no answer and cannot settle it.
  *
  * A reservation that cannot be refunded changes none of this: the refund is retried, then recorded
  * as an `llm-refund` SystemAlert, and the error thrown is still the one described above (FO-319).
@@ -1153,6 +1155,12 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
   // FO-319 Y-3: the refund is not a usage-log write. When the row above was written and only the
   // refund failed, the usage row exists — so it must not be reported as "could not be written".
   if (reservation && credits === 0) {
+    await refundOrAlert(options, reservation);
+  }
+  // NG-698: a `settleByCaller` caller gets no completion when the usage row fails, so it cannot close
+  // the reservation itself; the answer is not delivered to it. Refund it here, as for a cut-off answer.
+  // (A zero-credit answer was refunded just above, so only a charged one is refunded here.)
+  if (reservation && credits > 0 && options.settleByCaller && writeFailures.length > 0) {
     await refundOrAlert(options, reservation);
   }
   if (writeFailures.length > 0) {

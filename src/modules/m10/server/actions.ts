@@ -2,7 +2,13 @@
 
 import { withTenant } from '@/lib/db';
 import { requireTenantAction } from '@/lib/tenant';
-import { generateText } from '@/lib/llm';
+import { refundedNote } from '@/lib/ai-refund-note';
+import {
+  generateCompletion,
+  lockTenantCredits,
+  refundUndeliveredCall,
+  settleAiReservation,
+} from '@/lib/llm';
 import { separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
 import { assertModuleWrite } from '@/lib/modules/access';
@@ -96,15 +102,15 @@ export async function generateStandardDoc(
   // A generation that did not happen is an error, not a document. Nothing is
   // written and no credit is charged; the client already surfaces a thrown
   // action as a failure.
+  // NG-698: the credit is reserved before the call and settled only in the transaction that saves the
+  // document; a text that is not saved (or empty) is refunded through the same reservation.
+  const call = { tenantId, module: 'M10', purpose: `document_generation_${kind.toLowerCase()}` };
   let contentText: string;
+  let openReservation: string | undefined;
   try {
-    contentText = await generateText({
-      tenantId,
-      userId,
-      module: 'M10',
-      purpose: `document_generation_${kind.toLowerCase()}`,
-      ...request
-    });
+    const completion = await generateCompletion({ ...call, userId, settleByCaller: true, ...request });
+    contentText = completion.text;
+    openReservation = completion.openReservation;
   } catch (e) {
     console.error(`[m10 generateStandardDoc] generation failed for ${kind}: ${errorMessage(e)}`);
     await recordAlert({
@@ -140,24 +146,38 @@ export async function generateStandardDoc(
       // identifies the occurrence.
       dedupeKey: `m10-doc-generation-empty:${kind}`,
     });
-    throw new Error(`Document generation returned no content for ${kind}. No document was created and no credit was charged.`);
+    const refunded = openReservation ? await refundUndeliveredCall(call, openReservation) : false;
+    throw new Error(
+      `Document generation returned no content for ${kind}. No document was created; ${refundedNote(refunded)}`,
+    );
   }
 
   const mockUrl = `https://storage.fabrika.app/docs/${tenantId}/${opportunityId}/${kind.toLowerCase()}_v1.pdf`;
 
-  const doc = await withTenant<FollowupDocRow>(tenantId, async (tx) => {
-    const created = await tx.followupDoc.create({
-      data: {
-        tenantId,
-        opportunityId,
-        kind,
-        version: 1,
-        contentUrl: mockUrl
+  let doc: FollowupDocRow;
+  try {
+    doc = await withTenant<FollowupDocRow>(tenantId, async (tx) => {
+      const created = await tx.followupDoc.create({
+        data: {
+          tenantId,
+          opportunityId,
+          kind,
+          version: 1,
+          contentUrl: mockUrl
+        }
+      });
+      // Settled in the same transaction as the document: the charge stands only if the document does.
+      if (openReservation) {
+        await lockTenantCredits(tx, tenantId);
+        await settleAiReservation(tx, { tenantId, module: call.module, refId: openReservation });
       }
+      return created;
     });
-
-    return created;
-  });
+  } catch (e) {
+    const refunded = openReservation ? await refundUndeliveredCall(call, openReservation) : false;
+    console.error(`[m10 generateStandardDoc] document not saved for ${kind}: ${errorMessage(e)}`);
+    throw new Error(`Document could not be saved for ${kind}. No document was created; ${refundedNote(refunded)}`);
+  }
 
   revalidateDocuments();
 

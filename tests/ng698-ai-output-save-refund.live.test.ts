@@ -1,0 +1,364 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { PrismaClient } from '@prisma/client';
+import { envValue } from './helpers/dotenv';
+import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
+import { presentIds } from './helpers/teardown-guard';
+
+/**
+ * NG-698 — an AI answer that is not kept must not cost a credit.
+ *
+ * The real actions (M10 standard doc, M6 evaluation, M2 section draft, M9 brief) and the real
+ * `src/lib/llm.ts` over a real database, as the RLS subject role. Only the provider's `fetch` is
+ * replaced. Save and ledger faults are injected at the write that would fail for real.
+ */
+
+const SUITE = 'ng698-ai-output-save-refund.live';
+const RLS_URL = envValue('DATABASE_URL_RLS_TEST');
+const ADMIN_URL = envValue('DATABASE_URL');
+const RUN = `ng698-${Date.now().toString(36)}`;
+const GRANT = 10;
+
+
+const state = vi.hoisted(() => ({
+  rls: undefined as PrismaClient | undefined,
+  tenantId: '',
+  userId: '',
+  requests: 0,
+  /** The provider's answer text; '' means an empty answer. */
+  answer: '### generated text' as string,
+  /** A write that the "database" refuses inside the next transaction. */
+  fault: '' as '' | 'aiUsageLog.create' | 'followupDoc.create' | 'evaluation.create' | 'conceptNote.create' | 'conceptNote.update',
+}));
+
+vi.mock('@/lib/env', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/env')>();
+  return {
+    ...actual,
+    env: new Proxy(actual.env, {
+      get: (target, prop) => (prop === 'ANTHROPIC_API_KEY' ? 'test-key' : Reflect.get(target, prop)),
+    }),
+  };
+});
+
+vi.mock('@/lib/db', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/db')>();
+  type Callback = Parameters<typeof actual.withTenant>[1];
+  type Tx = Parameters<Callback>[0];
+  // Only the models a case faults are wrapped; Prisma's own delegate internals stay untouched.
+  const FAULTABLE = new Set(['aiUsageLog', 'followupDoc', 'evaluation', 'conceptNote']);
+  const faulty = (tx: Tx): Tx =>
+    new Proxy(tx, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop);
+        if (typeof prop !== 'string' || !FAULTABLE.has(prop) || !value || typeof value !== 'object') return value;
+        return new Proxy(value as object, {
+          get(model, method) {
+            const target = Reflect.get(model, method);
+            if (typeof target !== 'function' || typeof method !== 'string') return target;
+            const key = `${prop}.${method}`;
+            return (...args: unknown[]) => {
+              if (state.fault === key) throw new Error(`test: database refused ${key}`);
+              return (target as (...a: unknown[]) => unknown).apply(model, args);
+            };
+          },
+        });
+      },
+    });
+  return {
+    ...actual,
+    withTenant: (tenantId: string, cb: Callback) =>
+      actual.withTenantOn(state.rls!, tenantId, (tx) => cb(faulty(tx))),
+  };
+});
+
+vi.mock('@/lib/tenant', () => ({
+  requireTenantAction: async () => ({ tenantId: state.tenantId, userId: state.userId }),
+}));
+vi.mock('@/lib/modules/access', () => ({
+  assertModuleAccess: async () => undefined,
+  assertModuleWrite: async () => undefined,
+}));
+vi.mock('@/lib/calendar/sync', () => ({ syncMeetingBriefToCalendar: async () => undefined }));
+// Background search needs an embedding key this test does not have; the draft itself does not.
+vi.mock('@/lib/rag', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/rag')>();
+  return { ...actual, buildRagContext: async () => '' };
+});
+vi.mock('next/cache', () => ({ revalidatePath: () => undefined }));
+
+const { createDbClient } = await import('@/lib/db');
+const { generateStandardDoc } = await import('@/modules/m10/server/actions');
+const { generateAiEvaluation } = await import('@/modules/m6/server/actions');
+const { generateMeetingBrief } = await import('@/modules/m9/server/actions');
+const { generateSectionDraft } = await import('@/app/[locale]/(app)/[workspace]/concept-notes/actions');
+const { generateConceptNoteDraft } = await import('@/modules/m2/server/actions');
+
+let templateCount = 0;
+/** A two-section template, platform-wide (tenantId null), as the concept note live test uses. */
+async function twoSectionTemplate(): Promise<string> {
+  templateCount += 1;
+  const tpl = await admin!.conceptTemplate.create({
+    data: {
+      tenantId: null,
+      key: `${RUN}-tpl-${templateCount}`,
+      name: `${RUN} template ${templateCount}`,
+      version: '1',
+      schema: ['background', 'objectives'].map((key) => ({ key, labelKey: key, promptKey: key, maxWords: 200 })),
+    },
+    select: { id: true },
+  });
+  return tpl.id;
+}
+
+let admin: PrismaClient | undefined;
+let ready = false;
+let skipReason = '';
+const tenants: string[] = [];
+const users: string[] = [];
+
+/** The tenant's ledger rows, oldest first, and its balance. */
+async function ledger(label: string) {
+  const rows = await admin!.creditLedger.findMany({
+    where: { tenantId: state.tenantId },
+    orderBy: { createdAt: 'asc' },
+    select: { delta: true, reason: true, refId: true },
+  });
+  const balance = rows.reduce((sum, r) => sum + r.delta, 0);
+  console.info(`[NG-698] ${label}: balance ${GRANT} -> ${balance}\n` +
+    rows.map((r) => `  ${String(r.delta).padStart(3)}  ${r.reason}  ${r.refId ?? '-'}`).join('\n'));
+  return { balance, reasons: rows.map((r) => r.reason) };
+}
+
+const fakeFetch = () =>
+  vi.stubGlobal('fetch', async () => {
+    state.requests += 1;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return new Response(
+      JSON.stringify({
+        content: [{ type: 'text', text: state.answer }],
+        stop_reason: 'end_turn',
+        usage: { input_tokens: 1000, output_tokens: 500 },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  });
+
+const EVALUATION_JSON = JSON.stringify({
+  excellence: 4, impact: 3.5, implementation: 4,
+  strengths: ['clear objectives'], weaknesses: ['thin budget'], recommendations: ['add a risk table'],
+});
+
+beforeAll(async () => {
+  const rlsUrl = requireRlsTestUrl(RLS_URL, SUITE);
+  if (!ADMIN_URL) skipOrFailInCi(SUITE, 'DATABASE_URL is not set');
+  if (!rlsUrl || !ADMIN_URL) {
+    skipReason = 'DATABASE_URL_RLS_TEST / DATABASE_URL not set. Run `pnpm db:rls-role`.';
+    return;
+  }
+  state.rls = createDbClient(rlsUrl);
+  admin = createDbClient(ADMIN_URL);
+  try {
+    await state.rls.$connect();
+  } catch (e) {
+    skipReason = `database unavailable: ${e instanceof Error ? e.message : String(e)}`;
+    skipOrFailInCi(SUITE, skipReason);
+    return;
+  }
+  await assertRlsSubjectRole(state.rls, SUITE);
+  fakeFetch();
+  ready = true;
+});
+
+afterAll(async () => {
+  vi.unstubAllGlobals();
+  if (admin) {
+    await admin.aiUsageLog.deleteMany({ where: { tenantId: { in: presentIds(tenants) } } }).catch(() => {});
+    for (const id of presentIds(tenants)) await admin.tenant.delete({ where: { id } }).catch(() => {});
+    for (const id of presentIds(users)) await admin.user.delete({ where: { id } }).catch(() => {});
+    await admin.conceptTemplate.deleteMany({ where: { key: { startsWith: RUN } } }).catch(() => {});
+  }
+  await Promise.all([state.rls, admin].map((c) => c?.$disconnect().catch(() => {})));
+});
+
+describe('an AI answer that is not kept costs no credit (NG-698)', () => {
+  beforeAll(() => {
+    if (!ready) skipOrFailInCi(SUITE, skipReason || 'live database not ready');
+  });
+
+  beforeEach(async (ctx) => {
+    if (!ready) return ctx.skip();
+    state.requests = 0;
+    state.answer = '### generated text';
+    state.fault = '';
+    const key = `${RUN}-${tenants.length}`;
+    const tenant = await admin!.tenant.create({
+      data: { name: key, slug: key, country: 'TR', kind: 'ORGANIZATION' },
+      select: { id: true },
+    });
+    tenants.push(tenant.id);
+    state.tenantId = tenant.id;
+    // A real user: the evaluation row references it.
+    const user = await admin!.user.create({ data: { email: `${key}@example.invalid`, name: 'Owner' }, select: { id: true } });
+    state.userId = user.id;
+    users.push(user.id);
+    await admin!.creditLedger.create({ data: { tenantId: tenant.id, delta: GRANT, reason: 'purchase' } });
+  });
+
+  // Fixtures: an opportunity with a proposal text for M6/M10, a concept note for M2.
+  async function opportunity(): Promise<string> {
+    const workspace = await admin!.workspace.create({
+      data: { tenantId: state.tenantId, name: `${RUN} workspace`, slug: `${RUN}-ws-${tenants.length}` } as never,
+      select: { id: true },
+    });
+    const opp = await admin!.opportunity.create({
+      data: { tenantId: state.tenantId, workspaceId: workspace.id, title: `${RUN} opportunity` } as never,
+      select: { id: true },
+    });
+    return opp.id;
+  }
+
+  test('M10 save fails after the answer: the debit is refunded once', async () => {
+    const oppId = await opportunity();
+    state.fault = 'followupDoc.create';
+    await expect(generateStandardDoc(oppId, 'NDA')).rejects.toThrow();
+    const after = await ledger('M10 save failed');
+    expect(state.requests).toBe(1);
+    expect(after.balance).toBe(GRANT);
+  });
+
+  test('M10 empty answer: nothing is charged', async () => {
+    const oppId = await opportunity();
+    state.answer = '   ';
+    await expect(generateStandardDoc(oppId, 'NDA')).rejects.toThrow();
+    const after = await ledger('M10 empty answer');
+    expect(after.balance).toBe(GRANT);
+  });
+
+  test('M10 saved document: charged exactly once', async () => {
+    const oppId = await opportunity();
+    await generateStandardDoc(oppId, 'NDA');
+    const after = await ledger('M10 saved');
+    expect(after.balance).toBe(GRANT - 1);
+  });
+
+  /** M6 reads a concept note's text when the opportunity has no Part B. */
+  async function withProposal(oppId: string): Promise<void> {
+    await admin!.conceptNote.create({
+      data: {
+        tenantId: state.tenantId,
+        opportunityId: oppId,
+        templateId: 'ng698-template',
+        content: { summary: 'A proposal summary.' },
+        createdBy: `user-${state.tenantId}`,
+      },
+    });
+  }
+
+  test('M6 answer is not valid JSON: nothing is charged', async () => {
+    const oppId = await opportunity();
+    await withProposal(oppId);
+    state.answer = 'not json at all';
+    await expect(generateAiEvaluation(oppId)).rejects.toThrow();
+    const after = await ledger('M6 invalid JSON');
+    expect(after.balance).toBe(GRANT);
+  });
+
+  test('M6 evaluation save fails: nothing is charged', async () => {
+    const oppId = await opportunity();
+    await withProposal(oppId);
+    state.answer = EVALUATION_JSON;
+    state.fault = 'evaluation.create';
+    await expect(generateAiEvaluation(oppId)).rejects.toThrow();
+    const after = await ledger('M6 save failed');
+    expect(after.balance).toBe(GRANT);
+  });
+
+  test('M6 saved evaluation: charged exactly once (3 credits)', async () => {
+    const oppId = await opportunity();
+    await withProposal(oppId);
+    state.answer = EVALUATION_JSON;
+    await generateAiEvaluation(oppId);
+    const after = await ledger('M6 saved');
+    expect(after.balance).toBe(GRANT - 3);
+  });
+
+  /** An M2 concept note the section draft saves into. */
+  async function conceptNote(oppId: string): Promise<string> {
+    const note = await admin!.conceptNote.create({
+      data: {
+        tenantId: state.tenantId,
+        opportunityId: oppId,
+        templateId: 'ng698-template',
+        content: { summary: '' },
+        createdBy: state.userId,
+      },
+      select: { id: true },
+    });
+    return note.id;
+  }
+
+  test('M2 section draft: the text cannot be saved into the note: nothing is charged', async () => {
+    const oppId = await opportunity();
+    const noteId = await conceptNote(oppId);
+    state.fault = 'conceptNote.update';
+    await expect(generateSectionDraft(noteId, 'summary', 'Summary', 100, 'Opp')).rejects.toThrow();
+    const after = await ledger('M2 section save failed');
+    expect(state.requests).toBe(1);
+    expect(after.balance).toBe(GRANT);
+  });
+
+  test('M2 section draft saved: charged exactly once', async () => {
+    const oppId = await opportunity();
+    const noteId = await conceptNote(oppId);
+    await generateSectionDraft(noteId, 'summary', 'Summary', 100, 'Opp');
+    const after = await ledger('M2 section saved');
+    expect(after.balance).toBe(GRANT - 1);
+  });
+
+  test('M2 concept note: every section blank: nothing is saved and every credit goes back', async () => {
+    const oppId = await opportunity();
+    const templateId = await twoSectionTemplate();
+    state.answer = '   ';
+    const result = await generateConceptNoteDraft(oppId, templateId, {});
+    const after = await ledger('M2 concept note blank');
+    expect(result).toMatchObject({ ok: false, code: 'EMPTY_DRAFT' });
+    expect(state.requests).toBe(2);
+    expect(after.balance).toBe(GRANT);
+  });
+
+  test('M2 concept note: the note cannot be saved: nothing is charged', async () => {
+    const oppId = await opportunity();
+    const templateId = await twoSectionTemplate();
+    state.fault = 'conceptNote.create';
+    const result = await generateConceptNoteDraft(oppId, templateId, {});
+    const after = await ledger('M2 concept note save failed');
+    expect(result).toMatchObject({ ok: false });
+    expect(state.requests).toBe(2);
+    expect(after.balance).toBe(GRANT);
+  });
+
+  test('M2 concept note saved: one credit per drafted section, settled once', async () => {
+    const oppId = await opportunity();
+    const templateId = await twoSectionTemplate();
+    const result = await generateConceptNoteDraft(oppId, templateId, {});
+    const after = await ledger('M2 concept note saved');
+    expect(result).toMatchObject({ ok: true });
+    expect(after.balance).toBe(GRANT - 2);
+    expect(after.reasons.filter((r) => r === 'settle:M2')).toHaveLength(2);
+  });
+
+  test('M9 usage row cannot be written: the debit is refunded and the template is used', async () => {
+    state.fault = 'aiUsageLog.create';
+    await generateMeetingBrief({ interactionId: 'ng698-usage', partnerName: 'Partner', callTopic: 'topic' });
+    const after = await ledger('M9 usage row failed');
+    expect(after.balance).toBe(GRANT);
+  });
+
+  test('M9 empty answer: nothing is charged', async () => {
+    state.answer = '  ';
+    const result = await generateMeetingBrief({ interactionId: 'ng698-empty', partnerName: 'Partner', callTopic: 'topic' });
+    const after = await ledger('M9 empty answer');
+    expect(after.balance).toBe(GRANT);
+    expect(result).toMatchObject({ aiGenerated: false });
+  });
+});

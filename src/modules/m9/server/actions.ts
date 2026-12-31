@@ -151,6 +151,12 @@ export async function generateMeetingBrief({
       const completion = await generateCompletion({ ...call, userId, settleByCaller: true, ...request });
       briefContent = completion.text;
       openReservation = completion.openReservation;
+      // NG-698: an empty answer is not a brief: it is refunded and the template is used, as on error.
+      if (briefContent.trim() === '') {
+        if (openReservation) await refundUndeliveredCall(call, openReservation);
+        openReservation = undefined;
+        throw new Error('M9 model returned an empty brief');
+      }
     } catch (e) {
       console.warn('[M9 generateMeetingBrief] LLM call fallback:', errorMessage(e));
       aiGenerated = false;
