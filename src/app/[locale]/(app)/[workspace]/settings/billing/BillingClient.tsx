@@ -29,6 +29,12 @@ interface BillingClientProps {
   tenantName: string | null;
   currentPlanId: string;
   /**
+   * The plan's name for the "current plan" figure (NG-702), resolved on the
+   * server so a plan that is no longer on the shopfront still reads as a name.
+   * Null when no name can be read; the panel then says so, never the raw id.
+   */
+  currentPlanName: string | null;
+  /**
    * The tier this tenant is priced under, from the server. Not necessarily the
    * live campaign: a tenant that joined under one keeps that rate
    * (`src/lib/billing/price-lock.ts`), so this can be a campaign that has since
@@ -104,6 +110,7 @@ export function BillingClient({
   locale,
   tenantName,
   currentPlanId = FALLBACK_PLAN_ID,
+  currentPlanName,
   activeTier,
   priceLocked = false,
   lifetimeScarcity,
@@ -310,7 +317,7 @@ export function BillingClient({
           <div className="p-4 bg-ground border border-border rounded-2xl space-y-1.5">
             <div className="text-xs text-muted font-medium">{t('metricPlan')}</div>
             <div className="text-xl font-bold text-ink uppercase tracking-tight flex items-center gap-2">
-              <span>{activePlan}</span>
+              <span>{currentPlanName ?? t('metricPlanUnnamed')}</span>
               <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-mono font-bold">
                 {pilot ? (pilot.expired ? t('metricPilotExpired') : t('metricPilot')) : t('metricPlanActive')}
               </span>
@@ -531,10 +538,13 @@ export function BillingClient({
                     </div>
                     <div className="text-[10px] font-mono text-muted mt-1">
                       {!sellable ? t('cycleNotOffered') : billingCycle === 'yearly'
-                        ? t('yearlyBillingNote', {
-                            total: money(charged.amountMinor, charged.currency),
-                            percent: yearlyVsMonthly,
-                          })
+                        ? yearlyVsMonthly === null
+                          // No monthly price to compare with: the yearly total alone (NG-702).
+                          ? t('yearlyBillingNoteOnly', { total: money(charged.amountMinor, charged.currency) })
+                          : t('yearlyBillingNote', {
+                              total: money(charged.amountMinor, charged.currency),
+                              percent: yearlyVsMonthly,
+                            })
                         : t('monthlyBillingNote')}
                     </div>
                     {/* See PricingClient: the price shown is net of VAT. */}

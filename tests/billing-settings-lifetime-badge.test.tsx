@@ -55,6 +55,7 @@ function renderPanel(scarcity: LifetimeScarcity, locale: 'tr' | 'en' = 'tr') {
           tenantId="tenant-1"
           tenantName="FonBridge Demo"
           currentPlanId="pro"
+          currentPlanName="Pro"
           activeTier={NO_DISCOUNT_TIER}
           lifetimeScarcity={scarcity}
           entitlements={ENTITLEMENTS}

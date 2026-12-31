@@ -119,3 +119,24 @@ describe('POST /api/billing/checkout and a plan not for sale (NG-690)', () => {
     expect(JSON.stringify(m.checkoutCreate.mock.calls[0]?.[0])).toContain('"unit_amount":8700');
   });
 });
+
+/**
+ * NG-702 (3) — a campaign that takes a paid plan to $0 is a legal, priced line,
+ * but the provider cannot take it. The answer is a 4xx that names the reason,
+ * and no provider session is opened. It used to be a 500 "Pricing error".
+ */
+describe('POST /api/billing/checkout when the amount is under the provider minimum (NG-702)', () => {
+  const fullCampaign = {
+    shopfront: { code: 'CAMP100', percentOff: 100 },
+    effective: { code: 'CAMP100', percentOff: 100 },
+    locked: false,
+  };
+
+  test('a 100% campaign is refused with 400 and a reason code, before any Stripe call', async () => {
+    m.tierForTenant.mockResolvedValue(fullCampaign);
+    const res = await checkout.POST(request('plan-pro'));
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toMatchObject({ code: 'AMOUNT_BELOW_MINIMUM' });
+    expect(m.checkoutCreate).not.toHaveBeenCalled();
+  });
+});

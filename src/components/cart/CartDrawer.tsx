@@ -9,6 +9,7 @@ import { formatMoney } from '@/lib/money';
 import { getPublicRoute } from '@/lib/routes';
 import { errorMessage as toErrorMessage } from '@/lib/errors';
 import { hasCampaign } from '@/lib/billing/campaign';
+import { AMOUNT_BELOW_MINIMUM_CODE } from '@/lib/billing/checkout-codes';
 
 interface CartDrawerProps {
   locale?: string;
@@ -124,6 +125,14 @@ export function CartDrawer({ locale = 'tr', workspace = 'default' }: CartDrawerP
       // the visitor's language rather than print the server's English word.
       if (data?.code === 'INTERNAL_PLAN_CHECKOUT_CLOSED') {
         setErrorMessage(t('internalPlanCheckoutClosed'));
+        setIsSubmitting(false);
+        return;
+      }
+
+      // A campaign that takes the amount under the provider's minimum (NG-702):
+      // the server refuses before any provider call; say why in the visitor's language.
+      if (data?.code === AMOUNT_BELOW_MINIMUM_CODE) {
+        setErrorMessage(t('checkoutAmountBelowMinimum'));
         setIsSubmitting(false);
         return;
       }
