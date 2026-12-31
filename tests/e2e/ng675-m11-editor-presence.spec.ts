@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
@@ -10,10 +10,11 @@ import { requireId } from '../helpers/teardown-guard';
 import { PLAN_E2E, seed, rollback } from '../../scripts/seed-plan-e2e';
 import { expectHydrated } from './fixtures/hydration';
 import { e2eAuthSecret } from './fixtures/auth-secret';
+import { shotsDir } from './fixtures/shots';
 
 /**
  * NG-675 review 5 (B-1, B-2): the M11 editor with the module closed, then reopened, on a real
- * database in a headless browser. Every step is an assertion; the JSON in NG675_E2E_OUT is only a copy
+ * database in a headless browser. Every step is an assertion; the JSON in test-artifacts is only a copy
  * of the numbers the run measured.
  *
  *   A. Lock by a real click: "Release Lock" appears, and the stored lock belongs to the editor's user.
@@ -28,7 +29,7 @@ import { e2eAuthSecret } from './fixtures/auth-secret';
 const ULTRA = PLAN_E2E.ultra;
 const COOKIE_NAME = 'authjs.session-token';
 const SECRET = e2eAuthSecret();
-const OUT = process.env.NG675_E2E_OUT ?? path.join(process.cwd(), 'ng675-m11-presence.json');
+const OUT = path.join(shotsDir('NG-675-screenshots'), 'm11-presence.json');
 const APPROVER_ROLE: Role = 'TENANT_ADMIN';
 const REFUSAL = /not available in your workspace right now/;
 /** Heartbeat watch after the first refusal. Fixed on purpose: a "nothing arrives" check cannot be a condition. */
@@ -85,7 +86,6 @@ test.describe('NG-675 review 5: M11 editor, release and heartbeat with the modul
   let createdPart = false;
 
   test.beforeAll(async () => {
-    mkdirSync(path.dirname(OUT), { recursive: true });
     await seed();
     await setM11('ON');
     await prisma.membership.update({

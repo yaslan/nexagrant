@@ -1,10 +1,11 @@
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync } from 'node:fs';
 
 import { test, expect, type Page } from '@playwright/test';
 
 import { prisma } from '../../src/lib/db';
 import { expectHydrated } from './fixtures/hydration';
 import { signInAs } from './fixtures/session';
+import { shotsDir } from './fixtures/shots';
 
 /**
  * NG-675 step 4 (screen): the internal approval entered on the G0 gate screen, with M5 closed and
@@ -14,12 +15,11 @@ import { signInAs } from './fixtures/session';
  *     screen says the module is closed, not "Kayıt yapılamadı" / "Could not save"; no row is written.
  *   - M5 open: the same clicks save the decision and the screen says "Kaydedildi" / "Saved".
  *
- * Screenshots go to NG675_SHOTS_DIR (default: the artifacts folder of the card), at 390 and 1440 wide.
+ * Screenshots go to test-artifacts (E2E_SHOTS_ROOT, fixtures/shots.ts), at 390 and 1440 wide.
  * Fixture rows only; the rollback runs before each seed.
  */
 
-const SHOTS = process.env.NG675_SHOTS_DIR ?? '/mnt/d/agentdesk/docs/artifacts/NG-675';
-mkdirSync(SHOTS, { recursive: true });
+const SHOTS = shotsDir('NG-675-screenshots');
 
 const TENANT = 'ng675-gate-tenant';
 const WORKSPACE = 'ng675-gate-workspace';

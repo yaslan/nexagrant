@@ -1,4 +1,3 @@
-import { mkdirSync } from 'node:fs';
 
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { encode } from 'next-auth/jwt';
@@ -8,6 +7,7 @@ import { prisma } from '../../src/lib/db';
 import { PLAN_E2E, seed, rollback } from '../../scripts/seed-plan-e2e';
 import { expectHydrated } from './fixtures/hydration';
 import { e2eAuthSecret } from './fixtures/auth-secret';
+import { shotsDir } from './fixtures/shots';
 
 /**
  * NG-675 step 2 (screen): the M10 document screen, with M10 open and with M10 closed after the page
@@ -19,12 +19,11 @@ import { e2eAuthSecret } from './fixtures/auth-secret';
  *      The screen says the module is closed (the `moduleUnavailable` copy), not a raw error; the
  *      document row does not change.
  *
- * Screenshots go to NG675_SHOTS_DIR (default: the card's artifacts folder). Fixture rows only; the
+ * Screenshots go to test-artifacts (E2E_SHOTS_ROOT, fixtures/shots.ts). Fixture rows only; the
  * rollback runs after the file.
  */
 
-const SHOTS = process.env.NG675_SHOTS_DIR ?? '/mnt/d/agentdesk/docs/artifacts/NG-675';
-mkdirSync(SHOTS, { recursive: true });
+const SHOTS = shotsDir('NG-675-screenshots');
 
 const ULTRA = PLAN_E2E.ultra;
 const COOKIE_NAME = 'authjs.session-token';
