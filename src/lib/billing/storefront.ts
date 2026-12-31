@@ -122,17 +122,31 @@ function toStorefrontPlan(row: {
 }
 
 /**
- * The free tier is a state a tenant falls into, never a thing it can buy — the
- * rule `catalog.ts` already states for `CATALOG`, applied to the database list
- * so the studio's `Plan` row for it cannot become a $0 "buy" button.
+ * The one sellability rule for the shopfront (NG-690). The pricing page, the cart
+ * and checkout (`priceLineForTenant`) all read `storefrontPlans`, so they all
+ * answer through this function.
  *
- * A contract plan (the public-sector packages, FB KAMU B11) is excluded for the
- * same reason from the other side: it is assigned by an admin, and the
- * assignment that makes it visible to the tenant must not turn it into a
- * Stripe checkout button.
+ * A plan is for sale only when it is not a state or a contract, and its list
+ * price is above zero in both cycles it is sold in. The same meaning as the
+ * "Ayarlar → Plan" screen's rule (`priceOffersFor`: sellable AND amount > 0).
+ * A `Plan` row that is public and published at $0 (TTO Edition) used to pass and
+ * was quoted at 0.00 and accepted by the cart.
+ *
+ * The test is on the *list* amount, not the charged one: a campaign coupon that
+ * takes a paid plan to zero stays a legal, priced line.
+ *
+ * The free tier is a state a tenant falls into, never a thing it can buy — the
+ * rule `catalog.ts` already states for `CATALOG`. A contract plan (the
+ * public-sector packages, FB KAMU B11) is excluded because it is assigned by an
+ * admin, and the assignment must not turn it into a Stripe checkout button.
  */
 function purchasable(plan: StorefrontPlan): boolean {
-  return plan.planId !== FALLBACK_PLAN_ID && !isContractPlan(plan.planId);
+  return (
+    plan.planId !== FALLBACK_PLAN_ID &&
+    !isContractPlan(plan.planId) &&
+    plan.monthlyListMinor > 0 &&
+    plan.yearlyListMinor > 0
+  );
 }
 
 /**
