@@ -9,8 +9,8 @@ import { requireId } from '../helpers/teardown-guard';
 /**
  * NG-693 — the feedback entry point lives in the top bar, not in a fixed corner.
  *
- * The old `fixed bottom-5 right-5` button sat over the content: on a phone it
- * covered the "Aç" action of list rows, and at 1440 px it crossed the list area.
+ * The old `fixed bottom-5 right-5` button sat over the content: measured on the
+ * M0 call-fit screen, it covered text at 360 px and at 1440 px.
  * These tests check the trigger in the real header at each width, that nothing
  * in <main> is covered by it, the keyboard round trip (open, Escape, focus back),
  * and that a submitted report reaches the admin list.
