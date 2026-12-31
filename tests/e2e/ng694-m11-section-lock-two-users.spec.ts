@@ -121,7 +121,7 @@ test.describe('NG-694: two editors on one section, two browser contexts', () => 
         where: { id: requireId(partId, 'partId'), tenantId: requireId(ULTRA.tenantId, 'tenantId') },
       });
     }
-    await prisma.membership.deleteMany({ where: { tenantId: ULTRA.tenantId, userId: { in: [A.id, B.id] } } });
+    await prisma.membership.deleteMany({ where: { tenantId: requireId(ULTRA.tenantId, 'tenantId'), userId: { in: [A.id, B.id] } } });
     await prisma.user.deleteMany({ where: { id: { in: [A.id, B.id] } } });
     await rollback();
     await prisma.$disconnect();

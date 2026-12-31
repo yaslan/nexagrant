@@ -48,6 +48,7 @@ const state = vi.hoisted(() => ({
   scope: {
     tenantId: '',
     userId: '',
+    displayName: 'Owner',
     role: 'TENANT_OWNER',
     workspaceIds: [] as string[],
     isPlatformAdmin: false,

@@ -42,10 +42,12 @@ type FakeWhere = { id?: string; tenantId?: string; part?: string };
 const h = vi.hoisted(() => {
   const store: {
     part: FakePart | null;
+    lastLockWhere: FakeWhere | null;
     lastFindWhere: FakeWhere | null;
     lastUpdateWhere: FakeWhere | null;
   } = {
     part: null,
+    lastLockWhere: null,
     lastFindWhere: null,
     lastUpdateWhere: null,
   };
@@ -86,6 +88,12 @@ vi.mock('../../src/lib/modules/access', async () => {
 vi.mock('../../src/lib/db', async () => {
   const m = await import('../helpers/tenant-scope-mock');
   return m.dbModuleStub({
+    // `mutatePart` locks the row with `SELECT … WHERE "id" = $1 AND "tenantId" = $2 FOR UPDATE` first (NG-694).
+    $queryRaw: vi.fn(async (_sql: TemplateStringsArray, id: string, tenantId: string) => {
+      h.store.lastLockWhere = { id, tenantId };
+      const part = h.store.part;
+      return part && part.id === id && part.tenantId === tenantId ? [{ id }] : [];
+    }),
     opportunity: {
       findFirst: vi.fn(async ({ where }: { where: FakeWhere }) =>
         where.tenantId === 'tenant-1' ? { id: where.id } : null
@@ -283,6 +291,7 @@ describe('M11 Application Production & Collaborative Editing Module', () => {
       'Fabrika Ar-Ge'
     );
 
+    expect(store.lastLockWhere).toEqual({ id: 'part-111', tenantId: 'tenant-1' });
     expect(store.lastFindWhere).toEqual({ id: 'part-111', tenantId: 'tenant-1' });
     expect(store.lastUpdateWhere).toEqual({ id: 'part-111', tenantId: 'tenant-1' });
   });
