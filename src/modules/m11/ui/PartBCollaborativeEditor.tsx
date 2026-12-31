@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useState, useEffect } from 'react';
+import React, { useCallback, useRef, useState, useEffect } from 'react';
 import {
   FileText,
   Users,
@@ -37,6 +37,7 @@ import {
   restoreSectionRevision,
   updatePresenceHeartbeat,
   generateSectionDraftAi,
+  type SectionWriteFailure,
 } from '../server/actions';
 import { errorMessage } from '@/lib/errors';
 import { isPilotExpired } from '@/lib/pilot-expired';
@@ -91,6 +92,28 @@ const LOCK_TTL_SECONDS = 60;
 /** How often the lock badge re-checks the clock. Well under the TTL, cheap enough to leave on. */
 const LOCK_TICK_MS = 5000;
 
+/** Autosave waits this long after an edit (and before the first retry's base). */
+const AUTOSAVE_DELAY_MS = 2500;
+/** Upper bound of the delay between autosave retries after a database error. */
+const AUTOSAVE_RETRY_CAP_MS = 30_000;
+/** Autosave gives up on a text after this many retries of a database error; a manual save still works. */
+const AUTOSAVE_MAX_DB_RETRIES = 6;
+
+/** What autosave remembers about a section's text after a refused or failed write (NG-694). */
+type AutosaveHold = {
+  /** The buffer text the failed write carried. An edit makes it differ, which lifts the hold. */
+  text: string;
+  /** Database failures so far for this text. */
+  retries: number;
+  /** Autosave no longer sends this text (refused by the server, or retries exhausted). */
+  parked: boolean;
+};
+
+/** Delay before the next autosave retry after `failures` database errors: doubles, then capped. */
+function autosaveRetryDelay(failures: number): number {
+  return Math.min(AUTOSAVE_DELAY_MS * 2 ** failures, AUTOSAVE_RETRY_CAP_MS);
+}
+
 /**
  * The short "who owns this section" line in the section list.
  *
@@ -139,7 +162,11 @@ export function PartBCollaborativeEditor({
   const locale = useLocale();
   const tIdentity = useTranslations('UserIdentity');
   const tEditor = useTranslations('PartBEditor');
-  const currentUserId = sessionUser?.id || sessionUser?.email || '';
+  // The owner id the server stores is the session's user id (NG-694). Never fall back to the
+  // e-mail: a value the server does not hold would make this editor show a lock as "mine" or
+  // "someone else's" against a row it cannot match. Empty until the session answers, and the
+  // lock button, heartbeat and locked-state checks all wait on it.
+  const currentUserId = sessionUser?.id ?? '';
   const currentUserName = displayUserName(
     sessionUser?.name,
     sessionUser?.email,
@@ -175,6 +202,13 @@ export function PartBCollaborativeEditor({
   // stay in the console, as before (TASK-MUMT3HQI1ILAR, İNCELEME-24 B-1). Without it an
   // expired pilot's save, lock and comment calls were rejected with nothing on screen.
   const [actionError, setActionError] = useState<string | null>(null);
+  // Autosave state per section key (NG-694). A refusal the server repeats ('locked', 'not_found')
+  // parks that section's text: autosave does not resend it until the user edits it. A database
+  // error is retried on a growing delay, up to AUTOSAVE_MAX_DB_RETRIES, then parked the same way.
+  // A manual save is never blocked by this map.
+  const autosaveHold = useRef(new Map<string, AutosaveHold>());
+  // Bumped after a database error so the autosave effect re-arms its timer with the longer delay.
+  const [autosaveRetryTick, setAutosaveRetryTick] = useState(0);
   const errorText = useActionErrorText();
 
   /**
@@ -226,13 +260,8 @@ export function PartBCollaborativeEditor({
     };
     const beat = async () => {
       try {
-        const live = await updatePresenceHeartbeat(
-          partId,
-          currentUserId,
-          currentUserName,
-          currentUserOrg,
-          activeSectionKey
-        );
+        // The server reads the editor's identity from the session; only the org label is sent.
+        const live = await updatePresenceHeartbeat(partId, currentUserOrg, activeSectionKey);
         if (cancelled) return;
         if (Array.isArray(live)) setPresenceList(live);
         // A successful beat means the module answers again: the notice goes away.
@@ -259,11 +288,20 @@ export function PartBCollaborativeEditor({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [partId, activeSectionKey, currentUserId, currentUserName, currentUserOrg]);
+  }, [partId, activeSectionKey, currentUserId, currentUserOrg]);
 
   const calculateWords = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
   const currentSectionWords = calculateWords(editorText);
   const currentSectionEstimatedPages = (currentSectionWords / 450).toFixed(1);
+
+  // The one text for a refused or failed write (NG-694). Shown in the editor, never as an alert.
+  const writeFailureText = useCallback(
+    (res: SectionWriteFailure) =>
+      res.reason === 'locked'
+        ? tEditor('writeRefusedLocked', { name: res.lockedBy ?? tEditor('lockHolderUnknown') })
+        : tEditor(res.reason === 'not_found' ? 'writeNotFound' : 'writeDbError'),
+    [tEditor]
+  );
 
   // Wrapped in useCallback because the autosave effect below depends on it: as a plain
   // function it was a new value on every render, so the effect tore down and re-armed its
@@ -271,16 +309,34 @@ export function PartBCollaborativeEditor({
   const handleSaveContent = useCallback(async (isManual: boolean = true) => {
     setIsSaving(true);
     setActionError(null);
+    // A database error (or a thrown call) keeps this text retryable; the autosave effect re-arms.
+    const holdForRetry = () => {
+      const prev = autosaveHold.current.get(activeSectionKey);
+      const retries = prev && prev.text === editorText ? prev.retries + 1 : 1;
+      autosaveHold.current.set(activeSectionKey, {
+        text: editorText,
+        retries,
+        parked: retries > AUTOSAVE_MAX_DB_RETRIES,
+      });
+      setAutosaveRetryTick((t) => t + 1);
+    };
     try {
-      await updateSectionContent(
+      const res = await updateSectionContent(
         partId,
         activeSectionKey,
         editorText,
-        currentUserId,
-        currentUserName,
         currentUserOrg,
         isManual ? tEditor('summaryManual') : tEditor('summaryAutoBackground')
       );
+      // Refused: the text stays in the editor and nothing is shown as saved. 'locked' and
+      // 'not_found' park the text until an edit; 'db_error' is retried by autosave (see the effect).
+      if (!res.success) {
+        if (res.reason === 'db_error') holdForRetry();
+        else autosaveHold.current.set(activeSectionKey, { text: editorText, retries: 0, parked: true });
+        setActionError(writeFailureText(res));
+        return;
+      }
+      autosaveHold.current.delete(activeSectionKey);
 
       setSections((prev) =>
         prev.map((s) =>
@@ -309,22 +365,26 @@ export function PartBCollaborativeEditor({
     } catch (err) {
       console.error('Error saving content:', err);
       setActionError(errorText(err, null));
+      holdForRetry();
     } finally {
       setIsSaving(false);
     }
-  }, [partId, activeSectionKey, editorText, currentUserId, currentUserName, currentUserOrg, currentSectionWords, errorText, tEditor]);
+  }, [partId, activeSectionKey, editorText, currentUserName, currentUserOrg, currentSectionWords, errorText, tEditor, writeFailureText]);
 
   // Autosave only. The dirty indicator is derived above, so this effect no longer sets state
-  // in its body — it just arms the 2.5s timer and disarms it on the next keystroke.
+  // in its body. It arms the timer for the section's current text, honouring its hold (NG-694).
   useEffect(() => {
     if (editorText === (activeSection.content || '')) return;
+    const hold = autosaveHold.current.get(activeSectionKey);
+    const held = hold && hold.text === editorText ? hold : null;
+    if (held?.parked) return;
 
     const timer = setTimeout(() => {
       void handleSaveContent(false);
-    }, 2500);
+    }, held ? autosaveRetryDelay(held.retries) : AUTOSAVE_DELAY_MS);
 
     return () => clearTimeout(timer);
-  }, [editorText, activeSection.content, handleSaveContent]);
+  }, [editorText, activeSection.content, activeSectionKey, autosaveRetryTick, handleSaveContent]);
 
   const totalWords = sections.reduce((acc, s) => {
     const content = s.key === activeSectionKey ? editorText : s.content;
@@ -356,44 +416,44 @@ export function PartBCollaborativeEditor({
     setActionError(null);
     let res: Awaited<ReturnType<typeof acquireSectionLock>>;
     try {
-      res = await acquireSectionLock(
-        partId,
-        activeSectionKey,
-        currentUserId,
-        currentUserName,
-        currentUserOrg
-      );
+      res = await acquireSectionLock(partId, activeSectionKey, currentUserOrg);
     } catch (err) {
       console.error('Error acquiring section lock:', err);
       setActionError(errorText(err, null));
       return;
     }
-    if (res.success) {
-      setSections((prev) =>
-        prev.map((s) =>
-          s.key === activeSectionKey
-            ? {
-                ...s,
-                lockedBy: currentUserId,
-                lockedByName: currentUserName,
-                lockedByOrg: currentUserOrg,
-                lockedAt: new Date().toISOString(),
-              }
-            : s
-        )
-      );
-    } else {
-      alert(res.message || tEditor('lockTaken'));
+    // The local lock is shown only once the server has actually taken it.
+    if (!res.success) {
+      setActionError(writeFailureText(res));
+      return;
     }
+    setSections((prev) =>
+      prev.map((s) =>
+        s.key === activeSectionKey
+          ? {
+              ...s,
+              lockedBy: currentUserId,
+              lockedByName: currentUserName,
+              lockedByOrg: currentUserOrg,
+              lockedAt: new Date().toISOString(),
+            }
+          : s
+      )
+    );
   };
 
   const handleReleaseLock = async () => {
     setActionError(null);
+    let res: Awaited<ReturnType<typeof releaseSectionLock>>;
     try {
-      await releaseSectionLock(partId, activeSectionKey, currentUserId);
+      res = await releaseSectionLock(partId, activeSectionKey);
     } catch (err) {
       console.error('Error releasing section lock:', err);
       setActionError(errorText(err, null));
+      return;
+    }
+    if (!res.success) {
+      setActionError(writeFailureText(res));
       return;
     }
     setSections((prev) =>
@@ -410,32 +470,37 @@ export function PartBCollaborativeEditor({
     if (!newCommentText.trim()) return;
 
     setActionError(null);
-    let cmt: Awaited<ReturnType<typeof addSectionComment>>;
+    let res: Awaited<ReturnType<typeof addSectionComment>>;
     try {
-      cmt = await addSectionComment(
-        partId,
-        activeSectionKey,
-        currentUserName,
-        currentUserOrg,
-        newCommentText.trim()
-      );
+      // The author is the session user on the server; only the organisation label comes from here.
+      res = await addSectionComment(partId, activeSectionKey, currentUserOrg, newCommentText.trim());
     } catch (err) {
       console.error('Error adding comment:', err);
       setActionError(errorText(err, null));
       return;
     }
+    // A refused comment keeps its text in the box, so nothing typed is lost.
+    if (!res.success) {
+      setActionError(writeFailureText(res));
+      return;
+    }
 
-    setComments((prev) => [cmt, ...prev]);
+    setComments((prev) => [res.comment, ...prev]);
     setNewCommentText('');
   };
 
   const handleToggleResolveComment = async (commentId: string) => {
     setActionError(null);
+    let res: Awaited<ReturnType<typeof resolveSectionComment>>;
     try {
-      await resolveSectionComment(partId, activeSectionKey, commentId);
+      res = await resolveSectionComment(partId, activeSectionKey, commentId);
     } catch (err) {
       console.error('Error resolving comment:', err);
       setActionError(errorText(err, null));
+      return;
+    }
+    if (!res.success) {
+      setActionError(writeFailureText(res));
       return;
     }
     setComments((prev) =>
@@ -453,9 +518,13 @@ export function PartBCollaborativeEditor({
       )
     ) {
       setActionError(null);
-      setEditorText(rev.content);
       try {
-        await restoreSectionRevision(partId, activeSectionKey, rev.id);
+        const res = await restoreSectionRevision(partId, activeSectionKey, rev.id);
+        if (res.success) {
+          setEditorText(rev.content);
+        } else {
+          setActionError(writeFailureText(res));
+        }
       } catch (err) {
         console.error('Error restoring revision:', err);
         setActionError(errorText(err, null));

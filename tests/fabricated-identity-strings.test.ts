@@ -139,6 +139,7 @@ describe('listSessionWorkspaces — the switcher answers from Workspace rows', (
     setScope({
       tenantId: 'tenant-1',
       userId: 'user-1',
+      displayName: 'Test Kullanici',
       role: 'TENANT_OWNER',
       workspaceIds: [],
       isPlatformAdmin: false,
@@ -158,6 +159,7 @@ describe('listSessionWorkspaces — the switcher answers from Workspace rows', (
     setScope({
       tenantId: 'tenant-1',
       userId: 'user-1',
+      displayName: 'Test Kullanici',
       role: 'MEMBER',
       workspaceIds: ['ws-a', 'ws-b'],
       isPlatformAdmin: false,
@@ -182,6 +184,7 @@ describe('listSessionWorkspaces — the switcher answers from Workspace rows', (
     setScope({
       tenantId: 'tenant-1',
       userId: 'user-1',
+      displayName: 'Test Kullanici',
       role: 'TENANT_OWNER',
       workspaceIds: [],
       isPlatformAdmin: false,

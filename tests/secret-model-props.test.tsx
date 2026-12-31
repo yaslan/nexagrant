@@ -41,7 +41,7 @@ function project(row: Row, select?: Select): Row {
 }
 
 const h = vi.hoisted(() => ({
-  scope: { tenantId: 'tenant-1', userId: 'user-1', role: 'TENANT_OWNER' },
+  scope: { tenantId: 'tenant-1', userId: 'user-1', displayName: 'Owner', role: 'TENANT_OWNER' },
   CALENDAR_ROW: {
     id: 'cal-1',
     tenantId: 'tenant-1',
@@ -85,6 +85,8 @@ vi.mock('@/lib/tenant', () => ({
 
 vi.mock('@/lib/db', () => {
   const tx = {
+    // The part writes lock the row first (`SELECT … FOR UPDATE`, NG-694).
+    $queryRaw: vi.fn(async () => [{ id: h.PART_ROW.id }]),
     calendarConnection: {
       findMany: vi.fn(async (args: { select?: Select }) => [project(h.CALENDAR_ROW, args.select)]),
     },

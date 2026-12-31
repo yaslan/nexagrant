@@ -1929,14 +1929,14 @@ describe('server action RBAC guard (TASK-MUN80UOUPB2A4 / TASK-MUN4H2RL79D8B)', (
       const m11 = 'modules/m11/server/actions.ts';
       const m11Source = fs.readFileSync(path.join(SRC, m11), 'utf8');
       const mutant = m11Source.replace(
-        "refused too, and the editor stops on that as well.\n  const { tenantId } = await requireTenantAction({ can: 'edit_proposal' });",
-        'refused too, and the editor stops on that as well.\n  const { tenantId } = await requireTenantAction({ readOnly: true });',
+        "refused too, and the editor stops on that as well.\n  const scope = await requireTenantAction({ can: 'edit_proposal' });",
+        'refused too, and the editor stops on that as well.\n  const scope = await requireTenantAction({ readOnly: true });',
       );
       expect(mutant).not.toBe(m11Source);
       expect(findingsFor(m11, mutant).findings).toEqual([
         {
           key: `${m11}#updatePresenceHeartbeat`,
-          problem: expect.stringContaining('via savePartContent'),
+          problem: expect.stringContaining('via mutatePart'),
         },
       ]);
     });

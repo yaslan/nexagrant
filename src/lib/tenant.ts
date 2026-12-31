@@ -10,6 +10,7 @@ import { SESSION_REQUIRED_DIGEST } from '@/lib/session-required';
 import { isDatabaseUnavailable } from '@/lib/db-unavailable';
 import { asRole, can, type Action } from '@/lib/rbac';
 import { errorMessage } from '@/lib/errors';
+import { displayUserName } from '@/lib/user-display';
 
 /**
  * Tenant resolution — the single place a request's tenant is decided.
@@ -28,7 +29,7 @@ import { errorMessage } from '@/lib/errors';
 /** Shape of the extra claims the NextAuth session callback puts on the session. */
 type SessionLike =
   | {
-      user?: { id?: string | null; email?: string | null; isPlatformAdmin?: unknown } | null;
+      user?: { id?: string | null; name?: string | null; email?: string | null; isPlatformAdmin?: unknown } | null;
       tenantId?: unknown;
       role?: unknown;
       workspaceIds?: unknown;
@@ -41,6 +42,11 @@ export interface TenantScope {
   /** Tenant the request is allowed to read and write. Never a placeholder. */
   tenantId: string;
   userId: string;
+  /**
+   * The session user's display name: real name, else the e-mail local part, else '' (see
+   * src/lib/user-display.ts). Server-side authorship (NG-694) uses this, not a client value.
+   */
+  displayName: string;
   role: string;
   workspaceIds: string[];
   isPlatformAdmin: boolean;
@@ -80,6 +86,7 @@ export function tenantScopeOf(session: SessionLike): TenantScope | null {
   return {
     tenantId,
     userId,
+    displayName: displayUserName(session.user?.name, session.user?.email, ''),
     role: asString(session.role) ?? 'MEMBER',
     workspaceIds: asStringArray(session.workspaceIds),
     isPlatformAdmin: session.isPlatformAdmin === true,
