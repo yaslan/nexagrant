@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 
 import { prisma } from '../../src/lib/db';
 import { shotsDir } from './fixtures/shots';
@@ -13,9 +13,11 @@ import { expectHydrated } from './fixtures/hydration';
  * detail page too, the same as on the list (`effectiveTopicStatus`), and offers no
  * "turn into project opportunity" button: a short TR/EN note stands in its place.
  *
- * Three fixture calls: a passed deadline, a future deadline, and no deadline at all. Each one is
- * checked in TR and EN, at 390 and 1440 wide, on the detail page and on the list row.
- * The stored status is OPEN in every fixture: only the deadline decides the screen's status.
+ * Five fixture calls. Three are stored OPEN, so only the deadline decides: passed, ahead, none.
+ * Two are stored CLOSED with no deadline or one still ahead: the note must be true for them too,
+ * so it may not speak of a passed deadline. Each one is checked in TR and EN, at 390 and 1440
+ * wide, in the light and the dark theme, on the detail page and on the list row; the badge is
+ * green for an open call and grey for a closed one in both places.
  */
 
 const SHOTS = shotsDir('NG-683-screenshots');
@@ -42,6 +44,7 @@ const SCENARIOS = [
     key: 'past',
     topic: 'NG683-E2E-PAST',
     title: 'NG-683 e2e topic: deadline passed',
+    storedStatus: 'OPEN' as const,
     deadlines: [{ stage: 1, at: PAST.toISOString(), tz: 'Europe/Brussels' }],
     nextDeadlineAt: PAST,
     listStatus: 'CLOSED' as const,
@@ -51,6 +54,7 @@ const SCENARIOS = [
     key: 'future',
     topic: 'NG683-E2E-FUTURE',
     title: 'NG-683 e2e topic: deadline ahead',
+    storedStatus: 'OPEN' as const,
     deadlines: [{ stage: 1, at: FUTURE.toISOString(), tz: 'Europe/Brussels' }],
     nextDeadlineAt: FUTURE,
     listStatus: 'OPEN' as const,
@@ -60,10 +64,31 @@ const SCENARIOS = [
     key: 'nodl',
     topic: 'NG683-E2E-NODL',
     title: 'NG-683 e2e topic: no deadline',
+    storedStatus: 'OPEN' as const,
     deadlines: [] as Array<{ stage: number; at: string; tz: string }>,
     nextDeadlineAt: null,
     listStatus: 'OPEN' as const,
     expectedStatus: 'OPEN' as const,
+  },
+  {
+    key: 'closed-nodl',
+    topic: 'NG683-E2E-CLOSED-NODL',
+    title: 'NG-683 e2e topic: closed at source, undated',
+    storedStatus: 'CLOSED' as const,
+    deadlines: [] as Array<{ stage: number; at: string; tz: string }>,
+    nextDeadlineAt: null,
+    listStatus: 'CLOSED' as const,
+    expectedStatus: 'CLOSED' as const,
+  },
+  {
+    key: 'closed-future',
+    topic: 'NG683-E2E-CLOSED-FUTURE',
+    title: 'NG-683 e2e topic: closed at source early',
+    storedStatus: 'CLOSED' as const,
+    deadlines: [{ stage: 1, at: FUTURE.toISOString(), tz: 'Europe/Brussels' }],
+    nextDeadlineAt: FUTURE,
+    listStatus: 'CLOSED' as const,
+    expectedStatus: 'CLOSED' as const,
   },
 ] as const;
 
@@ -106,8 +131,7 @@ async function seed() {
         callId: CALL,
         identifier: s.topic,
         title: s.title,
-        // The stored status stays OPEN for all three: the passed deadline alone must close it.
-        status: 'OPEN',
+        status: s.storedStatus,
         budgetPerProjectCents: BigInt(300000000),
         numProjects: 4,
         deadlines: s.deadlines,
@@ -143,6 +167,21 @@ async function signIn(page: Page) {
 
 const WIDTHS = [390, 1440] as const;
 const LOCALES = ['tr', 'en'] as const;
+const THEMES = ['light', 'dark'] as const;
+
+const setTheme = (page: Page, baseURL: string, theme: (typeof THEMES)[number]) =>
+  page.context().addCookies([{ name: 'fabrika-theme', value: theme, url: baseURL }]);
+
+/** The hue a visitor sees in the badge text, read from the painted pixel: green, grey or another. */
+const badgeHue = (badge: Locator) =>
+  badge.evaluate((el) => {
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    ctx.fillStyle = getComputedStyle(el).color;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data as unknown as [number, number, number];
+    if (Math.max(r, g, b) - Math.min(r, g, b) < 50) return 'grey';
+    return g > r && g > b ? 'green' : `rgb(${r}, ${g}, ${b})`;
+  });
 
 test.describe('NG-683 closed call detail', () => {
   test.describe.configure({ mode: 'serial' });
@@ -160,35 +199,41 @@ test.describe('NG-683 closed call detail', () => {
       const badge = m.callsPage[`status${s.expectedStatus === 'OPEN' ? 'Open' : 'Closed'}`] as string;
       const addLabel = m.callDetails.addButton as string;
 
-      test(`${s.key} ${locale}: detail and list show ${s.expectedStatus}; button only when open`, async ({ page }) => {
+      test(`${s.key} ${locale}: detail and list show ${s.expectedStatus}; button only when open`, async ({ page, baseURL }) => {
         await signIn(page);
         const ws = OWNER.workspace;
 
-        for (const width of WIDTHS) {
+        const hue = s.expectedStatus === 'OPEN' ? 'green' : 'grey';
+
+        for (const theme of THEMES) for (const width of WIDTHS) {
+          await setTheme(page, baseURL!, theme);
           await page.setViewportSize({ width, height: 900 });
           await page.goto(`/${locale}/${ws}/cagrilar/${s.topic}`);
           await page.waitForURL(`**/${locale}/${ws}/cagrilar/${s.topic}**`, { timeout: 30_000 });
           await expectHydrated(page.getByRole('heading', { name: s.title }));
 
-          // The detail badge carries the status a visitor should see, not the stored OPEN.
+          // The detail badge carries the status a visitor should see, not the stored one.
+          await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
           await expect(page.getByTestId('call-status-badge')).toHaveText(badge);
+          expect(await badgeHue(page.getByTestId('call-status-badge')), `${theme}: detail badge hue`).toBe(hue);
 
           const addButton = page.getByRole('button', { name: addLabel });
           if (s.expectedStatus === 'CLOSED') {
             await expect(addButton).toHaveCount(0);
             // Short note in place of the button, TR or EN as the screen's locale.
             await expect(page.getByTestId('call-closed-note')).toHaveText(m.callDetails.closedNote as string);
+            // True for every closed call: an undated one has no deadline that could have passed.
+            await expect(page.getByTestId('call-closed-note')).not.toContainText(/son tarih|deadline/i);
           } else {
             await expect(addButton).toBeVisible();
             await expect(page.getByTestId('call-closed-note')).toHaveCount(0);
           }
-          await page.screenshot({ path: path.join(SHOTS, `${s.key}-detail-${locale}-${width}.png`), fullPage: true });
+          await page.screenshot({ path: path.join(SHOTS, `${s.key}-detail-${locale}-${width}-${theme}.png`), fullPage: true });
         }
 
         // The list row for the same call shows the same status. The list reads the live SEDIA search
-        // (/api/cagrilar), not the fixture rows, so that route is answered here with the three fixture
-        // topics as the stored row carries them: the stored status stays OPEN, and the list applies
-        // the same effective-status rule to the deadline.
+        // (/api/cagrilar), not the fixture rows, so that route is answered here with the fixture
+        // topics as the stored rows carry them, and the list applies the same effective-status rule.
         await page.route('**/api/cagrilar?**', async (route) => {
           await route.fulfill({
             json: {
@@ -202,7 +247,7 @@ test.describe('NG-683 closed call detail', () => {
                 callIdentifier: 'NG683-E2E-CALL',
                 title: x.title,
                 description: 'NG-683 fixture description.',
-                status: 'OPEN',
+                status: x.storedStatus,
                 deadlines: x.deadlines,
                 nextDeadlineAt: x.nextDeadlineAt ? x.nextDeadlineAt.toISOString() : null,
                 budgetPerProjectCents: 300000000,
@@ -214,10 +259,16 @@ test.describe('NG-683 closed call detail', () => {
           });
         });
         await page.setViewportSize({ width: 1440, height: 900 });
-        await page.goto(`/${locale}/${ws}/cagrilar?status=${s.listStatus}`);
-        const row = page.getByRole('row').filter({ hasText: s.title });
-        await expect(row).toHaveCount(1, { timeout: 30_000 });
-        await expect(row).toContainText(badge);
+        for (const theme of THEMES) {
+          await setTheme(page, baseURL!, theme);
+          await page.goto(`/${locale}/${ws}/cagrilar?status=${s.listStatus}`);
+          const row = page.getByRole('row').filter({ hasText: s.title });
+          await expect(row).toHaveCount(1, { timeout: 30_000 });
+          await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+          const listBadge = row.getByText(badge, { exact: true });
+          await expect(listBadge).toBeVisible();
+          expect(await badgeHue(listBadge), `${theme}: list badge hue`).toBe(hue);
+        }
       });
     }
   }

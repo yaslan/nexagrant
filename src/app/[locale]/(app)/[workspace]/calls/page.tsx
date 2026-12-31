@@ -7,7 +7,7 @@ import { useTranslations } from 'next-intl';
 import { ngRefusalCodeOf, type NgRefusalCode } from '@/lib/billing/nexagrant/codes';
 import { useActionErrorText } from '@/lib/hooks/use-action-error-text';
 import { SEDIA_RESULT_WINDOW, CALLS_SEARCH_MAX_LENGTH, clampSearchText, hasNextPage, lastReachablePage } from '@/lib/calls-paging';
-import { budgetDisplay, effectiveTopicStatus } from '@/lib/call-display';
+import { budgetDisplay, CALL_STATUS_BADGE_CLASS, effectiveTopicStatus } from '@/lib/call-display';
 import { sortByRelevance } from '@/lib/calls-relevance';
 import { isEmptyPageWithMoreAhead } from '@/lib/calls-status-filter';
 import { deadlineDisplay } from '@/lib/deadline-display';
@@ -883,13 +883,7 @@ export default function CallsPage({
                   >
                     <td className="px-6 py-4 align-top">
                       <span
-                        className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold border ${
-                          statusOf(call) === 'OPEN'
-                            ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20'
-                            : statusOf(call) === 'FORTHCOMING'
-                            ? 'bg-blue-500/10 text-blue-600 border-blue-500/20'
-                            : 'bg-gray-500/10 text-gray-500 border-gray-500/20'
-                        }`}
+                        className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold border ${CALL_STATUS_BADGE_CLASS[statusOf(call)].list}`}
                       >
                         {statusOf(call) === 'OPEN'
                           ? t('statusOpen')

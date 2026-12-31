@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, test, expect } from 'vitest';
+import { CALL_STATUS_BADGE_CLASS } from '../src/lib/call-display';
 
 /**
  * AKTAR-MURBCJ0A-1 K-4 — `text-muted` is body-size secondary text, so the `--muted`
@@ -120,16 +121,24 @@ describe.each(Object.entries(themes))('accent contrast (%s)', (_, tokens) => {
 /**
  * NG-13 (crw-gnd 3rd round, desgn-gnd) — the call-detail status chip paints `bg-ok/15` with text.
  * `text-ok` measured 3.14:1 on that tint in the light theme; the chip must use `text-ok-ink`.
+ * NG-683: the chip's colour follows the status, so the page reads the shared table and every
+ * status in it is measured, not only the green one.
  */
 describe('call detail status chip (NG-13)', () => {
   const pageSrc = readFileSync(
     resolve(__dirname, '../src/app/[locale]/(app)/[workspace]/calls/[id]/page.tsx'),
     'utf8',
   );
-  const chip = pageSrc.match(/className="([^"]*bg-ok\/15[^"]*)"/);
+  const chip = pageSrc.match(/data-testid="call-status-badge"\s+className=\{`([^`]*)`\}/);
+
+  test('the status chip takes its colours from the shared table only', () => {
+    const classes = chip?.[1] ?? '';
+    expect(classes).toContain('${CALL_STATUS_BADGE_CLASS[call.status].detail}');
+    expect(classes).not.toMatch(/\b(bg-|text-(?!xs\b))/);
+  });
 
   test('the status chip uses the -ink text step, not text-ok', () => {
-    const classes = chip?.[1] ?? '';
+    const classes = CALL_STATUS_BADGE_CLASS.OPEN.detail;
     expect(classes).toMatch(/\btext-ok-ink\b/);
     expect(classes).not.toMatch(/\btext-ok(?![\w-])/);
   });
@@ -137,6 +146,18 @@ describe('call detail status chip (NG-13)', () => {
   test.each([themes.light, themes.dark])('text-ok-ink on the bg-ok/15 tint is at least 4.5:1', (tokens) => {
     const bg = tint(tokens.ok as string, tokens.ground as string, 0.15);
     expect(contrast(tokens['ok-ink'] as string, bg)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  describe.each(Object.entries(CALL_STATUS_BADGE_CLASS))('%s', (_, { detail }) => {
+    test.each(Object.entries(themes))('its text on its own tint is at least 4.5:1 (%s)', (_theme, tokens) => {
+      const fill = detail.match(/\bbg-([\w-]+)\/(\d+)/);
+      const fg = tokens[detail.match(/\btext-([\w-]+)/)?.[1] ?? ''];
+      const base = tokens[fill?.[1] ?? ''];
+      if (!fill || !fg || !base) throw new Error(`theme token missing for "${detail}"`);
+      for (const under of [tokens.ground, tokens.surface]) {
+        expect(contrast(fg, tint(base, under as string, Number(fill[2]) / 100))).toBeGreaterThanOrEqual(4.5);
+      }
+    });
   });
 });
 

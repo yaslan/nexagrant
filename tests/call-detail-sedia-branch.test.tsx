@@ -121,7 +121,7 @@ function sediaTopic(overrides: Record<string, unknown>) {
   return {
     identifier: TOPIC_ID,
     title: 'Açık kaynak iklim modelleri',
-    status: 'open',
+    status: 'OPEN',
     typeOfAction: null,
     frameworkProgramme: null,
     budgetPerProjectCents: null,

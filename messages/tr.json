@@ -2903,7 +2903,7 @@
     "backToCalls": "Çağrılara Geri Dön",
     "addButton": "Proje Fırsatına Dönüştür",
     "addingButton": "Ekleniyor...",
-    "closedNote": "Bu çağrının son tarihi geçti; proje fırsatı olarak eklenemez.",
+    "closedNote": "Bu çağrı kapandı; proje fırsatı olarak eklenemez.",
     "statusOpen": "AÇIK",
     "statusForthcoming": "GELECEK",
     "statusClosed": "KAPANDI",

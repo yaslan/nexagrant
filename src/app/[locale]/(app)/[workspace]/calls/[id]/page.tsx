@@ -5,7 +5,7 @@ import { getTranslations } from 'next-intl/server';
 import { prisma, withTenant } from '@/lib/db';
 import type { SediaTopic } from '@/lib/adapters/sedia';
 import { resolveTopicByCode } from '@/lib/calls/resolve-topic';
-import { effectiveTopicStatus, type TopicStatusCode } from '@/lib/call-display';
+import { CALL_STATUS_BADGE_CLASS, effectiveTopicStatus, type TopicStatusCode } from '@/lib/call-display';
 import { pickNextDeadline } from '@/lib/call-deadline-stages';
 import { formatMinorWhole } from '@/lib/money';
 import { requireTenantPage } from '@/lib/tenant';
@@ -339,7 +339,10 @@ export default async function CallDetailsPage({
               <span className="text-xs font-semibold bg-accent/15 text-accent-ink border border-accent/20 px-2.5 py-0.5 rounded-full uppercase tracking-wider">
                 {call.programme ?? t('unknownValue')}
               </span>
-              <span data-testid="call-status-badge" className="text-xs font-semibold bg-ok/15 text-ok-ink border border-ok/20 px-2.5 py-0.5 rounded-full uppercase tracking-wider">
+              <span
+                data-testid="call-status-badge"
+                className={`text-xs font-semibold border px-2.5 py-0.5 rounded-full uppercase tracking-wider ${CALL_STATUS_BADGE_CLASS[call.status].detail}`}
+              >
                 {t(STATUS_LABEL_KEY[call.status])}
               </span>
               <span className="text-xs font-semibold bg-ground text-ink-2 border border-border px-2.5 py-0.5 rounded-full uppercase tracking-wider">
