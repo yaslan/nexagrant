@@ -154,6 +154,28 @@ test('keyboard: open with Enter, Escape closes, focus returns to the trigger', a
   await expect(trigger).toBeFocused();
 });
 
+test('keyboard: focus lands on the visible trigger when the header changes while the dialog is open', async ({ page }) => {
+  // Turning a phone sideways can cross the md breakpoint: the mobile trigger that opened the dialog is then hidden.
+  await page.setViewportSize({ width: 390, height: 800 });
+  await signInAs(page, { id: OWNER.userId, email: OWNER.email, name: OWNER.name, tenantId: OWNER.tenantId, role: OWNER.role });
+  await page.goto(LOCALES[0].path(WS.slug));
+  const trigger = await visibleTrigger(page);
+  await expectHydrated(trigger);
+
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByTestId('feedback-dialog');
+  await expect(dialog).toBeVisible();
+
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await expect(page.locator(TRIGGER).last()).toBeVisible();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toHaveCount(1);
+  await expect(trigger).toBeFocused();
+});
+
 test('submit with a screenshot, then the report is in the admin list', async ({ page, browser }) => {
   const title = `NG-693 e2e ${Date.now()}`;
   submittedTitle = title;

@@ -116,11 +116,16 @@ export default function FeedbackWidget({ locale, workspace }: Props) {
   }, []);
 
   // Focus goes back to the button that opened the dialog, so a keyboard user
-  // lands where they started instead of at the top of the page.
+  // lands where they started instead of at the top of the page. If the header
+  // changed while the dialog was open (a phone turned sideways), that button is
+  // hidden and cannot take focus: use the trigger of the header now on screen.
   const close = useCallback(() => {
     setOpen(false);
     reset();
-    triggerRef.current?.focus();
+    const onScreen = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-feedback-trigger]')).find(
+      (el) => el.getClientRects().length > 0,
+    );
+    (onScreen ?? triggerRef.current)?.focus();
   }, [reset]);
 
   useEffect(() => {
@@ -206,6 +211,7 @@ export default function FeedbackWidget({ locale, workspace }: Props) {
         title={t('button')}
         aria-haspopup="dialog"
         aria-expanded={open}
+        data-feedback-trigger=""
         data-testid="feedback-open"
         className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-2 transition-colors hover:bg-surface-hover hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
