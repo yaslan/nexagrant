@@ -168,9 +168,13 @@ describe('B-1: M11 application screen', () => {
   });
 
   test('Part B editor: a refused lock and a refused save both say the pilot ended', async () => {
+    // NG-675: the lock button stays disabled until the session names the user.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ user: { id: 'u-1', name: 'Yazar' } }))));
     vi.mocked(acquireSectionLock).mockRejectedValueOnce(refused());
     render(withIntl(<PartBCollaborativeEditor partId="part-b" tenantId="t-1" opportunityTitle="Fırsat" />));
-    fireEvent.click(screen.getByRole('button', { name: /Bölümü Kilitle/ }));
+    const lock = screen.getByRole('button', { name: /Bölümü Kilitle/ }) as HTMLButtonElement;
+    await waitFor(() => expect(lock.disabled).toBe(false));
+    fireEvent.click(lock);
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(PILOT_TR));
 
     vi.mocked(updateSectionContent).mockRejectedValueOnce(refused());
