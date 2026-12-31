@@ -41,6 +41,26 @@ let pending = 0;
 const pendingByTenant = new Map<string, number>();
 
 /**
+ * The one admission rule (NG-695): whether `tenantId` may take a place now, under the whole-queue bound (`total`)
+ * and the tenant's share (`perTenant`). `hasRoom` and `takePlace` both use it, so they cannot disagree. Reserves
+ * nothing.
+ */
+function admits(tenantId: string, limits: { total?: number; perTenant?: number }): boolean {
+  const total = limits.total ?? MAX_PENDING;
+  const perTenant = limits.perTenant ?? MAX_PENDING_PER_TENANT;
+  return pending < total && (pendingByTenant.get(tenantId) ?? 0) < perTenant;
+}
+
+/**
+ * NG-695: an early, non-reserving check. The route calls it right after the session check, so a full queue answers
+ * 503 ahead of the module, role and plan reads. It is only a refusal, never a reservation: the binding check stays
+ * `takePlace`, after those reads, because another request may take the last place in between.
+ */
+export function hasRoom(tenantId: string, limits: { total?: number; perTenant?: number } = {}): boolean {
+  return admits(tenantId, limits);
+}
+
+/**
  * Takes one place for `tenantId`, or null when the whole queue (`total`) or the tenant's share (`perTenant`) is
  * full. Synchronous on purpose: the caller checks and reserves in the same turn. The returned function gives the
  * place back; calling it again does nothing.
@@ -49,10 +69,8 @@ export function takePlace(
   tenantId: string,
   limits: { total?: number; perTenant?: number } = {},
 ): (() => void) | null {
-  const total = limits.total ?? MAX_PENDING;
-  const perTenant = limits.perTenant ?? MAX_PENDING_PER_TENANT;
+  if (!admits(tenantId, limits)) return null;
   const mine = pendingByTenant.get(tenantId) ?? 0;
-  if (pending >= total || mine >= perTenant) return null;
   pending += 1;
   pendingByTenant.set(tenantId, mine + 1);
   let held = true;

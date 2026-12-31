@@ -13,7 +13,7 @@ import {
   scoreOpenCallsQueued,
   unknownKeywords,
 } from '@/modules/m0/server/call-fit';
-import { takePlace } from '@/modules/m0/server/scoring-queue';
+import { hasRoom, takePlace } from '@/modules/m0/server/scoring-queue';
 import { UserWindowLimiter } from '@/lib/user-rate-limit';
 
 /**
@@ -32,15 +32,21 @@ const limiter = new UserWindowLimiter(M0_OPEN_CALLS_PER_USER_PER_MINUTE);
  * NG-629: on a plan with a monthly check limit, a call not opened this month is sent `locked` (no verdict,
  * score or reasons; `listItemOf`). Reading the list never uses a check; POST ./check does.
  *
- * Order of refusal: session (401) → module M0 (403, `assertModuleAccess`) → role (403) → plan (403
- * `ngGateResponse`) → rate limit (429) → paging (400) → queue full (503 `overloaded`, NG-667) → profile (409
- * profile_empty / profile_incomplete). Calls are read only after the queue place and the profile pass.
- * A 503 gives back the per-minute allowance the request took; it reads no call and uses no monthly check.
+ * Order of refusal: session (401) → queue full (503 `overloaded`, NG-695: early, before any module, role, plan, rate or call read, reserves
+ * nothing) → module M0 (403, `assertModuleAccess`) → role (403) → plan (403 `ngGateResponse`) → rate limit (429) →
+ * paging (400) → queue place (503 `overloaded`, NG-667; the binding check) → profile (409 profile_empty /
+ * profile_incomplete). Calls are read only after the queue place and the profile pass.
+ * A 503 from the binding check gives back the per-minute allowance the request took; the early 503 never took one.
+ * Neither 503 reads a call or uses a monthly check.
  * M0 is "Yakında" today, so the module gate refuses every request with 403 until the owner opens it.
  */
 export async function GET(request: NextRequest) {
   const tenant = await requireTenantApi();
   if (!tenant.ok) return tenant.response;
+
+  // NG-695: a full queue answers 503 ahead of the module, role and plan reads below. It reserves nothing and takes no
+  // per-minute allowance; the binding check is `takePlace` further down, after those reads.
+  if (!hasRoom(tenant.scope.tenantId)) return overloaded();
 
   const refused =
     (await callFitRefusal(tenant.scope.role)) ??

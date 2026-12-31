@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { type CallFitCall, scoreOpenCallsQueued } from '@/modules/m0/server/call-fit';
 import {
   enqueue,
+  hasRoom,
   MAX_PENDING,
   MAX_PENDING_PER_TENANT,
   pendingCount,
@@ -26,6 +27,50 @@ const call = (identifier: string): CallFitCall => ({
 });
 
 const profile = { country: 'TR', orgType: 'SME', trlRange: [4, 7] as const, keywords: ['turizm'] };
+
+describe('scoring queue early check (NG-695)', () => {
+  it('hasRoom answers exactly what takePlace would admit, and reserves nothing', () => {
+    // Whole queue full: both refuse.
+    const full: Array<() => void> = [];
+    for (let i = 0; i < MAX_PENDING; i += 1) {
+      const leave = takePlace(`q-${Math.floor(i / MAX_PENDING_PER_TENANT)}`);
+      if (leave === null) throw new Error(`place ${i} refused`);
+      full.push(leave);
+    }
+    try {
+      const before = pendingCount();
+      expect(hasRoom('fresh')).toBe(false);
+      expect(takePlace('fresh')).toBeNull();
+      expect(pendingCount()).toBe(before);
+    } finally {
+      full.forEach((leave) => leave());
+    }
+
+    // Tenant at its share, queue not full: both refuse that tenant, admit another.
+    const share: Array<() => void> = [];
+    for (let i = 0; i < MAX_PENDING_PER_TENANT; i += 1) {
+      const leave = takePlace('share');
+      if (leave === null) throw new Error(`share place ${i} refused`);
+      share.push(leave);
+    }
+    try {
+      const before = pendingCount();
+      expect(hasRoom('share')).toBe(false);
+      expect(takePlace('share')).toBeNull();
+      expect(hasRoom('other')).toBe(true);
+      expect(pendingCount()).toBe(before);
+      expect(tenantPendingCount('share')).toBe(MAX_PENDING_PER_TENANT);
+    } finally {
+      share.forEach((leave) => leave());
+    }
+    expect(tenantPendingCount('share')).toBe(0);
+    expect(hasRoom('share')).toBe(true);
+    const again = takePlace('share');
+    expect(again).not.toBeNull();
+    again?.();
+    expect(tenantPendingCount('share')).toBe(0);
+  });
+});
 
 describe('scoring queue bound (NG-667)', () => {
   it('admits exactly `limit` places, refuses the next one, and admits again after a release', () => {
