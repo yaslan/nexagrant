@@ -47,7 +47,9 @@ pnpm jobs:k2 -- --month 2026-09
 Pre-push kancası tam `pnpm gate` koşar; gate'in DB'si checkout'un kendi `.env`'inden gelir. Worktree'de ortak `fabrika` DB'sine (5433) ve 3000 portuna bağlanma; `--no-verify` yok.
 ```bash
 P=55xx                                          # boş bir port seç (lsof -nP -iTCP:$P -sTCP:LISTEN boş dönmeli)
-DB=<is>                                         # `fabrika` OLMASIN: tests/expert-prereg-retention.live.test.ts `fabrika` adlı DB'de kendini atlar (paylaşılan DB sanar)
+DB=fabrika_test_ng<kart no>                     # ad tam bu biçimde: `fabrika_test_ng<sayı>` (ör. fabrika_test_ng695; sonuna tek küçük harf olabilir) ya da `fabrika_test`.
+                                                # `ng695` gibi başka adda bazı canlı testler yazmayı reddeder, gate `pnpm test`'te düşer (`isThrowawayDbName`, tests/helpers/live-db-role.ts).
+                                                # `fabrika` paylaşılan DB'dir: kod taşıyan push durur. Yanlış adla kurduysan: docker rm -f <is>-pg, .env'i sil, tarifi doğru adla baştan koş
 docker run -d --name <is>-pg -e POSTGRES_DB=$DB -e POSTGRES_USER=fabrika -e POSTGRES_PASSWORD=fabrika \
   -p 127.0.0.1:$P:5432 pgvector/pgvector:pg16 -c max_connections=300
 cp .env.example .env && perl -pi -e "s#\@localhost:5433/fabrika#\@127.0.0.1:$P/$DB#g" .env   # perl: mac ve Linux'ta aynı (sed -i '' yalnız BSD)
