@@ -14,7 +14,7 @@ import {
 import { issuePartnerPortalLink } from '../../src/modules/m11/server/partner-link';
 import { hashSecretToken } from '../../src/lib/secret-token';
 import {
-  DEFAULT_PART_B_SECTIONS,
+  freshDefaultPartBSections,
   type PartContent,
   type SectionCommentItem,
   type SectionRevisionItem,
@@ -66,7 +66,7 @@ function freshPart(): FakePart {
     content: {
       budget: [],
       workPackages: [],
-      sections: JSON.parse(JSON.stringify(DEFAULT_PART_B_SECTIONS)),
+      sections: freshDefaultPartBSections(),
       revisions: [],
       comments: [],
       presence: [],

@@ -26,7 +26,7 @@ import {
   SectionRevisionItem,
   SectionCommentItem,
   CollaboratorPresence,
-  DEFAULT_PART_B_SECTIONS,
+  freshDefaultPartBSections,
 } from '../types';
 import {
   acquireSectionLock,
@@ -148,7 +148,7 @@ interface PartBCollaborativeEditorProps {
 export function PartBCollaborativeEditor({
   partId,
   opportunityTitle,
-  initialSections = DEFAULT_PART_B_SECTIONS,
+  initialSections = freshDefaultPartBSections(),
   initialRevisions = [],
   initialComments = [],
 }: PartBCollaborativeEditorProps) {
@@ -177,7 +177,7 @@ export function PartBCollaborativeEditor({
   const currentUserOrg = '';
 
   const [sections, setSections] = useState<PartBSectionItem[]>(
-    initialSections && initialSections.length > 0 ? initialSections : DEFAULT_PART_B_SECTIONS
+    initialSections && initialSections.length > 0 ? initialSections : freshDefaultPartBSections()
   );
   const [activeSectionKey, setActiveSectionKey] = useState<string>('1.1_objectives');
   const activeSection = sections.find((s) => s.key === activeSectionKey) || sections[0]!;

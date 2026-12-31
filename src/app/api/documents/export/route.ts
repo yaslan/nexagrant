@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { generateDocxBuffer, generatePdfHtml, templateBodyText } from '@/lib/document-exporter';
 import type { ExportLocale } from '@/lib/document-exporter';
-import { DEFAULT_PART_B_SECTIONS } from '@/modules/m11/types';
+import { freshDefaultPartBSections } from '@/modules/m11/types';
 import { withTenant } from '@/lib/db';
 import { requireTenantApi } from '@/lib/tenant';
 import { asRole, can } from '@/lib/rbac';
@@ -93,7 +93,7 @@ export async function GET(req: Request) {
     // No stored sections (or no part asked for at all) means "give me the empty
     // Part B frame" — structure only, no prose and no authorship.
     if (sections.length === 0) {
-      sections = DEFAULT_PART_B_SECTIONS;
+      sections = freshDefaultPartBSections();
     }
   }
 

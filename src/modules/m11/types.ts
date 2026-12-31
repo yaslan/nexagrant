@@ -136,8 +136,12 @@ export function readPartContent(value: unknown): PartContent {
  * A section's lead author is therefore recorded only when a real signed-in user takes it on
  * (`updateSectionContent` writes `lastModifiedBy` from the session); until then the editor
  * and the exporter both state plainly that no lead author is assigned.
+ *
+ * This object is the process-wide source and is deep-frozen below. Never hand it out directly:
+ * every reader and writer takes its own copy from `freshDefaultPartBSections()` (NG-715). A write
+ * that reached the shared objects would leak into every later request in the same process.
  */
-export const DEFAULT_PART_B_SECTIONS: PartBSectionItem[] = [
+const DEFAULT_PART_B_SECTIONS_SOURCE: PartBSectionItem[] = [
   {
     key: '1.1_objectives',
     partGroup: '1_EXCELLENCE',
@@ -203,3 +207,23 @@ export const DEFAULT_PART_B_SECTIONS: PartBSectionItem[] = [
     content: '',
   },
 ];
+
+/** Freezes an object graph in place, so a stray write to the shared defaults throws. */
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value as Record<string, unknown>)) deepFreeze(child);
+  }
+  return value;
+}
+
+deepFreeze(DEFAULT_PART_B_SECTIONS_SOURCE);
+
+/**
+ * A new, unfrozen, deep copy of the empty Part B frame. Every caller that stores, returns or
+ * mutates sections takes one of these: a fresh copy per call, so no request can see or change
+ * another request's section objects (NG-715). Do not use the frozen source directly.
+ */
+export function freshDefaultPartBSections(): PartBSectionItem[] {
+  return structuredClone(DEFAULT_PART_B_SECTIONS_SOURCE);
+}
