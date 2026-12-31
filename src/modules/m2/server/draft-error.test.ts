@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { classifyDraftError } from './draft-error';
+import { AI_OUTPUT_SAVE_UNCONFIRMED_DIGEST, AiOutputSaveUnconfirmedError } from '@/lib/ai-refund-note';
 import { InvalidTemplateSectionError } from '../invalid-section';
 import { NG_PLAN_LIMIT_REACHED } from '@/lib/billing/nexagrant/codes';
 import { LLM_REFUSED_DIGEST, LLM_TRUNCATED_DIGEST } from '@/lib/llm-outcome';
@@ -80,7 +81,7 @@ describe('classifyDraftError', () => {
       undefined,
     ];
     const codes = new Set(['AI_NOT_CONFIGURED', 'INSUFFICIENT_CREDITS', 'PLAN_LIMIT', 'RETRIEVAL_FAILED', 'UNKNOWN']);
-    const digests = new Set([LLM_TRUNCATED_DIGEST, LLM_REFUSED_DIGEST, PILOT_EXPIRED_DIGEST]);
+    const digests = new Set([LLM_TRUNCATED_DIGEST, LLM_REFUSED_DIGEST, PILOT_EXPIRED_DIGEST, AI_OUTPUT_SAVE_UNCONFIRMED_DIGEST]);
     for (const input of inputs) {
       for (const stage of ['setup', 'retrieval', 'generation'] as const) {
         const result = classifyDraftError(input, stage);
@@ -90,6 +91,15 @@ describe('classifyDraftError', () => {
         expect(JSON.stringify(result)).not.toContain('secret');
       }
     }
+  });
+
+  it('a save that could not be confirmed keeps its digest, so the editor shows the unconfirmed sentence (NG-698 2nd review)', () => {
+    const error = new AiOutputSaveUnconfirmedError('concept note written but its refund could not be verified');
+    expect(classifyDraftError(error, 'setup')).toEqual({
+      ok: false,
+      code: 'UNKNOWN',
+      digest: 'AI_OUTPUT_SAVE_UNCONFIRMED',
+    });
   });
 
   it('a non-Error throw is UNKNOWN', () => {

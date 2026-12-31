@@ -105,7 +105,17 @@ vi.mock('../../src/lib/db', () => ({
   ),
 }));
 
-vi.mock('../../src/lib/llm', () => ({ generateText: h.generateText }));
+vi.mock('../../src/lib/llm', () => ({
+  generateText: h.generateText,
+  // NG-698: the action goes through generateCompletion (settleByCaller); no reservation is opened here.
+  generateCompletion: async (options: unknown) => ({
+    text: await h.generateText(options),
+    openReservation: undefined,
+    inputTokens: 0,
+    outputTokens: 0,
+    credits: 0,
+  }),
+}));
 
 const AI_JSON = JSON.stringify({
   excellence: 4.5,

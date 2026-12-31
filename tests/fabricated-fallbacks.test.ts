@@ -205,7 +205,17 @@ const { generateTextMock, withTenantMock, requireTenantActionMock, recordAlertMo
   })
 );
 
-vi.mock('@/lib/llm', () => ({ generateText: generateTextMock }));
+vi.mock('@/lib/llm', () => ({
+  generateText: generateTextMock,
+  // NG-698: the action goes through generateCompletion (settleByCaller); no reservation is opened here.
+  generateCompletion: async (options: unknown) => ({
+    text: await generateTextMock(options),
+    openReservation: undefined,
+    inputTokens: 0,
+    outputTokens: 0,
+    credits: 0,
+  }),
+}));
 vi.mock('@/lib/db', () => ({ withTenant: withTenantMock, prisma: {} }));
 vi.mock('@/lib/tenant', () => ({
   requireTenantAction: requireTenantActionMock,

@@ -43,10 +43,22 @@ vi.mock('@/lib/tenant', () => ({
   requireTenantAction: vi.fn().mockResolvedValue({ tenantId: 'tenant_1', userId: 'user_1' }),
 }));
 
-vi.mock('@/lib/llm', () => ({
-  generateText: vi.fn().mockResolvedValue('generated section text'),
-  embeddingConfigured: vi.fn().mockReturnValue(true),
-}));
+vi.mock('@/lib/llm', async () => {
+  const { vi: viFn } = await import('vitest');
+  const generateText = viFn.fn().mockResolvedValue('generated section text');
+  return {
+    generateText,
+    // NG-698: drafts go through generateCompletion (settleByCaller); no reservation is opened here.
+    generateCompletion: viFn.fn(async (options: unknown) => ({
+      text: await generateText(options),
+      openReservation: undefined,
+      inputTokens: 0,
+      outputTokens: 0,
+      credits: 0,
+    })),
+    embeddingConfigured: viFn.fn().mockReturnValue(true),
+  };
+});
 
 vi.mock('@/lib/modules/access', async () => {
   const m = await import('../../../../tests/helpers/tenant-scope-mock');

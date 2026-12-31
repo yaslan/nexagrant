@@ -3,7 +3,16 @@
 import { prisma, withTenant } from '@/lib/db';
 import { requireTenantAction } from '@/lib/tenant';
 import { isPresentId } from '@/lib/required-id';
-import { embeddingConfigured, generateText } from '@/lib/llm';
+import {
+  embeddingConfigured,
+  generateCompletion,
+  lockTenantCredits,
+  refundUndeliveredCall,
+  refundUndeliveredCallOutcome,
+  settleAiReservation,
+} from '@/lib/llm';
+import { AiOutputSaveUnconfirmedError } from '@/lib/ai-refund-note';
+import { errorMessage } from '@/lib/errors';
 import { separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
 import { assertModuleWrite } from '@/lib/modules/access';
@@ -177,7 +186,7 @@ async function draftConceptNote(
   const needsReview: Record<string, boolean> = {};
 
   type SectionOutcome =
-    | { ok: true; key: string; text: string; grounded: boolean; needsReview: boolean }
+    | { ok: true; key: string; text: string; grounded: boolean; needsReview: boolean; reservation: string | undefined }
     | { ok: false; key: string; failure: ConceptDraftFailure };
 
   // Where each section is now (NG-474 Ö4): read by the log lines below, so a section
@@ -188,6 +197,8 @@ async function draftConceptNote(
   // section cannot cancel the others in `mapWithConcurrency`.
   const draftOneSection = async (section: (typeof schema)[number]): Promise<SectionOutcome> => {
     stageBySection.set(section.key, 'retrieval');
+    // The section's open reservation, from the moment the model answered (NG-698 review B-3).
+    let openSectionReservation: string | undefined;
     try {
       let contextStr = '';
       if (useRetrieval) {
@@ -217,22 +228,36 @@ async function draftConceptNote(
       );
 
       stageBySection.set(section.key, 'generation');
-      const generatedText = await generateText({
+      // NG-698: each section's credit is reserved and settled only with the saved note (see below).
+      const completion = await generateCompletion({
         tenantId,
         userId,
         module: 'M2',
         purpose: `Drafting section: ${section.key}`,
         proposalId: opportunityId,
         section: section.key,
+        settleByCaller: true,
         ...request
       });
+      openSectionReservation = completion.openReservation;
+      const generatedText = completion.text;
+      // A blank section is not delivered: its credit goes back now.
+      if (generatedText.trim() === '' && completion.openReservation) {
+        await refundUndeliveredCall({ tenantId, module: 'M2', purpose: section.key }, completion.openReservation);
+        return { ok: true, key: section.key, text: '', grounded: sectionGrounded, needsReview: false, reservation: undefined };
+      }
       // NG-479 (NG-474 Ö2): the figure scan runs inside this section's guard. Outside it, a
       // throw would lose the other sections and the credits already spent on them.
       // Scanned before the note is saved: the prompt's "write no figures" rule is not
       // enforced by the model, so the output is checked here (B1).
       const needsReview = needsFigureReview(generatedText, sectionGrounded);
-      return { ok: true, key: section.key, text: generatedText, grounded: sectionGrounded, needsReview };
+      return { ok: true, key: section.key, text: generatedText, grounded: sectionGrounded, needsReview, reservation: completion.openReservation };
     } catch (error) {
+      // NG-698 review B-3: a throw after the model answered (the figure scan) would leave this section's
+      // reservation open, and nothing settles it: its credit is refunded here, as for a blank section.
+      if (openSectionReservation) {
+        await refundUndeliveredCall({ tenantId, module: 'M2', purpose: section.key }, openSectionReservation);
+      }
       // The raw reason stays in the server log; the answer carries the code only.
       const sectionStage = stageBySection.get(section.key) ?? 'retrieval';
       console.error(`[M2] concept note section ${section.key} failed at ${sectionStage}`, error);
@@ -272,6 +297,8 @@ async function draftConceptNote(
   );
 
   let failure: ConceptDraftFailure | null = null;
+  // NG-698: the reservations of the sections whose text is kept; each is settled with the note below.
+  const openReservations: string[] = [];
   for (const outcome of outcomes) {
     if (outcome.ok) {
       // Plain writes, computed inside the section's guard above: a section that
@@ -279,14 +306,19 @@ async function draftConceptNote(
       groundedSections[outcome.key] = outcome.grounded;
       content[outcome.key] = outcome.text;
       needsReview[outcome.key] = outcome.needsReview;
+      if (outcome.reservation && outcome.text.trim() !== '') openReservations.push(outcome.reservation);
     } else if (!failure) {
       failure = outcome.failure;
     }
   }
+  const draftCall = { tenantId, module: 'M2', purpose: 'concept_note_draft' };
 
   // NG-466 Ö3: nothing drafted means nothing to save. A failure is returned with
   // its code; a clean run whose model returned only blank text is EMPTY_DRAFT.
-  if (!hasDraftText(content)) return failure ?? { ok: false, code: 'EMPTY_DRAFT' };
+  if (!hasDraftText(content)) {
+    for (const refId of openReservations) await refundUndeliveredCall(draftCall, refId);
+    return failure ?? { ok: false, code: 'EMPTY_DRAFT' };
+  }
   // A partial draft keeps every template key (blank where not written), as a full one does.
   const missingSections = missingSectionKeys(schema, content);
   for (const key of missingSections) content[key] = '';
@@ -294,19 +326,67 @@ async function draftConceptNote(
 
   // 4. Save to db
   enter('setup');
-  const note = await withTenant(tenantId, (tx) =>
-    tx.conceptNote.create({
-      data: {
-        tenantId,
-        opportunityId,
-        templateId,
-        content,
-        status: 'draft',
-        version: 1,
-        createdBy: userId,
+  // NG-698: the kept sections' credits are settled in the transaction that saves the note; when the
+  // save fails they are refunded and the error goes on to the caller as before.
+  let note: { id: string };
+  // NG-698 review B-1: the id of the note this transaction created, known even if its COMMIT
+  // acknowledgement is lost afterwards (the settle rows then exist too).
+  // `written`: set by the transaction's last statement (NG-698 2nd review; see the catch below).
+  const savedNote: { id?: string; written?: boolean } = {};
+  try {
+    note = await withTenant(tenantId, async (tx) => {
+      const created = await tx.conceptNote.create({
+        data: {
+          tenantId,
+          opportunityId,
+          templateId,
+          content,
+          status: 'draft',
+          version: 1,
+          createdBy: userId,
+        }
+      });
+      savedNote.id = created.id;
+      if (openReservations.length > 0) {
+        await lockTenantCredits(tx, tenantId);
+        for (const refId of openReservations) {
+          await settleAiReservation(tx, { tenantId, module: draftCall.module, refId });
+        }
       }
-    })
-  );
+      savedNote.written = true;
+      return created;
+    });
+  } catch (e) {
+    // NG-698 review B-1: a reservation already settled means the note COMMITTED and only the
+    // acknowledgement was lost. The note exists: answer with it, never with a failure that invites a
+    // second draft (a second note and a second charge).
+    let committed = false;
+    let refundFailed = false;
+    let refunded = false;
+    for (const refId of openReservations) {
+      const refund = await refundUndeliveredCallOutcome(draftCall, refId);
+      if (refund === 'already-settled') committed = true;
+      if (refund === 'failed') refundFailed = true;
+      if (refund === 'refunded') refunded = true;
+    }
+    if (!committed) {
+      // NG-698 2nd review: every write ran and the refund could not be checked, so the commit may have
+      // been lost after the note was saved. Unconfirmed, not a plain failure that invites a second note.
+      // NG-698 K-2: a reservation refunded here had no settle row, and the transaction settles all of
+      // them together, so it did not commit. Then the original error stands, never "unconfirmed".
+      if (savedNote.written && refundFailed && !refunded) {
+        throw new AiOutputSaveUnconfirmedError('concept note written but its refund could not be verified');
+      }
+      throw e;
+    }
+    const id = savedNote.id;
+    const readBack = id
+      ? await withTenant(tenantId, (tx) => tx.conceptNote.findFirst({ where: { id, tenantId }, select: { id: true } })).catch(() => null)
+      : null;
+    if (!readBack) throw new AiOutputSaveUnconfirmedError('concept note committed but could not be read back');
+    console.warn(`[M2] concept note commit acknowledgement lost; the saved note is returned: ${errorMessage(e)}`);
+    note = readBack;
+  }
 
   // `grounded: false` means no section had background documents: its numbers and
   // names are not from the tenant's sources (B1). `groundedSections` gives the

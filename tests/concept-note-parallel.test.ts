@@ -20,6 +20,14 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@/lib/llm', () => ({
   generateText: h.generateText,
+  // NG-698: the drafts go through generateCompletion (settleByCaller); no reservation is opened here.
+  generateCompletion: async (options: { text?: never }) => ({
+    text: await h.generateText(options as never),
+    openReservation: undefined,
+    inputTokens: 0,
+    outputTokens: 0,
+    credits: 0,
+  }),
   embeddingConfigured: () => false,
 }));
 vi.mock('@/lib/rag', () => ({ retrieveChunks: vi.fn(async () => []) }));

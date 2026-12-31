@@ -36,8 +36,19 @@ vi.mock('@/lib/modules/access', async (orig) => ({
   assertModuleAccess: vi.fn(async () => {}),
   assertModuleWrite: vi.fn(async () => {}),
 }));
-const llm = vi.hoisted(() => ({ generateText: vi.fn(async () => 'GİZLİLİK SÖZLEŞMESİ (NDA) — taraflar …') }));
-vi.mock('@/lib/llm', async (orig) => ({ ...(await orig<object>()), generateText: llm.generateText }));
+const llm = vi.hoisted(() => ({ generateText: vi.fn(async (_options?: unknown) => 'GİZLİLİK SÖZLEŞMESİ (NDA) — taraflar …') }));
+vi.mock('@/lib/llm', async (orig) => ({
+  ...(await orig<object>()),
+  generateText: llm.generateText,
+  // NG-698: the document is generated through generateCompletion (settleByCaller); no reservation here.
+  generateCompletion: async (options: unknown) => ({
+    text: await llm.generateText(options as never),
+    openReservation: undefined,
+    inputTokens: 0,
+    outputTokens: 0,
+    credits: 0,
+  }),
+}));
 
 const m10 = await import('@/modules/m10/server/actions');
 

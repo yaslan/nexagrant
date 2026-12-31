@@ -3,7 +3,14 @@
 import { withTenant } from '@/lib/db';
 import { requireTenantAction } from '@/lib/tenant';
 import { assertModuleAccess } from '@/lib/modules/access';
-import { generateCompletion, lockTenantCredits, refundUndeliveredCall, settleAiReservation } from '@/lib/llm';
+import {
+  generateCompletion,
+  lockTenantCredits,
+  refundUndeliveredCall,
+  refundUndeliveredCallOutcome,
+  settleAiReservation,
+} from '@/lib/llm';
+import { AiOutputSaveUnconfirmedError } from '@/lib/ai-refund-note';
 import { separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
 import { revalidatePath } from 'next/cache';
@@ -46,6 +53,22 @@ type GenerateBriefResult =
  * different fingerprint is not allowed to share the answer.
  */
 const briefsInFlight = new Map<string, { fingerprint: string; run: Promise<GenerateBriefResult> }>();
+
+/**
+ * NG-698 K-1: the brief this call wrote, read back by id (tenant-scoped). Null when there is no id or
+ * no row. A failing read is `AiOutputSaveUnconfirmedError`: the save may have committed and we cannot see it.
+ */
+async function readCommittedBrief(tenantId: string, id: string | undefined): Promise<MeetingBriefRow | null> {
+  if (!id) return null;
+  try {
+    return await withTenant<MeetingBriefRow | null>(tenantId, (tx) =>
+      tx.meetingBrief.findFirst({ where: { id, tenantId } }),
+    );
+  } catch (readErr) {
+    console.warn('[M9 generateMeetingBrief] read-back failed:', errorMessage(readErr));
+    throw new AiOutputSaveUnconfirmedError('brief written but could not be read back');
+  }
+}
 
 export async function generateMeetingBrief({
   interactionId,
@@ -151,12 +174,22 @@ export async function generateMeetingBrief({
       const completion = await generateCompletion({ ...call, userId, settleByCaller: true, ...request });
       briefContent = completion.text;
       openReservation = completion.openReservation;
+      // NG-698: an empty answer is not a brief: it is refunded and the template is used, as on error.
+      if (briefContent.trim() === '') {
+        if (openReservation) await refundUndeliveredCall(call, openReservation);
+        openReservation = undefined;
+        throw new Error('M9 model returned an empty brief');
+      }
     } catch (e) {
       console.warn('[M9 generateMeetingBrief] LLM call fallback:', errorMessage(e));
       aiGenerated = false;
       briefContent = templateBrief({ partnerName, callTopic });
     }
 
+    // NG-698 review B-1: the id of the brief this transaction wrote, known even if its COMMIT
+    // acknowledgement is lost afterwards (the settle row then exists too).
+    // `written`: set by `settle`, the last statement of the transaction (NG-698 2nd review).
+    const committed: { id?: string; written?: boolean } = {};
     try {
       // NG-678: the column is globally unique, so the stored value carries the
       // tenant (see interaction-key.ts). Rows written before that are matched on
@@ -175,10 +208,12 @@ export async function generateMeetingBrief({
 
         // Runs after the brief's own write, so the credit lock is held only until commit.
         const settle = async (row: MeetingBriefRow) => {
+          committed.id = row.id;
           if (openReservation) {
             await lockTenantCredits(tx, tenantId);
             await settleAiReservation(tx, { tenantId, module: call.module, refId: openReservation });
           }
+          committed.written = true;
           return row;
         };
 
@@ -228,7 +263,41 @@ export async function generateMeetingBrief({
       console.warn('[M9 generateMeetingBrief] DB write failed:', errorMessage(e));
       // Awaited inside the shared run: a request that joined it gets the same answer, and the credit
       // is back before the user can try again.
-      const creditReturned = openReservation ? await refundUndeliveredCall(call, openReservation) : false;
+      const refund = openReservation ? await refundUndeliveredCallOutcome(call, openReservation) : 'none';
+      // The answer for a brief that is in the database (shared by the reserved and the template path).
+      const answerSaved = (row: MeetingBriefRow) => ({
+        success: true as const,
+        brief: { ...row, interactionId: displayInteractionKey(row.interactionId, tenantId) },
+        aiGenerated,
+      });
+      // Update leaves an undefined field as it was, so only the fields this call sets are compared.
+      const holdsWrittenValues = (row: MeetingBriefRow) =>
+        row.content === briefContent &&
+        row.partnerName === partnerName &&
+        row.meetingScheduledTz === meetingScheduledTz &&
+        (meetingScheduledAt === undefined || row.meetingScheduledAt?.getTime() === meetingScheduledAt.getTime()) &&
+        (opportunityId === undefined || row.opportunityId === opportunityId);
+      if (refund === 'already-settled') {
+        // NG-698 review B-1: the brief COMMITTED and only the acknowledgement was lost. Answering "not
+        // persisted" would invite a second brief and a second charge; answer with the saved brief.
+        const row = await readCommittedBrief(tenantId, committed.id);
+        if (!row) throw new AiOutputSaveUnconfirmedError('brief committed but could not be read back');
+        return answerSaved(row);
+      }
+      if (refund === 'none' && committed.written) {
+        // NG-698 K-1: a template draft holds no reservation, so the refund check says nothing. The write
+        // ran and its COMMIT acknowledgement may have been lost: read the row back and compare the values
+        // this call wrote. Equal values: the brief is saved, answer with it. Old values or no row: it was
+        // rolled back, so "not persisted" stays true.
+        const row = await readCommittedBrief(tenantId, committed.id);
+        if (row && holdsWrittenValues(row)) return answerSaved(row);
+      }
+      if (refund === 'failed' && committed.written) {
+        // NG-698 2nd review: the brief was written and its refund could not be verified, so the commit
+        // may have been lost. Unconfirmed, never "not persisted" (that reads as nothing was saved).
+        throw new AiOutputSaveUnconfirmedError('brief written but its refund could not be verified');
+      }
+      const creditReturned = refund === 'refunded';
       return { success: false as const, brief: null, error: 'BRIEF_NOT_PERSISTED' as const, creditReturned };
     }
   })();

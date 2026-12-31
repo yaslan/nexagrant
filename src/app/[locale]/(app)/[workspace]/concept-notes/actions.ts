@@ -3,7 +3,9 @@
 import { withTenant } from '@/lib/db';
 import { requireTenantAction } from '@/lib/tenant';
 import { isPresentId } from '@/lib/required-id';
-import { generateCompletion } from '@/lib/llm';
+import { generateCompletion, lockTenantCredits, settleAiReservation } from '@/lib/llm';
+import { AiOutputSaveUnconfirmedError } from '@/lib/ai-refund-note';
+import { notKeptRefusal, refundNotKeptAnswer } from '@/lib/ai-output-refund';
 import { assertModuleWrite } from '@/lib/modules/access';
 import { buildRagContext } from '@/lib/rag';
 import { isInstructionCount, separatedPrompt } from '@/lib/ai/prompts';
@@ -12,6 +14,21 @@ import { revalidatePath } from 'next/cache';
 import { findAccessibleTemplate, templateSections } from '@/modules/m2/server/templates';
 import { InvalidTemplateSectionError } from '@/modules/m2/invalid-section';
 import { ConceptNoteNotFoundError } from '@/modules/m2/concept-note-not-found';
+
+/**
+ * NG-698 review B-1: whether the note, read back, holds `text` in `sectionKey`. Not exported: a
+ * server-action module exports only actions. False when the note cannot be read.
+ */
+async function noteHoldsSection(tenantId: string, noteId: string, sectionKey: string, text: string): Promise<boolean> {
+  try {
+    const note = await withTenant(tenantId, (tx) =>
+      tx.conceptNote.findFirst({ where: { id: noteId, tenantId }, select: { content: true } })
+    );
+    return (note?.content as Record<string, string> | undefined)?.[sectionKey] === text;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * `tenantId` was read as `session.tenantId` with no null check. Prisma
@@ -157,34 +174,21 @@ export async function generateSectionDraft(
     locale
   );
 
+  // NG-698: the credit is settled only in the transaction that saves the text into the note; a text
+  // that is not saved is refunded through the same reservation before the error is thrown.
+  const call = { tenantId, module: 'M2', purpose: 'concept_note_draft' };
   const result = await generateCompletion({
-    tenantId,
+    ...call,
     userId,
+    settleByCaller: true,
     ...request,
-    module: 'M2',
-    purpose: 'concept_note_draft',
     proposalId: noteId,
     section: sectionKey,
   });
-
-  // Auto-save the generated draft into the note
-  await withTenant(tenantId, async (tx) => {
-    const note = await tx.conceptNote.findFirst({
-      where: { id: noteId, tenantId },
-    });
-    if (!note) return;
-
-    const content = note.content as Record<string, string>;
-    content[sectionKey] = result.text;
-    await tx.conceptNote.update({
-      where: { id: note.id },
-      data: { content, version: note.version + 1 },
-    });
-  });
-
-  revalidatePath('/[locale]/(app)/[workspace]/concept-notes', 'page');
-
-  return {
+  const openReservation = result.openReservation;
+  // The answer the caller gets when the section is saved (NG-698 review B-1: also when the save
+  // committed and only its acknowledgement was lost).
+  const draft = {
     text: result.text,
     inputTokens: result.inputTokens,
     outputTokens: result.outputTokens,
@@ -193,6 +197,59 @@ export async function generateSectionDraft(
     // the figure it showed drifted from the `AiUsageLog` row behind it.
     creditsUsed: result.credits,
   };
+  // NG-698 B-2: the note vanishing during the call is a save failure like any other; the credit's
+  // outcome decides the sentence, so the refusal is the outcome digest, not the pre-call NOTE_NOT_FOUND.
+  const refuse = async (error: Error): Promise<never> => {
+    const outcome = await refundNotKeptAnswer(call, openReservation);
+    console.error(`[M2 generateSectionDraft] draft not saved (credit ${outcome}): ${error.message}`);
+    throw notKeptRefusal(outcome, error.message);
+  };
+
+  // NG-698: a blank answer is not a draft. Refused before the note is touched, so its text and
+  // version stay as they were, and the credit goes back.
+  if (result.text.trim() === '') return refuse(new Error('M2 section draft came back empty'));
+
+  // Auto-save the generated draft into the note, settled in the same transaction.
+  // `writesDone` is set by the transaction's last statement (NG-698 2nd review).
+  const writes = { done: false };
+  try {
+    await withTenant(tenantId, async (tx) => {
+      const note = await tx.conceptNote.findFirst({
+        where: { id: noteId, tenantId },
+      });
+      if (!note) throw new ConceptNoteNotFoundError();
+
+      const content = note.content as Record<string, string>;
+      content[sectionKey] = result.text;
+      await tx.conceptNote.update({
+        where: { id: note.id },
+        data: { content, version: note.version + 1 },
+      });
+      if (openReservation) {
+        await lockTenantCredits(tx, tenantId);
+        await settleAiReservation(tx, { tenantId, module: call.module, refId: openReservation });
+      }
+      writes.done = true;
+    });
+  } catch (e) {
+    const error = e instanceof Error ? e : new Error(String(e));
+    const outcome = await refundNotKeptAnswer(call, openReservation, writes.done);
+    if (outcome === 'already-saved') {
+      // The save committed; only its acknowledgement was lost. The note is the record: it must hold
+      // this text in this section, or the save cannot be confirmed.
+      const saved = await noteHoldsSection(tenantId, noteId, sectionKey, result.text);
+      if (!saved) throw new AiOutputSaveUnconfirmedError('section committed but the note could not be read back');
+      console.warn(`[M2 generateSectionDraft] commit acknowledgement lost; the saved section is returned: ${error.message}`);
+      revalidatePath('/[locale]/(app)/[workspace]/concept-notes', 'page');
+      return draft;
+    }
+    console.error(`[M2 generateSectionDraft] draft not saved (credit ${outcome}): ${error.message}`);
+    throw notKeptRefusal(outcome, error.message);
+  }
+
+  revalidatePath('/[locale]/(app)/[workspace]/concept-notes', 'page');
+
+  return draft;
 }
 
 /**

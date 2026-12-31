@@ -919,13 +919,14 @@ const REFUND_RETRY_BASE_MS = 200;
  * bookkeeping fault. A refund that still fails leaves the debit standing; that is logged and
  * recorded as an `error` SystemAlert (`llm-refund`, deduplicated per reservation) so an
  * operator can reconcile it. The alert carries no tenant id: SystemAlert is outside RLS.
- * Returns what `release` returned, or `false` when every attempt failed.
+ * Returns what `release` returned, or `onFailure` when every attempt failed.
  */
-async function refundOrAlert(
+async function refundOrAlert<T>(
   options: RefundableCall,
   refId: string,
-  release: () => Promise<boolean> = () => releaseCallCredits(options, refId).then(() => true),
-): Promise<boolean> {
+  release: () => Promise<T>,
+  onFailure: T,
+): Promise<T> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= REFUND_ATTEMPTS; attempt++) {
     try {
@@ -955,31 +956,52 @@ async function refundOrAlert(
   } catch {
     // Best-effort: an alert that cannot be written must not replace the caller's outcome.
   }
-  return false;
+  return onFailure;
+}
+
+/** Refund of a reservation whose answer nobody will use; the outcome is not reported (see refundOrAlert). */
+async function refundCallOrAlert(options: RefundableCall, refId: string): Promise<void> {
+  await refundOrAlert<void>(options, refId, () => releaseCallCredits(options, refId), undefined);
 }
 
 /**
- * NG-692: refunds a `settleByCaller` call whose result the caller could not save. Returns whether the
- * credit is back. Never throws; a refund that keeps failing is alerted like any other
- * ({@link refundOrAlert}) and leaves the reservation open for the reconciler.
+ * What a refund of a `settleByCaller` reservation found (NG-698 review B-1):
+ * - `refunded`: the reservation was open and its credit is back.
+ * - `already-settled`: the save transaction COMMITTED (its `settle:<module>` row exists), so the
+ *   result is saved and the charge stands. Only the caller's acknowledgement of the commit was lost.
+ *   The caller must answer with the saved record, not with "not saved".
+ * - `failed`: the refund could not be written after the retries; the reservation is left for the
+ *   reconciler and an `llm-refund` alert is raised.
+ */
+export type UndeliveredRefund = 'refunded' | 'already-settled' | 'failed';
+
+/**
+ * NG-692: refunds a `settleByCaller` call whose result the caller could not save. Never throws; a
+ * refund that keeps failing is alerted like any other ({@link refundOrAlert}).
  *
  * A settled reservation is not refunded: the save transaction can report an error although it was
  * committed (connection lost at COMMIT), and then the result exists and the charge stands. The check
  * and the refund share the tenant lock, so a repeated or concurrent call cannot refund twice.
  */
-export async function refundUndeliveredCall(call: RefundableCall, refId: string): Promise<boolean> {
-  return refundOrAlert(call, refId, () =>
-    withTenant(call.tenantId, async (tx) => {
+export async function refundUndeliveredCallOutcome(call: RefundableCall, refId: string): Promise<UndeliveredRefund> {
+  return refundOrAlert<UndeliveredRefund>(call, refId, () =>
+    withTenant(call.tenantId, async (tx): Promise<UndeliveredRefund> => {
       await lockTenantCredits(tx, call.tenantId);
       const settled = await tx.creditLedger.findFirst({
         where: { tenantId: call.tenantId, refId, reason: `settle:${call.module}` },
         select: { id: true },
       });
-      if (settled) return false;
+      if (settled) return 'already-settled';
       await releaseAiReservation(tx, { tenantId: call.tenantId, module: call.module, refId });
-      return true;
-    })
+      return 'refunded';
+    }),
+    'failed'
   );
+}
+
+/** Boolean view of {@link refundUndeliveredCallOutcome}: true only when the credit is back. */
+export async function refundUndeliveredCall(call: RefundableCall, refId: string): Promise<boolean> {
+  return (await refundUndeliveredCallOutcome(call, refId)) === 'refunded';
 }
 
 /**
@@ -1005,6 +1027,8 @@ export async function refundUndeliveredCall(call: RefundableCall, refId: string)
  * back, so its `settle:<module>` row went with it. The debit stands until the reconciler
  * (ai-reservation-reconcile.ts) finds the open reservation and refunds it, after its in-flight age
  * (MIN_IN_FLIGHT_MINUTES). The refund is delayed, not skipped; no duplicate charge arises.
+ * NG-698: for a `settleByCaller` call this path refunds the reservation at once instead, because the
+ * caller receives no answer and cannot settle it.
  *
  * A reservation that cannot be refunded changes none of this: the refund is retried, then recorded
  * as an `llm-refund` SystemAlert, and the error thrown is still the one described above (FO-319).
@@ -1070,7 +1094,7 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
     if (signal?.aborted === true) await alertCutCall(options, { provider, model });
     // No answer came back, so nothing was delivered: give the reservation back before rethrowing.
     // The rethrown error is the provider's, whatever happens to the refund (FO-319 Ö-3).
-    if (reservation) await refundOrAlert(options, reservation);
+    if (reservation) await refundCallOrAlert(options, reservation);
     await releaseHoldQuietly(options, hold);
     throw e;
   });
@@ -1153,7 +1177,13 @@ export async function generateCompletion(options: LlmGenerateOptions): Promise<L
   // FO-319 Y-3: the refund is not a usage-log write. When the row above was written and only the
   // refund failed, the usage row exists — so it must not be reported as "could not be written".
   if (reservation && credits === 0) {
-    await refundOrAlert(options, reservation);
+    await refundCallOrAlert(options, reservation);
+  }
+  // NG-698: a `settleByCaller` caller gets no completion when the usage row fails, so it cannot close
+  // the reservation itself; the answer is not delivered to it. Refund it here, as for a cut-off answer.
+  // (A zero-credit answer was refunded just above, so only a charged one is refunded here.)
+  if (reservation && credits > 0 && options.settleByCaller && writeFailures.length > 0) {
+    await refundCallOrAlert(options, reservation);
   }
   if (writeFailures.length > 0) {
     console.error('[generateCompletion] AiUsageLog write failed after a provider call', ...writeFailures);

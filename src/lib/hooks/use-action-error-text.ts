@@ -8,6 +8,7 @@ import { isServiceBusy } from '@/lib/service-busy';
 import { isModuleUnavailable } from '@/lib/module-unavailable';
 import { isSessionRequired } from '@/lib/session-required';
 import { isLlmRefused, isLlmTruncated } from '@/lib/llm-outcome';
+import { aiOutputNotSavedOutcome, isAiOutputSaveUnconfirmed } from '@/lib/ai-refund-note';
 
 /**
  * The text to show for a failed server action.
@@ -44,6 +45,13 @@ export function useActionErrorText(): <F extends string | null>(error: unknown, 
       if (isModuleUnavailable(error)) return t('moduleUnavailable');
       if (isLlmTruncated(error)) return t('aiTruncated');
       if (isLlmRefused(error)) return t('aiRefused');
+      // NG-698: an AI text that was not kept; the credit sentence claims a refund only when it was verified.
+      const notSaved = aiOutputNotSavedOutcome(error);
+      if (notSaved === 'refunded') return t('aiOutputNotSavedRefunded');
+      if (notSaved === 'not-charged') return t('aiOutputNotSavedNotCharged');
+      if (notSaved === 'refund-pending') return t('aiOutputNotSavedRefundPending');
+      // NG-698 review B-1: the save may have happened; the sentence must not say "not saved".
+      if (isAiOutputSaveUnconfirmed(error)) return t('aiOutputSaveUnconfirmed');
       return typeof fallback === 'function' ? fallback() : fallback;
     },
     [t]

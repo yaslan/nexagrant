@@ -51,6 +51,14 @@ vi.mock('../../src/lib/auth', () => ({
 
 vi.mock('../../src/lib/llm', () => ({
   generateText: h.generateText,
+  // NG-698: the action goes through generateCompletion (settleByCaller); no reservation is opened here.
+  generateCompletion: async (options: unknown) => ({
+    text: await h.generateText(options),
+    openReservation: undefined,
+    inputTokens: 0,
+    outputTokens: 0,
+    credits: 0,
+  }),
 }));
 
 describe('M10 Follow-up Documents Module', () => {

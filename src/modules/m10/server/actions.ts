@@ -2,7 +2,13 @@
 
 import { withTenant } from '@/lib/db';
 import { requireTenantAction } from '@/lib/tenant';
-import { generateText } from '@/lib/llm';
+import { AiOutputSaveUnconfirmedError } from '@/lib/ai-refund-note';
+import { notKeptRefusal, refundNotKeptAnswer } from '@/lib/ai-output-refund';
+import {
+  generateCompletion,
+  lockTenantCredits,
+  settleAiReservation,
+} from '@/lib/llm';
 import { separatedPrompt } from '@/lib/ai/prompts';
 import { promptLocale } from '@/lib/ai/prompts/locale';
 import { assertModuleWrite } from '@/lib/modules/access';
@@ -96,15 +102,15 @@ export async function generateStandardDoc(
   // A generation that did not happen is an error, not a document. Nothing is
   // written and no credit is charged; the client already surfaces a thrown
   // action as a failure.
+  // NG-698: the credit is reserved before the call and settled only in the transaction that saves the
+  // document; a text that is not saved (or empty) is refunded through the same reservation.
+  const call = { tenantId, module: 'M10', purpose: `document_generation_${kind.toLowerCase()}` };
   let contentText: string;
+  let openReservation: string | undefined;
   try {
-    contentText = await generateText({
-      tenantId,
-      userId,
-      module: 'M10',
-      purpose: `document_generation_${kind.toLowerCase()}`,
-      ...request
-    });
+    const completion = await generateCompletion({ ...call, userId, settleByCaller: true, ...request });
+    contentText = completion.text;
+    openReservation = completion.openReservation;
   } catch (e) {
     console.error(`[m10 generateStandardDoc] generation failed for ${kind}: ${errorMessage(e)}`);
     await recordAlert({
@@ -140,24 +146,65 @@ export async function generateStandardDoc(
       // identifies the occurrence.
       dedupeKey: `m10-doc-generation-empty:${kind}`,
     });
-    throw new Error(`Document generation returned no content for ${kind}. No document was created and no credit was charged.`);
+    const outcome = await refundNotKeptAnswer(call, openReservation);
+    throw notKeptRefusal(outcome, `document generation returned no content for ${kind}`);
   }
 
   const mockUrl = `https://storage.fabrika.app/docs/${tenantId}/${opportunityId}/${kind.toLowerCase()}_v1.pdf`;
 
-  const doc = await withTenant<FollowupDocRow>(tenantId, async (tx) => {
-    const created = await tx.followupDoc.create({
-      data: {
-        tenantId,
-        opportunityId,
-        kind,
-        version: 1,
-        contentUrl: mockUrl
-      }
-    });
+  // NG-698 review B-1: the id of the row this transaction created. Set inside the transaction, so it
+  // is known even when the COMMIT acknowledgement is lost afterwards (then the settle row exists too).
+  // `writesDone`: set by the transaction's last statement, so a failed refund check after it means
+  // the commit may have been lost (NG-698 2nd review).
+  const saved: { id?: string; writesDone?: boolean } = {};
+  const readSavedDocument = async (): Promise<FollowupDocRow | null> => {
+    const id = saved.id;
+    if (!id) return null;
+    try {
+      return await withTenant<FollowupDocRow | null>(tenantId, (tx) =>
+        tx.followupDoc.findFirst({ where: { id, tenantId } })
+      );
+    } catch {
+      return null;
+    }
+  };
 
-    return created;
-  });
+  let doc: FollowupDocRow;
+  try {
+    doc = await withTenant<FollowupDocRow>(tenantId, async (tx) => {
+      const created = await tx.followupDoc.create({
+        data: {
+          tenantId,
+          opportunityId,
+          kind,
+          version: 1,
+          contentUrl: mockUrl
+        }
+      });
+      saved.id = created.id;
+      // Settled in the same transaction as the document: the charge stands only if the document does.
+      if (openReservation) {
+        await lockTenantCredits(tx, tenantId);
+        await settleAiReservation(tx, { tenantId, module: call.module, refId: openReservation });
+      }
+      saved.writesDone = true;
+      return created;
+    });
+  } catch (e) {
+    const outcome = await refundNotKeptAnswer(call, openReservation, saved.writesDone === true);
+    if (outcome === 'already-saved') {
+      // The document is committed; only the acknowledgement was lost. Answer with the saved row.
+      const row = await readSavedDocument();
+      if (!row) {
+        throw new AiOutputSaveUnconfirmedError(`document for ${kind} committed but could not be read back`);
+      }
+      console.warn(`[m10 generateStandardDoc] commit acknowledgement lost for ${kind}; the saved document is returned: ${errorMessage(e)}`);
+      revalidateDocuments();
+      return { ...row, contentText };
+    }
+    console.error(`[m10 generateStandardDoc] document not saved for ${kind} (credit ${outcome}): ${errorMessage(e)}`);
+    throw notKeptRefusal(outcome, `document could not be saved for ${kind}`);
+  }
 
   revalidateDocuments();
 
