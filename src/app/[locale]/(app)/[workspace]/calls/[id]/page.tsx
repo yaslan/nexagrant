@@ -5,6 +5,8 @@ import { getTranslations } from 'next-intl/server';
 import { prisma, withTenant } from '@/lib/db';
 import type { SediaTopic } from '@/lib/adapters/sedia';
 import { resolveTopicByCode } from '@/lib/calls/resolve-topic';
+import { effectiveTopicStatus, type TopicStatusCode } from '@/lib/call-display';
+import { pickNextDeadline } from '@/lib/call-deadline-stages';
 import { formatMinorWhole } from '@/lib/money';
 import { requireTenantPage } from '@/lib/tenant';
 import { checkModuleAccess } from '@/lib/modules/access';
@@ -32,6 +34,13 @@ import { getCallSummary, type CallSummarySource } from '@/lib/calls/call-summary
 import { computePrepWarning, prepWarningMessage } from '@/lib/calls/prep-warning';
 import type { PromptLocale } from '@/lib/ai/prompts';
 import type { CallAiSummaryView, CallDocumentView, CallPrepWarning } from '@/core/contracts/call-detail';
+
+// The status badge's text: the callDetails namespace carries the same words as the list (callsPage).
+const STATUS_LABEL_KEY = {
+  OPEN: 'statusOpen',
+  FORTHCOMING: 'statusForthcoming',
+  CLOSED: 'statusClosed',
+} as const satisfies Record<TopicStatusCode, string>;
 
 export default async function CallDetailsPage({
   params,
@@ -66,7 +75,8 @@ export default async function CallDetailsPage({
     title: string;
     /** null when the source does not name a programme: the screen says "unknown", never a default. */
     programme: string | null;
-    status: string;
+    /** The status a visitor sees (`effectiveTopicStatus`): a passed deadline reads CLOSED, as on the list. */
+    status: TopicStatusCode;
     /** null when the source does not publish an action type: the screen says "unknown", never a default. */
     typeOfAction: string | null;
     /** null when the source does not publish a budget: the screen says "unknown", never a guess. */
@@ -113,7 +123,7 @@ export default async function CallDetailsPage({
         id: dbTopic.identifier,
         title: dbTopic.title,
         programme: dbTopic.call?.programme?.name?.trim() || null,
-        status: dbTopic.status,
+        status: effectiveTopicStatus({ status: dbTopic.status, nextDeadlineAt: dbTopic.nextDeadlineAt }, now),
         typeOfAction: dbTopic.typeOfAction?.trim() || null,
         // The stored amount (TR agency topics are in TRY). A topic that publishes none shows "unknown".
         budgetPerProjectCents:
@@ -152,11 +162,20 @@ export default async function CallDetailsPage({
       const matched = liveTopic;
 
       if (matched) {
+        // A live record has no stored next deadline: the same rule as the stored row (NG-641), with
+        // every round counted as possibly open (`multipleCutOff` true), so only a fully passed call reads CLOSED.
+        const liveNextDeadlineAt = pickNextDeadline(matched.deadlines ?? [], true, now);
         call = {
           id: matched.identifier,
           title: matched.title,
           programme: matched.frameworkProgramme?.trim() || null,
-          status: matched.status,
+          status: effectiveTopicStatus(
+            {
+              status: matched.status,
+              nextDeadlineAt: liveNextDeadlineAt ? new Date(liveNextDeadlineAt) : null,
+            },
+            now,
+          ),
           typeOfAction: matched.typeOfAction?.trim() || null,
           budgetPerProjectCents: matched.budgetPerProjectCents ?? null,
           currency: 'EUR',
@@ -320,8 +339,8 @@ export default async function CallDetailsPage({
               <span className="text-xs font-semibold bg-accent/15 text-accent-ink border border-accent/20 px-2.5 py-0.5 rounded-full uppercase tracking-wider">
                 {call.programme ?? t('unknownValue')}
               </span>
-              <span className="text-xs font-semibold bg-ok/15 text-ok-ink border border-ok/20 px-2.5 py-0.5 rounded-full uppercase tracking-wider">
-                {call.status}
+              <span data-testid="call-status-badge" className="text-xs font-semibold bg-ok/15 text-ok-ink border border-ok/20 px-2.5 py-0.5 rounded-full uppercase tracking-wider">
+                {t(STATUS_LABEL_KEY[call.status])}
               </span>
               <span className="text-xs font-semibold bg-ground text-ink-2 border border-border px-2.5 py-0.5 rounded-full uppercase tracking-wider">
                 {call.typeOfAction ?? t('unknownValue')}
@@ -360,6 +379,13 @@ export default async function CallDetailsPage({
               >
                 {t('opportunityExistsLink')}
               </Link>
+            </div>
+          ) : call.status === 'CLOSED' ? (
+            <div
+              data-testid="call-closed-note"
+              className="max-w-sm rounded-xl border border-border bg-ground px-4 py-3 text-sm text-ink-2"
+            >
+              {t('closedNote')}
             </div>
           ) : (
             <AddToPipelineButton
