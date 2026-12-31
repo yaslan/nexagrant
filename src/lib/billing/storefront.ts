@@ -80,7 +80,10 @@ export interface StorefrontPlan {
  * exist; `reason` is for the server log, not the response body.
  */
 export class PlanNotAvailableError extends Error {
-  constructor(public readonly sku: string, public readonly reason: 'unknown' | 'not-visible') {
+  constructor(
+    public readonly sku: string,
+    public readonly reason: 'unknown' | 'not-visible' | 'cycle-unpriced'
+  ) {
     super(`Plan ${sku} is not available to this tenant (${reason})`);
     this.name = 'PlanNotAvailableError';
   }
@@ -122,17 +125,42 @@ function toStorefrontPlan(row: {
 }
 
 /**
- * The free tier is a state a tenant falls into, never a thing it can buy — the
- * rule `catalog.ts` already states for `CATALOG`, applied to the database list
- * so the studio's `Plan` row for it cannot become a $0 "buy" button.
+ * The one sellability rule for the shopfront (NG-690). The pricing page, the cart
+ * and checkout (`priceLineForTenant`) all read `storefrontPlans`, so they all
+ * answer through this function.
  *
- * A contract plan (the public-sector packages, FB KAMU B11) is excluded for the
- * same reason from the other side: it is assigned by an admin, and the
- * assignment that makes it visible to the tenant must not turn it into a
- * Stripe checkout button.
+ * Sellability is decided per cycle, the same meaning as the "Ayarlar → Plan"
+ * screen's rule (`priceOffersFor`: each (currency, interval) row is purchasable
+ * when the plan is sellable AND that cycle's amount is above zero). A plan is
+ * listed when at least one cycle is priced; each cycle is then sold only if its
+ * own list amount is above zero (`cycleSellable`, `priceLineForTenant`). A
+ * `Plan` row that is public and published at $0 in both cycles (TTO Edition)
+ * is not listed at all and used to be quoted at 0.00 and accepted by the cart.
+ *
+ * The test is on the *list* amount, not the charged one: a campaign coupon that
+ * takes a paid plan to zero stays a legal, priced line.
+ *
+ * The free tier is a state a tenant falls into, never a thing it can buy — the
+ * rule `catalog.ts` already states for `CATALOG`. A contract plan (the
+ * public-sector packages, FB KAMU B11) is excluded because it is assigned by an
+ * admin, and the assignment must not turn it into a Stripe checkout button.
  */
 function purchasable(plan: StorefrontPlan): boolean {
-  return plan.planId !== FALLBACK_PLAN_ID && !isContractPlan(plan.planId);
+  return (
+    plan.planId !== FALLBACK_PLAN_ID &&
+    !isContractPlan(plan.planId) &&
+    (plan.monthlyListMinor > 0 || plan.yearlyListMinor > 0)
+  );
+}
+
+/** The list amount of one cycle of a storefront plan. */
+function listMinorFor(plan: StorefrontPlan, billingCycle: Exclude<BillingCycle, 'one-time'>): number {
+  return billingCycle === 'yearly' ? plan.yearlyListMinor : plan.monthlyListMinor;
+}
+
+/** A cycle is sold only when its own list amount is above zero (NG-690). */
+function cycleSellable(plan: StorefrontPlan, billingCycle: Exclude<BillingCycle, 'one-time'>): boolean {
+  return listMinorFor(plan, billingCycle) > 0;
 }
 
 /**
@@ -154,6 +182,11 @@ export interface StorefrontPrice {
   charged: PricedLine;
   /** The same line with no campaign applied — the "was $X" figure. */
   list: PricedLine;
+  /**
+   * False when this cycle has no list price: the page must not draw a figure
+   * for it or offer it in the cart (NG-690). The other cycle may still be sold.
+   */
+  sellable: boolean;
 }
 
 /**
@@ -199,6 +232,7 @@ export function priceStorefrontPlan(
   const price = (billingCycle: Exclude<BillingCycle, 'one-time'>): StorefrontPrice => ({
     charged: priceEntry(entry, { billingCycle }, tier),
     list: priceEntry(entry, { billingCycle }, listTier),
+    sellable: cycleSellable(plan, billingCycle),
   });
   const twelveMonths = plan.monthlyListMinor * MONTHS_PER_YEAR;
   return {
@@ -229,7 +263,8 @@ export function priceStorefront(
 /** One cell of the tier-schedule table: a plan's monthly price under one tier. */
 export interface TierScheduleCell {
   planId: string;
-  amountMinor: number;
+  /** Null when the monthly cycle has no list price: the page draws "—", never $0 (NG-690). */
+  amountMinor: number | null;
   currency: string;
 }
 
@@ -253,6 +288,11 @@ export function priceTierSchedule(
   return tiers.map((tier) => ({
     tierCode: tier.code,
     cells: plans.map((plan) => {
+      // The same cycle rule the cards and the cart use: an unpriced monthly
+      // cycle carries no figure at all, so no $0 can reach the table (NG-690).
+      if (!cycleSellable(plan, 'monthly')) {
+        return { planId: plan.planId, amountMinor: null, currency: plan.currency };
+      }
       const line = priceEntry(pricable(plan), { billingCycle: 'monthly' }, tier);
       return { planId: plan.planId, amountMinor: line.amountMinor, currency: line.currency };
     }),
@@ -336,6 +376,14 @@ export async function priceLineForTenant(
     // Distinguish "no such plan" from "not yours" for the log only. The caller
     // answers both identically.
     throw new PlanNotAvailableError(request.sku, 'not-visible');
+  }
+
+  // NG-690: a cycle with no list price is not sold, whatever the other cycle
+  // costs. Refused here, before any Stripe call, so the cart cannot take a 0.00
+  // line for it. One-time is not a plan cycle and is refused by priceEntry.
+  const cycle = request.billingCycle ?? 'monthly';
+  if (cycle !== 'one-time' && !cycleSellable(plan, cycle)) {
+    throw new PlanNotAvailableError(request.sku, 'cycle-unpriced');
   }
 
   return priceEntry(pricable(plan), { billingCycle: request.billingCycle, quantity: request.quantity }, tier);

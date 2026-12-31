@@ -3091,7 +3091,8 @@
       "completeDemo": "Test ödemesini tamamla (demo)",
       "pricePending": "Fiyat sunucudan bekleniyor…",
       "totalUnavailable": "Sepet tutarı şu anda sunucudan alınamıyor. Yanlış bir rakam göstermemek için toplam boş bırakıldı.",
-      "unavailableLines": "Şu kalemler kuruluşunuza açık değil ve toplama dahil edilmedi: {skus}"
+      "unavailableLines": "Şu kalemler kuruluşunuza açık değil ve toplama dahil edilmedi: {skus}",
+      "unavailableCycleLines": "Şu kalemlerin seçili faturalama dönemi fiyatsız; toplama dahil edilmedi: {skus}"
     },
     "pricing": {
       "policyBadge": "Kademeli erken kayıt indirim politikası",
@@ -3116,6 +3117,7 @@
       "couponLabel": "Kupon: {code}",
       "renewalRate": "%{percent} indirimli yenileme",
       "addToCart": "{plan} paketini sepete ekle",
+      "cycleNotOffered": "Bu dönemde satışta değil",
       "lifetimeInline": "Ömür boyu · tek ödeme ↓",
       "lifetimeKicker": "● ÖMÜR BOYU · TEK ÖDEME",
       "lifetimeOwnersCount": "{count} lisans sahibi",
@@ -3237,7 +3239,8 @@
           "f4": "GİB e-fatura ve kurumsal SLA"
         }
       },
-      "plansUnavailable": "Paket listesi şu anda okunamıyor. Yanlış bir fiyat göstermemek için burada rakam vermiyoruz."
+      "plansUnavailable": "Paket listesi şu anda okunamıyor. Yanlış bir fiyat göstermemek için burada rakam vermiyoruz.",
+      "cycleNotOffered": "Bu dönemde satışta değil"
     },
     "settings": {
       "breadcrumbDashboard": "Panel",
@@ -3276,6 +3279,7 @@
       "badgeCurrent": "Mevcut planınız",
       "badgeRecommended": "ÖNERİLEN",
       "addToCart": "Sepete ekle",
+      "cycleNotOffered": "Bu dönemde satışta değil",
       "lifetimeKicker": "● ÖMÜR BOYU · TEK ÖDEME",
       "lifetimeOwnersCount": "{count} lisans sahibi",
       "lifetimeOwnersNone": "Henüz lisans sahibi yok",

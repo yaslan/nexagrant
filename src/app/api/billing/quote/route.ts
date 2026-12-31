@@ -66,13 +66,25 @@ export async function POST(req: Request) {
      * not an enumeration risk: the caller already knew the sku it asked about.
      */
     const unavailable: string[] = [];
+    /**
+     * The same skus, each with WHY (NG-690, N-1). `cycle-unpriced` means the
+     * plan is sold but not in the cycle asked for; the drawer must say that,
+     * not blame the organisation. Additive: `unavailable` keeps its shape.
+     */
+    const unavailableReasons: { sku: string; reason: string }[] = [];
 
     for (const item of parsed.data.items) {
       try {
         lines.push(await priceLineForTenant(item, activeTier, tenantId));
       } catch (error) {
-        if (error instanceof PlanNotAvailableError || error instanceof UnsupportedCycleError) {
+        if (error instanceof PlanNotAvailableError) {
           unavailable.push(item.sku);
+          unavailableReasons.push({ sku: item.sku, reason: error.reason });
+          continue;
+        }
+        if (error instanceof UnsupportedCycleError) {
+          unavailable.push(item.sku);
+          unavailableReasons.push({ sku: item.sku, reason: 'unsupported-cycle' });
           continue;
         }
         throw error;
@@ -88,6 +100,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       lines,
       unavailable,
+      unavailableReasons,
       subtotalMinor,
       discountMinor: subtotalMinor - totalMinor,
       totalMinor,

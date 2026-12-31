@@ -83,7 +83,11 @@ if (process.env.E2E_DATABASE_URL) {
 // never happen. This belongs to the e2e run only: the vitest step in the gate runs
 // without SMTP, and a live test there asserts the no-SMTP invite response.
 // Local: `docker compose` provides fabrika-mailpit on 1025/8025.
-const E2E_SMTP = { SMTP_HOST: 'localhost', SMTP_PORT: '1025' };
+// NG-688: parallel parts (scripts/gate-e2e-parts.mjs) give each part its own mailpit on a dynamic port.
+const E2E_SMTP = {
+  SMTP_HOST: process.env.E2E_SMTP_HOST || 'localhost',
+  SMTP_PORT: process.env.E2E_SMTP_PORT || '1025',
+};
 process.env.E2E_MAILPIT_URL ??= 'http://localhost:8025';
 
 // NG-209: the e2e web server answers the M18 LLM calls (only those) from the fake provider in
@@ -158,6 +162,8 @@ export default defineConfig({
   // The HTML report is what CI uploads on failure (ci.yml); locally `list` is enough.
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : [['list']],
   globalSetup: require.resolve('./tests/e2e/global-setup.ts'),
+  // NG-688: a parallel part writes its results to its own directory (shared test-results/ would collide).
+  ...(process.env.E2E_OUTPUT_DIR ? { outputDir: process.env.E2E_OUTPUT_DIR } : {}),
   use: {
     baseURL: BASE_URL,
     trace: 'retain-on-failure',

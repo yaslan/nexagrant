@@ -90,6 +90,7 @@ export default function PricingClient({
     plan: card.plan,
     charged: card[billingCycle].charged,
     list: card[billingCycle].list,
+    sellable: card[billingCycle].sellable,
     yearlyVsMonthly: card.yearlySavingPercent,
   }));
 
@@ -107,8 +108,10 @@ export default function PricingClient({
   // against, and the whole banner is withheld rather than compared to a price
   // that is not on offer.
   const ultraCard = plans.find((card) => card.plan.planId === 'ultra') ?? null;
-  const ultraYearly = ultraCard?.yearly.charged ?? null;
-  const ultraYearlyList = ultraCard?.yearly.list ?? null;
+  // A yearly cycle with no list price is not a comparison figure: it is withheld
+  // (NG-690), so the box is not drawn against a $0,00 Ultra year.
+  const ultraYearly = ultraCard?.yearly.sellable ? ultraCard.yearly.charged : null;
+  const ultraYearlyList = ultraCard?.yearly.sellable ? ultraCard.yearly.list : null;
   const ultraThreeYearMinor =
     ultraYearly && ultraYearlyList ? ultraYearly.amountMinor + ultraYearlyList.amountMinor * 2 : 0;
   const lifetimeSavingMinor = lifetime ? ultraThreeYearMinor - lifetime.amountMinor : 0;
@@ -277,7 +280,7 @@ export default function PricingClient({
 
         {/* ─── PRICING CARDS GRID — one card per plan on this visitor's storefront ─── */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-16 items-stretch">
-          {cards.map(({ plan: entry, charged, list, yearlyVsMonthly }) => {
+          {cards.map(({ plan: entry, charged, list, sellable, yearlyVsMonthly }) => {
             const recommended = entry.planId === 'pro';
             const copy = planCardCopy(entry, t, locale, { summary: 'subtitle', bullets: PRICING_BULLETS });
             return (
@@ -307,7 +310,7 @@ export default function PricingClient({
                         data-testid={`plan-price-${entry.planId}`}
                         className="text-4xl sm:text-5xl font-extrabold text-white font-heading tracking-tight"
                       >
-                        {money(charged.monthlyEquivalentMinor, charged.currency)}
+                        {sellable ? money(charged.monthlyEquivalentMinor, charged.currency) : '—'}
                       </span>
                       {/* NG-662: no campaign, no struck-through list price and no "-0%" badge (list price is the charge). */}
                       {hasCampaign({ code: charged.campaignCode, percentOff: charged.percentOff }) && (
@@ -320,11 +323,11 @@ export default function PricingClient({
                           </span>
                         </>
                       )}
-                      <span className="text-slate-400 text-xs">{t('perMonth')}</span>
+                      {sellable && <span className="text-slate-400 text-xs">{t('perMonth')}</span>}
                     </div>
 
                     <div className="text-[11px] text-slate-400 mt-2 font-mono leading-relaxed">
-                      {billingCycle === 'yearly'
+                      {!sellable ? t('cycleNotOffered') : billingCycle === 'yearly'
                         ? t('yearlyBillingNote', {
                             total: money(charged.amountMinor, charged.currency),
                             percent: yearlyVsMonthly,
@@ -373,6 +376,7 @@ export default function PricingClient({
                   {/* CTA Button */}
                   <div className="mb-8">
                     <button
+                      disabled={!sellable}
                       onClick={() =>
                         addToCart({
                           sku: entry.sku,
@@ -383,7 +387,7 @@ export default function PricingClient({
                           quantity: 1,
                         })
                       }
-                      className={`w-full py-3.5 rounded-xl font-extrabold text-xs transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer ${
+                      className={`w-full py-3.5 rounded-xl font-extrabold text-xs transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 ${
                         recommended
                           ? 'bg-accent-strong hover:opacity-90 text-white shadow-[0_0_25px_color-mix(in_srgb,var(--accent)_40%,transparent)] hover:shadow-[0_0_35px_color-mix(in_srgb,var(--accent)_60%,transparent)]'
                           : 'bg-slate-900 hover:bg-slate-800 text-white border border-slate-700 hover:border-slate-600'
@@ -611,7 +615,7 @@ export default function PricingClient({
                           key={cell.planId}
                           className={`p-3 ${cell.planId === 'pro' ? 'font-bold text-white' : ''}`}
                         >
-                          {money(cell.amountMinor, cell.currency)}
+                          {cell.amountMinor === null ? '—' : money(cell.amountMinor, cell.currency)}
                         </td>
                       ))}
                       <td className="p-3 text-right">
