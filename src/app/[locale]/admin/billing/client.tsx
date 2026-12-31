@@ -83,6 +83,7 @@ export function BillingClient({
     entry: card.plan,
     charged: card[billingCycle].charged,
     list: card[billingCycle].list,
+    sellable: card[billingCycle].sellable,
     yearlyVsMonthly: card.yearlySavingPercent,
   }));
 
@@ -180,7 +181,7 @@ export function BillingClient({
 
         {/* Pricing Cards Grid */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {cards.map(({ entry, charged, list, yearlyVsMonthly }) => {
+          {cards.map(({ entry, charged, list, sellable, yearlyVsMonthly }) => {
             const isCurrent = currentPlanId.toLowerCase() === entry.planId;
             const recommended = entry.planId === 'pro';
             const copy = planCardCopy(entry, t, locale, { summary: 'desc', bullets: ADMIN_BULLETS });
@@ -206,10 +207,10 @@ export function BillingClient({
                       data-testid={`admin-plan-price-${entry.planId}`}
                       className="text-3xl font-bold text-ink font-mono"
                     >
-                      {money(charged.monthlyEquivalentMinor, charged.currency)}
+                      {sellable ? money(charged.monthlyEquivalentMinor, charged.currency) : '—'}
                     </span>
                     {/* NG-662: no campaign, no struck-through list price and no "-0%" badge (list price is the charge). */}
-                    {hasCampaign({ code: charged.campaignCode, percentOff: charged.percentOff }) && (
+                    {sellable && hasCampaign({ code: charged.campaignCode, percentOff: charged.percentOff }) && (
                       <>
                         <span className="text-sm text-muted line-through font-mono">
                           {money(list.monthlyEquivalentMinor, list.currency)}
@@ -219,10 +220,12 @@ export function BillingClient({
                         </span>
                       </>
                     )}
-                    <span className="text-xs text-muted font-semibold">{t('perMonth')}</span>
+                    {sellable && <span className="text-xs text-muted font-semibold">{t('perMonth')}</span>}
                   </div>
                   <p className="text-[10px] font-mono text-muted">
-                    {billingCycle === 'yearly'
+                    {!sellable
+                      ? t('cycleNotOffered')
+                      : billingCycle === 'yearly'
                       ? t('yearlyBillingNote', {
                           total: money(charged.amountMinor, charged.currency),
                           percent: yearlyVsMonthly,
@@ -241,6 +244,7 @@ export function BillingClient({
                 </div>
 
                 <button
+                  disabled={!sellable}
                   onClick={() =>
                     addToCart({
                       sku: entry.sku,
@@ -251,7 +255,7 @@ export function BillingClient({
                       quantity: 1,
                     })
                   }
-                  className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer flex items-center justify-center gap-2 ${
+                  className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2 ${
                     isCurrent
                       ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                       : 'bg-accent hover:opacity-90 text-white font-extrabold'
