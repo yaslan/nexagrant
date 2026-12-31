@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { envValue } from './helpers/dotenv';
 import { assertRlsSubjectRole, requireRlsTestUrl, skipOrFailInCi } from './helpers/live-db-role';
@@ -21,11 +21,19 @@ const RUN = `ng694g-${Date.now().toString(36)}`;
 const SEC = 'sec1';
 const MISSING_PART = 'cmissing0000000000000000';
 
-const state = vi.hoisted(() => ({ rls: undefined as unknown, outage: false }));
-const session = vi.hoisted(() => ({ tenantId: '', userId: '', name: '' }));
+/**
+ * `gate`: a rendezvous for the race tests. It is armed only for the first transactions that
+ * touch the part table; each one waits, AFTER its own commit, until `need` of them have finished.
+ * Two read-modify-write calls therefore both read before either writes (the race this file
+ * exists to catch), while a lock-based write is not stuck behind it: the row lock is released by
+ * the commit that comes before the wait.
+ */
+type Gate = { arrive: () => Promise<void> };
+const state = vi.hoisted(() => ({ rls: undefined as unknown, outage: false, gate: undefined as Gate | undefined }));
+const session = vi.hoisted(() => ({ tenantId: '', userId: '', name: '', email: '' }));
 vi.mock('@/lib/auth', () => ({
   auth: async () => ({
-    user: { id: session.userId, name: session.name, email: `${session.name || 'anon'}@example.test` },
+    user: { id: session.userId, name: session.name, email: session.email },
     tenantId: session.tenantId,
     role: 'TENANT_OWNER',
   }),
@@ -37,10 +45,21 @@ vi.mock('@/lib/db', async (importOriginal) => {
     ...actual,
     // During an outage only the part table fails: the module-access check still runs, so the
     // action reaches its own `try` block, which is where a database error must become success: false.
-    withTenant: (tenantId: string, cb: Parameters<typeof actual.withTenant>[1]) =>
-      actual.withTenantOn(state.rls as never, tenantId, (tx: Parameters<typeof cb>[0]) =>
-        cb(state.outage ? partTableOutage(tx) : tx)
-      ),
+    withTenant: async (tenantId: string, cb: Parameters<typeof actual.withTenant>[1]) => {
+      let touchedPart = false;
+      const result = await actual.withTenantOn(state.rls as never, tenantId, (tx: Parameters<typeof cb>[0]) => {
+        const base = state.outage ? partTableOutage(tx) : tx;
+        const watched = new Proxy(base, {
+          get(target, prop) {
+            if (prop === 'applicationPart') touchedPart = true;
+            return Reflect.get(target, prop);
+          },
+        });
+        return cb(watched as typeof tx);
+      });
+      if (touchedPart && state.gate) await state.gate.arrive();
+      return result;
+    },
   };
 });
 
@@ -119,10 +138,33 @@ async function row(label: string): Promise<Snapshot> {
   return out;
 }
 
-function signIn(userId: string, name: string) {
+function signIn(userId: string, name: string, email = `${name || 'anon'}@example.test`) {
   session.tenantId = tenantId;
   session.userId = userId;
   session.name = name;
+  session.email = email;
+}
+
+/**
+ * Two calls in one test, each with its own session. The auth mock reads the session when the action
+ * is invoked (the action's first synchronous step), so switching `signIn` between two invocations
+ * (without awaiting in between) gives each call its own user.
+ */
+function gate(need: number): Gate {
+  let got = 0;
+  let open!: () => void;
+  const released = new Promise<void>((resolve) => (open = resolve));
+  return {
+    arrive: async () => {
+      const order = got;
+      got += 1;
+      if (got >= need) open();
+      await released;
+      // The later arrival resumes later: its stale write (if any) lands after the first one's, so a
+      // lost update shows up in the database instead of depending on the order the driver answers.
+      if (order > 0) await new Promise((r) => setTimeout(r, 150 * order));
+    },
+  };
 }
 
 beforeAll(async () => {
@@ -342,5 +384,118 @@ describe('O1: a missing part or a database failure is never reported as success 
     expect(r.lockedBy).toBeNull();
     expect(r.content).toBe('orig');
     expect(r.comments).toEqual([]);
+  });
+});
+
+describe('O2: an empty session display name never becomes a blank author (NG-694)', () => {
+  test('a session with neither name nor email locks and comments under the user id, not ""', async () => {
+    signIn(aId, '', '');
+    const lock = await m11.acquireSectionLock(partId, SEC, 'Org');
+    expect(lock.success).toBe(true);
+    const r = await row('O2: adsız oturum kilit aldı');
+    expect(r.lockedByName).toBe(aId);
+    const cmt = await m11.addSectionComment(partId, SEC, 'Org', 'adsız yorum');
+    expect(cmt.success).toBe(true);
+    if (!cmt.success) return;
+    expect(cmt.comment.authorName).toBe(aId);
+  });
+});
+
+/**
+ * Race tests (NG-694, review R1). Each pair of calls is started back to back, each under its own
+ * session, with the gate armed so both reads happen before either write. The old two-transaction
+ * read-then-write path loses one of the writes; the locked path must keep both or refuse one.
+ */
+describe('R1: concurrent writes to one part keep every committed change (NG-694)', () => {
+  const SEC2 = 'sec2';
+
+  async function seedTwoSections(extraSection?: Record<string, unknown>) {
+    const sections = [
+      { key: SEC, ...SEED_SECTION },
+      { key: SEC2, ...SEED_SECTION, ...(extraSection ?? {}) },
+    ];
+    await admin!.applicationPart.update({
+      where: { id: partId },
+      data: { content: { sections, revisions: [], comments: [], presence: [], budget: [] } as never },
+    });
+  }
+
+  afterEach(() => {
+    state.gate = undefined;
+  });
+
+  test('two users lock the same section at the same time: exactly one holds it, the other gets locked', async () => {
+    state.gate = gate(2);
+    signIn(aId, 'Ayla Test');
+    const pa = m11.acquireSectionLock(partId, SEC, 'Org');
+    signIn(bId, 'Bora Test');
+    const pb = m11.acquireSectionLock(partId, SEC, 'Org');
+    const [ra, rb] = await Promise.all([pa, pb]);
+    const results = [ra, rb];
+    expect(results.filter((r) => r.success)).toHaveLength(1);
+    const refused = results.find((r) => !r.success);
+    expect(refused).toMatchObject({ success: false, reason: 'locked' });
+    const r = await row('aynı bölüm için iki kilit');
+    expect(r.lockedBy === aId || r.lockedBy === bId).toBe(true);
+  });
+
+  test('two users save different sections at the same time: both texts are in the database', async () => {
+    await seedTwoSections();
+    state.gate = gate(2);
+    signIn(aId, 'Ayla Test');
+    const pa = m11.updateSectionContent(partId, SEC, 'A metni', 'Org', 'ng694');
+    signIn(bId, 'Bora Test');
+    const pb = m11.updateSectionContent(partId, SEC2, 'B metni', 'Org', 'ng694');
+    const [ra, rb] = await Promise.all([pa, pb]);
+    expect(ra.success).toBe(true);
+    expect(rb.success).toBe(true);
+    const stored = await admin!.applicationPart.findUnique({ where: { id: partId }, select: { content: true } });
+    const sections = (stored!.content as { sections: Array<{ key: string; content: string }> }).sections;
+    expect(sections.find((s) => s.key === SEC)?.content).toBe('A metni');
+    expect(sections.find((s) => s.key === SEC2)?.content).toBe('B metni');
+  });
+
+  test('a save and a presence heartbeat at the same time: the saved text is in the database', async () => {
+    await seedTwoSections();
+    state.gate = gate(2);
+    signIn(aId, 'Ayla Test');
+    const pa = m11.updateSectionContent(partId, SEC, 'kaydedilen metin', 'Org', 'ng694');
+    signIn(bId, 'Bora Test');
+    const pb = m11.updatePresenceHeartbeat(partId, 'Org', SEC2);
+    const [ra] = await Promise.all([pa, pb]);
+    expect(ra.success).toBe(true);
+    const r = await row('kayıt ile heartbeat aynı anda');
+    expect(r.content).toBe('kaydedilen metin');
+  });
+
+  test('a save and a partner budget line (token) at the same time: text and budget line are both stored', async () => {
+    const { hashSecretToken } = await import('@/lib/secret-token');
+    const token = `ng694-token-${RUN}`;
+    const partA = await admin!.applicationPart.create({
+      data: {
+        tenantId,
+        opportunityId: (await admin!.opportunity.findFirstOrThrow({ where: { tenantId }, select: { id: true } })).id,
+        part: 'PART_A',
+        magicTokenHash: hashSecretToken(token),
+        content: { sections: [{ key: SEC, ...SEED_SECTION }], revisions: [], comments: [], presence: [], budget: [] } as never,
+      },
+      select: { id: true },
+    });
+    try {
+      state.gate = gate(2);
+      signIn(aId, 'Ayla Test');
+      // The save is invoked first (its session is read synchronously), then the token call.
+      const saveP = m11.updateSectionContent(partA.id, SEC, 'A metni (kısmi)', 'Org', 'ng694');
+      const budgetP = m11.addBudgetLineByToken(token, 'Ortak Ortak', 12);
+      const [rs, rb] = await Promise.all([saveP, budgetP]);
+      expect(rs.success).toBe(true);
+      expect(rb.success).toBe(true);
+      const stored = await admin!.applicationPart.findUnique({ where: { id: partA.id }, select: { content: true } });
+      const c = stored!.content as { sections: Array<{ key: string; content: string }>; budget: Array<{ partnerName: string }> };
+      expect(c.sections.find((s) => s.key === SEC)?.content).toBe('A metni (kısmi)');
+      expect(c.budget.map((b) => b.partnerName)).toEqual(['Ortak Ortak']);
+    } finally {
+      await admin!.applicationPart.delete({ where: { id: partA.id } });
+    }
   });
 });

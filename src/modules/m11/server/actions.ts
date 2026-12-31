@@ -71,15 +71,49 @@ async function loadPart(tenantId: string, partId: string): Promise<ApplicationPa
   );
 }
 
-/** Writes a part's content back, refusing rows outside the tenant. */
-async function savePartContent(tenantId: string, partId: string, content: PartContent): Promise<boolean> {
-  // Prisma drops an `undefined` key from `where`: without this one part's
-  // content would overwrite every part of the tenant (TASK-MUN2KUHP1BP18).
-  if (!isPresentId(partId)) return false;
-  const result = await withTenant<{ count: number }>(tenantId, (tx) =>
-    tx.applicationPart.updateMany({ where: { id: partId, tenantId }, data: { content } })
-  );
-  return result.count > 0;
+/**
+ * What a locked mutation decided. `write: false` leaves the row as it is (a refusal); `write: true`
+ * stores `content` in the same transaction and returns `result`.
+ */
+type PartMutation<T> = { write: true; content: PartContent; result: T } | { write: false; result: T };
+
+/**
+ * Reads, checks and writes ONE part in ONE tenant transaction (NG-694, review R1).
+ *
+ * The row is locked `FOR UPDATE` (keyed on `(id, tenantId)`) before `mutate` runs, so every check
+ * in it sees the committed content and the write lands on that same content: two editors cannot
+ * both take a section lock, and a save cannot overwrite text another transaction committed in
+ * between. `mutate` must be synchronous and must read the clock itself, after the lock is held.
+ *
+ * Returns `null` when the part is not in the tenant (or the id is absent), so callers keep their
+ * `not_found` answer. Database errors propagate to each caller's own `try`.
+ */
+async function mutatePart<T>(
+  tenantId: string,
+  partId: string,
+  mutate: (part: ApplicationPartRow, content: PartContent) => PartMutation<T>
+): Promise<T | null> {
+  // Client-supplied: an absent id must never reach the query (TASK-MUN2KUHP1BP18). A missing
+  // `partId` would otherwise turn `where` into the whole tenant.
+  if (!isPresentId(partId)) return null;
+  return withTenant<T | null>(tenantId, async (tx) => {
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "ApplicationPart" WHERE "id" = ${partId} AND "tenantId" = ${tenantId} FOR UPDATE`;
+    if (locked.length === 0) return null;
+
+    // Read after the lock: READ COMMITTED gives this statement the latest committed row.
+    const part = await tx.applicationPart.findFirst({ where: { id: partId, tenantId }, select: PART_ROW_SELECT });
+    if (!part) return null;
+
+    const outcome = mutate(part, readPartContent(part.content));
+    if (!outcome.write) return outcome.result;
+
+    const saved = await tx.applicationPart.updateMany({
+      where: { id: partId, tenantId },
+      data: { content: outcome.content },
+    });
+    return saved.count > 0 ? outcome.result : null;
+  });
 }
 
 export async function createApplicationPart(opportunityId: string, part: string) {
@@ -168,7 +202,16 @@ export async function getPartBData(partId: string) {
 async function requireSectionEditor() {
   const scope = await requireTenantAction({ can: 'edit_proposal' });
   await assertModuleWrite('M11');
-  return { tenantId: scope.tenantId, userId: scope.userId, authorName: scope.displayName };
+  return { tenantId: scope.tenantId, userId: scope.userId, authorName: sessionAuthorName(scope) };
+}
+
+/**
+ * The name written on a lock, a revision, a comment or a presence row. A session with neither a
+ * name nor an email gives an empty display name (NG-694, O2); the user id is written instead, so
+ * no lock or comment carries a blank author.
+ */
+function sessionAuthorName(scope: { displayName: string; userId: string }): string {
+  return scope.displayName.trim() || scope.userId;
 }
 
 /** Why a section write was refused. The editor shows a translated text for each reason (NG-694). */
@@ -209,33 +252,34 @@ export async function acquireSectionLock(
 ): Promise<{ success: true; lockedAt: string } | SectionWriteFailure> {
   const { tenantId, userId, authorName } = await requireSectionEditor();
   if (!isPresentId(partId)) return notFound;
-  const now = new Date().toISOString();
 
   try {
-    const part = await loadPart(tenantId, partId);
-    if (!part) return notFound;
-    const content = readPartContent(part.content);
-    const sections = sectionsOf(content);
+    const outcome = await mutatePart<{ success: true; lockedAt: string } | SectionWriteFailure>(
+      tenantId,
+      partId,
+      (_part, content) => {
+        const sections = sectionsOf(content);
+        const targetSec = sections.find((s) => s.key === sectionKey);
+        if (!targetSec) return { write: false, result: notFound };
 
-    const targetSec = sections.find((s) => s.key === sectionKey);
-    if (!targetSec) return notFound;
+        const holder = lockHeldByOther(targetSec, userId, Date.now());
+        if (holder) return { write: false, result: { success: false, reason: 'locked', lockedBy: holder.name } };
 
-    const holder = lockHeldByOther(targetSec, userId, Date.now());
-    if (holder) return { success: false, reason: 'locked', lockedBy: holder.name };
+        const now = new Date().toISOString();
+        targetSec.lockedBy = userId;
+        targetSec.lockedByName = authorName;
+        targetSec.lockedByOrg = authorOrg;
+        targetSec.lockedAt = now;
 
-    targetSec.lockedBy = userId;
-    targetSec.lockedByName = authorName;
-    targetSec.lockedByOrg = authorOrg;
-    targetSec.lockedAt = now;
-
-    content.sections = sections;
-    if (!(await savePartContent(tenantId, partId, content))) return notFound;
+        content.sections = sections;
+        return { write: true, content, result: { success: true, lockedAt: now } };
+      }
+    );
+    return outcome ?? notFound;
   } catch (e) {
     console.warn(`[m11 acquireSectionLock] DB bypass: ${errorMessage(e)}`);
     return dbError;
   }
-
-  return { success: true, lockedAt: now };
 }
 
 export async function releaseSectionLock(
@@ -246,30 +290,28 @@ export async function releaseSectionLock(
   if (!isPresentId(partId)) return notFound;
 
   try {
-    const part = await loadPart(tenantId, partId);
-    if (!part) return notFound;
-    const content = readPartContent(part.content);
-    const sections = sectionsOf(content);
-    const targetSec = sections.find((s) => s.key === sectionKey);
-    if (!targetSec) return notFound;
+    const outcome = await mutatePart<{ success: true } | SectionWriteFailure>(tenantId, partId, (_part, content) => {
+      const sections = sectionsOf(content);
+      const targetSec = sections.find((s) => s.key === sectionKey);
+      if (!targetSec) return { write: false, result: notFound };
 
-    // Only the holder (or nobody) can release. Another editor's lock is refused, not cleared.
-    if (targetSec.lockedBy && targetSec.lockedBy !== userId) {
-      return { success: false, reason: 'locked', lockedBy: targetSec.lockedByName ?? null };
-    }
-    targetSec.lockedBy = null;
-    targetSec.lockedByName = null;
-    targetSec.lockedByOrg = null;
-    targetSec.lockedAt = null;
+      // Only the holder (or nobody) can release. Another editor's lock is refused, not cleared.
+      if (targetSec.lockedBy && targetSec.lockedBy !== userId) {
+        return { write: false, result: { success: false, reason: 'locked', lockedBy: targetSec.lockedByName ?? null } };
+      }
+      targetSec.lockedBy = null;
+      targetSec.lockedByName = null;
+      targetSec.lockedByOrg = null;
+      targetSec.lockedAt = null;
 
-    content.sections = sections;
-    if (!(await savePartContent(tenantId, partId, content))) return notFound;
+      content.sections = sections;
+      return { write: true, content, result: { success: true } };
+    });
+    return outcome ?? notFound;
   } catch (e) {
     console.warn(`[m11 releaseSectionLock] DB bypass: ${errorMessage(e)}`);
     return dbError;
   }
-
-  return { success: true };
 }
 
 export async function updateSectionContent(
@@ -281,54 +323,55 @@ export async function updateSectionContent(
 ): Promise<{ success: true; timestamp: string; wordCount: number } | SectionWriteFailure> {
   const { tenantId, userId, authorName } = await requireSectionEditor();
   if (!isPresentId(partId)) return notFound;
-  const now = new Date().toISOString();
   const wordCount = newContent.trim().split(/\s+/).filter(Boolean).length;
 
   try {
-    const part = await loadPart(tenantId, partId);
-    if (!part) return notFound;
-    const content = readPartContent(part.content);
-    const sections = sectionsOf(content);
-    const revisions: SectionRevisionItem[] = content.revisions || [];
+    const outcome = await mutatePart<{ success: true; timestamp: string; wordCount: number } | SectionWriteFailure>(
+      tenantId,
+      partId,
+      (_part, content) => {
+        const sections = sectionsOf(content);
+        const revisions: SectionRevisionItem[] = content.revisions || [];
 
-    const targetSec = sections.find((s) => s.key === sectionKey);
-    if (!targetSec) return notFound;
+        const targetSec = sections.find((s) => s.key === sectionKey);
+        if (!targetSec) return { write: false, result: notFound };
 
-    // A fresh lock held by someone else refuses the save: nothing is written, the lock stays put.
-    const holder = lockHeldByOther(targetSec, userId, Date.now());
-    if (holder) return { success: false, reason: 'locked', lockedBy: holder.name };
+        // A fresh lock held by someone else refuses the save: nothing is written, the lock stays put.
+        const holder = lockHeldByOther(targetSec, userId, Date.now());
+        if (holder) return { write: false, result: { success: false, reason: 'locked', lockedBy: holder.name } };
 
-    targetSec.content = newContent;
-    targetSec.lastModifiedBy = authorName;
-    targetSec.lastModifiedAt = now;
-    targetSec.lockedBy = userId;
-    targetSec.lockedByName = authorName;
-    targetSec.lockedByOrg = authorOrg;
-    targetSec.lockedAt = now;
+        const now = new Date().toISOString();
+        targetSec.content = newContent;
+        targetSec.lastModifiedBy = authorName;
+        targetSec.lastModifiedAt = now;
+        targetSec.lockedBy = userId;
+        targetSec.lockedByName = authorName;
+        targetSec.lockedByOrg = authorOrg;
+        targetSec.lockedAt = now;
 
-    // Add revision record
-    const revisionItem: SectionRevisionItem = {
-      id: `rev-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-      sectionKey,
-      authorName,
-      authorOrg,
-      timestamp: now,
-      wordCount,
-      summary: changeSummary || `${authorName} tarafından güncellendi (${wordCount} kelime)`,
-      content: newContent,
-    };
+        // Add revision record
+        const revisionItem: SectionRevisionItem = {
+          id: `rev-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+          sectionKey,
+          authorName,
+          authorOrg,
+          timestamp: now,
+          wordCount,
+          summary: changeSummary || `${authorName} tarafından güncellendi (${wordCount} kelime)`,
+          content: newContent,
+        };
 
-    // Keep last 30 revisions
-    content.sections = sections;
-    content.revisions = [revisionItem, ...revisions].slice(0, 30);
-
-    if (!(await savePartContent(tenantId, partId, content))) return notFound;
+        // Keep last 30 revisions
+        content.sections = sections;
+        content.revisions = [revisionItem, ...revisions].slice(0, 30);
+        return { write: true, content, result: { success: true, timestamp: now, wordCount } };
+      }
+    );
+    return outcome ?? notFound;
   } catch (e) {
     console.warn(`[m11 updateSectionContent] DB bypass: ${errorMessage(e)}`);
     return dbError;
   }
-
-  return { success: true, timestamp: now, wordCount };
 }
 
 /**
@@ -355,19 +398,20 @@ export async function addSectionComment(
   };
 
   try {
-    const part = await loadPart(tenantId, partId);
-    if (!part) return notFound;
-    const content = readPartContent(part.content);
-    const comments: SectionCommentItem[] = content.comments || [];
-    content.comments = [newComment, ...comments];
-
-    if (!(await savePartContent(tenantId, partId, content))) return notFound;
+    const outcome = await mutatePart<{ success: true; comment: SectionCommentItem } | SectionWriteFailure>(
+      tenantId,
+      partId,
+      (_part, content) => {
+        const comments: SectionCommentItem[] = content.comments || [];
+        content.comments = [newComment, ...comments];
+        return { write: true, content, result: { success: true, comment: newComment } };
+      }
+    );
+    return outcome ?? notFound;
   } catch (e) {
     console.warn(`[m11 addSectionComment] DB bypass: ${errorMessage(e)}`);
     return dbError;
   }
-
-  return { success: true, comment: newComment };
 }
 
 export async function resolveSectionComment(
@@ -380,22 +424,19 @@ export async function resolveSectionComment(
   if (!isPresentId(partId)) return notFound;
 
   try {
-    const part = await loadPart(tenantId, partId);
-    if (!part) return notFound;
-    const content = readPartContent(part.content);
-    const comments: SectionCommentItem[] = content.comments || [];
-    const target = comments.find((c) => c.id === commentId);
-    if (!target) return notFound;
-    target.resolved = !target.resolved;
-    content.comments = comments;
-
-    if (!(await savePartContent(tenantId, partId, content))) return notFound;
+    const outcome = await mutatePart<{ success: true } | SectionWriteFailure>(tenantId, partId, (_part, content) => {
+      const comments: SectionCommentItem[] = content.comments || [];
+      const target = comments.find((c) => c.id === commentId);
+      if (!target) return { write: false, result: notFound };
+      target.resolved = !target.resolved;
+      content.comments = comments;
+      return { write: true, content, result: { success: true } };
+    });
+    return outcome ?? notFound;
   } catch (e) {
     console.warn(`[m11 resolveSectionComment] DB bypass: ${errorMessage(e)}`);
     return dbError;
   }
-
-  return { success: true };
 }
 
 export async function restoreSectionRevision(
@@ -408,28 +449,30 @@ export async function restoreSectionRevision(
   if (!isPresentId(partId)) return notFound;
 
   try {
-    const part = await loadPart(tenantId, partId);
-    if (!part) return notFound;
-    const content = readPartContent(part.content);
-    const sections = sectionsOf(content);
-    const revisions: SectionRevisionItem[] = content.revisions || [];
+    const outcome = await mutatePart<{ success: true; content: string } | SectionWriteFailure>(
+      tenantId,
+      partId,
+      (_part, content) => {
+        const sections = sectionsOf(content);
+        const revisions: SectionRevisionItem[] = content.revisions || [];
 
-    const targetRev = revisions.find((r) => r.id === revisionId && r.sectionKey === sectionKey);
-    const targetSec = sections.find((s) => s.key === sectionKey);
-    if (!targetRev || !targetSec) return notFound;
+        const targetRev = revisions.find((r) => r.id === revisionId && r.sectionKey === sectionKey);
+        const targetSec = sections.find((s) => s.key === sectionKey);
+        if (!targetRev || !targetSec) return { write: false, result: notFound };
 
-    // A restore replaces the section text, so it obeys the same lock rule as a save (NG-694).
-    const holder = lockHeldByOther(targetSec, userId, Date.now());
-    if (holder) return { success: false, reason: 'locked', lockedBy: holder.name };
+        // A restore replaces the section text, so it obeys the same lock rule as a save (NG-694).
+        const holder = lockHeldByOther(targetSec, userId, Date.now());
+        if (holder) return { write: false, result: { success: false, reason: 'locked', lockedBy: holder.name } };
 
-    targetSec.content = targetRev.content;
-    targetSec.lastModifiedBy = `Geri Yüklendi (${targetRev.authorName})`;
-    targetSec.lastModifiedAt = new Date().toISOString();
+        targetSec.content = targetRev.content;
+        targetSec.lastModifiedBy = `Geri Yüklendi (${targetRev.authorName})`;
+        targetSec.lastModifiedAt = new Date().toISOString();
 
-    content.sections = sections;
-    if (!(await savePartContent(tenantId, partId, content))) return notFound;
-
-    return { success: true, content: targetRev.content };
+        content.sections = sections;
+        return { write: true, content, result: { success: true, content: targetRev.content } };
+      }
+    );
+    return outcome ?? notFound;
   } catch (e) {
     console.warn(`[m11 restoreSectionRevision] DB bypass: ${errorMessage(e)}`);
     return dbError;
@@ -438,11 +481,13 @@ export async function restoreSectionRevision(
 
 export async function updatePresenceHeartbeat(partId: string, authorOrg: string, activeSection: string) {
   // Not `readOnly`: the heartbeat writes the part's whole `content` back
-  // (`savePartContent`), so an expired pilot is refused before the read. The
+  // (`mutatePart`), so an expired pilot is refused before the read. The
   // editor stops beating on that refusal (TASK-MUN4H2RL79D8B, N-2). The same
   // write needs `edit_proposal` (TASK-MUN80UOUPB2A4); a role without it is
   // refused too, and the editor stops on that as well.
-  const { tenantId, userId, displayName: authorName } = await requireTenantAction({ can: 'edit_proposal' });
+  const scope = await requireTenantAction({ can: 'edit_proposal' });
+  const { tenantId, userId } = scope;
+  const authorName = sessionAuthorName(scope);
   await assertModuleWrite('M11');
 
   const colors = ['#3B82F6', '#10B981', '#8B5CF6', '#F59E0B', '#EC4899', '#06B6D4'];
@@ -459,23 +504,18 @@ export async function updatePresenceHeartbeat(partId: string, authorOrg: string,
   };
 
   try {
-    const part = await loadPart(tenantId, partId);
-    if (part) {
-      const content = readPartContent(part.content);
-      let presenceList: CollaboratorPresence[] = content.presence || [];
-      
+    // Merged under the row lock: a beat never writes back a stale copy of another editor's text.
+    const presenceList = await mutatePart<CollaboratorPresence[]>(tenantId, partId, (_part, content) => {
       // Filter out stale (>90s) and current user
       const now = Date.now();
-      presenceList = presenceList.filter(
+      const others = (content.presence || []).filter(
         (p) => p.userId !== userId && (now - new Date(p.lastSeenAt).getTime()) < 90000
       );
-      presenceList.push(presenceItem);
-      content.presence = presenceList;
-
-      await savePartContent(tenantId, partId, content);
-
-      return presenceList;
-    }
+      others.push(presenceItem);
+      content.presence = others;
+      return { write: true, content, result: others };
+    });
+    if (presenceList) return presenceList;
   } catch (e) {
     console.warn(`[m11 updatePresenceHeartbeat] DB bypass: ${errorMessage(e)}`);
   }
@@ -559,9 +599,7 @@ export async function addBudgetLine(
 
   let updatedPart: ApplicationPartRow | null = null;
   try {
-    const part = await loadPart(tenantId, partId);
-    if (part) {
-      const content = readPartContent(part.content);
+    updatedPart = await mutatePart<ApplicationPartRow>(tenantId, partId, (part, content) => {
       content.budget = content.budget || [];
       content.budget.push({
         partnerName,
@@ -571,10 +609,8 @@ export async function addBudgetLine(
         travelCost: travel,
         requestedTotal
       });
-
-      await savePartContent(tenantId, partId, content);
-      updatedPart = { ...part, content };
-    }
+      return { write: true, content, result: { ...part, content } };
+    });
   } catch (e) {
     console.warn(`[m11 addBudgetLine] DB update bypassed: ${errorMessage(e)}`);
   }
@@ -602,9 +638,7 @@ export async function addWorkPackage(
 
   let updatedPart: ApplicationPartRow | null = null;
   try {
-    const part = await loadPart(tenantId, partId);
-    if (part) {
-      const content = readPartContent(part.content);
+    updatedPart = await mutatePart<ApplicationPartRow>(tenantId, partId, (part, content) => {
       content.workPackages = content.workPackages || [];
       content.workPackages.push({
         code: wpData.code,
@@ -614,10 +648,8 @@ export async function addWorkPackage(
         endMonth: wpData.endMonth,
         deliverables: wpData.deliverables || []
       });
-
-      await savePartContent(tenantId, partId, content);
-      updatedPart = { ...part, content };
-    }
+      return { write: true, content, result: { ...part, content } };
+    });
   } catch (e) {
     console.warn(`[m11 addWorkPackage] DB update bypassed: ${errorMessage(e)}`);
   }
@@ -701,22 +733,25 @@ export async function addBudgetLineByToken(
     throw e;
   }
 
-  const content = readPartContent(part.content);
-  content.budget = content.budget || [];
-  content.budget.push({
-    partnerName,
-    personMonths: pm,
-    countryCoefficient,
-    subcontractingCost: subcontracting,
-    travelCost: travel,
-    requestedTotal,
+  // The budget line is appended to the content read under the row lock, in the same transaction
+  // as the write (NG-694): a section save that commits meanwhile is not overwritten, and this line
+  // is not lost to it. The tenant comes from the token's row, as the token lookup above did.
+  const saved = await mutatePart<boolean>(part.tenantId, part.id, (_row, content) => {
+    content.budget = content.budget || [];
+    content.budget.push({
+      partnerName,
+      personMonths: pm,
+      countryCoefficient,
+      subcontractingCost: subcontracting,
+      travelCost: travel,
+      requestedTotal,
+    });
+    return { write: true, content, result: true };
   });
-
-  const saved = await savePartContent(part.tenantId, part.id, content);
 
   try {
     revalidatePath('/portal/partner/[token]', 'page');
   } catch {}
 
-  return { success: saved, requestedTotal };
+  return { success: saved === true, requestedTotal };
 }
