@@ -8,10 +8,13 @@ import UserMenu, { type UserMenuWorkspace } from './UserMenu';
 import ThemeToggle from './ThemeToggle';
 import { Menu, X } from 'lucide-react';
 import CoBrandBadge from './CoBrandBadge';
+import FeedbackWidget from './FeedbackWidget';
 import type { ShellCoBrand } from '@/lib/agency/cobrand-store';
 
 interface MobileAppHeaderProps {
   locale: string;
+  /** Workspace slug, forwarded to the feedback entry point. */
+  workspace?: string;
   userName?: string;
   userEmail?: string;
   userImage?: string;
@@ -30,6 +33,7 @@ interface MobileAppHeaderProps {
 
 export default function MobileAppHeader({
   locale,
+  workspace,
   userName,
   userEmail,
   userImage,
@@ -65,6 +69,7 @@ export default function MobileAppHeader({
 
         <div className="flex items-center space-x-2">
           <ThemeToggle variant="button" locale={locale} />
+          <FeedbackWidget locale={locale} workspace={workspace} />
           <UserMenu
             locale={locale}
             userName={userName}

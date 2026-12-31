@@ -13,6 +13,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslations } from 'next-intl';
 import { usePathname } from 'next/navigation';
 import { MessageSquarePlus, X, Paperclip, CheckCircle2, AlertTriangle } from 'lucide-react';
@@ -80,11 +81,17 @@ interface SuccessState {
   screenshotLost: boolean;
 }
 
+/**
+ * Header entry point. Rendered once per header (mobile and desktop); only the
+ * one visible at the current width is shown. Each instance owns its own dialog,
+ * which is portalled to <body> so no header stacking context can clip it.
+ */
 export default function FeedbackWidget({ locale, workspace }: Props) {
   const t = useTranslations('feedback');
   const pathname = usePathname();
 
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [category, setCategory] = useState<Category>('BUG');
   const [impact, setImpact] = useState<Impact>('MINOR');
   const [title, setTitle] = useState('');
@@ -108,9 +115,12 @@ export default function FeedbackWidget({ locale, workspace }: Props) {
     if (fileInputRef.current) fileInputRef.current.value = '';
   }, []);
 
+  // Focus goes back to the button that opened the dialog, so a keyboard user
+  // lands where they started instead of at the top of the page.
   const close = useCallback(() => {
     setOpen(false);
     reset();
+    triggerRef.current?.focus();
   }, [reset]);
 
   useEffect(() => {
@@ -189,17 +199,20 @@ export default function FeedbackWidget({ locale, workspace }: Props) {
   return (
     <>
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen(true)}
         aria-label={t('openAria')}
+        title={t('button')}
+        aria-haspopup="dialog"
+        aria-expanded={open}
         data-testid="feedback-open"
-        className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-lg transition hover:bg-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white dark:focus-visible:outline-slate-100"
+        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-2 transition-colors hover:bg-surface-hover hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
-        <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
-        <span className="hidden sm:inline">{t('button')}</span>
+        <MessageSquarePlus className="h-5 w-5" aria-hidden="true" />
       </button>
 
-      {open && (
+      {open && createPortal(
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/60 p-0 sm:items-center sm:p-4"
           onMouseDown={(e) => {
@@ -410,7 +423,8 @@ export default function FeedbackWidget({ locale, workspace }: Props) {
               </form>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );
