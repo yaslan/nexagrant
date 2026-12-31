@@ -80,7 +80,10 @@ export interface StorefrontPlan {
  * exist; `reason` is for the server log, not the response body.
  */
 export class PlanNotAvailableError extends Error {
-  constructor(public readonly sku: string, public readonly reason: 'unknown' | 'not-visible') {
+  constructor(
+    public readonly sku: string,
+    public readonly reason: 'unknown' | 'not-visible' | 'cycle-unpriced'
+  ) {
     super(`Plan ${sku} is not available to this tenant (${reason})`);
     this.name = 'PlanNotAvailableError';
   }
@@ -126,11 +129,13 @@ function toStorefrontPlan(row: {
  * and checkout (`priceLineForTenant`) all read `storefrontPlans`, so they all
  * answer through this function.
  *
- * A plan is for sale only when it is not a state or a contract, and its list
- * price is above zero in both cycles it is sold in. The same meaning as the
- * "Ayarlar → Plan" screen's rule (`priceOffersFor`: sellable AND amount > 0).
- * A `Plan` row that is public and published at $0 (TTO Edition) used to pass and
- * was quoted at 0.00 and accepted by the cart.
+ * Sellability is decided per cycle, the same meaning as the "Ayarlar → Plan"
+ * screen's rule (`priceOffersFor`: each (currency, interval) row is purchasable
+ * when the plan is sellable AND that cycle's amount is above zero). A plan is
+ * listed when at least one cycle is priced; each cycle is then sold only if its
+ * own list amount is above zero (`cycleSellable`, `priceLineForTenant`). A
+ * `Plan` row that is public and published at $0 in both cycles (TTO Edition)
+ * is not listed at all and used to be quoted at 0.00 and accepted by the cart.
  *
  * The test is on the *list* amount, not the charged one: a campaign coupon that
  * takes a paid plan to zero stays a legal, priced line.
@@ -144,9 +149,18 @@ function purchasable(plan: StorefrontPlan): boolean {
   return (
     plan.planId !== FALLBACK_PLAN_ID &&
     !isContractPlan(plan.planId) &&
-    plan.monthlyListMinor > 0 &&
-    plan.yearlyListMinor > 0
+    (plan.monthlyListMinor > 0 || plan.yearlyListMinor > 0)
   );
+}
+
+/** The list amount of one cycle of a storefront plan. */
+function listMinorFor(plan: StorefrontPlan, billingCycle: Exclude<BillingCycle, 'one-time'>): number {
+  return billingCycle === 'yearly' ? plan.yearlyListMinor : plan.monthlyListMinor;
+}
+
+/** A cycle is sold only when its own list amount is above zero (NG-690). */
+function cycleSellable(plan: StorefrontPlan, billingCycle: Exclude<BillingCycle, 'one-time'>): boolean {
+  return listMinorFor(plan, billingCycle) > 0;
 }
 
 /**
@@ -168,6 +182,11 @@ export interface StorefrontPrice {
   charged: PricedLine;
   /** The same line with no campaign applied — the "was $X" figure. */
   list: PricedLine;
+  /**
+   * False when this cycle has no list price: the page must not draw a figure
+   * for it or offer it in the cart (NG-690). The other cycle may still be sold.
+   */
+  sellable: boolean;
 }
 
 /**
@@ -213,6 +232,7 @@ export function priceStorefrontPlan(
   const price = (billingCycle: Exclude<BillingCycle, 'one-time'>): StorefrontPrice => ({
     charged: priceEntry(entry, { billingCycle }, tier),
     list: priceEntry(entry, { billingCycle }, listTier),
+    sellable: cycleSellable(plan, billingCycle),
   });
   const twelveMonths = plan.monthlyListMinor * MONTHS_PER_YEAR;
   return {
@@ -350,6 +370,14 @@ export async function priceLineForTenant(
     // Distinguish "no such plan" from "not yours" for the log only. The caller
     // answers both identically.
     throw new PlanNotAvailableError(request.sku, 'not-visible');
+  }
+
+  // NG-690: a cycle with no list price is not sold, whatever the other cycle
+  // costs. Refused here, before any Stripe call, so the cart cannot take a 0.00
+  // line for it. One-time is not a plan cycle and is refused by priceEntry.
+  const cycle = request.billingCycle ?? 'monthly';
+  if (cycle !== 'one-time' && !cycleSellable(plan, cycle)) {
+    throw new PlanNotAvailableError(request.sku, 'cycle-unpriced');
   }
 
   return priceEntry(pricable(plan), { billingCycle: request.billingCycle, quantity: request.quantity }, tier);
