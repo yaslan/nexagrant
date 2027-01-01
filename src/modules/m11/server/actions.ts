@@ -17,7 +17,7 @@ import {
   SectionRevisionItem,
   SectionCommentItem,
   CollaboratorPresence,
-  DEFAULT_PART_B_SECTIONS,
+  freshDefaultPartBSections,
   readPartContent,
 } from '../types';
 import { errorMessage } from '@/lib/errors';
@@ -139,7 +139,7 @@ export async function createApplicationPart(opportunityId: string, part: string)
         content: {
           budget: [],
           workPackages: [],
-          sections: part === 'PART_B' ? DEFAULT_PART_B_SECTIONS : [],
+          sections: part === 'PART_B' ? freshDefaultPartBSections() : [],
           revisions: [],
           comments: [],
           presence: [],
@@ -168,11 +168,11 @@ export async function getPartBData(partId: string) {
     if (part && part.content) {
       const content = readPartContent(part.content);
       if (!content.sections || content.sections.length === 0) {
-        content.sections = DEFAULT_PART_B_SECTIONS;
+        content.sections = freshDefaultPartBSections();
       }
       return {
         id: part.id,
-        sections: (content.sections || DEFAULT_PART_B_SECTIONS) as PartBSectionItem[],
+        sections: (content.sections || freshDefaultPartBSections()) as PartBSectionItem[],
         revisions: (content.revisions || []) as SectionRevisionItem[],
         comments: (content.comments || []) as SectionCommentItem[],
         presence: (content.presence || []) as CollaboratorPresence[],
@@ -185,7 +185,7 @@ export async function getPartBData(partId: string) {
 
   return {
     id: partId,
-    sections: DEFAULT_PART_B_SECTIONS,
+    sections: freshDefaultPartBSections(),
     revisions: [],
     comments: [],
     presence: [],
@@ -230,7 +230,7 @@ const SECTION_LOCK_TTL_MS = 60_000;
 
 /** The sections a write works on. An empty stored list means defaults, as the read path does. */
 function sectionsOf(content: PartContent): PartBSectionItem[] {
-  return content.sections?.length ? content.sections : [...DEFAULT_PART_B_SECTIONS];
+  return content.sections?.length ? content.sections : freshDefaultPartBSections();
 }
 
 /**

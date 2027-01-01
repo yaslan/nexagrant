@@ -3,7 +3,7 @@ import { encode } from 'next-auth/jwt';
 import type { Role } from '@prisma/client';
 
 import { prisma } from '../../src/lib/db';
-import { DEFAULT_PART_B_SECTIONS } from '../../src/modules/m11/types';
+import { freshDefaultPartBSections } from '../../src/modules/m11/types';
 import { requireId } from '../helpers/teardown-guard';
 import { PLAN_E2E, seed, rollback } from '../../scripts/seed-plan-e2e';
 import { expectHydrated } from './fixtures/hydration';
@@ -26,7 +26,7 @@ const ULTRA = PLAN_E2E.ultra;
 const COOKIE_NAME = 'authjs.session-token';
 const SECRET = e2eAuthSecret();
 const APPROVER_ROLE: Role = 'TENANT_ADMIN';
-const SECTION_KEY = DEFAULT_PART_B_SECTIONS[0]!.key;
+const SECTION_KEY = freshDefaultPartBSections()[0]!.key;
 
 const A = { id: 'ng694-e2e-editor-a', name: 'NG694 Editor A', email: 'ng694-editor-a@fabrika.test' };
 const B = { id: 'ng694-e2e-editor-b', name: 'NG694 Editor B', email: 'ng694-editor-b@fabrika.test' };

@@ -5,7 +5,7 @@ import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { mergeBlogPatch, type BlogPostInput } from '@/lib/blog-shared';
 import { BLOG_SEED_POSTS } from '@/lib/blog-seed';
 import { displayUserName } from '@/lib/user-display';
-import { DEFAULT_PART_B_SECTIONS } from '@/modules/m11/types';
+import { freshDefaultPartBSections } from '@/modules/m11/types';
 import { setScope, resetScope } from './helpers/tenant-scope-mock';
 
 /**
@@ -351,8 +351,8 @@ describe('Part B template — structure only, no author and no prose', () => {
   ];
 
   test('every default section ships unowned and unwritten', () => {
-    expect(DEFAULT_PART_B_SECTIONS).toHaveLength(8);
-    for (const section of DEFAULT_PART_B_SECTIONS) {
+    expect(freshDefaultPartBSections()).toHaveLength(8);
+    for (const section of freshDefaultPartBSections()) {
       expect(section.leadAuthor, `${section.key} carries a lead author`).toBeUndefined();
       expect(section.leadAuthorOrg, `${section.key} carries an organisation`).toBeUndefined();
       expect(section.lastModifiedBy, `${section.key} carries an editor`).toBeUndefined();
