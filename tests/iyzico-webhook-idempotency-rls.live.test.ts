@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, test, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 
 /**
  * TASK-MTVU5DI4C96DB — the iyzico webhook under the role the application
@@ -69,6 +69,7 @@ if (HAS_DB) await assertRlsSubjectRole(prisma, SUITE);
 const RUN = `mtvu5di-${Date.now()}`;
 const TENANT = `t-rls-${RUN}`;
 const PLAN = `plan-rls-${RUN}`;
+const OTHER_PLAN = `plan-rls-other-${RUN}`;
 const CREDITS = 777;
 /** Sized to the pg pool default (max=10), so the wave cannot be won by queueing alone. */
 const WAVE = 8;
@@ -134,16 +135,16 @@ async function wipe(): Promise<void> {
   await admin.invoice.deleteMany({ where: { tenantId: TENANT } });
   await admin.subscription.deleteMany({ where: { tenantId: TENANT } });
   await admin.tenant.deleteMany({ where: { id: TENANT } });
-  await admin.plan.deleteMany({ where: { id: PLAN } });
+  await admin.plan.deleteMany({ where: { id: { in: [PLAN, OTHER_PLAN] } } });
 }
 
 beforeAll(async () => {
   if (!HAS_DB) return;
   await wipe();
-  await admin.plan.create({
+  for (const id of [PLAN, OTHER_PLAN]) await admin.plan.create({
     data: {
-      id: PLAN,
-      name: `RLS idempotency probe ${RUN}`,
+      id,
+      name: `RLS idempotency probe ${id}`,
       monthlyCents: 8700,
       yearlyCents: 87000,
       currency: 'USD',
@@ -255,5 +256,95 @@ describe.skipIf(!HAS_DB)('iyzico webhook idempotency under fabrika_app (live dat
     expect(after.creditBalance).toBe(CREDITS);
     expect(synced).toBe(1);
     expect(synced + duplicate + failed.length).toBe(WAVE);
+  });
+});
+
+/**
+ * NG-699 — which notification may write the subscription row. Unreachable while
+ * `createIyzicoCheckout` has no caller; it has to hold before that sale opens.
+ */
+describe.skipIf(!HAS_DB)('iyzico webhook and the subscription row (live database, NG-699)', () => {
+  const T0 = 1_800_000_000_000;
+
+  /** One paid notification: `event` and `payment` differ when iyzico reports a payment twice. */
+  function pay(event: string, { payment = event, time, plan = PLAN }: { payment?: string; time?: number | string; plan?: string } = {}) {
+    const conversationId = buildConversationId(TENANT, plan, 'month');
+    return handleIyzicoWebhook(
+      { ...notificationFor(`${event}-${RUN}`, conversationId), iyziEventTime: time },
+      { retrievePayment: async () => detailFor(`${payment}-${RUN}`, conversationId) }
+    );
+  }
+  const subscriptionRow = () => admin.subscription.findUnique({ where: { tenantId: TENANT } });
+  const grants = async () => (await admin.creditLedger.findMany({ where: { tenantId: TENANT } })).map((r) => r.delta);
+  const payments = () => admin.auditEvent.count({ where: { tenantId: TENANT, type: 'invoice.payment_succeeded' } });
+  const protectedAlerts = () =>
+    admin.systemAlert.findMany({ where: { source: 'iyzico_webhook', meta: { path: ['tenantId'], equals: TENANT } } });
+
+  beforeEach(async () => {
+    await admin.systemAlert.deleteMany({ where: { meta: { path: ['tenantId'], equals: TENANT } } });
+    await admin.creditLedger.deleteMany({ where: { tenantId: TENANT } });
+    await admin.auditEvent.deleteMany({ where: { tenantId: TENANT } });
+    await admin.subscription.deleteMany({ where: { tenantId: TENANT } });
+  });
+
+  test.each([
+    ['as a number', T0, T0 + 1000],
+    ['as text', String(T0), String(T0 + 1000)],
+  ])('a late notification does not bring the old plan back (time %s)', async (_name, early, later) => {
+    await pay('second', { plan: OTHER_PLAN, time: later });
+    await admin.subscription.update({ where: { tenantId: TENANT }, data: { status: 'CANCELED' } });
+    const before = await subscriptionRow();
+
+    expect(await pay('first', { time: early })).toMatchObject({ success: true, outcome: 'late' });
+
+    expect(await subscriptionRow()).toEqual(before);
+    expect(await grants()).toEqual([CREDITS]);
+    expect(await payments()).toBe(2); // the money did arrive, so it is on record
+    expect(await pay('first', { time: early })).toMatchObject({ outcome: 'duplicate' });
+    expect(await payments()).toBe(2);
+  });
+
+  test('a newer payment changes the plan', async () => {
+    await pay('first', { time: T0 });
+    expect(await pay('second', { plan: OTHER_PLAN, time: T0 + 1000 })).toMatchObject({ outcome: 'synced' });
+    expect(await subscriptionRow()).toMatchObject({ planId: OTHER_PLAN, status: 'ACTIVE' });
+  });
+
+  test('a second notification about one payment does not reopen the row or grant again', async () => {
+    await pay('one', { payment: 'same' });
+    await admin.subscription.update({ where: { tenantId: TENANT }, data: { status: 'CANCELED' } });
+    const before = await subscriptionRow();
+    expect(await pay('two', { payment: 'same' })).toMatchObject({ outcome: 'duplicate' });
+    expect(await subscriptionRow()).toEqual(before);
+    expect(await grants()).toEqual([CREDITS]);
+    expect(await payments()).toBe(1);
+  });
+
+  test.each([
+    ['a live Stripe subscription', { provider: 'stripe', status: 'ACTIVE', providerSubId: 'sub_1' }, 'STRIPE_PROTECTED'],
+    ['a Stripe subscription in arrears', { provider: 'stripe', status: 'PAST_DUE', providerSubId: 'sub_1' }, 'STRIPE_PROTECTED'],
+    ['a free pilot', { provider: 'pilot', status: 'TRIALING', providerSubId: null }, 'PILOT_PROTECTED'],
+    ['an internal plan', { provider: 'internal', status: 'ACTIVE', providerSubId: null }, 'INTERNAL_PLAN_PROTECTED'],
+  ] as const)('%s is not written over; an operator is told once', async (_name, held, code) => {
+    await admin.subscription.create({
+      data: { tenantId: TENANT, planId: OTHER_PLAN, trialEndsAt: new Date(Date.now() + 86_400_000), ...held },
+    });
+    const before = await subscriptionRow();
+
+    expect(await pay('over')).toMatchObject({ success: false, outcome: 'row_protected' });
+    expect(await pay('over')).toMatchObject({ success: false, outcome: 'row_protected' });
+
+    expect(await subscriptionRow()).toEqual(before);
+    expect(await grants()).toEqual([]);
+    const alerts = await protectedAlerts();
+    expect(alerts.map((alert) => [alert.level, (alert.meta as { code?: string }).code])).toEqual([['error', code]]);
+  });
+
+  test('a cancelled Stripe subscription is no obstacle', async () => {
+    await admin.subscription.create({
+      data: { tenantId: TENANT, planId: OTHER_PLAN, provider: 'stripe', status: 'CANCELED', providerSubId: 'sub_1' },
+    });
+    expect(await pay('after')).toMatchObject({ outcome: 'synced', creditsGranted: CREDITS });
+    expect(await subscriptionRow()).toMatchObject({ provider: 'iyzico', planId: PLAN, status: 'ACTIVE' });
   });
 });

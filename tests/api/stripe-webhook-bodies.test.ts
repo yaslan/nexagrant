@@ -100,7 +100,12 @@ describe('stripe webhook failure bodies', () => {
     });
     await post('whsec_test');
 
-    expect(m.retrieve).toHaveBeenCalledWith('sub_c');
-    expect((await handlers()).syncStripeSubscription).toHaveBeenLastCalledWith(subscription, 'evt_c', new Date(1_800_000_002_000));
+    expect(m.retrieve).toHaveBeenCalledWith('sub_c', {}, expect.objectContaining({ maxNetworkRetries: 0 }));
+    expect((await handlers()).syncStripeSubscription).toHaveBeenLastCalledWith(
+      subscription,
+      'evt_c',
+      new Date(1_800_000_002_000),
+      expect.any(Function) // the reader, so the whole delivery shares one time limit (NG-699)
+    );
   });
 });
