@@ -12,6 +12,8 @@ import { countLifetimeLicences, lifetimeScarcity } from '@/lib/billing/lifetime-
 import { effectiveTier, isQuotedOnLock, priceLockDefect, readPriceLock } from '@/lib/billing/price-lock';
 import { resolvePlanId, FALLBACK_PLAN_ID, NO_DISCOUNT_TIER } from '@/lib/billing/catalog';
 import { readStorefront } from '@/lib/billing/storefront';
+import { planRowName } from '@/lib/billing/plan-repository';
+import { planDisplayName } from '@/lib/billing/plan-display-name';
 import { pilotLastDayLabel, pilotStateOf, type PilotSubscriptionRow } from '@/lib/billing/pilot';
 import { can } from '@/lib/rbac';
 import { Role } from '@prisma/client';
@@ -309,6 +311,17 @@ export default async function BillingSettingsPage({
   // makes "shown" and "buyable" the same set rather than two.
   const storefront = await readStorefront(tenantId, quotedTier, NO_DISCOUNT_TIER);
 
+  // The name of the tenant's own plan (NG-702). Read from the plan row, not the
+  // shopfront list, so a plan that is no longer for sale (TTO Edition) still has
+  // its name. A failed read gives the catalogue name or an honest "unavailable".
+  let publishedPlanName: string | null = null;
+  try {
+    publishedPlanName = await planRowName(currentPlanId);
+  } catch (err) {
+    console.warn(`[BillingSettings] plan name unreadable: ${errorMessage(err)}`);
+  }
+  const currentPlanName = planDisplayName(publishedPlanName, currentPlanId);
+
   return (
     <>
     <BillingClient
@@ -317,6 +330,7 @@ export default async function BillingSettingsPage({
       tenantId={tenantId}
       tenantName={tenantName}
       currentPlanId={currentPlanId}
+      currentPlanName={currentPlanName}
       activeTier={quotedTier}
       priceLocked={isQuotedOnLock(priceLock, shopfrontTier)}
       lifetimeScarcity={scarcity}

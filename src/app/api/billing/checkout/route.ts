@@ -11,6 +11,7 @@ import {
 import { checkoutSubscriptionData } from '@/lib/billing/stripe-metadata';
 import { hasCampaign } from '@/lib/billing/campaign';
 import { PlanNotAvailableError, priceLineForTenant } from '@/lib/billing/storefront';
+import { AMOUNT_BELOW_MINIMUM_CODE } from '@/lib/billing/checkout-codes';
 import { tierForTenant } from '@/lib/billing/tenant-tier';
 import { taxLineForTenant } from '@/lib/billing/checkout-tax';
 import { requireTenantApi } from '@/lib/tenant';
@@ -281,13 +282,19 @@ export async function POST(req: Request) {
     const below = priced.find((line) => line.amountMinor < STRIPE_MINIMUM_MINOR);
     if (below) {
       // Refuse rather than clamp: `Math.max(50, …)` is how a wrong amount used
-      // to become a successful 50-cent charge.
-      logger.error('Catalogue produced an amount below the provider minimum', undefined, {
+      // to become a successful 50-cent charge. A campaign that takes a plan to
+      // zero lands here too (NG-702): that is a customer's answer, not a server
+      // fault, so it is a 400 with a reason code the cart can word, and no
+      // provider session is opened.
+      logger.warn('Checkout amount below the provider minimum; refused before the provider', {
         sku: below.sku,
         amountMinor: below.amountMinor,
         tier: activeTier.code,
       });
-      return internalError({ error: 'Pricing error' });
+      return NextResponse.json(
+        { error: 'Amount is below the payment provider minimum', code: AMOUNT_BELOW_MINIMUM_CODE },
+        { status: 400 }
+      );
     }
 
     const totalMinor = priced.reduce((sum, line) => sum + line.totalMinor, 0);

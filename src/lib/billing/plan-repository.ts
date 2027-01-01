@@ -89,6 +89,16 @@ export async function getPublishedVersion(planId: string): Promise<PublishedPlan
 }
 
 /**
+ * The name of a plan row, whatever its visibility (NG-702). The billing panel
+ * shows the tenant's own plan even when it is no longer for sale, so this must
+ * not go through the shopfront filters. Null when no row has that id.
+ */
+export async function planRowName(planId: string): Promise<string | null> {
+  const row = await prisma.plan.findUnique({ where: { id: planId }, select: { name: true } });
+  return row?.name ?? null;
+}
+
+/**
  * List all plans with visibility = "public" and their latest published versions.
  *
  * Used for the pricing page and public listings.

@@ -206,8 +206,12 @@ export interface StorefrontPlanCards {
    * How much cheaper a year is than twelve monthly payments, in whole percent.
    * Computed from this version's own two list figures rather than the "~28%"
    * that used to be typed into the page.
+   *
+   * Null when there is no comparison to make: the monthly cycle is not sold
+   * (NG-702 — a yearly-only plan used to read "about 0% cheaper"), or the year
+   * saves nothing. The page then states the yearly total and no percentage.
    */
-  yearlySavingPercent: number;
+  yearlySavingPercent: number | null;
 }
 
 /** Shapes a storefront plan into something `priceEntry` can price. */
@@ -235,15 +239,15 @@ export function priceStorefrontPlan(
     sellable: cycleSellable(plan, billingCycle),
   });
   const twelveMonths = plan.monthlyListMinor * MONTHS_PER_YEAR;
+  const saving = twelveMonths > 0 ? Math.round(((twelveMonths - plan.yearlyListMinor) / twelveMonths) * 100) : 0;
   return {
     plan,
     monthly: price('monthly'),
     yearly: price('yearly'),
-    // A plan priced at zero for the month would divide by zero; it is not
-    // purchasable anyway, but the guard keeps the figure a number rather than
-    // NaN if one is ever published.
-    yearlySavingPercent:
-      twelveMonths > 0 ? Math.round(((twelveMonths - plan.yearlyListMinor) / twelveMonths) * 100) : 0,
+    // Only a real comparison is a figure: with no monthly list price there is
+    // nothing to be cheaper than (NG-702), and a year that saves nothing must not
+    // claim "0% cheaper" either.
+    yearlySavingPercent: cycleSellable(plan, 'monthly') && saving > 0 ? saving : null,
   };
 }
 

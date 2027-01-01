@@ -57,6 +57,7 @@ function settingsBilling(activeTier: DiscountTier, cards: StorefrontPlanCards[] 
       tenantId="tenant-demo"
       tenantName="Demo"
       currentPlanId="pro"
+      currentPlanName="Pro"
       activeTier={activeTier}
       priceLocked={false}
       lifetimeScarcity={{ state: 'unknown' } as never}

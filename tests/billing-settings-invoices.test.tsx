@@ -71,6 +71,7 @@ function renderPanel(
           tenantId="tenant-1"
           tenantName="Fabrika Beta"
           currentPlanId="pro"
+          currentPlanName="Pro"
           activeTier={NO_DISCOUNT_TIER}
           lifetimeScarcity={lifetimeScarcity(null)}
           entitlements={MEASURED_ENTITLEMENTS}

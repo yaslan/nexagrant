@@ -328,10 +328,13 @@ export default function PricingClient({
 
                     <div className="text-[11px] text-slate-400 mt-2 font-mono leading-relaxed">
                       {!sellable ? t('cycleNotOffered') : billingCycle === 'yearly'
-                        ? t('yearlyBillingNote', {
-                            total: money(charged.amountMinor, charged.currency),
-                            percent: yearlyVsMonthly,
-                          })
+                        ? yearlyVsMonthly === null
+                          // No monthly price to compare with: the yearly total alone (NG-702).
+                          ? t('yearlyBillingNoteOnly', { total: money(charged.amountMinor, charged.currency) })
+                          : t('yearlyBillingNote', {
+                              total: money(charged.amountMinor, charged.currency),
+                              percent: yearlyVsMonthly,
+                            })
                         : t('monthlyBillingNote')}
                     </div>
 

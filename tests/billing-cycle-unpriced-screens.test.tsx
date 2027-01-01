@@ -95,6 +95,16 @@ describe('admin billing screen: an unpriced cycle is not drawn at $0 (NG-690, B-
     expect(screen.getByTestId('admin-plan-price-yearly-only').textContent).not.toBe('—');
     expect((within(card).getByRole('button') as HTMLButtonElement).disabled).toBe(false);
   });
+
+  // NG-702: the yearly note of a plan with no monthly price stated "~%0 daha ucuz" (a saving of
+  // nothing). The card is scoped so the PRO card's real saving on the same screen cannot hide it.
+  test('the yearly view of a yearly-only plan states the total and no saving claim (NG-702)', () => {
+    renderAdmin();
+    const card = screen.getByTestId('admin-plan-card-yearly-only');
+    expect(card.textContent).toContain('tek seferde ödenir');
+    expect(card.textContent).not.toMatch(/daha ucuz/);
+    expect(card.textContent).not.toMatch(/~%0/);
+  });
 });
 
 describe('pricing page tier schedule: an unpriced monthly column is "—", not $0 (NG-690)', () => {
