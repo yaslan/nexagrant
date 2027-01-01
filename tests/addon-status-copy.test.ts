@@ -16,6 +16,7 @@ const STATUSES: Record<AddonStatus, true> = {
   purchasable: true,
   active: true,
   ending: true,
+  suspended: true,
   cancelled: true,
 };
 

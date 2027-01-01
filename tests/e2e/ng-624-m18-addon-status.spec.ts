@@ -44,7 +44,7 @@ const brusselsDate = (date: Date, locale: 'tr' | 'en') =>
     year: 'numeric',
   }).format(date);
 
-type State = 'notForSale' | 'active' | 'cancelled' | 'ending' | 'endingPast';
+type State = 'notForSale' | 'active' | 'cancelled' | 'ending' | 'endingPast' | 'suspended';
 
 async function seedTenant(id: string, name: string) {
   await prisma.tenant.upsert({
@@ -62,6 +62,14 @@ async function seedTenant(id: string, name: string) {
 /** Replaces this tenant's M18 add-on rows with the rows of one state. */
 async function setAddonState(state: State) {
   await prisma.addOn.deleteMany({ where: { tenantId: TENANT, sku: SKU } });
+  // NG-697: a paused subscription keeps its open row; the card must show it as suspended.
+  await prisma.subscription.update({
+    where: { tenantId: TENANT },
+    data: { status: state === 'suspended' ? 'PAUSED' : 'ACTIVE' },
+  });
+  if (state === 'suspended') {
+    await prisma.addOn.create({ data: { tenantId: TENANT, sku: SKU, startedAt: new Date('2026-11-01T10:00:00Z') } });
+  }
   if (state === 'active') {
     await prisma.addOn.create({ data: { tenantId: TENANT, sku: SKU } });
   }
@@ -162,6 +170,17 @@ test.describe('NG-624 — M18 satış eklentisi kartı (salt okuma)', () => {
       await expect(status).toHaveText(t.addonStatus.active);
       await expect(card.getByTestId('addon-ends-at')).toHaveCount(0);
       await expectNoSalesControls(card);
+    });
+
+    test(`${locale}: askıda — abonelik duraklatılmış, satın alma yönlendirmesi yok`, async ({ page }) => {
+      await setAddonState('suspended');
+      const { card, t } = await openM18Card(page, locale);
+      const status = card.getByTestId('addon-status');
+      await expect(status).toHaveAttribute('data-addon-status', 'suspended');
+      await expect(status).toHaveText(t.addonStatus.suspended);
+      await expect(card.getByTestId('addon-ends-at')).toHaveCount(0);
+      await expectNoSalesControls(card);
+      await card.screenshot({ path: `${SHOTS}/ng697-suspended-${locale}.png`, caret: 'initial' });
     });
 
     test(`${locale}: iptal edilmiş — bitiş tarihi gösterilir, satış kontrolü yok`, async ({ page }) => {

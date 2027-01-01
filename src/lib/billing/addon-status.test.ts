@@ -11,9 +11,32 @@ describe('addonStatusOf', () => {
   const soon = new Date('2027-01-10T10:00:00Z');
   const afterSoon = new Date('2027-02-10T10:00:00Z');
 
-  const row = (endedAt: Date | null, cancelAt: Date | null = null) => ({ endedAt, cancelAt });
+  const row = (endedAt: Date | null, cancelAt: Date | null = null, subscriptionStatus: string | null = 'ACTIVE') => ({
+    endedAt,
+    cancelAt,
+    subscriptionStatus,
+  });
   const statusOf = (rows: ReturnType<typeof row>[], purchasable = false) =>
     addonStatusOf({ purchasable, rows, now });
+
+  // NG-697 (B-1/B-2): PAUSED and PAST_DUE are suspended; the sale switch never makes them purchasable.
+  it.each(['PAUSED', 'PAST_DUE'])('%s: an open row is suspended, even with the sale open', (s) => {
+    expect(statusOf([row(null, null, s)])).toEqual({ status: 'suspended', endsAt: null });
+    expect(statusOf([row(null, null, s)], true)).toEqual({ status: 'suspended', endsAt: null });
+    expect(statusOf([row(null, soon, s)]).status).toBe('suspended');
+  });
+
+  // NG-697: CANCELED is not a suspension. The open row grants nothing, and the sale switch decides,
+  // so a new purchase is not blocked.
+  it('CANCELED: an open row is not active and not suspended; a new purchase stays possible', () => {
+    expect(statusOf([row(null, null, 'CANCELED')])).toEqual({ status: 'notForSale', endsAt: null });
+    expect(statusOf([row(null, null, 'CANCELED')], true)).toEqual({ status: 'purchasable', endsAt: null });
+    expect(statusOf([row(null, soon, 'CANCELED')]).status).not.toBe('ending');
+  });
+
+  it.each(['TRIALING', 'ACTIVE'])('%s: an open row is active', (s) => {
+    expect(statusOf([row(null, null, s)])).toEqual({ status: 'active', endsAt: null });
+  });
 
   it('notForSale: no rows and the sale switch closed', () => {
     expect(statusOf([])).toEqual({ status: 'notForSale', endsAt: null });
@@ -76,7 +99,7 @@ describe('readAddonStatus', () => {
 
     expect(findMany).toHaveBeenCalledWith({
       where: { tenantId: 'tenant-a', sku: 'addon_m18' },
-      select: { endedAt: true, cancelAt: true },
+      select: { endedAt: true, cancelAt: true, subscription: { select: { status: true } } },
     });
     expect(result).toEqual({ status: 'notForSale', endsAt: null });
   });
