@@ -175,3 +175,23 @@ describe('POST /api/billing/checkout and the subscription the tenant already has
     expect(m.checkoutCreate).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * NG-702 (review order) — a tenant with a running subscription that asks for a plan a 100% campaign
+ * takes to $0 is told about the running subscription, not the amount. The running check comes first,
+ * so the amount refusal never speaks to a tenant who could not buy the plan anyway.
+ */
+describe('POST /api/billing/checkout: a running subscription wins over the provider minimum (NG-702)', () => {
+  test('a 100% campaign on a plan, with a running subscription: 403 SUBSCRIPTION_RUNNING, no provider session', async () => {
+    m.subscription = { provider: 'stripe', status: 'ACTIVE', providerSubId: 'sub_1', trialEndsAt: null };
+    m.tierForTenant.mockResolvedValue({
+      shopfront: { code: 'CAMP100', percentOff: 100 },
+      effective: { code: 'CAMP100', percentOff: 100 },
+      locked: false,
+    });
+    const res = await checkout.POST(request([{ sku: 'plan-pro' }]));
+    expect(res.status).toBe(403);
+    await expect(res.json()).resolves.toMatchObject({ code: 'SUBSCRIPTION_RUNNING' });
+    expect(m.checkoutCreate).not.toHaveBeenCalled();
+  });
+});

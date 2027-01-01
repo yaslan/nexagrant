@@ -3090,7 +3090,7 @@
       "checkoutSubscriptionRunning": "Your workspace already has a running subscription. Plan changes are not available in the app yet. Please contact us to change your plan.",
       "checkoutUnreachable": "Could not reach the payment service.",
       "internalPlanCheckoutClosed": "Your plan was assigned by an administrator, so payments and plan changes are not available here. Please contact us to change it.",
-      "checkoutAmountBelowMinimum": "This campaign takes the amount below what the payment provider accepts, so the plan cannot be bought at this price right now. Please contact us.",
+      "checkoutAmountBelowMinimum": "This item cannot be bought at this amount: the price is below the lowest amount the payment provider accepts. Please contact us.",
       "demoBadge": "STRIPE CHECKOUT DEMO MODE",
       "demoTitle": "Stripe checkout simulation",
       "demoBody": "With Stripe keys configured you go straight to the Stripe Checkout page. The amounts below are the ones the server computed.",

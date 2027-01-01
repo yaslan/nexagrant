@@ -3090,7 +3090,7 @@
       "checkoutSubscriptionRunning": "Çalışma alanınızın zaten süren bir aboneliği var. Plan değişikliği şimdilik uygulama içinden yapılamıyor. Planınızı değiştirmek için bizimle iletişime geçin.",
       "checkoutUnreachable": "Ödeme servisine bağlanılamadı.",
       "internalPlanCheckoutClosed": "Planınız yönetici tarafından atandı; ödeme ve plan değişikliği buradan yapılamaz. Değişiklik için bizimle iletişime geçin.",
-      "checkoutAmountBelowMinimum": "Bu kampanya tutarı ödeme sağlayıcısının kabul ettiği alt sınırın altına indiriyor; plan bu fiyatla şu an satın alınamıyor. Lütfen bizimle iletişime geçin.",
+      "checkoutAmountBelowMinimum": "Bu ürün bu tutarla satın alınamıyor: fiyat, ödeme sağlayıcısının kabul ettiği en düşük tutarın altında. Lütfen bizimle iletişime geçin.",
       "demoBadge": "STRIPE CHECKOUT DEMO MODU",
       "demoTitle": "Stripe ödeme simülasyonu",
       "demoBody": "Stripe anahtarları tanımlandığında doğrudan Stripe Checkout sayfasına yönlendirilirsiniz. Aşağıdaki tutarlar sunucunun hesapladığı tutarlardır.",
