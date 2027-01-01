@@ -30,7 +30,7 @@ Tüm rotalar `/api/v1/*`; JSON; zod doğrulama; hata biçimi `{ error: { code, m
 | POST | `/matching/:opportunityId/compute` · GET `/matching/:opportunityId` · POST `/seats/:seatId/invite` | Eşleştirme | M8 |
 | GET | `/settings/modules` · POST `/settings/modules/:id/enable {target}` · POST `/settings/modules/:id/disable` | Yönetici konsolu | çekirdek |
 | GET/PUT | `/settings/gates` | Kapı kuralları ve ağırlıklar | M5 |
-| GET | `/billing/entitlements` · POST `/billing/checkout {planId|sku, interval}` · POST `/billing/portal` | Faturalama | çekirdek |
+| GET | `/billing/entitlements` · POST `/billing/checkout {planId|sku, interval}` (süren abonelik varken plan: 403 `SUBSCRIPTION_RUNNING`) · POST `/billing/portal` | Faturalama | çekirdek |
 | POST | `/webhooks/stripe` | Stripe | çekirdek |
 | GET | `/ai/usage?proposalId` · GET `/ai/disclosure/:proposalId?format=pdf` | YZ günlüğü ve beyan | K6 |
 | GET | `/dashboard/kpis?from&to` | KPI | çekirdek |

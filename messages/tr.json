@@ -3088,6 +3088,7 @@
       "sslNote": "256-bit Stripe SSL",
       "refundNote": "14 gün iade garantisi",
       "checkoutFailed": "Ödeme oturumu başlatılamadı.",
+      "checkoutSubscriptionRunning": "Çalışma alanınızın zaten süren bir aboneliği var. Plan değişikliği şimdilik uygulama içinden yapılamıyor. Planınızı değiştirmek için bizimle iletişime geçin.",
       "checkoutUnreachable": "Ödeme servisine bağlanılamadı.",
       "internalPlanCheckoutClosed": "Planınız yönetici tarafından atandı; ödeme ve plan değişikliği buradan yapılamaz. Değişiklik için bizimle iletişime geçin.",
       "demoBadge": "STRIPE CHECKOUT DEMO MODU",

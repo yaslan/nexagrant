@@ -7,6 +7,7 @@ import {
   logInvoicePayment,
 } from '@/lib/billing/subscription-sync';
 import { assertSessionTenant } from '@/lib/billing/stripe-metadata';
+import { stripeReader } from '@/lib/billing/stripe-current-subscription';
 import { recordLifetimeLicence } from '@/lib/billing/lifetime-licence';
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || 'sk_test_mock');
@@ -48,12 +49,12 @@ export async function POST(request: Request) {
         if (session.subscription && typeof session.subscription === 'string') {
           const subscriptionId = session.subscription;
 
-          const subscription = await stripe.subscriptions.retrieve(
-            subscriptionId
-          );
+          // One time limit for every read this delivery makes (NG-699).
+          const read = stripeReader(stripe);
+          const subscription = await read(subscriptionId);
           await assertSessionTenant(session, subscription);
 
-          const result = await syncStripeSubscription(subscription, event.id, eventCreatedAt);
+          const result = await syncStripeSubscription(subscription, event.id, eventCreatedAt, read);
 
           console.log(
             `Checkout completed: tenant=${result.tenantId}, plan=${result.planId}, credits=${result.creditsGranted}`

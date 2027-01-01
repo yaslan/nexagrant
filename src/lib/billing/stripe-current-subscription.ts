@@ -29,6 +29,11 @@ export function takesOver(incoming: StripeFacts, owner: StripeFacts | null): boo
   return ['active', 'trialing'].includes(incoming.status) && incoming.created > owner.created;
 }
 
+/** Ended for good? Then only its deletion event has anything left to say. */
+export function hasEnded(sub: StripeFacts): boolean {
+  return ENDED.includes(sub.status);
+}
+
 export function isRunning(sub: StripeFacts | null): sub is StripeFacts {
   return sub !== null && sub.status !== 'incomplete' && !ENDED.includes(sub.status);
 }
@@ -47,8 +52,32 @@ export function rowMoved(before: OwnedRow | null, now: OwnedRow | null): boolean
   return (['planId', 'status', 'provider', 'providerSubId'] as const).some((key) => before[key] !== now[key]);
 }
 
-/** Stripe redelivers a webhook that fails, so one short attempt is enough. */
-const READ_OPTIONS = { timeout: 8_000, maxNetworkRetries: 0 } as const;
+/** Reads one subscription as Stripe has it now. */
+export type ReadSubscription = (id: string) => Promise<Stripe.Subscription>;
+
+/**
+ * Reads for one webhook delivery (NG-699). One read may take 8 seconds and all of them together
+ * 10, so a row that keeps moving cannot hold the request open: when the time is used up the read
+ * throws, the webhook answers 500 and Stripe delivers again. That is also why there is no retry.
+ */
+export function stripeReader(stripe: Stripe): ReadSubscription {
+  const deadline = Date.now() + 10_000;
+  return async (id) => {
+    const left = deadline - Date.now();
+    if (left <= 0) throw new Error('No time left to read from Stripe in this delivery');
+    return stripe.subscriptions.retrieve(id, {}, { timeout: Math.min(8_000, left), maxNetworkRetries: 0 });
+  };
+}
+
+/** `null` when Stripe does not know the id; any other failure throws. */
+async function readIfKnown(read: ReadSubscription, id: string): Promise<Stripe.Subscription | null> {
+  try {
+    return await read(id);
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === 'resource_missing') return null;
+    throw error;
+  }
+}
 
 /**
  * The event's subscription as Stripe has it now, and the row's one when the row is live.
@@ -57,19 +86,32 @@ const READ_OPTIONS = { timeout: 8_000, maxNetworkRetries: 0 } as const;
  * owner. The same answer for the event's own id throws, so a wrong API key cannot look like that.
  */
 export async function readFromStripe(
-  stripe: Stripe,
+  read: ReadSubscription,
   incomingId: string,
   row: OwnedRow
 ): Promise<{ incoming: Stripe.Subscription; owner: Stripe.Subscription | null }> {
   const ownerId = row.provider === 'stripe' && row.status !== 'CANCELED' ? row.providerSubId : null;
-  const [incoming, owner] = await Promise.all([
-    stripe.subscriptions.retrieve(incomingId, {}, READ_OPTIONS),
-    ownerId
-      ? stripe.subscriptions.retrieve(ownerId, {}, READ_OPTIONS).catch((error: unknown) => {
-          if ((error as { code?: unknown } | null)?.code === 'resource_missing') return null;
-          throw error;
-        })
-      : null,
-  ]);
+  const [incoming, owner] = await Promise.all([read(incomingId), ownerId ? readIfKnown(read, ownerId) : null]);
   return { incoming, owner };
+}
+
+/** The states in which a subscription still gives its plan, best first. */
+const GIVES_PLAN: readonly string[] = ['active', 'trialing', 'past_due'];
+
+/**
+ * Which of the tenant's other subscriptions carries on when the current one ends (NG-699)? The
+ * paid ones first, then the latest. One that names another tenant by now is not this tenant's.
+ */
+export async function runningSuccessor(
+  read: ReadSubscription,
+  tenantId: string,
+  candidateIds: readonly string[]
+): Promise<Stripe.Subscription | null> {
+  const found = await Promise.all(candidateIds.map((id) => readIfKnown(read, id)));
+  const running = found.filter(
+    (sub): sub is Stripe.Subscription =>
+      sub !== null && GIVES_PLAN.includes(sub.status) && sub.metadata?.tenantId === tenantId
+  );
+  running.sort((a, b) => GIVES_PLAN.indexOf(a.status) - GIVES_PLAN.indexOf(b.status) || b.created - a.created);
+  return running[0] ?? null;
 }
