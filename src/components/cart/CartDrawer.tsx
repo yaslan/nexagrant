@@ -7,6 +7,7 @@ import { ShoppingBag, X, Trash2, ShieldCheck, ArrowRight, CreditCard, Layers } f
 import { useCart } from './CartContext';
 import { formatMoney } from '@/lib/money';
 import { getPublicRoute } from '@/lib/routes';
+import { SUBSCRIPTION_RUNNING_CODE } from '@/lib/billing/checkout-codes';
 import { errorMessage as toErrorMessage } from '@/lib/errors';
 import { hasCampaign } from '@/lib/billing/campaign';
 import { AMOUNT_BELOW_MINIMUM_CODE } from '@/lib/billing/checkout-codes';
@@ -117,6 +118,13 @@ export function CartDrawer({ locale = 'tr', workspace = 'default' }: CartDrawerP
           activeTier: data.activeTier,
           lines: Array.isArray(data.lines) ? data.lines : [],
         });
+        setIsSubmitting(false);
+        return;
+      }
+
+      // A second plan would be a second charge (NG-699): the server refuses it before any provider call.
+      if (data?.code === SUBSCRIPTION_RUNNING_CODE) {
+        setErrorMessage(t('checkoutSubscriptionRunning'));
         setIsSubmitting(false);
         return;
       }

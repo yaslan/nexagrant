@@ -22,6 +22,14 @@ const RUN = `ng681-${Date.now().toString(36)}-${Math.random().toString(36).slice
 
 const state = vi.hoisted(() => ({ rls: undefined as PrismaClient | undefined }));
 
+/** Two events of one second are settled by asking Stripe (NG-699); this is its answer. */
+const stripe = vi.hoisted(() => ({ holds: null as unknown }));
+vi.mock('stripe', () => ({
+  default: class {
+    subscriptions = { retrieve: async () => stripe.holds };
+  },
+}));
+
 vi.mock('@/lib/db', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/db')>();
   return {
@@ -254,9 +262,12 @@ describe.skipIf(!reachable)('scheduled cancellation on the add-on (live)', () =>
     ]);
   });
 
-  it('two events of the same second: the later delivery wins', async () => {
+  it('two events of the same second: what Stripe has now is written', async () => {
+    stripe.holds = subscription(A, SCHEDULED);
     await syncStripeSubscription(subscription(A), eventId(), at(NOW_S));
     await syncStripeSubscription(subscription(A, SCHEDULED), eventId(), at(NOW_S));
+    expect(await rows(A)).toMatchObject([{ cancelAt: at(PERIOD_END_S) }]);
+    await syncStripeSubscription(subscription(A), eventId(), at(NOW_S)); // the older picture, last
     expect(await rows(A)).toMatchObject([{ cancelAt: at(PERIOD_END_S) }]);
   });
 

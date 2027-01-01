@@ -119,7 +119,7 @@ describe('POST /api/billing/checkout and the internal plan', () => {
 
   test.each([
     ['no subscription', null],
-    ['a Stripe subscription', { planId: 'basic', status: 'ACTIVE', provider: 'stripe', trialEndsAt: null }],
+    ['a plan nobody sold', { planId: 'basic', status: 'ACTIVE', provider: 'stripe', providerSubId: null, trialEndsAt: null }],
   ])('%s: reaches Stripe as before', async (_label, row) => {
     m.subscription = row;
     const res = await checkout.POST(request());
